@@ -3,27 +3,30 @@
 Each generated Sun population uses one length-aware rule for both filter actions.
 For each reachable recorded length n in [1,K], K is scene.max_hits (or kMaxHits
 when no scene-bound proof is supplied). Each leaf describes possible records and
-labels for which matching is guaranteed by entry and length alone. Entry/exit
-terms are impossible outside their length interval. Inside, entry/exit orbit
+endpoint patterns for which matching is guaranteed regardless of interior hits
+or ray state. Entry/exit terms are impossible outside their length interval. Inside, entry/exit orbit
 constraints retain their joint symmetry; length-only terms allow every label.
 Literal paths are possible only at their own length. None always matches;
 direction and crystal predicates remain possibly satisfied and unsatisfied.
 
 AND combines compatible record constraints, intersecting necessary entry sets;
 an impossible term makes its clause impossible. OR unions possible clauses.
-Inclusion projects possible records onto first labels at each length. Exclusion
-complements only the labels guaranteed to match the whole expression at that
-length. Both actions union their admitted labels across lengths. This preserves
-adjacent interval coverage and rejects disjoint AND intervals before projection.
+Inclusion discards any expanded pattern containing a non-wildcard label absent
+from the current crystal, then projects the remaining whole patterns onto first
+labels at each length. Exclusion composes guaranteed endpoint patterns before
+projection: AND intersects compatible patterns and OR unions them. An entry is
+removed only when the union covers every physical exit at that length (at one
+hit, exit equals entry). Both actions union their admitted labels across lengths.
+This preserves adjacent interval coverage and rejects disjoint AND intervals before projection.
 `P` and `B` use existing label equivalence; `D` retains ensemble gating.
 
-Constraints on other quantities (exit labels at two or more hits, interior path
-labels, direction and crystal identity) may be unsatisfied at every hit cap.
-Their possible record constraints help inclusion, but they provide no guaranteed
-matches for exclusion. Consequently clauses jointly covering every exit label
-are deliberately not recognized as exhaustive exclusions. This conservative
-boundary can retain extra entry faces, never remove a legal one. Literal
-one-hit paths and exit constraints, entry-only, length-only and None are decided by entry and length.
+Entry/exit terms, length-only terms, None, and literal paths of one or two hits
+provide guaranteed endpoint patterns. Their coverage is evaluated on the live
+physical face labels, after symmetry expansion, so equivalent exhaustive exit
+unions and direct entry exclusions agree. Interior labels in longer literals,
+direction and crystal identity remain conservative: they supply possible record
+constraints for inclusion but no guaranteed endpoint matches for exclusion.
+This boundary can retain extra entry faces, never remove a legal one.
 Full physical support is represented by nullopt; an empty set is impossible.
 
 `RestrictEntryAreas` maps those labels through each live crystal's `GetFn` and

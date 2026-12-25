@@ -175,7 +175,8 @@ RaypathOrbit BuildOrbit(const Crystal& crystal, const std::vector<IdType>& rp, u
 class NoneSpec : public FilterSpec {
  public:
   EntryDomain DescribeEntryLength(size_t length) const override {
-    return { { std::vector<IdType>(length, kInvalidId) }, std::nullopt };
+    const std::vector<IdType> wildcard(length, kInvalidId);
+    return { { wildcard }, { wildcard } };
   }
 
   bool Match(const RaySeg& /*ray*/, const RaypathRecorder& /*rec*/, const uint8_t* /*arena*/) const override {
@@ -215,6 +216,36 @@ LabelSet FirstLabels(const std::vector<std::vector<IdType>>& patterns) {
   return labels;
 }
 
+using RecordPatterns = std::vector<std::vector<IdType>>;
+RecordPatterns IntersectPatterns(const RecordPatterns& a, const RecordPatterns& b) {
+  RecordPatterns compatible;
+  for (const auto& left : a)
+    for (const auto& right : b) {
+      auto pattern = left;
+      bool valid = true;
+      for (size_t i = 0; i < pattern.size(); ++i) {
+        if (left[i] != kInvalidId && right[i] != kInvalidId && left[i] != right[i]) {
+          valid = false;
+          break;
+        }
+        if (right[i] != kInvalidId)
+          pattern[i] = right[i];
+      }
+      if (valid)
+        compatible.push_back(std::move(pattern));
+    }
+  std::sort(compatible.begin(), compatible.end());
+  compatible.erase(std::unique(compatible.begin(), compatible.end()), compatible.end());
+  return compatible;
+}
+
+bool CoversEndpoints(const RecordPatterns& guaranteed, IdType entry, IdType exit) {
+  return std::any_of(guaranteed.begin(), guaranteed.end(), [entry, exit](const auto& pattern) {
+    return (pattern.front() == kInvalidId || pattern.front() == entry) &&
+           (pattern.back() == kInvalidId || pattern.back() == exit);
+  });
+}
+
 class RaypathSpec : public FilterSpec {
  public:
   RaypathSpec(const Crystal& crystal, const std::vector<IdType>& rp, uint8_t symmetry, int sigma_a, bool d_applicable,
@@ -230,8 +261,8 @@ class RaypathSpec : public FilterSpec {
     if (length != orbit_.canonical_.size_)
       return {};
     auto paths = OrbitPaths(orbit_);
-    auto certain = length == 1 ? FirstLabels(paths) : LabelSet{ std::vector<IdType>{} };
-    return { std::move(paths), std::move(certain) };
+    auto guaranteed = length <= 2 ? paths : RecordPatterns{};
+    return { std::move(paths), std::move(guaranteed) };
   }
 
  private:
@@ -282,8 +313,10 @@ class EntryExitSpec : public FilterSpec {
   EntryDomain DescribeEntryLength(size_t length) const override {
     if (length < min_len_ || (max_len_ && length > *max_len_))
       return {};
-    if (!has_orbit_)
-      return { { std::vector<IdType>(length, kInvalidId) }, std::nullopt };
+    if (!has_orbit_) {
+      const std::vector<IdType> wildcard(length, kInvalidId);
+      return { { wildcard }, { wildcard } };
+    }
     EntryDomain domain;
     for (const auto& ends : OrbitPaths(orbit_)) {
       std::vector<IdType> pattern(length, kInvalidId);
@@ -296,8 +329,7 @@ class EntryExitSpec : public FilterSpec {
       }
       domain.possible.push_back(std::move(pattern));
     }
-    if (!has_exit_ || length == 1)
-      domain.certain = FirstLabels(domain.possible);
+    domain.guaranteed = domain.possible;
     return domain;
   }
 
@@ -412,32 +444,15 @@ class ComplexSpec : public FilterSpec {
   EntryDomain DescribeEntryLength(size_t length) const override {
     EntryDomain result;
     for (const auto& clause : filters_) {
-      EntryDomain conjunction{ { std::vector<IdType>(length, kInvalidId) }, std::nullopt };
+      const std::vector<IdType> wildcard(length, kInvalidId);
+      EntryDomain conjunction{ { wildcard }, { wildcard } };
       for (const auto& term : clause) {
         const auto domain = term->DescribeEntryLength(length);
-        std::vector<std::vector<IdType>> compatible;
-        for (const auto& left : conjunction.possible)
-          for (const auto& right : domain.possible) {
-            auto pattern = left;
-            bool valid = true;
-            for (size_t i = 0; i < length; ++i) {
-              if (left[i] != kInvalidId && right[i] != kInvalidId && left[i] != right[i]) {
-                valid = false;
-                break;
-              }
-              if (right[i] != kInvalidId)
-                pattern[i] = right[i];
-            }
-            if (valid)
-              compatible.push_back(std::move(pattern));
-          }
-        std::sort(compatible.begin(), compatible.end());
-        compatible.erase(std::unique(compatible.begin(), compatible.end()), compatible.end());
-        conjunction.possible = std::move(compatible);
-        conjunction.certain = CombineLabels(conjunction.certain, domain.certain, true);
+        conjunction.possible = IntersectPatterns(conjunction.possible, domain.possible);
+        conjunction.guaranteed = IntersectPatterns(conjunction.guaranteed, domain.guaranteed);
       }
       result.possible.insert(result.possible.end(), conjunction.possible.begin(), conjunction.possible.end());
-      result.certain = CombineLabels(result.certain, conjunction.certain, false);
+      result.guaranteed.insert(result.guaranteed.end(), conjunction.guaranteed.begin(), conjunction.guaranteed.end());
     }
     return result;
   }
@@ -513,17 +528,36 @@ struct TopSpecCreator {
 std::optional<std::vector<IdType>> FilterSpec::EntryFaces() const {
   LabelSet result = std::vector<IdType>{};
   for (size_t length = 1; length <= reachable_hits_; ++length) {
-    const auto domain = DescribeEntryLength(length);
+    auto domain = DescribeEntryLength(length);
     LabelSet faces;
     if (action_ == FilterConfig::kFilterIn) {
+      // Project only physically realizable whole patterns, after symmetry
+      // expansion and conjunction. A present first face cannot rescue a
+      // missing exit or interior face, even under label-only symmetry.
+      domain.possible.erase(std::remove_if(domain.possible.begin(), domain.possible.end(),
+                                           [this](const auto& pattern) {
+                                             return std::any_of(pattern.begin(), pattern.end(), [this](IdType label) {
+                                               return label != kInvalidId &&
+                                                      !std::binary_search(physical_labels_.begin(),
+                                                                          physical_labels_.end(), label);
+                                             });
+                                           }),
+                            domain.possible.end());
       faces = FirstLabels(domain.possible);
-    } else if (domain.certain) {
-      std::vector<IdType> complement;
-      std::set_difference(physical_labels_.begin(), physical_labels_.end(), domain.certain->begin(),
-                          domain.certain->end(), std::back_inserter(complement));
-      faces = std::move(complement);
     } else {
-      faces = std::vector<IdType>{};
+      std::vector<IdType> admitted;
+      for (auto entry : physical_labels_) {
+        // A one-hit record has identical first/last labels. For longer
+        // records every physical exit must be covered by the composed OR,
+        // with no assumptions about optical reachability or interior hits.
+        const bool covered =
+            length == 1 ? CoversEndpoints(domain.guaranteed, entry, entry) :
+                          std::all_of(physical_labels_.begin(), physical_labels_.end(),
+                                      [&](IdType exit) { return CoversEndpoints(domain.guaranteed, entry, exit); });
+        if (!covered)
+          admitted.push_back(entry);
+      }
+      faces = std::move(admitted);
     }
     result = CombineLabels(result, faces, false);
     if (!result)

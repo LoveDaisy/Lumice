@@ -1640,7 +1640,7 @@ TEST(MetalFullFaceSunEntry, SceneHitCapAndReusedGeometry) {
     // A scene-cap change must rebuild the same backend's derived entry areas.
     for (size_t cap : { 8u, 9u, 8u }) {
       for (size_t bound : { 8u, 7u }) {
-        for (int form : { 0, 1, 2 }) {
+        for (int form : { 0, 1, 2, 3, 4 }) {
           SCOPED_TRACE(form);
           scene.max_hits_ = cap;
           EntryExitFilterParam entry{};
@@ -1650,12 +1650,22 @@ TEST(MetalFullFaceSunEntry, SceneHitCapAndReusedGeometry) {
           filter.action_ = FilterConfig::kFilterOut;
           filter.symmetry_ = FilterConfig::kSymB;
           filter.param_ = SimpleFilterParam{ entry };
-          if (form) {
+          if (form == 1 || form == 2) {
             auto low = entry;
             low.max_len_ = 4;
             entry.min_len_ = form == 1 ? 5 : 6;
             ComplexFilterParam expression{};
             expression.filters_ = { { { 1, SimpleFilterParam{ low } } }, { { 2, SimpleFilterParam{ entry } } } };
+            filter.param_ = expression;
+          }
+          if (form >= 3) {
+            filter.symmetry_ = FilterConfig::kSymP | FilterConfig::kSymB;
+            ComplexFilterParam expression{};
+            for (IdType exit = 1; exit <= (form == 3 ? 3 : 2); ++exit) {
+              auto ends = entry;
+              ends.exit_ = exit;
+              expression.filters_.push_back({ { exit, ends } });
+            }
             filter.param_ = expression;
           }
           backend.BeginSession(spec);
@@ -1677,7 +1687,7 @@ TEST(MetalFullFaceSunEntry, SceneHitCapAndReusedGeometry) {
             }
           }
           EXPECT_GT(positive, 0u);
-          if (bound >= cap && form != 2) {
+          if (bound >= cap && form != 2 && form != 4) {
             EXPECT_EQ(basal, 0u);
           } else {
             EXPECT_GT(basal, 0u);

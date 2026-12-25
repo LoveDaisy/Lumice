@@ -1081,7 +1081,8 @@ TEST(FullFaceSunEntry, OneHitExitAndEmptyAllowedEntrySet) {
   lumice::FilterConfig config{};
   config.action_ = lumice::FilterConfig::kFilterOut;
   config.param_ = expr;
-  EXPECT_FALSE(lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, 2)->EntryFaces().has_value());
+  const auto excluded = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, 2);
+  EXPECT_EQ(excluded->EntryFaces(), (std::optional<std::vector<lumice::IdType>>{ std::vector<lumice::IdType>{} }));
 }
 
 namespace {
@@ -1161,6 +1162,70 @@ TEST(FullFaceSunEntry, MissingLaterFacesArePrunedBeforeEntryProjection) {
       ExpectPhysicalEntryDomain(*filter, crystal, 2, admitted);
     }
   }
+  lumice::FilterConfig config{};
+  config.symmetry_ = lumice::FilterConfig::kSymP | lumice::FilterConfig::kSymB;
+  lumice::ComplexFilterParam expression{};
+  expression.filters_ = { { { 1, lumice::RaypathFilterParam{ { 1, 2 } } } },
+                          { { 2, lumice::RaypathFilterParam{ { 4, 3, 6 } } } } };
+  config.param_ = expression;
+  const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, 3);
+  ExpectPhysicalEntryDomain(*filter, crystal, 3, { 1, 2 });
+}
+
+TEST(FullFaceSunEntry, PhysicalEndpointDomainGeneratedAudit) {
+  auto ends = [](int entry, int exit, size_t low = 1, size_t high = 3) {
+    lumice::EntryExitFilterParam p{};
+    if (entry)
+      p.entry_ = static_cast<lumice::IdType>(entry);
+    if (exit)
+      p.exit_ = static_cast<lumice::IdType>(exit);
+    p.min_len_ = low;
+    p.max_len_ = high;
+    return lumice::SimpleFilterParam{ p };
+  };
+  const std::vector<lumice::SimpleFilterParam> leaves{ ends(1, 0),
+                                                       ends(3, 0),
+                                                       ends(0, 1),
+                                                       ends(0, 3),
+                                                       ends(1, 1),
+                                                       ends(1, 2),
+                                                       ends(1, 3),
+                                                       ends(3, 4),
+                                                       ends(3, 5),
+                                                       ends(1, 0, 1, 1),
+                                                       ends(0, 3, 2, 3),
+                                                       ends(0, 0, 1, 2),
+                                                       lumice::NoneFilterParam{},
+                                                       lumice::RaypathFilterParam{ { 1, 2 } },
+                                                       lumice::RaypathFilterParam{ { 3, 4 } },
+                                                       lumice::RaypathFilterParam{ { 3, 5 } } };
+  const float distances[]{ 2, 1, 2, 1, 2, 1 };
+  size_t configurations = 0;
+  for (const auto& crystal : { lumice::Crystal::CreatePrism(1), lumice::Crystal::CreatePrism(1, distances) })
+    for (size_t cap : { 1u, 2u, 3u })
+      for (uint8_t symmetry : { uint8_t(0), uint8_t(lumice::FilterConfig::kSymP), uint8_t(lumice::FilterConfig::kSymB),
+                                uint8_t(lumice::FilterConfig::kSymP | lumice::FilterConfig::kSymB) })
+        for (size_t a = 0; a < leaves.size(); ++a)
+          for (size_t b = 0; b < leaves.size(); ++b)
+            for (bool conjunction : { false, true })
+              for (auto action : { lumice::FilterConfig::kFilterIn, lumice::FilterConfig::kFilterOut }) {
+                SCOPED_TRACE(::testing::Message()
+                             << "faces=" << crystal.PolygonFaceCount() << " K=" << cap << " symmetry=" << int(symmetry)
+                             << " a=" << a << " b=" << b << " AND=" << conjunction << " action=" << int(action));
+                lumice::ComplexFilterParam expression{};
+                expression.filters_ = conjunction ?
+                                          decltype(expression.filters_){ { { 1, leaves[a] }, { 2, leaves[b] } } } :
+                                          decltype(expression.filters_){ { { 1, leaves[a] } }, { { 2, leaves[b] } } };
+                lumice::FilterConfig config{};
+                config.action_ = action;
+                config.symmetry_ = symmetry;
+                config.param_ = expression;
+                const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, cap);
+                const auto oracle = PhysicalEntryOracle(*filter, crystal, cap);
+                ExpectPhysicalEntryDomain(*filter, crystal, cap, oracle);
+                ++configurations;
+              }
+  std::cout << "PHYSICAL_ENDPOINT_AUDIT configurations=" << configurations << "\n";
 }
 
 TEST(FullFaceSunEntry, ExitUnionCoverageMatchesDirectNonemptyBasalExclusion) {

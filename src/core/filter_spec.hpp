@@ -88,14 +88,16 @@ class FilterSpec {
     return action_ == FilterConfig::kFilterIn ? matched : !matched;
   }
 
-  // A wildcard in a possible record is kInvalidId. Empty patterns mean
-  // impossible; certain labels are predicates decided by entry and length.
+  // A wildcard in a record pattern is kInvalidId. Empty possible patterns mean
+  // impossible. Guaranteed patterns constrain only the endpoints: matching
+  // those endpoints guarantees the predicate for every interior record/ray.
+  // Keep them unprojected until Boolean composition and physical-exit coverage.
   struct EntryDomain {
     std::vector<std::vector<IdType>> possible;
-    std::optional<std::vector<IdType>> certain = std::vector<IdType>{};
+    std::vector<std::vector<IdType>> guaranteed;
   };
   virtual EntryDomain DescribeEntryLength(size_t length) const {
-    return { { std::vector<IdType>(length, kInvalidId) }, std::vector<IdType>{} };
+    return { { std::vector<IdType>(length, kInvalidId) }, {} };
   }
   std::optional<std::vector<IdType>> EntryFaces() const;
   static std::unique_ptr<FilterSpec> Create(const FilterConfig& config, const Crystal& crystal,
