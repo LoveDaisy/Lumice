@@ -751,3 +751,87 @@ TEST(FullFaceSunEntry, ReachableLengthDomainControlsExclusionPurity) {
     EXPECT_FALSE(lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, 1)->EntryFaces().has_value());
   }
 }
+
+TEST(FullFaceSunEntry, CompositeExclusionCombinesLengthsBeforeProjectingFaces) {
+  const auto crystal = lumice::Crystal::CreatePrism(2.f);
+  constexpr size_t kCap = 8;
+  auto entry = [](size_t first, size_t last) {
+    lumice::EntryExitFilterParam param{};
+    param.entry_ = 1;
+    param.min_len_ = first;
+    param.max_len_ = last;
+    return lumice::SimpleFilterParam{ param };
+  };
+  const auto whole = entry(1, kCap);
+  const auto low = entry(1, 4);
+  const auto high = entry(5, kCap);
+  const lumice::SimpleFilterParam direction = lumice::DirectionFilterParam{ 0, 0, 10 };
+  struct Case {
+    const char* name;
+    lumice::ComplexFilterParam expression;
+    bool restrict;
+    bool hole;
+    bool mixed;
+  };
+  const std::vector<Case> cases{
+    { "whole", { { { { 1, whole } } } }, true, false, false },
+    { "adjacent", { { { { 1, low } }, { { 2, high } } } }, true, false, false },
+    { "overlap", { { { { 1, entry(1, 5) } }, { { 2, entry(4, kCap) } } } }, true, false, false },
+    { "hole", { { { { 1, low } }, { { 2, entry(6, kCap) } } } }, false, true, false },
+    { "and narrowed then or", { { { { 1, whole }, { 2, low } }, { { 3, high } } } }, true, false, false },
+    { "disjoint and", { { { { 1, low }, { 2, high } } } }, false, false, false },
+    { "unknown conjunct", { { { { 1, low } }, { { 2, high }, { 3, direction } } } }, false, false, true },
+    { "unknown disjunct", { { { { 1, low } }, { { 2, high } }, { { 3, direction } } } }, true, false, false },
+  };
+  for (const auto& test : cases) {
+    SCOPED_TRACE(test.name);
+    lumice::FilterConfig config{};
+    config.action_ = lumice::FilterConfig::kFilterOut;
+    config.symmetry_ = lumice::FilterConfig::kSymB;
+    config.param_ = test.expression;
+    const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, kCap);
+    const auto support = filter->EntryFaces();
+    if (test.restrict) {
+      EXPECT_EQ(support, (std::optional<std::vector<lumice::IdType>>{ { 3, 4, 5, 6, 7, 8 } }));
+    }
+    for (lumice::IdType face = 1; face <= 8; ++face) {
+      bool accepted_length = false;
+      for (size_t length = 1; length <= kCap; ++length) {
+        lumice::RaypathRecorder rec;
+        rec.Clear();
+        rec << face;
+        for (size_t hit = 1; hit < length; ++hit) {
+          rec << 3;
+        }
+        lumice::RaySeg ray{};
+        ray.d_[1] = 1;  // Outside the direction predicate, preserving its legal witnesses.
+        const bool accepted = filter->Check(ray, rec);
+        accepted_length |= accepted;
+        if (accepted && support) {
+          EXPECT_TRUE(std::binary_search(support->begin(), support->end(), face));
+        }
+        if (test.restrict) {
+          EXPECT_EQ(accepted, face >= 3);
+        } else if (test.hole) {
+          EXPECT_EQ(accepted, face >= 3 || length == 5);
+        } else if (test.mixed) {
+          EXPECT_EQ(accepted, face >= 3 || length >= 5);
+        } else {
+          EXPECT_TRUE(accepted);
+        }
+      }
+      EXPECT_EQ(accepted_length, !test.restrict || face >= 3);
+    }
+    std::vector<lumice::detail::EntrySubTri> tris(lumice::detail::CountEntrySubTris(crystal.CfGeom()));
+    lumice::detail::BuildEntrySubTris(crystal.CfGeom(), tris.data());
+    EXPECT_EQ(lumice::detail::RestrictEntryAreas(crystal, filter.get(), tris.data(), tris.size()), test.restrict);
+    for (const auto& tri : tris) {
+      EXPECT_EQ(tri.area > 0, !test.restrict || crystal.GetFn(tri.face_id) >= 3);
+    }
+    if (test.restrict) {
+      EXPECT_LT(tris.front().area, 0.f);
+    }
+    // Covering [1,8] is insufficient when the reachable domain is the global cap.
+    EXPECT_FALSE(lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{})->EntryFaces().has_value());
+  }
+}

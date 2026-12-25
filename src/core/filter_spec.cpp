@@ -271,8 +271,8 @@ class EntryExitSpec : public FilterSpec {
                std::nullopt;
   }
 
-  std::optional<std::vector<IdType>> ExcludedEntryFaces(size_t reachable_hits) const override {
-    if (!has_entry_ || has_exit_ || min_len_ > 1 || (max_len_ && *max_len_ < reachable_hits)) {
+  std::optional<std::vector<IdType>> ExcludedEntryFacesAtLength(size_t length) const override {
+    if (!has_entry_ || has_exit_ || length < min_len_ || (max_len_ && length > *max_len_)) {
       return std::nullopt;
     }
     const auto rejected = OrbitEntryFaces(orbit_);
@@ -419,13 +419,13 @@ class ComplexSpec : public FilterSpec {
     return result;
   }
 
-  std::optional<std::vector<IdType>> ExcludedEntryFaces(size_t reachable_hits) const override {
+  std::optional<std::vector<IdType>> ExcludedEntryFacesAtLength(size_t length) const override {
     std::optional<std::vector<IdType>> result;
     for (const auto& clause : filters_) {
       std::vector<IdType> clause_complement;
       bool decidable = !clause.empty();
       for (const auto& term : clause) {
-        auto faces = term->NonMatchingEntryFaces(reachable_hits);
+        auto faces = term->NonMatchingEntryFacesAtLength(length);
         if (!faces) {
           decidable = false;
           break;
@@ -433,7 +433,8 @@ class ComplexSpec : public FilterSpec {
         clause_complement.insert(clause_complement.end(), faces->begin(), faces->end());
       }
       // Only exact leaf complements can prove that every path from a face
-      // matches a clause. An unknown clause therefore contributes universe.
+      // matches a clause at this length. Unknown or out-of-interval terms
+      // therefore make this clause contribute universe.
       if (!decidable) {
         continue;
       }
@@ -520,6 +521,25 @@ struct TopSpecCreator {
 };
 
 }  // namespace
+
+std::optional<std::vector<IdType>> FilterSpec::EntryFaces() const {
+  if (action_ == FilterConfig::kFilterIn) {
+    return MatchEntryFaces();
+  }
+  std::vector<IdType> result;
+  // Keep the length coordinate through Boolean composition. Projecting each
+  // leaf first would lose complementary OR intervals such as [1,4] + [5,8].
+  for (size_t length = 1; length <= reachable_hits_; ++length) {
+    const auto faces = NonMatchingEntryFacesAtLength(length);
+    if (!faces) {
+      return std::nullopt;
+    }
+    std::vector<IdType> next;
+    std::set_union(result.begin(), result.end(), faces->begin(), faces->end(), std::back_inserter(next));
+    result = std::move(next);
+  }
+  return result;
+}
 
 std::unique_ptr<FilterSpec> FilterSpec::Create(const FilterConfig& config, const Crystal& crystal,
                                                const AxisDistribution& axis_dist, size_t reachable_hits) {

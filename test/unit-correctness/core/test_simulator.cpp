@@ -2171,15 +2171,36 @@ TEST(FullFaceSunEntrySimulator, SceneCapReachesBothCpuRoutes) {
     entry.max_len_ = 8;
     filter.param_ = SimpleFilterParam{ entry };
     const auto covered = RunBatchesAndCollect(scene, { Shape(8192) }, explicit_backend);
+    auto low = entry;
+    low.max_len_ = 4;
+    entry.min_len_ = 5;
+    ComplexFilterParam expression{};
+    expression.filters_ = { { { 1, SimpleFilterParam{ low } } }, { { 2, SimpleFilterParam{ entry } } } };
+    filter.param_ = expression;
+    const auto split = RunBatchesAndCollect(scene, { Shape(8192) }, explicit_backend);
+    entry.min_len_ = 6;
+    expression.filters_[1][0].second = entry;
+    filter.param_ = expression;
+    const auto hole = RunBatchesAndCollect(scene, { Shape(8192) }, explicit_backend);
+    entry.min_len_ = 1;
     entry.max_len_ = 7;
     filter.param_ = SimpleFilterParam{ entry };
     const auto shorter = RunBatchesAndCollect(scene, { Shape(8192) }, explicit_backend);
     EXPECT_FALSE(omitted.empty());
     EXPECT_EQ(covered.size(), omitted.size());
+    EXPECT_EQ(split.size(), omitted.size());
+    EXPECT_EQ(hole.size(), omitted.size());
     EXPECT_EQ(shorter.size(), omitted.size());
     for (size_t i = 0; i < std::min(omitted.size(), covered.size()); ++i) {
       EXPECT_EQ(covered[i].outgoing_w_, omitted[i].outgoing_w_);
       EXPECT_EQ(covered[i].outgoing_d_, omitted[i].outgoing_d_);
+      if (i < split.size()) {
+        EXPECT_EQ(split[i].outgoing_w_, omitted[i].outgoing_w_);
+        EXPECT_EQ(split[i].outgoing_d_, omitted[i].outgoing_d_);
+      }
+      if (i < hole.size()) {
+        EXPECT_NE(hole[i].outgoing_d_, omitted[i].outgoing_d_);
+      }
       if (i < shorter.size()) {
         EXPECT_NE(shorter[i].outgoing_d_, omitted[i].outgoing_d_);
       }

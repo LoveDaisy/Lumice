@@ -1640,40 +1640,51 @@ TEST(MetalFullFaceSunEntry, SceneHitCapAndReusedGeometry) {
     // A scene-cap change must rebuild the same backend's derived entry areas.
     for (size_t cap : { 8u, 9u, 8u }) {
       for (size_t bound : { 8u, 7u }) {
-        scene.max_hits_ = cap;
-        EntryExitFilterParam entry{};
-        entry.entry_ = 1;
-        entry.max_len_ = bound;
-        auto& filter = scene.ms_[0].setting_[0].filter_;
-        filter.action_ = FilterConfig::kFilterOut;
-        filter.symmetry_ = FilterConfig::kSymB;
-        filter.param_ = SimpleFilterParam{ entry };
-        backend.BeginSession(spec);
-        HostRayBatch batch{};
-        batch.count = 8192;
-        auto handle = backend.TraceLayer(RootRaySource::FromHost(batch));
-        EXPECT_NE(handle, nullptr);
-        std::vector<float> weights, points;
-        std::vector<uint32_t> faces;
-        EXPECT_EQ(hooks.ReadbackRootW(weights, batch.count), batch.count);
-        EXPECT_EQ(hooks.ReadbackRootTf(faces, batch.count), batch.count);
-        size_t basal = 0, positive = 0;
-        for (size_t i = 0; i < std::min(weights.size(), faces.size()); ++i) {
-          if (weights[i] > 0 && faces[i] != 0xffffffffu) {
-            ++positive;
-            if (crystal.GetFn(static_cast<IdType>(faces[i])) <= 2) {
-              ++basal;
+        for (int form : { 0, 1, 2 }) {
+          SCOPED_TRACE(form);
+          scene.max_hits_ = cap;
+          EntryExitFilterParam entry{};
+          entry.entry_ = 1;
+          entry.max_len_ = bound;
+          auto& filter = scene.ms_[0].setting_[0].filter_;
+          filter.action_ = FilterConfig::kFilterOut;
+          filter.symmetry_ = FilterConfig::kSymB;
+          filter.param_ = SimpleFilterParam{ entry };
+          if (form) {
+            auto low = entry;
+            low.max_len_ = 4;
+            entry.min_len_ = form == 1 ? 5 : 6;
+            ComplexFilterParam expression{};
+            expression.filters_ = { { { 1, SimpleFilterParam{ low } } }, { { 2, SimpleFilterParam{ entry } } } };
+            filter.param_ = expression;
+          }
+          backend.BeginSession(spec);
+          HostRayBatch batch{};
+          batch.count = 8192;
+          auto handle = backend.TraceLayer(RootRaySource::FromHost(batch));
+          EXPECT_NE(handle, nullptr);
+          std::vector<float> weights, points;
+          std::vector<uint32_t> faces;
+          EXPECT_EQ(hooks.ReadbackRootW(weights, batch.count), batch.count);
+          EXPECT_EQ(hooks.ReadbackRootTf(faces, batch.count), batch.count);
+          size_t basal = 0, positive = 0;
+          for (size_t i = 0; i < std::min(weights.size(), faces.size()); ++i) {
+            if (weights[i] > 0 && faces[i] != 0xffffffffu) {
+              ++positive;
+              if (crystal.GetFn(static_cast<IdType>(faces[i])) <= 2) {
+                ++basal;
+              }
             }
           }
+          EXPECT_GT(positive, 0u);
+          if (bound >= cap && form != 2) {
+            EXPECT_EQ(basal, 0u);
+          } else {
+            EXPECT_GT(basal, 0u);
+          }
+          handle.reset();
+          backend.EndSession();
         }
-        EXPECT_GT(positive, 0u);
-        if (bound >= cap) {
-          EXPECT_EQ(basal, 0u);
-        } else {
-          EXPECT_GT(basal, 0u);
-        }
-        handle.reset();
-        backend.EndSession();
       }
     }
   }

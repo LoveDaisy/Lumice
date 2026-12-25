@@ -5,21 +5,25 @@ entry-label set from its `FilterSpec`. Literal paths expand the same orbit used
 by the final path predicate. Entry/exit filters use the orbit's first label when
 entry is specified; an exit-only predicate restricts entry when its maximum
 length is one. Entry-determined exclusions use the exact complement over physical
-labels. Purity is relative to reachable recorded lengths [1,K], where K is
-scene.max_hits (or kMaxHits for callers without a scene-bound proof): entry must
-be specified, exit absent, min_len <= 1, and max_len absent or >= K. A shorter
-upper bound remains unknown because longer paths can pass exclusion. Exit,
+labels at each reachable recorded length in [1,K], where K is scene.max_hits
+(or kMaxHits for callers without a scene-bound proof). At a fixed length, an
+entry-only term has an exact complement when the length is inside its interval;
+outside that interval every entry can pass its exclusion. Exit,
 raypath, direction, crystal and None predicates remain unknown for exclusion at
 every K; even K=1 does not enable exit-to-entry aliasing. `P` and `B` retain filter label equivalence even for asymmetric physical shapes; `D`
 retains the existing ensemble gating. For complex inclusion, AND intersects
 necessary sets and OR unions them. Unknown terms are the universe; an unknown
 OR clause makes the inclusion set unknown. For complex exclusion, an AND clause
-is decidable only when every term has an exact pure-entry complement. Failing
+is decidable at a length only when every term has an exact entry complement. Failing
 that clause uses the union of its terms' complements; failing the excluded OR
 uses the intersection over decidable clauses. Each mixed or unknown clause
 contributes the universe, so known clauses can still restrict the result.
-With no decidable clause the result is unknown. This never complements an
-approximate necessary set or removes a legal entry face.
+With no decidable clause the result is unrestricted/unknown at that length.
+The final legal entry set unions these per-length results. Thus entry-only
+`[1,4] OR [5,8]` exclusions with K=8 restrict the same faces as `[1,8]`, while
+`[1,4] OR [6,8]` leaves length 5 legal and cannot drop those faces. AND intersects
+length coverage before OR combines it; unknown predicates stay conservative.
+This never complements an approximate necessary set or removes a legal entry face.
 
 `RestrictEntryAreas` maps those labels through each live crystal's `GetFn` and
 `BuildEntrySubTris`. It enables the proposal only if admitted and excluded

@@ -89,22 +89,22 @@ class FilterSpec {
   }
 
   // Necessary entry labels. nullopt means unrestricted/unknown; an empty set
-  // admits no path. Only exact pure-entry predicates have a known complement.
-  std::optional<std::vector<IdType>> EntryFaces() const {
-    return action_ == FilterConfig::kFilterIn ? MatchEntryFaces() : ExcludedEntryFaces(reachable_hits_);
-  }
+  // admits no path. Exclusions compose at each reachable length before the
+  // legal labels are unioned across lengths.
+  std::optional<std::vector<IdType>> EntryFaces() const;
 
-  // Necessary labels for !Match(), independent of action. Pure-entry leaves
-  // return exact complements; unknown leaf predicates return nullopt.
-  std::optional<std::vector<IdType>> NonMatchingEntryFaces(size_t reachable_hits = kMaxHits) const {
-    return ExcludedEntryFaces(reachable_hits);
+  // Necessary labels for !Match() at one exact recorded length, independent
+  // of action. nullopt means unrestricted/unknown at that length. Entry-only
+  // leaves return exact complements inside their length interval.
+  std::optional<std::vector<IdType>> NonMatchingEntryFacesAtLength(size_t length) const {
+    return ExcludedEntryFacesAtLength(length);
   }
 
   static std::unique_ptr<FilterSpec> Create(const FilterConfig& config, const Crystal& crystal,
                                             const AxisDistribution& axis_dist, size_t reachable_hits = kMaxHits);
 
  protected:
-  virtual std::optional<std::vector<IdType>> ExcludedEntryFaces(size_t /*reachable_hits*/) const {
+  virtual std::optional<std::vector<IdType>> ExcludedEntryFacesAtLength(size_t /*length*/) const {
     return std::nullopt;
   }
   virtual std::optional<std::vector<IdType>> MatchEntryFaces() const { return std::nullopt; }
