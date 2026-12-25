@@ -50,7 +50,6 @@
 #include "core/crystal.hpp"
 #include "core/device_filter_desc.hpp"
 #include "core/exit_seam.hpp"
-#include "core/filter_spec.hpp"
 #include "core/lamp_path_plan.hpp"
 #include "core/raypath.hpp"
 #include "core/shared/lamp_path_shared.h"
@@ -1858,6 +1857,18 @@ TEST(CudaFullFaceSunEntry, NativeHostAndContinuationRoots) {
     for (auto& layer : scene.ms_) {
       layer.setting_[0].filter_.symmetry_ = FilterConfig::kSymP;
     }
+    auto side_colors = std::make_shared<RaypathColorConfig>();
+    ColorClassConfig side_class;
+    for (IdType label = 3; label <= 8; ++label) {
+      RaypathColorRef ref;
+      ref.layer_ = 1;
+      ref.crystal_ = scene.ms_[1].setting_[0].crystal_.id_;
+      ref.predicate_ = RaypathFilterParam{ { label, static_cast<IdType>(3 + (label - 3 + 2) % 6) } };
+      side_class.match_.push_back(ref);
+    }
+    side_colors->classes_.push_back(side_class);
+    spec.raypath_color = side_colors;
+    backend.SetCaptureRayMask(true);
     backend.BeginSession(spec);
     roots = RootRaySource::FromHost(batch);
     auto side = backend.TraceLayer(roots);
@@ -1878,26 +1889,21 @@ TEST(CudaFullFaceSunEntry, NativeHostAndContinuationRoots) {
     roots = backend.Recombine(std::move(side), recombine);
     auto side_second = backend.TraceLayer(roots);
     ASSERT_NE(side_second, nullptr);
-    std::vector<ExitRayRecord> side_exits;
-    backend.DrainExits(side_exits);
-    ASSERT_FALSE(side_exits.empty());
-    const auto gate =
-        FilterSpec::Create(scene.ms_[0].setting_[0].filter_, crystal, scene.ms_[0].setting_[0].crystal_.axis_);
-    std::set<IdType> exit_entries;
-    for (const auto& exit : side_exits) {
-      if (exit.path.size_ == 0) {
-        ADD_FAILURE() << "empty final exit path";
-        continue;
-      }
-      exit_entries.insert(exit.path.data_[0]);
-      RaypathRecorder rec;
-      rec.Clear();
-      for (size_t j = 0; j < exit.path.size_; ++j) {
-        rec << static_cast<IdType>(exit.path.data_[j]);
-      }
-      EXPECT_TRUE(gate->Check(RaySeg{}, rec));
+    // CUDA fuses final exits into XYZ; the component capture observes each
+    // accepted path without relying on the deliberately empty DrainExits.
+    std::vector<uint64_t> masks;
+    std::vector<float> exit_weights;
+    backend.ReadbackRayMask(masks, exit_weights);
+    ASSERT_FALSE(masks.empty());
+    EXPECT_EQ(masks.size(), exit_weights.size());
+    EXPECT_TRUE(std::any_of(exit_weights.begin(), exit_weights.end(), [](float weight) { return weight > 0; }));
+    uint64_t union_mask = 0;
+    for (const auto mask : masks) {
+      EXPECT_NE(mask, 0u);
+      EXPECT_EQ(mask & (mask - 1), 0u);
+      union_mask |= mask;
     }
-    EXPECT_EQ(exit_entries.size(), 6u);
+    EXPECT_EQ(union_mask, 0x3fu);
     backend.EndSession();
     SessionSpec zero_spec = spec;
     zero_spec.wl.weight_ = 0.f;
