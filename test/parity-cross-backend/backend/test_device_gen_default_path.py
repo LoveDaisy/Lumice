@@ -1,15 +1,12 @@
-"""Default-path device-gen sanity test (task 260.6).
+"""Default-path GPU seed diversity and Metal device-gen sanity tests.
 
 Confirms that the Metal device-gen path activates and produces statistically
 equivalent output in the **default multi-worker random mode** (sim_seed=0),
 which is what GUI/CLI users hit by default.
 
-Before task 260.6 the Metal backend's device-gen path was gated on
-`gen_seed_ != 0`, and `sim_seed=0` made the Simulator hand the backend
-`SessionSpec.seed = 0` → device-gen was silently disabled for every default
-render. Task 260.6 derives a non-zero `effective_seed_` per Simulator instance
-from a global atomic counter so device-gen activates on the default path while
-preserving the deterministic semantics of `sim_seed != 0`.
+Default mode derives non-zero effective seeds from a process-randomized
+atomic counter. Fresh-process tests distinguish independent GPU draws from
+replaying seed 1, with explicit-seed replay as the numerical noise control.
 
 The test runs the metal backend twice with `sim_seed=0`:
   - device-gen ON  (LUMICE_DISABLE_DEVICE_GEN unset)
@@ -21,8 +18,11 @@ than bit equality.
 
 @pytest.mark.slow: requires the shared-lib build (`./scripts/build.sh -sj release`).
 """
+import json
 import os
 import platform
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -46,7 +46,7 @@ _TIMEOUT = 180
 # Metal backend is Apple-only. Skip on non-Darwin CI runners (the Ubuntu
 # e2e-slow matrix leg) where forcing the metal backend falls back to legacy and
 # the routed-backend assertions below would fail.
-pytestmark = pytest.mark.skipif(
+_metal_only = pytest.mark.skipif(
     platform.system() != "Darwin", reason="Metal backend is only available on macOS"
 )
 
@@ -68,7 +68,7 @@ def _run_metal(
 
     sim_seed=0 (default) preserves the original multi-worker random-mode path.
     Non-zero sim_seed is passed through to `DeriveEffectiveSeed`
-    (src/core/simulator.cpp:481-486) and returned verbatim, collapsing to
+    and returned verbatim, collapsing to
     single-worker — used by the fixed-seed activation proof test to compare
     PCG(seed) vs mt19937(seed).
     """
@@ -97,6 +97,7 @@ _DS_CORR_FLOOR = 0.85
 
 
 @pytest.mark.slow
+@_metal_only
 def test_default_path_device_gen_vs_host_gen_single_ms():
     # Role: device-gen activation gate (LUMICE_DISABLE_DEVICE_GEN on vs off).
     # Orthogonal to test_parity_single_ms_no_filter (backend equivalence) —
@@ -156,15 +157,16 @@ _ACTIVATION_RELERR_FLOOR = 1e-6
 
 
 @pytest.mark.slow
+@_metal_only
 def test_device_gen_activation_proof_fixed_seed():
     """device-gen ON (GPU PCG) vs OFF (host mt19937) at fixed seed must diverge.
 
-    Uses sim_seed=42. `DeriveEffectiveSeed` (src/core/simulator.cpp:481-486) is
+    Uses sim_seed=42. `DeriveEffectiveSeed` is
     `if (seed != 0) return seed;` — non-zero seeds bypass the global atomic
     counter and are returned verbatim, so ON and OFF both see
     `effective_seed_=42` deterministically (unit guard:
-    test/test_simulator.cpp:656 SimulatorEffectiveSeed.FixedSeedPreserved).
-    The Metal device-gen gate (src/core/metal_trace_backend.mm:2157-2161)
+    SimulatorEffectiveSeed.FixedSeedPreserved).
+    The Metal device-gen gate
     requires `gen_seed_!=0` ∧ `tri_count≤64`; dual_fisheye_ref is a single
     prism crystal (~20 triangles ≤ 64) and seed=42 ≠ 0, so the activation
     envelope is satisfied.
@@ -207,3 +209,72 @@ def test_device_gen_activation_proof_fixed_seed():
         f"near-identical output at the same seed. device-gen likely fell back "
         f"to host-gen; the default-path coverage in this file is then assert-may-pass."
     )
+
+
+def _fresh_gpu_run(backend: str, seed: int, config: Path, output: Path) -> np.ndarray:
+    env = dict(os.environ)
+    env.pop("LUMICE_DISABLE_DEVICE_GEN", None)
+    root = get_project_root()
+    env["PYTHONPATH"] = str(root) + os.pathsep + env.get("PYTHONPATH", "")
+    process = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), backend, str(seed),
+         str(config), str(output)],
+        cwd=root, env=env, capture_output=True, text=True, timeout=_TIMEOUT,
+    )
+    assert process.returncode == 0, (
+        f"{backend} seed={seed} fresh process failed ({process.returncode}):\n"
+        f"{process.stdout[-2000:]}\n{process.stderr[-2000:]}"
+    )
+    image = np.load(output)
+    assert np.all(np.isfinite(image)) and np.linalg.norm(image) > 0
+    return image
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", [
+    pytest.param("metal", marks=_metal_only),
+    pytest.param("cuda", marks=pytest.mark.skipif(
+        platform.system() not in ("Linux", "Windows")
+        or os.environ.get("LUMICE_HAS_CUDA") != "1",
+        reason="requires a CUDA build and GPU",
+    )),
+])
+def test_default_seed_fresh_process_streams(backend, tmp_path):
+    """Default GPU invocations draw different samples; explicit seed 1 replays.
+
+    Each child creates exactly one server with one worker, keeping seed=0 in
+    random mode while isolating the first Simulator's seed from scheduling or
+    other Simulator constructions in the parent. Relative L2 separates Monte
+    Carlo sample noise from GPU accumulation roundoff (about 1e-6 for a replay).
+    """
+    config = json.loads((CONFIGS_DIR / "dual_fisheye_ref.json").read_text())
+    config["scene"]["ray_num"] = 500_000
+    config["render"][0]["resolution"] = [128, 64]
+    config_path = tmp_path / "scene.json"
+    config_path.write_text(json.dumps(config))
+    images = [
+        _fresh_gpu_run(backend, seed, config_path, tmp_path / f"run_{i}.npy")
+        for i, seed in enumerate((0, 0, 1, 1))
+    ]
+
+    def relative_l2(a, b):
+        return float(np.linalg.norm(a - b) / max(np.linalg.norm(a), np.linalg.norm(b)))
+
+    replay = relative_l2(images[2], images[3])
+    independent = [relative_l2(images[a], images[b]) for a, b in ((0, 1), (0, 2), (1, 2))]
+    print(f"[fresh-process-seeds] {backend}: replay_l2={replay:.3e}, random_l2={independent}")
+    assert replay < 1e-5, f"explicit seed 1 did not replay: relative L2={replay:.3e}"
+    assert min(independent) > 1e-3, (
+        f"default seeds repeated a GPU stream: relative L2={independent}, replay={replay:.3e}"
+    )
+
+
+if __name__ == "__main__":
+    _backend, _seed, _config, _output = sys.argv[1:]
+    _result = run_scene_capi_buffered(
+        _config, sim_seed=int(_seed), backend=_backend, num_workers=1, timeout_sec=_TIMEOUT,
+    )
+    assert _result.routed_backend == _backend and not _result.fell_back, (
+        f"requested {_backend}, routed={_result.routed_backend}, fallback={_result.fell_back}"
+    )
+    np.save(_output, _result.flt_buf)
