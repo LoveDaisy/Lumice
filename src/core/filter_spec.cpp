@@ -153,9 +153,10 @@ RaypathOrbit BuildOrbit(const Crystal& crystal, const std::vector<IdType>& rp, u
   RaypathOrbit orbit;
   auto canonical_vec =
       ReduceRaypathByPeriod(rp, symmetry, sigma_a, d_applicable, p_retained, b_applicable, crystal.FnPeriod(), geom);
+  orbit.canonical_length_ = canonical_vec.size();
   orbit.canonical_.Clear();
-  for (auto fn : canonical_vec) {
-    orbit.canonical_ << fn;
+  for (size_t i = 0; i < std::min(canonical_vec.size(), size_t(RaypathRecorder::kInlineCap)); ++i) {
+    orbit.canonical_ << canonical_vec[i];
   }
   orbit.symmetry_ = symmetry;
   orbit.sigma_a_ = sigma_a;
@@ -258,6 +259,10 @@ class RaypathSpec : public FilterSpec {
 
  public:
   EntryDomain DescribeEntryLength(size_t length) const override {
+    // Stock CPU and device matching differ beyond the inline canonical capacity.
+    // A wildcard at every length preserves the support of both semantics.
+    if (orbit_.canonical_length_ > RaypathRecorder::kInlineCap)
+      return FilterSpec::DescribeEntryLength(length);
     if (length != orbit_.canonical_.size_)
       return {};
     auto paths = OrbitPaths(orbit_);

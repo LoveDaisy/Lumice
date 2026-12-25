@@ -19,6 +19,7 @@ struct ColorGatePlacement;
 // RaypathOrbit: canonical representative + membership test under symmetry.
 struct RaypathOrbit {
   RaypathRecorder canonical_;
+  size_t canonical_length_ = 0;  // Length before inline truncation; entry support only.
   uint8_t symmetry_ = FilterConfig::kSymNone;
   int sigma_a_ = 0;
   // The orientation ensemble's D / P / B conditions (DeriveSymmetryGating for P: the retained

@@ -1959,9 +1959,11 @@ TEST(CudaFullFaceSunEntry, CapacityBoundaryStockProposalAndContinuation) {
           scene.ms_[target].setting_[0].filter_ = filter;
           CudaTraceBackend backend;
           CudaTraceBackendTestHooks hooks(backend);
+          RandomNumberGenerator::GetInstance().SetSeed(spec.seed);
           backend.BeginSession(spec);
           HostRayBatch batch{};
-          batch.count = 1024;
+          // A single producer fixes continuation append order for exact replay.
+          batch.count = target ? 1 : 1024;
           auto handle = backend.TraceLayer(RootRaySource::FromHost(batch));
           EXPECT_NE(handle, nullptr);
           size_t count = batch.count;
