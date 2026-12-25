@@ -18,8 +18,7 @@ struct ColorGatePlacement;
 
 // RaypathOrbit: canonical representative + membership test under symmetry.
 struct RaypathOrbit {
-  RaypathRecorder canonical_;
-  size_t canonical_length_ = 0;  // Length before inline truncation; entry support only.
+  ExitFaceSeq canonical_;
   uint8_t symmetry_ = FilterConfig::kSymNone;
   int sigma_a_ = 0;
   // The orientation ensemble's D / P / B conditions (DeriveSymmetryGating for P: the retained
@@ -32,9 +31,11 @@ struct RaypathOrbit {
   int fn_period_ = -1;
   GeometricSymmetry geom_symmetry_{};
 
+  // Raw face-number byte buffer overload (size <= kMaxHits).
+  bool Contains(const uint8_t* src, size_t size) const;
   // overflow_arena resolves recorders whose hit data lives in their owning
   // RayBuffer's arena (Round 2 / #247.4). Pass nullptr for inline-only
-  // recorders (e.g. EntryExitSpec's stack-built ee or unit-test fixtures).
+  // recorders (e.g. unit-test fixtures).
   bool Contains(const RaypathRecorder& rp_input, const uint8_t* overflow_arena = nullptr) const;
 };
 

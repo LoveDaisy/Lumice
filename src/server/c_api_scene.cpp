@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "config/raypath_color_config.hpp"  // ns::kDefaultCompositeMode (single-source default)
+#include "core/def.hpp"
 #include "core/scene_values.hpp"
 #include "include/lumice_scene.h"
 #include "server/c_api_scene_internal.hpp"
@@ -24,6 +25,8 @@
 #include "util/path_utils.hpp"
 
 namespace ns = lumice;
+
+static_assert(LUMICE_MAX_CONFIG_RAYPATH_LEN == ns::kMaxHits, "LUMICE_MAX_CONFIG_RAYPATH_LEN must match core kMaxHits");
 
 size_t LUMICE_GetActiveScatteringLayerCount(LUMICE_LightSourceType type, size_t configured_count) {
   if (type != LUMICE_LIGHT_SUN && type != LUMICE_LIGHT_LAMP) {

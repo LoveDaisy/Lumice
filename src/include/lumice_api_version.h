@@ -652,6 +652,9 @@
 // 504: exclusive Colors scene, display and result-frame accessors (additive).
 // 505: recompile scene clients: GridLine 24 -> 36, RenderParam 6460 -> 9560 (pixel strokes,
 // marker-relative circles and custom horizon style).
-#define LUMICE_API_VERSION 505
+// BREAKING (v5.06): LUMICE_MAX_CONFIG_RAYPATH_LEN widened 32 -> 64 (matching core kMaxHits).
+// LUMICE_FilterParam (184 -> 312), LUMICE_ColorPredicate (172 -> 300), and LUMICE_ColorClass
+// (5788 -> 9884) grow accordingly; recompile scene clients.
+#define LUMICE_API_VERSION 506
 
 #endif  // LUMICE_API_VERSION_H_

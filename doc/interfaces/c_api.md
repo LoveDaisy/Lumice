@@ -46,7 +46,8 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 505        // ABI version, encoded major*100 + minor (v5.05)
+#define LUMICE_API_VERSION 506        // ABI version, encoded major*100 + minor (v5.06)
+// v5.06 widens LUMICE_MAX_CONFIG_RAYPATH_LEN 32 -> 64 (matching core kMaxHits); recompile scene clients.
 // v5.04 adds SceneSetExclusiveColors, SetNaturalVisible and FrameGetColorAssignment
 // with LUMICE_ColorAssignment; existing symbols and layouts are unchanged.
 // v5.03 adds GetActiveScatteringLayerCount; existing symbols and layouts are unchanged.
@@ -68,6 +69,8 @@ Link against the `lumice` static library.
 #define LUMICE_MAX_RENDER_RESULTS 16  // Maximum capacity of the render result array
 #define LUMICE_MAX_STATS_RESULTS 1    // Maximum capacity of the stats result array
 ```
+
+**ABI 506: recompile scene clients.** `LUMICE_MAX_CONFIG_RAYPATH_LEN` grows from 32 to 64 (matching core `kMaxHits`), so `LUMICE_FilterParam` grows from 184 to 312 bytes, `LUMICE_ColorPredicate` from 172 to 300 bytes, and `LUMICE_ColorClass` from 5788 to 9884 bytes.
 
 **ABI 505: recompile scene clients.** `LUMICE_GridLine` grows from 24 to 36 bytes and `LUMICE_RenderParam` from 6460 to 9560. `width_px` zero selects 3 pixels; `width` stays inert. For `angular_dist`, `center` zero means Sun, otherwise marker ID + 1; `draw` zero inherits switches, otherwise bit 0 means line and bit 1 label. The renderer adds `custom_horizon_style`, `horizon_color`, `horizon_opacity`, independent `horizon_width_px` and `display_overlay`. See [configuration](../configuration.md).
 

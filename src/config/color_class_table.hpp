@@ -60,7 +60,7 @@ struct ColorClassTable {
 // Compile against the same scene and gate table. Invalid combine modes or
 // missing gates throw std::invalid_argument. Exclusive compilation also
 // rejects empty rules, zero/duplicate creation IDs, inconsistent DNF terms,
-// unsupported predicates, literals outside 1..15 faces, more than 16 classes
+// unsupported predicates, literals outside 1..64 faces, more than 16 classes
 // or more than 32 conjunctions. Legacy classes with only kNoBit refs are
 // retained for display ordering and never match.
 ColorClassTable BuildColorClassTable(const RaypathColorConfig& color_cfg, const SceneConfig& scene,

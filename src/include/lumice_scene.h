@@ -24,7 +24,8 @@ extern "C" {
 #define LUMICE_MAX_CONFIG_RENDERERS 4
 #define LUMICE_MAX_CONFIG_SCATTER_LAYERS 8
 #define LUMICE_MAX_CONFIG_SCATTER_ENTRIES 256
-#define LUMICE_MAX_CONFIG_RAYPATH_LEN 32
+// Literal raypath length cap. Matches core kMaxHits (64).
+#define LUMICE_MAX_CONFIG_RAYPATH_LEN 64
 // Discrete-spectrum entry cap. Mirrors core wl_pool.hpp::kWlPoolSizeMax (255).
 #define LUMICE_MAX_CONFIG_SPECTRUM_ENTRIES 255
 // Complex (sum-of-products) filter composition bounds. See LUMICE_ComplexComposition.

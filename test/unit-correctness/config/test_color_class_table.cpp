@@ -403,3 +403,29 @@ TEST(ExclusiveColors, InclusionAndResidualTies) {
   scene.ms_[0].setting_.erase(scene.ms_[0].setting_.begin());
   EXPECT_THROW(compile({ path }), std::invalid_argument);
 }
+
+TEST(ExclusiveColors, LiteralPathUpTo64AcceptedAndOver64Rejected) {
+  auto scene = MakeScene({ { 1 } });
+  scene.ms_[0].setting_[0].population_ = 10;
+  auto compile_len = [&](size_t len) {
+    std::vector<IdType> path(len);
+    for (size_t i = 0; i < len; ++i) {
+      path[i] = static_cast<IdType>((i % 2) ? 5 : 3);
+    }
+    auto ref = Ref(0, 1, lumice::RaypathFilterParam{ std::move(path) });
+    ref.population_ = 10;
+    auto cls = Class(1, 0, 0, { ref });
+    cls.created_ = 1;
+    RaypathColorConfig config;
+    config.exclusive_ = true;
+    config.classes_ = { cls };
+    auto gates = BuildColorGateTable(config, scene);
+    return BuildColorClassTable(config, scene, gates);
+  };
+  for (size_t len : { size_t{ 15 }, size_t{ 16 }, size_t{ 32 }, lumice::kMaxHits }) {
+    SCOPED_TRACE(len);
+    EXPECT_NO_THROW(compile_len(len));
+  }
+  EXPECT_THROW(compile_len(0u), std::invalid_argument);
+  EXPECT_THROW(compile_len(lumice::kMaxHits + 1), std::invalid_argument);
+}

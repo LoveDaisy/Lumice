@@ -2003,7 +2003,7 @@ TEST(CudaFullFaceSunEntry, CapacityBoundaryStockProposalAndContinuation) {
               SCOPED_TRACE(::testing::Message() << host << "/" << length << "/" << target << "/" << int(symmetry) << "/"
                                                 << form << "/" << int(action));
               const auto actual = run(test::CapacityEntryFilter(length, symmetry, action, form));
-              if (length > RaypathRecorder::kInlineCap || action == FilterConfig::kFilterOut) {
+              if (action == FilterConfig::kFilterOut) {
                 // Exact positions, weights and directions prove the stock proposal and random slots.
                 EXPECT_EQ(actual.weights, expected.weights);
                 EXPECT_EQ(actual.points, expected.points);

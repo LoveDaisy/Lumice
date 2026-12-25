@@ -536,6 +536,18 @@ TEST(SceneNegative, InvalidParamsRejectedWithoutSideEffect) {
   EXPECT_EQ(LUMICE_SceneAddFilter(g.get(), &f, &id), LUMICE_ERR_INVALID_CONFIG);
   EXPECT_EQ(SceneRoot(g.get()).at("filter").size(), 0u);
 
+  // Color predicate raypath count out of range must be rejected without seeding raypath_color.
+  LUMICE_ColorClass bad_rp_cls{};
+  bad_rp_cls.visible = 1;
+  bad_rp_cls.match_count = 1;
+  bad_rp_cls.match[0].predicate.type = LUMICE_FILTER_TYPE_RAYPATH;
+  bad_rp_cls.match[0].predicate.raypath_count = LUMICE_MAX_CONFIG_RAYPATH_LEN + 1;
+  EXPECT_EQ(LUMICE_SceneAddColorClass(g.get(), &bad_rp_cls, &id), LUMICE_ERR_INVALID_CONFIG);
+  EXPECT_FALSE(SceneRoot(g.get()).contains("raypath_color")) << "failed Add must not seed the key";
+  bad_rp_cls.match[0].predicate.raypath_count = -1;
+  EXPECT_EQ(LUMICE_SceneAddColorClass(g.get(), &bad_rp_cls, &id), LUMICE_ERR_INVALID_CONFIG);
+  EXPECT_FALSE(SceneRoot(g.get()).contains("raypath_color")) << "failed Add must not seed the key";
+
   // Invalid color-class combine is rejected and does NOT create the raypath_color key.
   LUMICE_ColorClass cls{};
   cls.visible = 1;
@@ -548,6 +560,85 @@ TEST(SceneNegative, InvalidParamsRejectedWithoutSideEffect) {
                                              LUMICE_SpectrumEntry{ 500.0f, 1.0f });
   EXPECT_EQ(LUMICE_SceneSetCustomSpectrum(g.get(), too_many.data(), static_cast<int>(too_many.size())),
             LUMICE_ERR_INVALID_CONFIG);
+}
+
+TEST(SceneNegative, LiteralRaypath64AcceptedAnd65Rejected) {
+  static_assert(LUMICE_MAX_CONFIG_RAYPATH_LEN == 64, "LUMICE_MAX_CONFIG_RAYPATH_LEN must equal 64");
+  SceneGuard g;
+  int id = -1;
+
+  // Struct API accepts 64-hit filter and color predicate.
+  LUMICE_FilterParam f{};
+  f.type = LUMICE_FILTER_TYPE_RAYPATH;
+  f.raypath_count = 64;
+  for (int i = 0; i < 64; ++i) {
+    f.raypath[i] = (i % 2) ? 5 : 3;
+  }
+  ASSERT_EQ(LUMICE_SceneAddFilter(g.get(), &f, &id), LUMICE_OK);
+  EXPECT_EQ(SceneRoot(g.get()).at("filter").at(id).at("raypath").size(), 64u);
+
+  LUMICE_ColorClass cls{};
+  cls.visible = 1;
+  cls.match_count = 1;
+  cls.match[0].predicate.type = LUMICE_FILTER_TYPE_RAYPATH;
+  cls.match[0].predicate.raypath_count = 64;
+  for (int i = 0; i < 64; ++i) {
+    cls.match[0].predicate.raypath[i] = f.raypath[i];
+  }
+  ASSERT_EQ(LUMICE_SceneAddColorClass(g.get(), &cls, &id), LUMICE_OK);
+  EXPECT_EQ(SceneRoot(g.get()).at("raypath_color").at("classes").at(id).at("match").at(0).at("raypath").size(), 64u);
+
+  // JSON API accepts 64-hit and empty raypath, rejects 65-hit for both filter and color predicate.
+  auto make_scene_json = [](const nlohmann::json& filter_rp, const nlohmann::json& color_rp) {
+    nlohmann::json root = {
+      { "crystal",
+        nlohmann::json::array({ { { "id", 1 }, { "type", "prism" }, { "shape", { { "height", 1.0 } } } } }) },
+      { "filter",
+        nlohmann::json::array(
+            { { { "id", 1 }, { "type", "raypath" }, { "action", "filter_in" }, { "raypath", filter_rp } } }) },
+      { "scene",
+        { { "light_source", { { "type", "sun" }, { "altitude", 20.0 }, { "spectrum", "D65" } } },
+          { "ray_num", 10 },
+          { "max_hits", 64 },
+          { "scattering", nlohmann::json::array() } } },
+      { "render", nlohmann::json::array() },
+      { "raypath_color",
+        nlohmann::json::array({ { { "color", { 1.0, 0.0, 0.0 } },
+                                  { "match", nlohmann::json::array({ { { "layer", 0 },
+                                                                       { "crystal", 1 },
+                                                                       { "type", "raypath" },
+                                                                       { "raypath", color_rp } } }) } } }) },
+    };
+    return root.dump();
+  };
+
+  nlohmann::json rp64 = nlohmann::json::array();
+  for (int i = 0; i < 64; ++i) {
+    rp64.push_back((i % 2) ? 5 : 3);
+  }
+  nlohmann::json rp65 = rp64;
+  rp65.push_back(3);
+
+  LUMICE_Scene* parsed = nullptr;
+  EXPECT_EQ(LUMICE_SceneFromJson(make_scene_json(rp64, rp64).c_str(), &parsed), LUMICE_OK);
+  ASSERT_NE(parsed, nullptr);
+  EXPECT_EQ(SceneRoot(parsed).at("filter").at(0).at("raypath").size(), 64u);
+  EXPECT_EQ(SceneRoot(parsed).at("raypath_color").at("classes").at(0).at("match").at(0).at("raypath").size(), 64u);
+  LUMICE_SceneDestroy(parsed);
+
+  parsed = nullptr;
+  EXPECT_EQ(LUMICE_SceneFromJson(make_scene_json(nlohmann::json::array(), rp64).c_str(), &parsed), LUMICE_OK);
+  ASSERT_NE(parsed, nullptr);
+  EXPECT_TRUE(SceneRoot(parsed).at("filter").at(0).at("raypath").empty());
+  LUMICE_SceneDestroy(parsed);
+
+  parsed = nullptr;
+  EXPECT_EQ(LUMICE_SceneFromJson(make_scene_json(rp65, rp64).c_str(), &parsed), LUMICE_ERR_INVALID_CONFIG);
+  EXPECT_EQ(parsed, nullptr);
+
+  parsed = nullptr;
+  EXPECT_EQ(LUMICE_SceneFromJson(make_scene_json(rp64, rp65).c_str(), &parsed), LUMICE_ERR_INVALID_CONFIG);
+  EXPECT_EQ(parsed, nullptr);
 }
 
 TEST(SceneNegative, RendererSoftCapEnforced) {
