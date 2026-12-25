@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798214007199,
+  "lastUpdate": 1798214009717,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "e7a79275cb89431750f7a221860bd8e83cd144ff",
-          "message": "Merge pull request #773 from LoveDaisy/goal/unify-collapsed-q-2-and-so-3-fiber-view-with-1-j\n\nUnify collapsed Q^2 and SO(3) fiber view with 1/J",
-          "timestamp": "2026-12-11T01:37:30+08:00",
-          "tree_id": "a6b1cd00125dbb74eb1621b4db9ad31069000594",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/e7a79275cb89431750f7a221860bd8e83cd144ff"
-        },
-        "date": 1796924427546,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 96.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.8,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "d83a45542856da796d27423a6bb32e172507246b",
           "message": "Merge pull request #774 from LoveDaisy/goal/cut-release-5-0-1\n\nCut release 5.0.1",
           "timestamp": "2026-12-11T09:00:20+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a8ff6be4db3e602bd19a808d951ad020d82d5e7f",
+          "message": "Merge pull request #886 from LoveDaisy/goal/cut-release-5-2-2\n\nCut release 5.2.2",
+          "timestamp": "2026-12-25T23:48:15+08:00",
+          "tree_id": "016171332c3c8909c710dd5730c3ec558dafbe6d",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/a8ff6be4db3e602bd19a808d951ad020d82d5e7f"
+        },
+        "date": 1798214009041,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 88.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.4,
             "unit": "%"
           }
         ]
