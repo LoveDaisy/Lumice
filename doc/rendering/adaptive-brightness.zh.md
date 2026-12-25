@@ -31,6 +31,11 @@ P99 天空辐亮度，任何 lens / FOV / 相机朝向 / `visible` 裁剪 / 分�
 的单位。机制、迁移律，以及「为何 GUI 侧是乘、CLI 侧是除」见
 [`doc/rendering/ev-pipeline-architecture.md`](ev-pipeline-architecture.md) §2.5 与 §2.8。
 
+P99 在排序后的正值 bin 上，以 `(N − 1) × 0.99` 为位置对相邻两项作线性插值（Hyndman–Fan type 7）。
+紧凑特征在 N=100 附近增减一个微弱 bin 时，曝光因此平滑变化，避免旧整数秩算法从最亮 bin 一步跳到
+第二亮 bin。极稀疏场景可能略微变亮；零值仍不参与统计，锚点分辨率、box-sum 因子和目标白值保持不变。
+公式见[分位数定义](ev-pipeline-architecture.md#interpolated-p99)。
+
 > ⚠️ 这取代了原先 GUI 对自己的仿真纹理取 P99 的做法。旧规则让显示亮度成为「镜头看天空」的陈述
 > 而非「天空」的陈述，这正是 GUI 与 CLI 之间长期带着一个常数增益、以及拖动 `sim_resolution`
 > 滑条会改变预览亮度的原因。

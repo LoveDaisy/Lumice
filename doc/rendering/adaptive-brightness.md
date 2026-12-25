@@ -44,6 +44,14 @@ into the units of the texture it is displaying. See
 [`doc/rendering/ev-pipeline-architecture.md`](ev-pipeline-architecture.md) §2.5 and §2.8 for the mechanism,
 the migration law, and why the GUI's conversion is a multiplication where the CLI's is a division.
 
+P99 uses linear interpolation between adjacent sorted positive bins at position
+`(N − 1) × 0.99` (Hyndman–Fan type 7). This smooths the exposure change when a compact
+feature gains or loses a faint bin near N=100; the previous integer-rank selection could
+switch from the brightest bin to the second brightest in one step. Very sparse scenes can
+be modestly brighter under the interpolated anchor. Zero bins remain excluded, and the
+anchor resolution, box-sum factor and target white are unchanged. See the
+[percentile definition](ev-pipeline-architecture.md#interpolated-p99) for the formula.
+
 > ⚠️ This replaced a P99 the GUI took over its own simulation texture. That earlier rule made the
 > displayed brightness a statement about *the lens looking at the sky* rather than about the sky,
 > which is why the GUI and the CLI carried a constant gain against each other and why moving the

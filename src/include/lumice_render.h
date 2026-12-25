@@ -348,6 +348,7 @@ LUMICE_API LUMICE_ErrorCode LUMICE_XyzToSrgbUint8WithBackground(const float* xyz
 
 // =============== EV Auto Anchor ===============
 // P99 anchor of the auto-EV pipeline (doc/rendering/ev-pipeline-architecture.md §2.2/§2.5).
+// Uses type-7 linear interpolation at (positive_count - 1) * 0.99 between sorted Y values.
 // When downsample_factor > 1 the Y channel is box-summed onto a
 // (img_width/f) x (img_height/f) coarse grid, the P99 is taken over the non-zero coarse bins
 // and divided by f^2, so the result is a **fine-equivalent** P99 rather than a true per-pixel Y

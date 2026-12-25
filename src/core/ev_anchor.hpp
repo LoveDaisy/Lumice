@@ -8,24 +8,32 @@
 
 namespace lumice {
 
-// Single owner of the P99 partial-sort step (idx = floor(size * 0.99), nth_element).
-// This exact code used to be inlined in three places: the coarse and fine paths of ComputeP99Y
-// (which lived in the GUI layer) and component_compositor.cpp's ComputeParticipatingP99Y.
+// Single owner of the P99 estimator: type-7 linear interpolation at (size - 1) * 0.99.
 // Callers own the "which values participate" question — this function only answers "what is the
 // P99 of the values you handed me".
 //
-// `values` is reordered in place (nth_element is a partial sort). Returns 0 for an empty range,
+// `values` is partitioned in place. Returns 0 for an empty range,
 // the same convention every caller already used for "no positive samples".
 inline float NthElementP99(std::vector<float>& values) {
   if (values.empty()) {
     return 0.0f;
   }
-  auto idx = static_cast<size_t>(static_cast<float>(values.size()) * 0.99f);
-  if (idx >= values.size()) {
-    idx = values.size() - 1;
+  const double pos = static_cast<double>(values.size() - 1) * 0.99;
+  const auto idx = static_cast<size_t>(pos);
+  const double fraction = pos - static_cast<double>(idx);
+  const auto lower = values.begin() + static_cast<ptrdiff_t>(idx);
+  std::nth_element(values.begin(), lower, values.end());
+  if (fraction == 0.0) {
+    return *lower;
   }
-  std::nth_element(values.begin(), values.begin() + static_cast<ptrdiff_t>(idx), values.end());
-  return values[idx];
+  // nth_element leaves the upper partition unordered. Its minimum is the next order
+  // statistic; scanning it keeps the whole estimator O(N), without a full sort.
+  const double upper = *std::min_element(lower + 1, values.end());
+  // Equal endpoints, including +infinity, need no interpolation (avoid infinity - infinity).
+  if (upper == *lower) {
+    return *lower;
+  }
+  return static_cast<float>(*lower + fraction * (upper - *lower));
 }
 
 // Single owner of the sRGB reverse transform used to turn a target_white on the 0-255 scale into

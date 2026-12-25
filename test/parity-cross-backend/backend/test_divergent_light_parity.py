@@ -539,8 +539,9 @@ def test_equatorial_column_anchor(backend, tmp_path):
     np.testing.assert_allclose(xyz.sum(axis=(0, 1)) * 2e6 / result.emitted_energy,
                                [1130, 1190, 1330], rtol=.09)
     coarse = xyz[:, :, 1].reshape(128, 8, 256, 8).sum(axis=(1, 3))
-    positive = np.sort(coarse[coarse > 0])
-    expected = positive[int(.99 * positive.size)] / 64 * (512**2 / 2)
+    positive = coarse[coarse > 0]
+    # Independent type-7 oracle for the shared interpolated sky percentile.
+    expected = np.quantile(positive, .99, method="linear") / 64 * (512**2 / 2)
     assert result.anchor_l99_sky == pytest.approx(expected, rel=2e-4)
     assert result.rgb_buf.any()
 

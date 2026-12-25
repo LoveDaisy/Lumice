@@ -85,6 +85,116 @@ For the current mono relative path, percentile measurement is not performed on t
 the same `NthElementP99` owner over its participating lanes; neither changes the full snapshot
 buffer carried through the C API.
 
+#### Interpolated P99
+
+`core/ev_anchor.hpp::NthElementP99` is the single percentile owner for the sky anchor,
+`ComputeP99Y` / `LUMICE_ComputeP99Y`, and the participating composite lanes. For the ascending
+positive population `x[0..N-1]`, it uses Hyndman–Fan type 7:
+
+```
+pos = (N - 1) * 0.99
+lo = floor(pos), hi = ceil(pos), weight = pos - lo
+P99 = x[lo] + weight * (x[hi] - x[lo])
+```
+
+One `nth_element` selects `x[lo]`; the minimum of its upper partition supplies `x[hi]`
+when interpolation is needed. This retains average O(N) selection rather than sorting the
+whole population. Position and interpolation arithmetic use double precision; the result
+remains a float. Equal adjacent endpoints return that value directly, including positive
+infinity. Empty input returns zero and a singleton returns its sole value. Callers
+still own positive-value selection and box summation; the coarse path still divides by `f²`.
+
+The former `x[floor(N * 0.99)]` switched abruptly from the maximum at N=100 to the
+second-highest value at N=101. With a peak of 1.16, second value 1.0 and closely spaced
+lower ranks, that caused a 0.2141 EV exposure jump. Type 7 gives maximum weights of 2%, 1%,
+and 0% at N=99, 100, and 101: P99 is 1.0032, 1.0016, and 1.0, respectively, so adding a dim
+bin changes relative exposure by about 0.0023 EV. It also interpolates across subsequent
+rank boundaries. This removes the rank-selection cliff; it does not make exposure independent
+of sampling noise or bound the change for arbitrary distributions with isolated extreme peaks.
+
+#### EV impact on visual fixtures
+
+Measured on 2026-12-25 against baseline `759cfb216`, legacy CPU, fixed seed 42. The survey
+uses each existing E2E image-reference scene at 1M rays, with its traced scene unchanged.
+An inspectable 2048×1024 full-sky equal-area renderer (zero overlap) mirrors the anchor plane;
+8×8 box sums are accumulated in double and narrowed to float before selecting positive bins.
+Its reconstructed old sky anchor agrees with the independently accumulated published sky
+anchor within 1.2×10⁻⁷ relative error. Both estimators use the **same captured population**,
+so this isolates the quantile change from ray-to-ray variation.
+
+`ΔEV = log2(P99_old / P99_interpolated)` is the relative-exposure gain change, before
+`ComputeEvAuto` clamping or display saturation; a positive value means brighter. The `f²`
+and solid-angle conversions cancel in this ratio.
+
+| E2E image-reference scene (1M rays) | Positive coarse bins | ΔEV |
+|---|---:|---:|
+| `color` | 26,145 | +0.002776 |
+| `cza` | 6,014 | +0.000488 |
+| `dual_fisheye_ref` | 26,168 | +0.000264 |
+| `filters` | 2,844 | +0.000173 |
+| `halo_22` | 26,168 | +0.000264 |
+| `ms_multi_crystal` | 26,199 | +0.000447 |
+| `multi_lens` | 26,167 | +0.005048 |
+| `multi_scatter` | 26,192 | +0.002013 |
+| `orthographic_180` | 26,168 | +0.000264 |
+| `parhelion` | 26,145 | +0.000718 |
+| `pyramid` | 26,173 | +0.000171 |
+| `raypath_color_multi_layer` | 26,195 | +0.000723 |
+| `raypath_color_three_arcs` | 26,165 | +0.002510 |
+| `reference_point_markers` | 26,173 | +0.005352 |
+| `render_opts` | 26,167 | +0.005048 |
+| `zenith_nadir_marker_compat` | 26,167 | +0.005048 |
+
+The compact plate reproduces the original sampling investigation's scene definition
+(`921c51c58`, `doc/research/sun-directed-cpu/campaign.py`): prism height 0.35, zenith
+Gaussian 0±1°, full-circle roll/azimuth, D65 sun at 20° with diameter 0.532°, literal
+3→5 filter without symmetry, one scattering layer and `max_hits=2`. It uses the stock
+sampler throughout, with only the percentile changed in the comparison:
+
+| Compact plate rays | Positive coarse bins | ΔEV |
+|---|---:|---:|
+| 100,000 | 49 | +0.277799 |
+| 1,000,000 | 67 | +0.111849 |
+| 16,000,000 | 81 | +0.168065 |
+
+All three sparse populations stay below the owner's accepted 0.7 EV change. This is a
+fixture-specific measurement, not a bound for arbitrary upper-tail contrasts.
+
+The GUI `lens_proj` suite uses the same `halo_22` scene at three ray budgets (overlays,
+single-lens projections, and full-sky projections respectively). The sky anchor is independent
+of the displayed lens, so these three measurements cover its shared simulated sources:
+
+| GUI halo rays | Positive coarse bins | ΔEV |
+|---|---:|---:|
+| 750,000 | 26,165 | +0.004231 |
+| 800,000 | 26,165 | +0.003197 |
+| 10,000,000 | 26,202 | +0.000003 |
+
+The 100k compact plate was also rendered through both product shared libraries with the same
+seed at 384×192 under relative exposure. Raw XYZ, snapshot intensity and emitted energy are
+identical; the published sky anchor changes from 5,601,290.5 to 4,620,217.0 (+0.277799 EV),
+confirming the population calculation through the actual renderer rather than a proxy tone map.
+
+Additional checks use the native 10M parhelion budget, the existing narrow-orientation
+`ev_mode_ray_num_invariance.json` fixture, and a second thin-plate 3→5 stress scene derived
+from `parhelion.json` (height 0.1, zenith Gaussian 90±0.5°, wavelength 550 nm, `max_hits=7`).
+The latter retains the source scene's other parameters and adds the literal 3→5 filter
+without symmetry. All use the same capture method and seed:
+
+| Additional scene | Rays | Positive coarse bins | ΔEV |
+|---|---:|---:|---:|
+| parhelion | 10,000,000 | 26,195 | +0.002950 |
+| narrow orientation | 100,000 | 2,647 | +0.003450 |
+| narrow orientation | 1,000,000 | 3,032 | +0.046087 |
+| thin plate 3→5 | 100,000 | 45 | +0.022254 |
+| thin plate 3→5 | 1,000,000 | 87 | +0.091795 |
+| thin plate 3→5 | 10,000,000 | 141 | +0.192156 |
+
+The largest change across these 28 captured populations is +0.277799 EV. All surveyed E2E
+image-reference configurations use absolute EV, whose image gain does not consume P99;
+their P99 diagnostic changes without requiring an image-baseline change. Relative GUI
+projections consume the interpolated anchor; their measured source shifts are listed above.
+
 ### §2.3 kNormScale and Per-Pixel Intensity
 
 `GetRawXyzResult()` converts the raw accumulated
@@ -165,7 +275,7 @@ the one formula in this API a consumer could not reproduce (§2.8).
 > Legacy class planes do not cross the C API boundary. Exclusive planes do, via
 > `LUMICE_FrameGetColorAssignment`, including hidden contributions. Neither
 > format needs a client-side reconstruction of the participating statistic.
-> The algorithm (`nth_element` at `⌊count × 0.99⌋`) has a **single owner**,
+> The algorithm (type-7 interpolation at `(count − 1) × 0.99`, §2.2) has a **single owner**,
 > `core/ev_anchor.hpp::NthElementP99`; both this composite anchor
 > (`ComputeParticipatingP99Y`) and the mono-path `LUMICE_ComputeP99Y` call it, and what
 > stays local to each is only the question of which values participate. No mirror

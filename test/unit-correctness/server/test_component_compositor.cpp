@@ -1229,12 +1229,21 @@ TEST(ComponentCompositor, ParticipatingP99IgnoresHiddenClass) {
   rc.Consume(MakeBatch({ 0b01, 0b10 }, { 0.05f, 0.5f }));
   rc.PrepareSnapshot();
 
+  const int lit = FindLitPixel(rc, kRes * kRes);
+  ASSERT_GE(lit, 0);
+  const float dim_y = rc.GetColorClassLaneY(0)[lit];
+  const float bright_y = rc.GetColorClassLaneY(1)[lit];
+  ASSERT_GT(bright_y, dim_y);
+
   // Baseline: both classes visible — P99 should be dominated by class1.
   float p99_both = 0.0f;
   {
     std::vector<float> out;
     ASSERT_TRUE(CompositeColorClassesLinear(rc, table, CompositeMode::kDominant, 1.0f, out, &p99_both));
     EXPECT_GT(p99_both, 0.0f);
+    // The union has exactly two positive samples, one per lane. Type-7 P99 blends
+    // 1% of the dim sample with 99% of the bright one, rather than taking the maximum.
+    EXPECT_FLOAT_EQ(p99_both, 0.01f * dim_y + 0.99f * bright_y);
   }
 
   // Hide class1 — the bright lane must vanish from the anchor.

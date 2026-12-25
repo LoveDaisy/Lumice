@@ -4,10 +4,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <random>
 #include <vector>
 
+#include "core/anchor_buffer.hpp"
 #include "core/ev_anchor.hpp"
 #include "gtest/gtest.h"
+#include "include/lumice_render.h"
 
 namespace lumice {
 namespace {
@@ -44,13 +48,13 @@ std::vector<float> MakeXyz(int w, int h, const std::vector<float>& y_values) {
 //   bottom-right: 11+12+15+16=54
 //
 // P99 over the 4 nonzero coarse Y values:
-//   sorted = {14, 22, 46, 54}; idx = floor(4 * 0.99) = 3 -> y_vals[3] = 54.
-// Returned value = 54 / (f^2 = 4) = 13.5.
+//   sorted = {14, 22, 46, 54}; pos = 3 * 0.99 = 2.97 -> 46 + 0.97 * 8 = 53.76.
+// Returned value = 53.76 / (f^2 = 4) = 13.44.
 TEST(EvAnchor, ComputeP99YBoxSumsCoarselyAndFallsBackWhenItCannot) {
   std::vector<float> y = { 1.0f, 2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,
                            9.0f, 10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f };
   std::vector<float> xyz = MakeXyz(4, 4, y);
-  EXPECT_FLOAT_EQ(ComputeP99Y(xyz.data(), 4, 4, 2), 13.5f);
+  EXPECT_FLOAT_EQ(ComputeP99Y(xyz.data(), 4, 4, 2), 13.44f);
 
   // Sanity: the helper itself returns the raw coarse sums.
   std::vector<float> coarse = DownsampleBoxSumY(xyz.data(), 4, 4, 2);
@@ -108,36 +112,102 @@ TEST(EvAnchor, ComputeEvAutoGuardsNonPositiveInputs) {
   EXPECT_FLOAT_EQ(ComputeEvAuto(-1.0e-3f, 1.0f, 135.0f), 0.0f);
 }
 
-// NthElementP99 is the piece three call sites used to inline; the index rule (floor(n*0.99),
-// clamped to n-1) is what makes the composite anchor and the mono anchor comparable.
-TEST(EvAnchor, NthElementP99IndexRuleAndEmptyInput) {
+// Exact small populations pin the percentile convention, independently of selection order.
+TEST(EvAnchor, NthElementP99InterpolatesAndHandlesEmptyInput) {
   std::vector<float> empty;
   EXPECT_FLOAT_EQ(NthElementP99(empty), 0.0f);
-
-  // n=4 -> idx = floor(3.96) = 3 -> the max.
-  std::vector<float> four = { 22.0f, 54.0f, 14.0f, 46.0f };
-  EXPECT_FLOAT_EQ(NthElementP99(four), 54.0f);
-
-  // n=1 -> idx = 0.
   std::vector<float> one = { 7.5f };
   EXPECT_FLOAT_EQ(NthElementP99(one), 7.5f);
+  std::vector<float> two = { 10.0f, 2.0f };
+  EXPECT_FLOAT_EQ(NthElementP99(two), 9.92f);
+  std::vector<float> four = { 22.0f, 54.0f, 14.0f, 46.0f };
+  EXPECT_FLOAT_EQ(NthElementP99(four), 53.76f);
 
-  // n=100 -> idx = floor(99.0) = 99, i.e. the max; the clamp only engages if float rounding
-  // pushes the product to n. Values 1..100 shuffled so nth_element has real work to do.
-  std::vector<float> hundred;
-  hundred.reserve(100);
-  for (int i = 100; i >= 1; --i) {
-    hundred.push_back(static_cast<float>(i));
-  }
-  EXPECT_FLOAT_EQ(NthElementP99(hundred), 100.0f);
+  const float infinity = std::numeric_limits<float>::infinity();
+  std::vector<float> infinite_tail = { 1.0f, infinity, infinity };
+  EXPECT_EQ(NthElementP99(infinite_tail), infinity);
+}
 
-  // n=200 -> idx = floor(198.0) = 198, the second largest.
-  std::vector<float> two_hundred;
-  two_hundred.reserve(200);
-  for (int i = 200; i >= 1; --i) {
-    two_hundred.push_back(static_cast<float>(i));
+// A full sort is an independent oracle for the partial selection, including ties,
+// integral positions, reversed/shuffled inputs and dense upper tails.
+TEST(EvAnchor, NthElementP99MatchesSortedInterpolation) {
+  std::mt19937 rng(42);
+  for (int n : { 2, 4, 17, 99, 100, 101, 102, 199, 200, 201, 32768 }) {
+    for (bool ties : { false, true }) {
+      std::vector<float> sorted;
+      for (int i = 0; i < n; ++i) {
+        sorted.push_back(ties ? static_cast<float>(i / 7 + 1) : static_cast<float>(i * i + 1));
+      }
+      const double pos = (n - 1) * 0.99;
+      const auto lo = static_cast<size_t>(std::floor(pos));
+      const auto hi = static_cast<size_t>(std::ceil(pos));
+      const float expected = static_cast<float>((1.0 - (pos - lo)) * sorted[lo] + (pos - lo) * sorted[hi]);
+      auto values = sorted;
+      for (int order = 0; order < 3; ++order) {
+        SCOPED_TRACE(::testing::Message() << "n=" << n << " ties=" << ties << " order=" << order);
+        if (order == 1) {
+          std::reverse(values.begin(), values.end());
+        } else if (order == 2) {
+          std::shuffle(values.begin(), values.end(), rng);
+        }
+        EXPECT_FLOAT_EQ(NthElementP99(values), expected);
+      }
+    }
   }
-  EXPECT_FLOAT_EQ(NthElementP99(two_hundred), 199.0f);
+}
+
+// Adding a dim bin used to move the anchor from the brightest to the second brightest
+// at 100/101 bins: 1.16 -> 1, a 0.214 EV cliff. The adjacent ranks below the peak are
+// closely spaced, so type-7 gives 1.0032 -> 1.0016 -> 1, about 0.0023 EV per bin.
+// Exercise the scalar owner, packed fine/coarse C API, and double full-sky anchor together.
+TEST(EvAnchor, SparsePopulationCrossesHundredBinsSmoothly) {
+  std::vector<double> anchor(static_cast<size_t>(kAnchorWidth) * kAnchorHeight, 0.0);
+  float previous = 0.0f;
+  for (int n : { 99, 100, 101, 102 }) {
+    SCOPED_TRACE(n);
+    std::vector<float> values(n, 0.1f);
+    values[0] = 1.16f;
+    values[1] = 1.0f;
+    values[2] = 0.9984f;
+    const float expected = n <= 101 ? 1.0f + (101 - n) * 0.0016f : 0.999984f;
+    const float p99 = NthElementP99(values);
+    EXPECT_FLOAT_EQ(p99, expected);
+    if (previous > 0.0f) {
+      EXPECT_LT(std::abs(std::log2(previous / p99)), 0.003f);
+    }
+    previous = p99;
+
+    // Non-positive bins do not change N. Use fresh unsorted data for each consumer.
+    std::reverse(values.begin(), values.end());
+    auto fine_y = values;
+    fine_y.insert(fine_y.end(), { 0.0f, -4.0f, 0.0f });
+    auto fine = MakeXyz(n + 3, 1, fine_y);
+    EXPECT_FLOAT_EQ(ComputeP99Y(fine.data(), n + 3, 1), expected);
+    for (int factor : { -1, 0, 1, 8 }) {
+      EXPECT_FLOAT_EQ(LUMICE_ComputeP99Y(fine.data(), n + 3, 1, factor), expected);
+    }
+
+    // One positive fine pixel per 2x2 block: the coarse sum is the supplied value.
+    const int width = 2 * (n + 1);
+    std::vector<float> coarse_y(static_cast<size_t>(width) * 2, 0.0f);
+    std::fill(anchor.begin(), anchor.end(), 0.0);
+    for (int i = 0; i < n; ++i) {
+      coarse_y[2 * i] = values[i];
+      anchor[kAnchorDownsampleFactor * i] = values[i];
+    }
+    auto coarse = MakeXyz(width, 2, coarse_y);
+    EXPECT_FLOAT_EQ(LUMICE_ComputeP99Y(coarse.data(), width, 2, 2), expected / 4.0f);
+    EXPECT_FLOAT_EQ(AnchorL99Sky(anchor.data()),
+                    expected / (kAnchorDownsampleFactor * kAnchorDownsampleFactor) / kAnchorPixelSolidAngle);
+  }
+}
+
+TEST(EvAnchor, ComputeP99YEmptyAndNonPositiveInputsStayZero) {
+  auto xyz = MakeXyz(4, 4, std::vector<float>(16, -1.0f));
+  for (int factor : { 0, 1, 2, 8 }) {
+    EXPECT_FLOAT_EQ(LUMICE_ComputeP99Y(xyz.data(), 4, 4, factor), 0.0f);
+    EXPECT_FLOAT_EQ(LUMICE_ComputeP99Y(nullptr, 0, 0, factor), 0.0f);
+  }
 }
 
 }  // namespace
