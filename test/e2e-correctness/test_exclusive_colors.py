@@ -145,18 +145,25 @@ def test_live_frame_survives_recommit(tmp_path):
         np.testing.assert_array_equal(np.ctypeslib.as_array(held.y[0], original.shape), original)
 
 
-def test_physical_filter_oracle(tmp_path):
+@pytest.mark.parametrize("predicate", [dict(type="entry_exit", exit=5),
+                                        dict(type="entry_exit", min_len=3)],
+                         ids=["exit-face", "path-length"])
+def test_physical_filter_oracle(tmp_path, predicate):
     doc = scene()
     entries = doc["scene"]["scattering"][0]["entries"]
     entries.pop()
+    # These predicates leave entry faces unrestricted. Both runs therefore
+    # share the same proposal and seeded photons, making bitwise comparison
+    # an oracle for color partitioning rather than for Monte Carlo noise.
+    classes = doc["raypath_color"]["classes"]
+    classes[0]["match"] = [dict(population=41, symmetry="PBD", **predicate)]
     with simulate(tmp_path, doc) as session:
         xyz, natural, y, *_ = read(*session)
         assert not natural.any() and all(plane.sum() > 0 for plane in y)
-    classes = doc["raypath_color"]["classes"]
     classes.pop(0)
     entries[0]["filter"] = 1
     for i, action in enumerate(("filter_in", "filter_out")):
-        doc["filter"] = [dict(id=1, action=action, type="raypath", raypath=[3, 5], symmetry="PBD")]
+        doc["filter"] = [dict(id=1, action=action, symmetry="PBD", **predicate)]
         with simulate(tmp_path, doc) as session:
             filtered = read(*session)
             np.testing.assert_array_equal(filtered[0][:, 1], y[i])
