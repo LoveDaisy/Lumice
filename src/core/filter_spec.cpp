@@ -419,6 +419,40 @@ class ComplexSpec : public FilterSpec {
     return result;
   }
 
+  std::optional<std::vector<IdType>> ExcludedEntryFaces() const override {
+    std::optional<std::vector<IdType>> result;
+    for (const auto& clause : filters_) {
+      std::vector<IdType> clause_complement;
+      bool decidable = !clause.empty();
+      for (const auto& term : clause) {
+        auto faces = term->NonMatchingEntryFaces();
+        if (!faces) {
+          decidable = false;
+          break;
+        }
+        clause_complement.insert(clause_complement.end(), faces->begin(), faces->end());
+      }
+      // Only exact leaf complements can prove that every path from a face
+      // matches a clause. An unknown clause therefore contributes universe.
+      if (!decidable) {
+        continue;
+      }
+      // Failing an AND clause is the union of its terms' exact complements.
+      std::sort(clause_complement.begin(), clause_complement.end());
+      clause_complement.erase(std::unique(clause_complement.begin(), clause_complement.end()), clause_complement.end());
+      if (!result) {
+        result = std::move(clause_complement);
+        continue;
+      }
+      // Passing an excluded OR requires failing every decidable clause.
+      std::vector<IdType> next;
+      std::set_intersection(result->begin(), result->end(), clause_complement.begin(), clause_complement.end(),
+                            std::back_inserter(next));
+      result = std::move(next);
+    }
+    return result;
+  }
+
  private:
   std::vector<std::vector<std::unique_ptr<FilterSpec>>> filters_;
 };

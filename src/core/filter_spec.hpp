@@ -94,6 +94,10 @@ class FilterSpec {
     return action_ == FilterConfig::kFilterIn ? MatchEntryFaces() : ExcludedEntryFaces();
   }
 
+  // Necessary labels for !Match(), independent of action. Pure-entry leaves
+  // return exact complements; unknown leaf predicates return nullopt.
+  std::optional<std::vector<IdType>> NonMatchingEntryFaces() const { return ExcludedEntryFaces(); }
+
   static std::unique_ptr<FilterSpec> Create(const FilterConfig& config, const Crystal& crystal,
                                             const AxisDistribution& axis_dist);
 

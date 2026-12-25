@@ -6,9 +6,15 @@ by the final path predicate. Entry/exit filters use the orbit's first label when
 entry is specified; an exit-only predicate restricts entry when its maximum
 length is one. Pure entry-only exclusions use the exact complement over physical
 labels. `P` and `B` retain filter label equivalence even for asymmetric physical shapes; `D`
-retains the existing ensemble gating. Complex AND intersects necessary sets;
-OR unions them. Unknown terms are the universe; general exclusion never
-complements a necessary condition. An unknown OR clause makes the whole set unknown.
+retains the existing ensemble gating. For complex inclusion, AND intersects
+necessary sets and OR unions them. Unknown terms are the universe; an unknown
+OR clause makes the inclusion set unknown. For complex exclusion, an AND clause
+is decidable only when every term has an exact pure-entry complement. Failing
+that clause uses the union of its terms' complements; failing the excluded OR
+uses the intersection over decidable clauses. Each mixed or unknown clause
+contributes the universe, so known clauses can still restrict the result.
+With no decidable clause the result is unknown. This never complements an
+approximate necessary set or removes a legal entry face.
 
 `RestrictEntryAreas` maps those labels through each live crystal's `GetFn` and
 `BuildEntrySubTris`. It enables the proposal only if admitted and excluded
