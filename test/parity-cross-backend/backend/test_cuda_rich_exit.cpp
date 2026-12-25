@@ -1774,8 +1774,10 @@ TEST(CudaFullFaceSunEntry, NativeHostAndContinuationRoots) {
       test::UnsetEnvVar("LUMICE_DISABLE_DEVICE_GEN");
     }
     auto scene = MakeTwoLayerScene(4);
+    scene.light_source_.spectrum_ = std::vector<WlParam>{ { 550.f, 1.f } };
     for (auto& layer : scene.ms_) {
       auto& setting = layer.setting_[0];
+      setting.crystal_.axis_ = MakeRandomAxisScene(4, 0).ms_[0].setting_[0].crystal_.axis_;
       RaypathFilterParam path{};
       path.raypath_ = { 3, 5 };
       setting.filter_.param_ = SimpleFilterParam{ path };
@@ -1789,13 +1791,13 @@ TEST(CudaFullFaceSunEntry, NativeHostAndContinuationRoots) {
     spec.renders = { &render };
     spec.wl = WlParam{ 550.f, 1.f };
     spec.seed = 81273;
-    CudaTraceBackend metal;
-    metal.BeginSession(spec);
-    CudaTraceBackendTestHooks hooks(metal);
+    CudaTraceBackend backend;
+    backend.BeginSession(spec);
+    CudaTraceBackendTestHooks hooks(backend);
     HostRayBatch batch{};
     batch.count = 32768;
     auto roots = RootRaySource::FromHost(batch);
-    auto handle = metal.TraceLayer(roots);
+    auto handle = backend.TraceLayer(roots);
     ASSERT_NE(handle, nullptr);
     std::vector<float> weights, points;
     std::vector<uint32_t> faces;
@@ -1803,6 +1805,20 @@ TEST(CudaFullFaceSunEntry, NativeHostAndContinuationRoots) {
     ASSERT_EQ(hooks.ReadbackRootEntryPoint(points, faces, batch.count), batch.count);
     size_t zero = 0, positive = 0;
     const auto crystal = Crystal::CreatePrism(1.f);
+    std::vector<float> directions;
+    ASSERT_EQ(hooks.ReadbackGenDirs(directions, batch.count), 3 * batch.count);
+    const auto geometry = test_support::BuildPresentFaceGeom(crystal.CfGeom());
+    const double half_surface = test_support::ComputeSurfaceArea(geometry) * .5;
+    size_t admitted_face = 0;
+    double admitted_area = 0;
+    for (size_t face = 0; face < geometry.size(); ++face) {
+      if (crystal.GetFn(static_cast<IdType>(face)) == 3) {
+        admitted_face = face;
+        for (const auto& triangle : geometry[face].tris) {
+          admitted_area += triangle.area3d;
+        }
+      }
+    }
     for (size_t i = 0; i < batch.count; ++i) {
       if (weights[i] == 0) {
         ++zero;
@@ -1811,6 +1827,11 @@ TEST(CudaFullFaceSunEntry, NativeHostAndContinuationRoots) {
         ++positive;
         EXPECT_EQ(crystal.GetFn(static_cast<IdType>(faces[i])), 3);
       }
+      const auto& normal = geometry[admitted_face].tris.front().n;
+      const double cosine =
+          -(directions[3 * i] * normal[0] + directions[3 * i + 1] * normal[1] + directions[3 * i + 2] * normal[2]);
+      const double expected = std::max(cosine, 0.) * admitted_area / half_surface;
+      EXPECT_NEAR(weights[i], expected, 2e-6);
       EXPECT_TRUE(std::isfinite(weights[i]));
     }
     EXPECT_GT(zero, 0u);
@@ -1818,8 +1839,8 @@ TEST(CudaFullFaceSunEntry, NativeHostAndContinuationRoots) {
     const size_t continuations = handle->ContinuationCount();
     EXPECT_GT(continuations, 0u);
     RecombineSpec recombine{};
-    roots = metal.Recombine(std::move(handle), recombine);
-    auto second = metal.TraceLayer(roots);
+    roots = backend.Recombine(std::move(handle), recombine);
+    auto second = backend.TraceLayer(roots);
     ASSERT_NE(second, nullptr);
     ASSERT_EQ(hooks.ReadbackRootW(weights, continuations), continuations);
     ASSERT_EQ(hooks.ReadbackRootEntryPoint(points, faces, continuations), continuations);
@@ -1830,7 +1851,33 @@ TEST(CudaFullFaceSunEntry, NativeHostAndContinuationRoots) {
         EXPECT_EQ(crystal.GetFn(static_cast<IdType>(faces[i])), 3);
       }
     }
-    metal.EndSession();
+    backend.EndSession();
+    // The side union has more than half the total surface at this height.
+    // Native and host-generated roots must retain physically valid weights >1.
+    for (auto& layer : scene.ms_) {
+      layer.setting_[0].filter_.symmetry_ = FilterConfig::kSymP;
+    }
+    CudaTraceBackend side_backend;
+    CudaTraceBackendTestHooks side_hooks(side_backend);
+    side_backend.BeginSession(spec);
+    roots = RootRaySource::FromHost(batch);
+    auto side = side_backend.TraceLayer(roots);
+    ASSERT_NE(side, nullptr);
+    ASSERT_EQ(side_hooks.ReadbackRootW(weights, batch.count), batch.count);
+    EXPECT_GT(*std::max_element(weights.begin(), weights.end()), 1.f);
+    side_backend.EndSession();
+    SessionSpec zero_spec = spec;
+    zero_spec.wl.weight_ = 0.f;
+    CudaTraceBackend zero_backend;
+    CudaTraceBackendTestHooks zero_hooks(zero_backend);
+    zero_backend.BeginSession(zero_spec);
+    roots = RootRaySource::FromHost(batch);
+    auto zero_handle = zero_backend.TraceLayer(roots);
+    ASSERT_NE(zero_handle, nullptr);
+    ASSERT_EQ(zero_hooks.ReadbackRootW(weights, batch.count), batch.count);
+    EXPECT_EQ(*std::max_element(weights.begin(), weights.end()), 0.f);
+    EXPECT_EQ(zero_handle->ContinuationCount(), 0u);
+    zero_backend.EndSession();
   };
   check(false);
   check(true);

@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 #include "core/shared/pcg_shared.h"
@@ -129,7 +130,7 @@ TEST(FullFaceSunEntry, UnequalAreaMeasureAndUnclampedWeight) {
   for (uint32_t i = 0; i < 60000; ++i) {
     lm_pcg::PcgStream stream{ 777u, i, 4u };
     float point[3];
-    auto sample = lumice::sun_entry::Sample(stream, direction, normals, areas, vertices, 0, 3, point);
+    auto sample = lumice::sun_entry::SampleRestricted(stream, direction, normals, areas, vertices, 0, 3, point);
     if (sample.triangle >= 2u) {
       ADD_FAILURE() << "sampled excluded triangle";
       continue;
@@ -154,7 +155,7 @@ TEST(FullFaceSunEntry, BackfacesZeroAndTinyPositiveProjection) {
     const float direction[]{ cosine, 0, 1 };
     lm_pcg::PcgStream stream{ 13u, 123u, 0 };
     float point[3];
-    const auto sample = lumice::sun_entry::Sample(stream, direction, normals, areas, vertices, 0, 2, point);
+    const auto sample = lumice::sun_entry::SampleRestricted(stream, direction, normals, areas, vertices, 0, 2, point);
     EXPECT_EQ(sample.triangle, 0u);
     EXPECT_EQ(sample.weight, std::max(cosine, 0.f));
     EXPECT_EQ(stream.slot, 3u);
@@ -179,6 +180,21 @@ TEST(FullFaceSunEntry, StockPathPreservesCoordinatesWeightsAndNextDraw) {
   }
 }
 
+TEST(FullFaceSunEntry, OnlyANegativeFirstAreaIsAModeTag) {
+  const float areas[]{ std::numeric_limits<float>::quiet_NaN(), 1 };
+  const float normals[]{ 0, 0, -1, 0, 0, -1 };
+  const float vertices[18]{};
+  const float direction[]{ 0, 0, 1 };
+  lm_pcg::PcgStream original{ 17, 23, 0 }, candidate = original;
+  float a[3], b[3], projected, surface;
+  const auto triangle =
+      lm_pcg::sample_projected_entry(original, direction, normals, areas, vertices, 0, 2, a, projected, surface);
+  const auto sample = lumice::sun_entry::Sample(candidate, direction, normals, areas, vertices, 0, 2, b);
+  EXPECT_EQ(sample.triangle, triangle);
+  EXPECT_EQ(candidate.slot, original.slot);
+  EXPECT_EQ(std::memcmp(a, b, sizeof(a)), 0);
+}
+
 TEST(FullFaceSunEntry, LabelSupportAndLiveGeometry) {
   const auto crystal = lumice::Crystal::CreatePrism(3.f);
   lumice::AxisDistribution axis{};
@@ -195,6 +211,7 @@ TEST(FullFaceSunEntry, LabelSupportAndLiveGeometry) {
   std::vector<lumice::detail::EntrySubTri> tris(lumice::detail::CountEntrySubTris(crystal.CfGeom()));
   lumice::detail::BuildEntrySubTris(crystal.CfGeom(), tris.data());
   ASSERT_TRUE(lumice::detail::RestrictEntryAreas(crystal, filter.get(), tris.data(), tris.size()));
+  EXPECT_LT(tris.front().area, 0.f);
   for (const auto& tri : tris) {
     EXPECT_EQ(tri.area > 0, crystal.GetFn(tri.face_id) >= 3);
   }
@@ -246,4 +263,68 @@ TEST(FullFaceSunEntry, CompactionKeepsRecorderAndHotStateTogether) {
   EXPECT_EQ(rays.ComponentAt(0), 4u);
   EXPECT_EQ(rays[2].root_ray_idx_, 0u);
   EXPECT_EQ(rays.RecorderAt(2).data_[0], 3);
+}
+
+TEST(FullFaceSunEntry, IntegerMassFastPathAndTinyAreaRefinement) {
+  const float simple[]{ 1, 2, -4 };
+  const auto exact = lumice::sun_entry::Prepare(simple, 0, 3);
+  EXPECT_EQ(exact.total_mass, 3u);
+  const float general[]{ 1, 1.5f, -4 };
+  const auto masses = lumice::sun_entry::Prepare(general, 0, 3);
+  EXPECT_FALSE(masses.common_mantissa);
+  EXPECT_EQ(masses.total_mass, 5u * (1u << 22u));
+  // Tickets on both sides of the exact 1 : 1.5 partition, without rounding
+  // a CDF boundary or exercising the random refinement on this direct path.
+  for (uint32_t ticket : { 0u, (1u << 23u) - 1u, 1u << 23u, 5u * (1u << 22u) - 1u }) {
+    EXPECT_EQ(lumice::sun_entry::ChooseFromWord(2u * masses.total_mass + ticket, general, 0, 3, masses),
+              ticket < (1u << 23u) ? 0u : 1u);
+  }
+  const float awkward[]{ 1, std::nextafter(2.f, 0.f), -4 };
+  EXPECT_GT(lumice::sun_entry::Prepare(awkward, 0, 3).total_mass, 0u);
+  const float tiny[]{ 1, std::numeric_limits<float>::denorm_min(), -4 };
+  EXPECT_EQ(lumice::sun_entry::Prepare(tiny, 0, 3).total_mass, 0u);
+  // A nonzero full state with six leading zero words demonstrates that the
+  // refinement has no counter-permutation zero-prefix prohibition.
+  lumice::sun_entry::Bits bits{};
+  bits.state[1] = 1;
+  EXPECT_TRUE(lumice::sun_entry::Accept(bits, std::numeric_limits<float>::denorm_min(), 1));
+}
+
+TEST(FullFaceSunEntry, NecessarySupportContainsEveryAcceptedShortPath) {
+  const auto crystal = lumice::Crystal::CreatePrism(2.f);
+  lumice::AxisDistribution axis{};
+  for (uint8_t symmetry = 0; symmetry < 8; ++symmetry) {
+    lumice::FilterConfig config{};
+    config.action_ = lumice::FilterConfig::kFilterIn;
+    config.symmetry_ = symmetry;
+    lumice::RaypathFilterParam literal{};
+    literal.raypath_ = { 3, 1, 5 };
+    lumice::EntryExitFilterParam ends{};
+    ends.entry_ = 1;
+    ends.exit_ = 3;
+    for (const auto& param : { lumice::SimpleFilterParam{ literal }, lumice::SimpleFilterParam{ ends } }) {
+      config.param_ = param;
+      const auto filter = lumice::FilterSpec::Create(config, crystal, axis);
+      const auto support = filter->EntryFaces();
+      EXPECT_TRUE(support.has_value());
+      if (!support) {
+        continue;
+      }
+      size_t accepted = 0;
+      for (lumice::IdType first = 1; first <= 8; ++first) {
+        for (lumice::IdType middle = 1; middle <= 8; ++middle) {
+          for (lumice::IdType last = 1; last <= 8; ++last) {
+            lumice::RaypathRecorder recorder;
+            recorder.Clear();
+            recorder << first << middle << last;
+            if (filter->Check(lumice::RaySeg{}, recorder)) {
+              ++accepted;
+              EXPECT_TRUE(std::binary_search(support->begin(), support->end(), first)) << int(symmetry);
+            }
+          }
+        }
+      }
+      EXPECT_GT(accepted, 0u) << int(symmetry);
+    }
+  }
 }

@@ -1634,11 +1634,8 @@ __global__ void transit_multi_ms_kernel(
   const uint32_t tri_id = entry_sample.triangle;
   uint16_t to_face_u16 = shape_tri_cnt == 0u || entry_sample.weight == 0 ? kInvalidIdU16 : d_tri_to_poly_ray[tri_id];
 
-  // Carried weight × this (layer, ci)'s ray-allocation correction: the
-  // continuation layer re-deals its rays, so it owes its own host-computed
-  // factor (1.0f under proportional allocation, an exact multiply) — times the
-  // projected-area entry weight A / (S/2), as in gen_root_kernel: a continuation
-  // ray meets the NEW crystal with the same missing A(o,g,d) factor.
+  // Carried weight and this population's allocation correction times the
+  // new crystal's shared entry proposal factor, including exact zero misses.
   float w = d_cont_w_in[tid] * gp.alloc_correction * entry_sample.weight;
   uint32_t to_face_u32;
   if (to_face_u16 == kInvalidIdU16) {
@@ -1878,11 +1875,8 @@ __global__ void gen_root_kernel(float* __restrict__ d_root_d,           // 3 × 
   const uint32_t tri_id = entry_sample.triangle;
   uint16_t to_face_u16 = shape_tri_cnt == 0u || entry_sample.weight == 0 ? kInvalidIdU16 : d_tri_to_poly_ray[tri_id];
 
-  // Per-ray spd weight × this dispatch's ray-allocation correction
-  // (host-computed; 1.0f under proportional allocation, an exact multiply)
-  // × the projected-area entry weight A / (S/2) (lm_pcg::entry_weight —
-  // the formula CPU InitRay_p_fid and the Metal kernels multiply in). Every ray
-  // is traced; the wavelength correction restores uniform pool mass.
+  // Spectral/allocation birth weight times the shared entry proposal factor.
+  // Restricted Sun factors are unclamped; exact zero misses keep their lane.
   float weight = d_wl_pool[wl_idx].spd_weight * gp.alloc_correction * entry_sample.weight
                  * lamp_correction;
   uint32_t to_face_u32;

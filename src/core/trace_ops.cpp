@@ -132,6 +132,11 @@ bool RestrictEntryAreas(const Crystal& crystal, const FilterSpec* filter, EntryS
       triangle.area = -triangle.area;
     }
   }
+  // A proper subset always has an excluded positive-area triangle. Put it
+  // first as the O(1) proposal tag; polygon ids travel with each triangle.
+  const auto first_excluded =
+      std::find_if(triangles, triangles + count, [](const auto& triangle) { return triangle.area < 0; });
+  std::iter_swap(triangles, first_excluded);
   return true;
 }
 
@@ -184,20 +189,35 @@ void InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr, const Fi
   detail::BuildEntrySubTris(cf, subtri);
 
   if (detail::RestrictEntryAreas(curr_crystal, entry_filter, subtri, subtri_cnt)) {
-    std::vector<float> normals, areas, vertices;
-    for (size_t i = 0; i < subtri_cnt; ++i) {
-      normals.insert(normals.end(), subtri[i].n, subtri[i].n + 3);
-      areas.push_back(subtri[i].area);
-      vertices.insert(vertices.end(), subtri[i].v, subtri[i].v + 9);
+    float area_stack[kMaxSubTris];
+    std::unique_ptr<float[]> area_heap;
+    float* areas = area_stack;
+    if (subtri_cnt > kMaxSubTris) {
+      area_heap = std::make_unique<float[]>(subtri_cnt);
+      areas = area_heap.get();
     }
+    for (size_t i = 0; i < subtri_cnt; ++i) {
+      areas[i] = subtri[i].area;
+    }
+    const auto measure = sun_entry::Prepare(areas, 0u, static_cast<uint32_t>(subtri_cnt));
     auto& random = RandomNumberGenerator::GetInstance();
+    sun_entry::Bits bits{};
+    bool first = true;
     for (auto& ray : ray_buf) {
-      lm_pcg::PcgStream stream{ random.GetRawBits(), 0u, 0u };
-      const auto entry = sun_entry::Sample(stream, ray.d_, normals.data(), areas.data(), vertices.data(), 0u,
-                                           static_cast<uint32_t>(subtri_cnt), ray.p_);
-      ray.w_ *= entry.weight;
+      // Reserve the stock categorical slot on every root. Refinement uses its
+      // own batch-local stream; the native two point draws retain their slots.
+      const uint32_t seed = random.GetRawBits();
+      if (first) {
+        bits = sun_entry::MakeBits(seed ^ 0x4cf5ad43u);
+        first = false;
+      }
+      const auto selected = measure.total_mass ?
+                                sun_entry::ChooseFromWord(seed, areas, 0u, static_cast<uint32_t>(subtri_cnt), measure) :
+                                sun_entry::Choose(bits, areas, 0u, static_cast<uint32_t>(subtri_cnt), measure);
+      SampleTrianglePoint(subtri[selected].v, ray.p_);
+      ray.w_ *= sun_entry::Weight(ray.d_, subtri[selected].n, measure);
       ray.from_face_ = kInvalidId;
-      ray.to_face_ = ray.w_ == 0 ? kInvalidId : subtri[entry.triangle].face_id;
+      ray.to_face_ = ray.w_ == 0 ? kInvalidId : subtri[selected].face_id;
     }
     return;
   }

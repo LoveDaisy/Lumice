@@ -1627,6 +1627,7 @@ TEST(MetalFullFaceSunEntry, NativeHostAndContinuationRoots) {
       EnableDeviceGenForStatisticalParity();
     }
     auto scene = MakeMetalScene(4, 2);
+    scene.light_source_.spectrum_ = std::vector<WlParam>{ { 550.f, 1.f } };
     for (auto& layer : scene.ms_) {
       auto& setting = layer.setting_[0];
       SetUniformOrientation(setting);
@@ -1658,6 +1659,20 @@ TEST(MetalFullFaceSunEntry, NativeHostAndContinuationRoots) {
     ASSERT_EQ(hooks.ReadbackRootP(points, batch.count), 3 * batch.count);
     size_t zero = 0, positive = 0;
     const auto crystal = Crystal::CreatePrism(1.f);
+    std::vector<float> directions;
+    ASSERT_EQ(hooks.ReadbackGenDirs(directions, batch.count), 3 * batch.count);
+    const auto geometry = test_support::BuildPresentFaceGeom(crystal.CfGeom());
+    const double half_surface = test_support::ComputeSurfaceArea(geometry) * .5;
+    size_t admitted_face = 0;
+    double admitted_area = 0;
+    for (size_t face = 0; face < geometry.size(); ++face) {
+      if (crystal.GetFn(static_cast<IdType>(face)) == 3) {
+        admitted_face = face;
+        for (const auto& triangle : geometry[face].tris) {
+          admitted_area += triangle.area3d;
+        }
+      }
+    }
     for (size_t i = 0; i < batch.count; ++i) {
       if (weights[i] == 0) {
         ++zero;
@@ -1666,6 +1681,11 @@ TEST(MetalFullFaceSunEntry, NativeHostAndContinuationRoots) {
         ++positive;
         EXPECT_EQ(crystal.GetFn(static_cast<IdType>(faces[i])), 3);
       }
+      const auto& normal = geometry[admitted_face].tris.front().n;
+      const double cosine =
+          -(directions[3 * i] * normal[0] + directions[3 * i + 1] * normal[1] + directions[3 * i + 2] * normal[2]);
+      const double expected = std::max(cosine, 0.) * admitted_area / half_surface;
+      EXPECT_NEAR(weights[i], expected, 2e-6);
       EXPECT_TRUE(std::isfinite(weights[i]));
     }
     EXPECT_GT(zero, 0u);
@@ -1686,6 +1706,35 @@ TEST(MetalFullFaceSunEntry, NativeHostAndContinuationRoots) {
       }
     }
     metal.EndSession();
+    // The side union has more than half the total surface at this height.
+    // Native and host-generated roots must retain physically valid weights >1.
+    for (auto& layer : scene.ms_) {
+      layer.setting_[0].filter_.symmetry_ = FilterConfig::kSymP;
+    }
+    MetalTraceBackend side_backend;
+    MetalTraceBackendTestHooks side_hooks(side_backend);
+    side_backend.BeginSession(spec);
+    roots = RootRaySource::FromHost(batch);
+    auto side = side_backend.TraceLayer(roots);
+    ASSERT_NE(side, nullptr);
+    ASSERT_EQ(side_hooks.ReadbackRootW(weights, batch.count), batch.count);
+    EXPECT_GT(*std::max_element(weights.begin(), weights.end()), 1.f);
+    side_backend.EndSession();
+    // A zero birth/carried weight is the representable state produced by
+    // underflow as well as an explicitly zero spectral weight. Valid sampled
+    // face metadata must never let that state allocate continuation roots.
+    SessionSpec zero_spec = spec;
+    zero_spec.wl.weight_ = 0.f;
+    MetalTraceBackend zero_backend;
+    MetalTraceBackendTestHooks zero_hooks(zero_backend);
+    zero_backend.BeginSession(zero_spec);
+    roots = RootRaySource::FromHost(batch);
+    auto zero_handle = zero_backend.TraceLayer(roots);
+    ASSERT_NE(zero_handle, nullptr);
+    ASSERT_EQ(zero_hooks.ReadbackRootW(weights, batch.count), batch.count);
+    EXPECT_EQ(*std::max_element(weights.begin(), weights.end()), 0.f);
+    EXPECT_EQ(zero_handle->ContinuationCount(), 0u);
+    zero_backend.EndSession();
   };
   check(false);
   check(true);
