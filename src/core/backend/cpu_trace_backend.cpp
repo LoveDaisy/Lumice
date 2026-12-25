@@ -147,11 +147,11 @@ void TraceCrystalBatch(RandomNumberGenerator& rng, const CrystalTraceSpec& cryst
     } else if (batch.first_ms) {
       InitRayFirstMs(rng, batch.sun_param, batch.wl_param, curr_ray_num,                     //
                      crystal_spec.crystal, crystal_spec.crystal_id, crystal_spec.axis_dist,  //
-                     workspace, buffers.all_data, batch.weight_correction);
+                     workspace, buffers.all_data, batch.weight_correction, batch.filter_spec);
     } else {
       InitRayOtherMs(rng, buffers.prev_init, curr_ray_num,                                   //
                      crystal_spec.crystal, crystal_spec.crystal_id, crystal_spec.axis_dist,  //
-                     workspace, buffers.all_data, buffers.init_ray_offset, batch.weight_correction);
+                     workspace, buffers.all_data, buffers.init_ray_offset, batch.weight_correction, batch.filter_spec);
     }
 
     for (size_t i = 0; i < batch.max_hits; i++) {
@@ -161,10 +161,10 @@ void TraceCrystalBatch(RandomNumberGenerator& rng, const CrystalTraceSpec& cryst
       // past depth 0: without it, curr_batch_size at i >= 1 is always 0.
       RayBuffer init_for_collect[2]{};
       std::swap(init_for_collect[1], buffers.cont_collect);
-      TraceCrystalHit(
-          rng,
-          { crystal_spec.crystal, crystal_spec.refractive_index, batch.ms_info, batch.filter_spec, batch.color_groups },
-          workspace, init_for_collect, [](RayBuffer&) {});
+      TraceCrystalHit(rng,
+                      { crystal_spec.crystal, crystal_spec.refractive_index, batch.ms_info, batch.filter_spec,
+                        batch.color_groups, true },
+                      workspace, init_for_collect, [](RayBuffer&) {});
       std::swap(init_for_collect[1], buffers.cont_collect);
 
       // Count history and collect outgoing records from the live workspace.

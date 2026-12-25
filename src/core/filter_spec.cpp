@@ -1,9 +1,11 @@
 #include "core/filter_spec.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -177,6 +179,25 @@ class NoneSpec : public FilterSpec {
   }
 };
 
+std::vector<IdType> OrbitEntryFaces(const RaypathOrbit& orbit) {
+  std::vector<IdType> path;
+  for (size_t i = 0; i < orbit.canonical_.size_; ++i) {
+    path.push_back(orbit.canonical_.data_[i]);
+  }
+  std::vector<IdType> result;
+  if (path.empty()) {
+    return result;
+  }
+  for (const auto& member :
+       ExpandRaypathByPeriod(path, orbit.symmetry_, orbit.sigma_a_, orbit.d_applicable_, orbit.p_retained_,
+                             orbit.b_applicable_, orbit.fn_period_, orbit.geom_symmetry_)) {
+    result.push_back(member.front());
+  }
+  std::sort(result.begin(), result.end());
+  result.erase(std::unique(result.begin(), result.end()), result.end());
+  return result;
+}
+
 class RaypathSpec : public FilterSpec {
  public:
   RaypathSpec(const Crystal& crystal, const std::vector<IdType>& rp, uint8_t symmetry, int sigma_a, bool d_applicable,
@@ -186,6 +207,9 @@ class RaypathSpec : public FilterSpec {
   bool Match(const RaySeg& /*ray*/, const RaypathRecorder& rec, const uint8_t* arena) const override {
     return orbit_.Contains(rec, arena);
   }
+
+ protected:
+  std::optional<std::vector<IdType>> MatchEntryFaces() const override { return OrbitEntryFaces(orbit_); }
 
  private:
   RaypathOrbit orbit_;
@@ -229,6 +253,11 @@ class EntryExitSpec : public FilterSpec {
     }
     // ee is inline-only by construction → arena=nullptr.
     return orbit_.Contains(ee, nullptr);
+  }
+
+ protected:
+  std::optional<std::vector<IdType>> MatchEntryFaces() const override {
+    return has_entry_ ? std::optional<std::vector<IdType>>(OrbitEntryFaces(orbit_)) : std::nullopt;
   }
 
  private:
@@ -336,6 +365,35 @@ class ComplexSpec : public FilterSpec {
       *out_matched = (mask != 0);
     }
     return mask;
+  }
+
+ protected:
+  std::optional<std::vector<IdType>> MatchEntryFaces() const override {
+    std::vector<IdType> result;
+    for (const auto& clause : filters_) {
+      std::optional<std::vector<IdType>> intersection;
+      for (const auto& term : clause) {
+        auto faces = term->EntryFaces();
+        if (!faces) {
+          continue;
+        }
+        if (!intersection) {
+          intersection = std::move(faces);
+          continue;
+        }
+        std::vector<IdType> next;
+        std::set_intersection(intersection->begin(), intersection->end(), faces->begin(), faces->end(),
+                              std::back_inserter(next));
+        intersection = std::move(next);
+      }
+      if (!intersection) {
+        return std::nullopt;
+      }
+      result.insert(result.end(), intersection->begin(), intersection->end());
+    }
+    std::sort(result.begin(), result.end());
+    result.erase(std::unique(result.begin(), result.end()), result.end());
+    return result;
   }
 
  private:

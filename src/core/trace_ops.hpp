@@ -9,6 +9,7 @@
 #include "config/sim_data.hpp"
 #include "core/chain_id_table.hpp"
 #include "core/crystal.hpp"
+#include "core/filter_spec.hpp"
 #include "core/math.hpp"
 #include "core/shape_sample.hpp"
 namespace lumice {
@@ -49,7 +50,7 @@ class SegmentHistory {
 
 // Sample crystal origin (p, from_face_, to_face_). Direction d MUST already
 // be set on the buffer.
-void InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr);
+void InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr, const FilterSpec* entry_filter = nullptr);
 
 // Set initial direction d (sampled from light source), weight w, and
 // prev_ray_idx for `ray_num` rays. `weight_correction` is the ray-allocation
@@ -75,7 +76,7 @@ void InitRay_other_info(const Crystal& curr_crystal, size_t curr_crystal_id, siz
 void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, const WlParam& wl_param,
                     size_t curr_ray_num, const Crystal& curr_crystal, size_t curr_crystal_id,
                     const AxisDistribution& crystal_axis, RayBuffer buffer_data[2], SegmentHistory all_data,
-                    float weight_correction = 1.0f);
+                    float weight_correction = 1.0f, const FilterSpec* entry_filter = nullptr);
 
 // Non-first MS layer init: copy continuation rays from init_data, sample a
 // fresh crystal orientation per ray, rotate d into crystal-local, sample p,
@@ -86,7 +87,7 @@ void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, con
 void InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], size_t curr_ray_num,
                     const Crystal& curr_crystal, size_t curr_crystal_id, const AxisDistribution& crystal_axis,
                     RayBuffer buffer_data[2], SegmentHistory all_data, size_t& init_ray_offset,
-                    float weight_correction = 1.0f);
+                    float weight_correction = 1.0f, const FilterSpec* entry_filter = nullptr);
 
 // One hit: refract+reflect (HitSurface) -> propagate, fan out into
 // buffer_data[1] (2x input size). buffer_data[0] is consumed (size_=0).
@@ -281,6 +282,10 @@ size_t CountEntrySubTris(const CrystalGeom& cf);
 // are degenerate (collapsed/collinear, area == 0) gets a zero normal instead
 // of a NaN one — its area already zeroes its selection weight downstream.
 void BuildEntrySubTris(const CrystalGeom& cf, EntrySubTri* out);
+
+// Tag excluded physical areas negative only when entry support is nonempty
+// and proper. The shared entry sampler interprets this internal wire format.
+bool RestrictEntryAreas(const Crystal& crystal, const FilterSpec* filter, EntrySubTri* triangles, size_t count);
 }  // namespace detail
 
 
@@ -294,11 +299,25 @@ struct CrystalHitSpec {
   const MsInfo& ms;
   const FilterSpec* filter;
   const std::vector<ColorSpecGroup>* colors;
+  bool sun_entry = false;
 };
 
 template <class SelectChildren>
 void TraceCrystalHit(RandomNumberGenerator& rng, const CrystalHitSpec& spec, RayBuffer buffers[2],
                      RayBuffer init_data[2], SelectChildren&& select_children) {
+  // History already retains every launched root. Drop exact zero-weight
+  // entry misses from active transport before fan-out, retaining denominators.
+  if (spec.sun_entry && spec.filter != nullptr && spec.filter->EntryFaces().has_value()) {
+    auto& active = buffers[0];
+    for (size_t i = 0; i < active.size_;) {
+      if (active[i].w_ == 0 && active[i].to_face_ == kInvalidId) {
+        active.SwapRayWithRecorder(i, active.size_ - 1);
+        --active.size_;
+      } else {
+        ++i;
+      }
+    }
+  }
   TraceRayBasicInfo(spec.crystal, spec.refractive_index, buffers[0].size_, buffers);
   select_children(buffers[1]);
   FillRayOtherInfo(spec.crystal, buffers);

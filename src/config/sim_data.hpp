@@ -91,6 +91,10 @@ struct RayBuffer {
   // to pre-331.3 (rendering unchanged).
   void SwapRay(size_t i, size_t j);
 
+  // In-layer compaction retains the current path (including arena ownership).
+  // Both slots belong to this buffer, so swapping the recorder POD is enough.
+  void SwapRayWithRecorder(size_t i, size_t j);
+
   // ---- Per-ray raypath chain id (raypath-analysis foundation) ----
   // A second cross-MS-layer per-ray column beside components_, carrying the
   // uint32 id of the interned raypath chain the ray has accumulated so far

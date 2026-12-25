@@ -28,6 +28,7 @@
 #include "core/shared/lat_path_selection.hpp"
 #include "core/simulator.hpp"
 #include "core/trace_ops.hpp"
+#include "support/incidence_sampling_oracle.hpp"
 #include "util/illuminant.hpp"
 #include "util/queue.hpp"
 
@@ -2054,15 +2055,60 @@ struct RootTally {
   std::map<IdType, double> birth;  // Σ birth weight (BirthWeightOf), by the same key
 };
 
-RootTally TallyRoots(const RayBuffer& all_data, const std::vector<Crystal>& crystals) {
+RootTally TallyRoots(const RayBuffer& all_data, const std::vector<Crystal>& crystals,
+                     const SceneConfig* scene = nullptr) {
   RootTally t;
+  std::map<IdType, std::pair<double, size_t>> restricted_birth;
   for (size_t i = 0; i < all_data.size_; i++) {
     if (!IsRootSegmentAt(all_data, i)) {
       continue;
     }
     const auto& r = all_data[i];
     t.count[r.crystal_idx_]++;
+    if (scene) {
+      const auto& crystal = crystals.at(r.crystal_idx_);
+      const auto& setting = scene->ms_[0].setting_.at(r.crystal_idx_);
+      const auto filter = FilterSpec::Create(setting.filter_, crystal, setting.crystal_.axis_);
+      const auto support = filter->EntryFaces();
+      if (support && !support->empty()) {
+        const auto faces = test_support::BuildPresentFaceGeom(crystal.CfGeom());
+        double admitted = 0;
+        const double surface = test_support::ComputeSurfaceArea(faces);
+        for (size_t f = 0; f < faces.size(); ++f) {
+          if (std::find(support->begin(), support->end(), crystal.GetFn(static_cast<IdType>(f))) != support->end()) {
+            for (const auto& triangle : faces[f].tris) {
+              admitted += triangle.area3d;
+            }
+          }
+        }
+        if (admitted > 0 && admitted < surface) {
+          auto& observed = restricted_birth[r.crystal_idx_];
+          if (r.to_face_ != kInvalidId && r.w_ > 0) {
+            const auto& normal = faces.at(r.to_face_).normal;
+            const double cosine = -(normal[0] * r.d_[0] + normal[1] * r.d_[1] + normal[2] * r.d_[2]);
+            const double factor = std::max(0., cosine) * admitted / (surface * .5);
+            EXPECT_GT(factor, 0.);
+            if (factor > 0) {
+              observed.first += r.w_ / factor;
+              ++observed.second;
+            }
+          } else {
+            EXPECT_EQ(r.w_, 0);
+          }
+          continue;
+        }
+      }
+    }
     t.birth[r.crystal_idx_] += BirthWeightOf(r, crystals);
+  }
+  // Allocation birth weight is constant within each entry of these one-line
+  // spectrum fixtures. Recover it from positive roots; zero-projection attempts
+  // still carry that emitted charge, although their transport weight is zero.
+  for (const auto& [id, observed] : restricted_birth) {
+    EXPECT_GT(observed.second, 0u);
+    if (observed.second) {
+      t.birth[id] = t.count.at(id) * observed.first / observed.second;
+    }
   }
   return t;
 }
@@ -2501,7 +2547,7 @@ TEST(RayAllocationOnline, EachBatchDealsByWhatTheBatchesBeforeItMeasuredAndCharg
   const auto prisms = PrismsOfHeights({ 1.0f, 1.0f, 1.0f });
   std::vector<RootTally> roots;
   for (const auto& all_data : out.all_data) {
-    roots.push_back(TallyRoots(all_data, prisms));
+    roots.push_back(TallyRoots(all_data, prisms, &scene));
   }
   // Batch 0: the cold start, 2000 each.
   EXPECT_EQ(roots[0].count.at(0), 2000u);
@@ -2547,7 +2593,7 @@ TEST(RayAllocationOnline, EmittedEnergyIsTheExactChargeWhenTheRelativeFloorBinds
   constexpr size_t kN = 6000;
   auto out = RunLegacy(scene, kN, 1, 31, online);
   ASSERT_EQ(out.batches.size(), 1u);
-  const auto roots = TallyRoots(out.all_data[0], PrismsOfHeights({ 1.0f, 1.0f, 1.0f }));
+  const auto roots = TallyRoots(out.all_data[0], PrismsOfHeights({ 1.0f, 1.0f, 1.0f }), &scene);
   ASSERT_EQ(roots.count.size(), 3u);
   const double q_total = static_cast<double>(q[0]) + q[1] + q[2];
   EXPECT_NEAR(static_cast<double>(roots.count.at(1)), kN * q[1] / q_total, 1.0) << "dealt by the floored q";

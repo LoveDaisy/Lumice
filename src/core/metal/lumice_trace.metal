@@ -13,6 +13,7 @@ using namespace metal;
 // keeps its historical unqualified call sites via the `using namespace lm_pcg`
 // directive below.
 #include "../shared/pcg_shared.h"
+#include "../shared/sun_entry_shared.h"
 #include "../shared/divergent_shared.h"
 #include "../shared/lamp_path_shared.h"
 #include "../shared/spectral_sampling_shared.h"
@@ -1600,18 +1601,17 @@ kernel void gen_root_kernel(
   //    surface area S) ride the same walk: S must be summed per ray, not per
   //    dispatch, because rays of one dispatch draw different pool shapes.
   float p[3];
-  float proj_sum;
-  float s_total;
-  uint tri_id = sample_projected_entry(stream, d_crystal, tri_norm, tri_area, tri_vtx,
-                                       tri_off, tri_cnt, p, proj_sum, s_total);
-  uint to_face = tri_cnt == 0u ? kInvalidId : tri_to_poly[tri_id];
+  const auto entry_sample = lumice::sun_entry::Sample(stream, d_crystal, tri_norm, tri_area, tri_vtx,
+                                                       tri_off, tri_cnt, p);
+  uint tri_id = entry_sample.triangle;
+  uint to_face = tri_cnt == 0u || entry_sample.weight == 0 ? kInvalidId : tri_to_poly[tri_id];
 
   // Per-ray spd weight × this dispatch's ray-allocation correction
   // (host-computed; 1.0f under proportional allocation, so the multiply is exact)
   // × the projected-area entry weight A / (S/2) (entry_weight, pcg_shared.h
   // — the formula CPU InitRay_p_fid multiplies in). Every ray is traced; none is
   // dropped for its orientation, so no lane idles on a rejected ray.
-  float weight = wl_pool[wl_idx].spd_weight * gp.alloc_correction * entry_weight(proj_sum, s_total) * lamp_correction;
+  float weight = wl_pool[wl_idx].spd_weight * gp.alloc_correction * entry_sample.weight * lamp_correction;
   if (to_face == kInvalidId) {
     // Mirrors InitRay_p_fid fallback (simulator.cpp:92-94): zero weight when
     // a triangle has no polygon backing so downstream HitSurface can drop it.
@@ -1738,18 +1738,17 @@ kernel void transit_root_kernel(
   //    weight: a continuation ray meets the NEW crystal with the same missing
   //    A(o,g,d) factor a root ray does.
   float p[3];
-  float proj_sum;
-  float s_total;
-  uint tri_id = sample_projected_entry(stream, d_crystal, tri_norm, tri_area, tri_vtx,
-                                       tri_off, tri_cnt, p, proj_sum, s_total);
-  uint to_face = tri_cnt == 0u ? kInvalidId : tri_to_poly[tri_id];
+  const auto entry_sample = lumice::sun_entry::Sample(stream, d_crystal, tri_norm, tri_area, tri_vtx,
+                                                       tri_off, tri_cnt, p);
+  uint tri_id = entry_sample.triangle;
+  uint to_face = tri_cnt == 0u || entry_sample.weight == 0 ? kInvalidId : tri_to_poly[tri_id];
 
   // 4. Carry continuation weight × this (layer, ci)'s ray-allocation correction
   //    (the continuation layer re-deals its rays, so it owes its own factor —
   //    1.0f under proportional allocation) × the projected-area entry weight
   //    A / (S/2), as in gen_root_kernel; mirror InitRay_p_fid fallback (zero
   //    weight when a triangle has no polygon backing).
-  float w = cont_w_in[tid] * gp.alloc_correction * entry_weight(proj_sum, s_total);
+  float w = cont_w_in[tid] * gp.alloc_correction * entry_sample.weight;
   if (to_face == kInvalidId) {
     w = 0.0f;
   }

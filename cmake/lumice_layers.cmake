@@ -80,6 +80,7 @@ set(LUMICE_LAYER_foundation_FILES
   core/shared/lm_shims.h
   core/shared/optics_shared.h
   core/shared/pcg_shared.h
+  core/shared/sun_entry_shared.h
   core/shared/projection_shared.h
   core/shared/ray_allocation_shared.hpp
   core/shared/traversal_shared.h

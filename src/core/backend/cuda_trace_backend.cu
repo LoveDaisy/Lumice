@@ -98,6 +98,7 @@
 #include "core/shared/lat_path_selection.hpp"  // SelectLatPath (single source)
 #include "core/shared/optics_shared.h"
 #include "core/shared/pcg_shared.h"
+#include "core/shared/sun_entry_shared.h"
 #include "core/shared/projection_shared.h"  // RectangularForward / FisheyeEqualAreaForward
 #include "core/shared/traversal_shared.h"
 #include "core/trace_ops.hpp"
@@ -1628,18 +1629,17 @@ __global__ void transit_multi_ms_kernel(
   //    array; every pool shape's tri_cnt is BeginSession-validated to fit
   //    (BuildGeomPool throws BackendUnavailableError on any shape > kMaxTriPerKernel).
   float p[3];
-  float proj_sum;
-  float s_total;
-  uint32_t tri_id = lm_pcg::sample_projected_entry(stream, d_crystal, d_tri_norm_ray, d_tri_area_ray,
-                                                 d_tri_vtx_ray, 0u, shape_tri_cnt, p, proj_sum, s_total);
-  uint16_t to_face_u16 = shape_tri_cnt == 0u ? kInvalidIdU16 : d_tri_to_poly_ray[tri_id];
+  const auto entry_sample = sun_entry::Sample(stream, d_crystal, d_tri_norm_ray, d_tri_area_ray,
+                                                d_tri_vtx_ray, 0u, shape_tri_cnt, p);
+  const uint32_t tri_id = entry_sample.triangle;
+  uint16_t to_face_u16 = shape_tri_cnt == 0u || entry_sample.weight == 0 ? kInvalidIdU16 : d_tri_to_poly_ray[tri_id];
 
   // Carried weight × this (layer, ci)'s ray-allocation correction: the
   // continuation layer re-deals its rays, so it owes its own host-computed
   // factor (1.0f under proportional allocation, an exact multiply) — times the
   // projected-area entry weight A / (S/2), as in gen_root_kernel: a continuation
   // ray meets the NEW crystal with the same missing A(o,g,d) factor.
-  float w = d_cont_w_in[tid] * gp.alloc_correction * lm_pcg::entry_weight(proj_sum, s_total);
+  float w = d_cont_w_in[tid] * gp.alloc_correction * entry_sample.weight;
   uint32_t to_face_u32;
   if (to_face_u16 == kInvalidIdU16) {
     w = 0.0f;
@@ -1873,18 +1873,17 @@ __global__ void gen_root_kernel(float* __restrict__ d_root_d,           // 3 × 
 
   // 3. Triangle area × facing weighted pick → uniform point on the chosen tri.
   float p[3];
-  float proj_sum;
-  float s_total;
-  uint32_t tri_id = lm_pcg::sample_projected_entry(stream, d_crystal, d_tri_norm_ray, d_tri_area_ray,
-                                                 d_tri_vtx_ray, 0u, shape_tri_cnt, p, proj_sum, s_total);
-  uint16_t to_face_u16 = shape_tri_cnt == 0u ? kInvalidIdU16 : d_tri_to_poly_ray[tri_id];
+  const auto entry_sample = sun_entry::Sample(stream, d_crystal, d_tri_norm_ray, d_tri_area_ray,
+                                                d_tri_vtx_ray, 0u, shape_tri_cnt, p);
+  const uint32_t tri_id = entry_sample.triangle;
+  uint16_t to_face_u16 = shape_tri_cnt == 0u || entry_sample.weight == 0 ? kInvalidIdU16 : d_tri_to_poly_ray[tri_id];
 
   // Per-ray spd weight × this dispatch's ray-allocation correction
   // (host-computed; 1.0f under proportional allocation, an exact multiply)
   // × the projected-area entry weight A / (S/2) (lm_pcg::entry_weight —
   // the formula CPU InitRay_p_fid and the Metal kernels multiply in). Every ray
   // is traced; the wavelength correction restores uniform pool mass.
-  float weight = d_wl_pool[wl_idx].spd_weight * gp.alloc_correction * lm_pcg::entry_weight(proj_sum, s_total)
+  float weight = d_wl_pool[wl_idx].spd_weight * gp.alloc_correction * entry_sample.weight
                  * lamp_correction;
   uint32_t to_face_u32;
   if (to_face_u16 == kInvalidIdU16) {
@@ -2716,7 +2715,7 @@ struct CudaTraceBackend::Impl {
   // polygon/triangle pool (incl. the tri_to_poly slot table) and updates
   // poly_cnt_/tri_cnt_. Call once per (layer,ci) before that ci's trace/transit.
   void EnsureGeomCapacity(size_t poly_cnt, size_t tri_cnt);
-  void UploadCrystalGeometry(const Crystal& crystal);
+  void UploadCrystalGeometry(const Crystal& crystal, const ScatteringSetting* entry_setting = nullptr);
 
   // 330.2 S6: lazily cudaMalloc the three fixed-size LUT buffers (called from
   // UploadLatLut). Rebuild + H2D-copy the LUT for the given axis distribution
@@ -3005,9 +3004,14 @@ namespace {
 // cf_geom-built crystal's face_id is always in range. Appends `tri_cnt`
 // triangles to the four SoA arrays (vtx: 9/tri, norm: 3/tri, area+tri2poly: 1/tri).
 void AppendCfGeomTriangles(const Crystal& crystal, size_t tri_cnt, std::vector<float>& vtx9,
-                           std::vector<float>& norm3, std::vector<float>& area, std::vector<uint16_t>& tri2poly) {
+                           std::vector<float>& norm3, std::vector<float>& area, std::vector<uint16_t>& tri2poly,
+                           const ScatteringSetting* entry_setting) {
   std::vector<detail::EntrySubTri> sub(tri_cnt);
   detail::BuildEntrySubTris(crystal.CfGeom(), sub.data());
+  if (entry_setting) {
+    auto filter = FilterSpec::Create(entry_setting->filter_, crystal, entry_setting->crystal_.axis_);
+    detail::RestrictEntryAreas(crystal, filter.get(), sub.data(), sub.size());
+  }
   for (size_t t = 0; t < tri_cnt; ++t) {
     vtx9.insert(vtx9.end(), sub[t].v, sub[t].v + 9);
     norm3.insert(norm3.end(), sub[t].n, sub[t].n + 3);
@@ -3017,7 +3021,7 @@ void AppendCfGeomTriangles(const Crystal& crystal, size_t tri_cnt, std::vector<f
 }
 }  // namespace
 
-void CudaTraceBackend::Impl::UploadCrystalGeometry(const Crystal& crystal) {
+void CudaTraceBackend::Impl::UploadCrystalGeometry(const Crystal& crystal, const ScatteringSetting* entry_setting) {
   // Per-CI geometry H2D, mirrors Metal UploadCrystal (metal_trace_backend.mm:1158).
   // Polygon-face slab geometry + triangle pool (for transit entry-point sampling)
   // + the tri_to_poly slot table. Updates poly_cnt_/tri_cnt_ to this crystal.
@@ -3054,7 +3058,7 @@ void CudaTraceBackend::Impl::UploadCrystalGeometry(const Crystal& crystal) {
   h_tri_norm.reserve(3 * tri_cnt);
   h_tri_area.reserve(tri_cnt);
   h_tri2poly.reserve(tri_cnt);
-  AppendCfGeomTriangles(crystal, tri_cnt, h_tri_vtx, h_tri_norm, h_tri_area, h_tri2poly);
+  AppendCfGeomTriangles(crystal, tri_cnt, h_tri_vtx, h_tri_norm, h_tri_area, h_tri2poly, entry_setting);
   CheckCuda(cudaMemcpy(d_tri_vtx_, h_tri_vtx.data(), 9 * tri_cnt * sizeof(float),
                        cudaMemcpyHostToDevice), "UploadCrystalGeometry cudaMemcpy d_tri_vtx");
   CheckCuda(cudaMemcpy(d_tri_norm_, h_tri_norm.data(), 3 * tri_cnt * sizeof(float),
@@ -3329,7 +3333,7 @@ void CudaTraceBackend::Impl::BuildGeomPool(const SceneConfig& scene, size_t ray_
         // not the crystal's triangle Mesh cache. face_id is the compact present-face
         // LOCAL id carried by each sub-tri (no PolygonFaceOfTri reverse lookup, no
         // kInvalidId path — always in range for a cf_geom-built crystal).
-        AppendCfGeomTriangles(crystal, tri_cnt, h_tri_vtx, h_tri_norm, h_tri_area, h_tri2poly);
+        AppendCfGeomTriangles(crystal, tri_cnt, h_tri_vtx, h_tri_norm, h_tri_area, h_tri2poly, scene.light_source_.lamp_ ? nullptr : &settings[ci]);
 
         pool_poly_off_.push_back(poly_acc);
         pool_poly_cnt_.push_back(static_cast<uint32_t>(poly_cnt));
@@ -4315,7 +4319,7 @@ Crystal CudaTraceBackend::Impl::PrepareGeometry(const SessionSpec& spec) {
     poly_cnt_ = pool_poly_cnt_[0];
     tri_cnt_ = pool_tri_cnt_[0];
   } else {
-    UploadCrystalGeometry(crystal_for_geom);
+    UploadCrystalGeometry(crystal_for_geom, spec.scene->light_source_.lamp_ ? nullptr : &ms_setting);
   }
   return crystal_for_geom;
 }
@@ -4630,7 +4634,7 @@ void CudaTraceBackend::Impl::BindCrystalGeometry(CrystalDispatch& crystal) {
   // geom_* below, so the kernels themselves are unchanged.
   if (disable_device_gen_) {
     crystal.ci_crystal_fb = std::make_unique<Crystal>(MakeCrystal(rng_, ms_setting.crystal_.param_));
-    UploadCrystalGeometry(*crystal.ci_crystal_fb);
+    UploadCrystalGeometry(*crystal.ci_crystal_fb, scene_->light_source_.lamp_ ? nullptr : &ms_setting);
     crystal.ci_cfg_id = (crystal.ci_crystal_fb->config_id_ == kInvalidId) ?
                             kInvalidIdU16 :
                             static_cast<uint32_t>(crystal.ci_crystal_fb->config_id_);
@@ -4768,7 +4772,8 @@ void CudaTraceBackend::Impl::PrepareRootInput(const LayerExecution& layer, const
       WlParam unit_weight_wl = wl_;
       unit_weight_wl.weight_ = 1.0f;
       InitRayFirstMs(rng_, scene_->light_source_.param_, unit_weight_wl, crystal.ci_n, *crystal.ci_crystal_fb,
-                     ms_layer_idx_, axis_dist, workspace, all_data);
+                     ms_layer_idx_, axis_dist, workspace, all_data, 1.0f,
+                     FilterSpec::Create(ms_setting.filter_, *crystal.ci_crystal_fb, axis_dist).get());
       for (size_t i = 0; i < crystal.ci_n; ++i) {
         const auto& r = all_data[i];
         pinned_dirs_[i * 3 + 0] = r.d_[0];

@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "config/filter_config.hpp"
@@ -87,10 +88,17 @@ class FilterSpec {
     return action_ == FilterConfig::kFilterIn ? matched : !matched;
   }
 
+  // Necessary entry labels. nullopt means unrestricted/unknown; an empty set
+  // admits no path. Exclusion cannot safely complement a necessary condition.
+  std::optional<std::vector<IdType>> EntryFaces() const {
+    return action_ == FilterConfig::kFilterIn ? MatchEntryFaces() : std::nullopt;
+  }
+
   static std::unique_ptr<FilterSpec> Create(const FilterConfig& config, const Crystal& crystal,
                                             const AxisDistribution& axis_dist);
 
  protected:
+  virtual std::optional<std::vector<IdType>> MatchEntryFaces() const { return std::nullopt; }
   // action_ is set by FilterSpec::Create after the derived class is fully
   // constructed; derived constructors must not depend on its value.
   FilterConfig::Action action_ = FilterConfig::kFilterIn;

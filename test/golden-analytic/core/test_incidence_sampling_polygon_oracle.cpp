@@ -897,5 +897,51 @@ TEST(DeviceSamplingPolygonOracle, DeviceEntryWeightMatchesOracleAndStaysBelowOne
   EXPECT_EQ(lm_pcg::entry_weight(0.0f, 0.0f), 0.0f);
 }
 
+TEST(FullFaceSunEntryOracle, WeightedIncidentMeasureAcrossGeometries) {
+  for (const auto& fixture : MakeFixtures()) {
+    const auto& crystal = fixture.crystal;
+    FilterConfig config{};
+    config.action_ = FilterConfig::kFilterIn;
+    config.symmetry_ = FilterConfig::kSymP;
+    RaypathFilterParam path{};
+    path.raypath_ = { 3, 5 };
+    config.param_ = SimpleFilterParam{ path };
+    const auto filter = FilterSpec::Create(config, crystal, AxisDistribution{});
+    const auto faces = test_support::BuildPresentFaceGeom(crystal.CfGeom());
+    const double half_surface = test_support::ComputeSurfaceArea(faces) * .5;
+    for (const auto& direction : CandidateDirections()) {
+      double expected = 0;
+      for (size_t i = 0; i < faces.size(); ++i) {
+        const auto label = crystal.GetFn(static_cast<IdType>(i));
+        if (label < 3 || label > 8) {
+          continue;
+        }
+        const double d[3]{ direction[0], direction[1], direction[2] };
+        for (const auto& triangle : faces[i].tris) {
+          expected += test_support::FanTriProjectedArea(triangle, d) / half_surface;
+        }
+      }
+      constexpr size_t samples = 16384;
+      RayBuffer rays;
+      rays.Reset(samples);
+      rays.size_ = samples;
+      for (auto& ray : rays) {
+        std::copy(direction.begin(), direction.end(), ray.d_);
+        ray.w_ = 1;
+      }
+      RandomNumberGenerator::GetInstance().SetSeed(17271);
+      InitRay_p_fid(crystal, &rays, filter.get());
+      double sum = 0, square = 0;
+      for (const auto& ray : rays) {
+        sum += ray.w_;
+        square += double(ray.w_) * ray.w_;
+      }
+      const double mean = sum / samples;
+      const double se = std::sqrt(std::max(0., square / samples - mean * mean) / samples);
+      EXPECT_NEAR(mean, expected, 7 * se + 2e-6) << fixture.label;
+    }
+  }
+}
+
 }  // namespace
 }  // namespace lumice

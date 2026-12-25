@@ -1766,6 +1766,78 @@ TEST(CudaEntryWeight, KShapePoolMeanWeightIsHalfOnEveryShape) {
   }
 }
 
+TEST(CudaFullFaceSunEntry, NativeHostAndContinuationRoots) {
+  const auto check = [&](bool host_gen) {
+    if (host_gen) {
+      test::SetEnvVar("LUMICE_DISABLE_DEVICE_GEN", "1");
+    } else {
+      test::UnsetEnvVar("LUMICE_DISABLE_DEVICE_GEN");
+    }
+    auto scene = MakeTwoLayerScene(4);
+    for (auto& layer : scene.ms_) {
+      auto& setting = layer.setting_[0];
+      RaypathFilterParam path{};
+      path.raypath_ = { 3, 5 };
+      setting.filter_.param_ = SimpleFilterParam{ path };
+      setting.filter_.action_ = FilterConfig::kFilterIn;
+      setting.filter_.symmetry_ = FilterConfig::kSymNone;
+    }
+    scene.ms_[0].prob_ = 1.f;
+    auto render = MakeRenderConfig();
+    SessionSpec spec{};
+    spec.scene = &scene;
+    spec.renders = { &render };
+    spec.wl = WlParam{ 550.f, 1.f };
+    spec.seed = 81273;
+    CudaTraceBackend metal;
+    metal.BeginSession(spec);
+    CudaTraceBackendTestHooks hooks(metal);
+    HostRayBatch batch{};
+    batch.count = 32768;
+    auto roots = RootRaySource::FromHost(batch);
+    auto handle = metal.TraceLayer(roots);
+    ASSERT_NE(handle, nullptr);
+    std::vector<float> weights, points;
+    std::vector<uint32_t> faces;
+    ASSERT_EQ(hooks.ReadbackRootW(weights, batch.count), batch.count);
+    ASSERT_EQ(hooks.ReadbackRootEntryPoint(points, faces, batch.count), batch.count);
+    size_t zero = 0, positive = 0;
+    const auto crystal = Crystal::CreatePrism(1.f);
+    for (size_t i = 0; i < batch.count; ++i) {
+      if (weights[i] == 0) {
+        ++zero;
+        EXPECT_EQ(faces[i], 0xffffffffu);
+      } else {
+        ++positive;
+        EXPECT_EQ(crystal.GetFn(static_cast<IdType>(faces[i])), 3);
+      }
+      EXPECT_TRUE(std::isfinite(weights[i]));
+    }
+    EXPECT_GT(zero, 0u);
+    EXPECT_GT(positive, 0u);
+    const size_t continuations = handle->ContinuationCount();
+    EXPECT_GT(continuations, 0u);
+    RecombineSpec recombine{};
+    roots = metal.Recombine(std::move(handle), recombine);
+    auto second = metal.TraceLayer(roots);
+    ASSERT_NE(second, nullptr);
+    ASSERT_EQ(hooks.ReadbackRootW(weights, continuations), continuations);
+    ASSERT_EQ(hooks.ReadbackRootEntryPoint(points, faces, continuations), continuations);
+    for (size_t i = 0; i < continuations; ++i) {
+      if (weights[i] == 0) {
+        EXPECT_EQ(faces[i], 0xffffffffu);
+      } else {
+        EXPECT_EQ(crystal.GetFn(static_cast<IdType>(faces[i])), 3);
+      }
+    }
+    metal.EndSession();
+  };
+  check(false);
+  check(true);
+  test::UnsetEnvVar("LUMICE_DISABLE_DEVICE_GEN");
+}
+
+
 }  // namespace
 }  // namespace lumice
 

@@ -73,6 +73,8 @@ class RandomNumberGenerator {
   //!   guards on the GPU paths and none on the CPU ones.
   float GetUniform();
 
+  uint32_t GetRawBits() { return generator_(); }
+
   //! @brief Draw a uniform index in `[0, n)`. The single owner of the GetUniform()-to-subscript
   //!   conversion; see detail::ClampUniformToIndex for the boundary contract and the measurement
   //!   behind it.
