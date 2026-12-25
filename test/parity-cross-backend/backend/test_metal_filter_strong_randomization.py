@@ -14,7 +14,8 @@ fix uploads a per-instance poly_fn table indexed by the ray's own polygon offset
 
 This test replays the ORIGINAL diagnosis scenario (the shared
 `degenerate_pipeline_gaussian_std0NN.json` configs, entry_exit 3->5, 400k rays)
-rather than a synthetic one, and pins two contracts across the std sweep:
+with explicit seed 1 to retain the GPU shape pool used to calibrate the
+nonzero-pixel comparison. It pins two contracts across the std sweep:
 
   1. Collapse signature: Metal filtered output is never zero at any std. This is
      the crisp regression teeth -- the bug produced an exact 0.
@@ -54,13 +55,15 @@ pytestmark = pytest.mark.skipif(
 
 _CONFIGS_DIR = get_project_root() / "test" / "e2e" / "configs"
 _TIMEOUT = 180
+_SEED = 1
 
 # std sweep from the 397.1 diagnosis. std <= 0.25 agreed across backends before
 # the fix; std >= 0.30 is where Metal collapsed to 0. Keep the full sweep so the
 # test characterises the whole curve, not just the broken tail.
 _STD_TAGS = ["020", "025", "030", "040", "050"]
 
-# Cross-backend magnitude band. Measured post-fix: Metal is deterministic and
+# Cross-backend magnitude band. Calibrated with Metal's former implicit seed 1:
+# Metal is deterministic and
 # runs +0.3% (std=0) to +3.5% (std=0.4-0.5) above CPU's per-run mean, with CPU
 # carrying ~1% run-to-run sampling noise. 0.15 leaves comfortable margin over
 # that while a collapse (Metal 0 -> rel diff 1.0) or gross regression trips it.
@@ -88,7 +91,7 @@ def _run_nonzero_pixels(config_path, backend, workdir):
     if out_img.exists():
         out_img.unlink()
     proc = subprocess.run(
-        [str(binary), "-f", str(config_path)],
+        [str(binary), "-f", str(config_path), "--seed", str(_SEED)],
         cwd=str(workdir),
         env=env,
         capture_output=True,
