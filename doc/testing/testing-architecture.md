@@ -2966,3 +2966,14 @@ overwriting the first red. Each remotely concluded run drops its source archive,
 including sync/queue failures. Completed staging diagnostics carry a completion marker and
 are retained for seven days, then pruned by subsequent invocations; directories without a
 completion marker (including unconfirmed process trees) are never automatically removed.
+
+## Offline MC verification tools
+
+The reusable [MC verification primitives](mc-verification.md) cover product-exact
+display and full-sky anchor evaluation through liblumice_testapi, offline CUDA
+per-kernel SASS comparison, world-space angular moments and independent prism
+support witnesses. Their [numerical boundaries](../geometry/mc-sampling-numerical-boundaries.md)
+separate scalar/color variance, finite support and ticket laws, continuation
+underflow, and multi-layer GPU repeatability. These tools supplement the test
+layers above; no finite scan or code-generation comparison closes a physical
+correctness claim by itself.

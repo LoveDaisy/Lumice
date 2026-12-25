@@ -1126,7 +1126,11 @@ shared_lib_stale_reason() { # artifacts...
   done
   # The stamp only ever moves the reference point forward, never back.
   if [[ -f ${SHARED_STAMP} && ${SHARED_STAMP} -nt ${ref} ]]; then ref=${SHARED_STAMP}; fi
-  newer=$(find src CMakeLists.txt cmake/CPM.cmake -newer "${ref}" -print 2>/dev/null | head -1)
+  # The test-only bridge and export declaration also feed these shared libraries.
+  # Other test sources do not: scanning all of test/ would rebuild for unrelated tests.
+  newer=$(find src CMakeLists.txt cmake/CPM.cmake cmake/export_surfaces.cmake \
+    test/support/lumice_test_api.h test/support/lumice_test_api.cpp \
+    -newer "${ref}" -print 2>/dev/null | head -1)
   if [[ -n ${newer} ]]; then printf 'stale (%s is newer)' "${newer}"; fi
 }
 
