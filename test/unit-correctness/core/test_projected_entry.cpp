@@ -743,10 +743,10 @@ TEST(FullFaceSunEntry, ReachableLengthDomainControlsExclusionPurity) {
   }
   lumice::EntryExitFilterParam exit{};
   exit.exit_ = 1;
-  for (const auto& term : { lumice::SimpleFilterParam{ exit },
+  for (const auto& term : {
 
-                            lumice::SimpleFilterParam{ lumice::DirectionFilterParam{ 0, 0, 10 } },
-                            lumice::SimpleFilterParam{ lumice::CrystalFilterParam{ 1 } } }) {
+           lumice::SimpleFilterParam{ lumice::DirectionFilterParam{ 0, 0, 10 } },
+           lumice::SimpleFilterParam{ lumice::CrystalFilterParam{ 1 } } }) {
     lumice::FilterConfig config{};
     config.action_ = lumice::FilterConfig::kFilterOut;
     config.param_ = term;
@@ -1046,4 +1046,40 @@ TEST(FullFaceSunEntry, QualityFixtureDecisionIdentity) {
       ++layer_index;
     }
   }
+}
+
+TEST(FullFaceSunEntry, OneHitExitIsKnownAndLongerExitCoverageStaysConservative) {
+  const auto crystal = lumice::Crystal::CreatePrism(2.f);
+  for (auto action : { lumice::FilterConfig::kFilterIn, lumice::FilterConfig::kFilterOut }) {
+    lumice::EntryExitFilterParam exit{};
+    exit.exit_ = 1;
+    lumice::FilterConfig config{};
+    config.action_ = action;
+    config.param_ = lumice::SimpleFilterParam{ exit };
+    auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, 1);
+    std::vector<lumice::IdType> oracle;
+    for (lumice::IdType face = 1; face <= 8; ++face) {
+      lumice::RaypathRecorder rec;
+      rec.Clear();
+      rec << face;
+      if (filter->Check(lumice::RaySeg{}, rec))
+        oracle.push_back(face);
+    }
+    EXPECT_EQ(AuditFaces(*filter), oracle);
+    std::vector<lumice::detail::EntrySubTri> tris(lumice::detail::CountEntrySubTris(crystal.CfGeom()));
+    lumice::detail::BuildEntrySubTris(crystal.CfGeom(), tris.data());
+    EXPECT_TRUE(lumice::detail::RestrictEntryAreas(crystal, filter.get(), tris.data(), tris.size()));
+    for (const auto& tri : tris)
+      EXPECT_EQ(tri.area > 0, std::binary_search(oracle.begin(), oracle.end(), crystal.GetFn(tri.face_id)));
+  }
+  lumice::ComplexFilterParam expr{};
+  for (lumice::IdType face = 1; face <= 8; ++face) {
+    lumice::EntryExitFilterParam exit{};
+    exit.exit_ = face;
+    expr.filters_.push_back({ { face, exit } });
+  }
+  lumice::FilterConfig config{};
+  config.action_ = lumice::FilterConfig::kFilterOut;
+  config.param_ = expr;
+  EXPECT_FALSE(lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, 2)->EntryFaces().has_value());
 }

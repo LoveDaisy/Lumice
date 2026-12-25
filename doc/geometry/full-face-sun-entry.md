@@ -23,7 +23,7 @@ Their possible record constraints help inclusion, but they provide no guaranteed
 matches for exclusion. Consequently clauses jointly covering every exit label
 are deliberately not recognized as exhaustive exclusions. This conservative
 boundary can retain extra entry faces, never remove a legal one. Literal
-one-hit paths, entry-only, length-only and None are decided by entry and length.
+one-hit paths and exit constraints, entry-only, length-only and None are decided by entry and length.
 Full physical support is represented by nullopt; an empty set is impossible.
 
 `RestrictEntryAreas` maps those labels through each live crystal's `GetFn` and

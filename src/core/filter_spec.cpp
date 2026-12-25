@@ -296,7 +296,7 @@ class EntryExitSpec : public FilterSpec {
       }
       domain.possible.push_back(std::move(pattern));
     }
-    if (!has_exit_)
+    if (!has_exit_ || length == 1)
       domain.certain = FirstLabels(domain.possible);
     return domain;
   }
