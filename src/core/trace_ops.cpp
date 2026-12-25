@@ -499,11 +499,8 @@ RayBuffer AllocateAllData(const SceneConfig& config, size_t ray_num) {
 // slots to spare. The relationship holds regardless of how many extra normal
 // children a hit produces, and no ray is dropped to achieve it.
 //
-// This is the same bound, for the same reason, that CpuTraceBackend already
-// applies to its own workspace pair (`workspace[1].Reset(layer_ray_num * 4)` in
-// cpu_trace_backend.cpp, whose comment records the ASan-diagnosed
-// heap-buffer-overflow that *2 caused there). That path was fixed and this one
-// was not — keep the two in step if either changes.
+// Both the default CPU workers and CpuTraceBackend call this helper, so their
+// workspace pairs share the same capacity bound.
 void ResetHitLoopBuffers(RayBuffer buffer_data[2], size_t ray_num, bool chain_id_enabled) {
   buffer_data[0].Reset(ray_num * 2, chain_id_enabled);
   // Read the capacity back rather than recomputing `ray_num * 2`: Reset is

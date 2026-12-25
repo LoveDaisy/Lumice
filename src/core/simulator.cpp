@@ -8,9 +8,11 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <random>
 #include <string>
 #include <thread>
 #include <variant>
@@ -140,22 +142,41 @@ static void SelectLampChildren(RayBuffer& children, const std::vector<uint32_t>&
 
 
 namespace {
-// Global atomic counter feeding `Simulator::effective_seed_` when the user-facing
-// `seed_` is 0 (task 260.6). `fetch_add(1) + 1u` maps the sequence 0,1,2,...
-// to 1,2,3,..., guaranteeing the derived seed is non-zero (activates the Metal
-// backend's `gen_seed_ != 0` device-gen gate) and pairwise distinct across
-// Simulator instances regardless of which thread constructs them. After 2^32
-// constructions the counter wraps and the next `+1u` returns 0; in practice
-// that point is unreachable (>4e9 Simulator constructions per process).
-// NOTE: do NOT replace with `| 1u` — combined with an init of 0 it produces
-// pairwise collisions (0→1, 1→1, 2→3, 3→3, ...).
-std::atomic<uint32_t> g_simulator_seed_counter{ 0 };
-
 uint32_t DeriveEffectiveSeed(uint32_t seed) {
   if (seed != 0) {
     return seed;
   }
-  return g_simulator_seed_counter.fetch_add(1, std::memory_order_relaxed) + 1u;
+  // Initialize only for random mode, once per process. Clock/thread entropy
+  // also covers platforms where random_device is deterministic or unavailable.
+  static std::atomic<uint32_t> counter{ [] {
+    const auto wall = static_cast<uint64_t>(std::chrono::system_clock::now().time_since_epoch().count());
+    const auto monotonic = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto thread = static_cast<uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
+    uint32_t random = 0;
+    try {
+      random = std::random_device{}();
+    } catch (const std::exception&) {
+      // Entropy-device failures must not prevent default-mode rendering.
+    }
+    std::seed_seq entropy{ random,
+                           static_cast<uint32_t>(wall),
+                           static_cast<uint32_t>(wall >> 32),
+                           static_cast<uint32_t>(monotonic),
+                           static_cast<uint32_t>(monotonic >> 32),
+                           static_cast<uint32_t>(thread),
+                           static_cast<uint32_t>(thread >> 32) };
+    uint32_t initial;
+    entropy.generate(&initial, &initial + 1);
+    return initial;
+  }() };
+  // Atomic allocation preserves uniqueness across construction threads for a
+  // full cycle of the 2^32-1 nonzero seeds. Skip zero even after uint32 wrap:
+  // passing it to a GPU backend would disable device generation.
+  uint32_t effective;
+  do {
+    effective = counter.fetch_add(1, std::memory_order_relaxed);
+  } while (effective == 0);
+  return effective;
 }
 
 // The seed of a continued Run() (Simulator::SetContinuationIndex): a splitmix64 finalizer over

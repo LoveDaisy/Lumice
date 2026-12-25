@@ -1118,7 +1118,7 @@ TEST(RaySegValidate, PositionInf) {
   EXPECT_FALSE(r.IsValidComplete());
 }
 
-// --- Task 260.6: Simulator::effective_seed_ ----------------------------- //
+// --- Simulator::effective_seed_ --------------------------------------- //
 // When the user-facing seed is 0 (default multi-worker random mode), the
 // Simulator must hand the backend a non-zero, per-instance, pairwise-distinct
 // seed so the Metal device-gen path activates (gated on `gen_seed_ != 0`).
@@ -1128,6 +1128,7 @@ TEST(SimulatorEffectiveSeed, ZeroSeedYieldsNonZero) {
   auto data_queue = std::make_shared<Queue<SimData>>();
   Simulator sim(config_queue, data_queue, /*seed=*/0);
   uint32_t derived = sim.GetEffectiveSeed();
+  RecordProperty("effective_seed", std::to_string(derived));
   EXPECT_NE(derived, 0u);
   // Stable across repeated reads — required so backend's `seeded_` idempotency
   // gate stays consistent across BeginSession calls.
@@ -1137,8 +1138,38 @@ TEST(SimulatorEffectiveSeed, ZeroSeedYieldsNonZero) {
 TEST(SimulatorEffectiveSeed, FixedSeedPreserved) {
   auto config_queue = std::make_shared<Queue<SimBatch>>();
   auto data_queue = std::make_shared<Queue<SimData>>();
-  Simulator sim(config_queue, data_queue, /*seed=*/42);
-  EXPECT_EQ(sim.GetEffectiveSeed(), 42u);
+  for (uint32_t seed : { 1u, 42u, 0x80000000u, std::numeric_limits<uint32_t>::max() }) {
+    Simulator sim(config_queue, data_queue, seed);
+    Simulator replay(config_queue, data_queue, seed);
+    EXPECT_EQ(sim.GetEffectiveSeed(), seed);
+    EXPECT_EQ(replay.GetEffectiveSeed(), seed);
+  }
+}
+
+TEST(SimulatorEffectiveSeed, ConcurrentZeroSeedInstancesDistinct) {
+  constexpr size_t kThreads = 8;
+  constexpr size_t kPerThread = 64;
+  auto config_queue = std::make_shared<Queue<SimBatch>>();
+  auto data_queue = std::make_shared<Queue<SimData>>();
+  std::array<std::array<uint32_t, kPerThread>, kThreads> seeds{};
+  std::vector<std::thread> threads;
+  for (size_t i = 0; i < kThreads; ++i) {
+    threads.emplace_back([&, i] {
+      for (auto& seed : seeds[i]) {
+        Simulator sim(config_queue, data_queue, /*seed=*/0);
+        seed = sim.GetEffectiveSeed();
+      }
+    });
+  }
+  for (auto& thread : threads) {
+    thread.join();
+  }
+  std::set<uint32_t> unique;
+  for (const auto& group : seeds) {
+    unique.insert(group.begin(), group.end());
+  }
+  EXPECT_EQ(unique.count(0u), 0u);
+  EXPECT_EQ(unique.size(), kThreads * kPerThread);
 }
 
 TEST(SimulatorEffectiveSeed, TwoZeroSeedInstancesDistinct) {
