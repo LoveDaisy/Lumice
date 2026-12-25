@@ -909,11 +909,30 @@ TEST(FullFaceSunEntryOracle, WeightedIncidentMeasureAcrossGeometries) {
     const auto filter = FilterSpec::Create(config, crystal, AxisDistribution{});
     const auto faces = test_support::BuildPresentFaceGeom(crystal.CfGeom());
     const double half_surface = test_support::ComputeSurfaceArea(faces) * .5;
+    // Enumerate physical two-hit records through the final gate, independently
+    // of EntryFaces and its pattern projection. Missing exits can make a
+    // present side face unable to begin this symmetry-expanded literal path.
+    std::vector<IdType> legal_entries;
+    for (size_t first = 0; first < faces.size(); ++first) {
+      const auto entry = crystal.GetFn(static_cast<IdType>(first));
+      for (size_t last = 0; last < faces.size(); ++last) {
+        RaypathRecorder rec;
+        rec.Clear();
+        rec << entry;
+        rec << crystal.GetFn(static_cast<IdType>(last));
+        if (filter->Check(RaySeg{}, rec)) {
+          legal_entries.push_back(entry);
+          break;
+        }
+      }
+    }
+    EXPECT_FALSE(legal_entries.empty()) << fixture.label;
+    EXPECT_LT(legal_entries.size(), faces.size()) << fixture.label;
     for (const auto& direction : CandidateDirections()) {
       double expected = 0;
       for (size_t i = 0; i < faces.size(); ++i) {
         const auto label = crystal.GetFn(static_cast<IdType>(i));
-        if (label < 3 || label > 8) {
+        if (std::find(legal_entries.begin(), legal_entries.end(), label) == legal_entries.end()) {
           continue;
         }
         const double d[3]{ direction[0], direction[1], direction[2] };
