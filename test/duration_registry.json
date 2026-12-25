@@ -194,6 +194,12 @@
       "reason": "Guards that a device-fused GPU route hands over the globe's far-side energy plane (dropping it silently draws the wrong clip, with no error); compared on the finished CLI image against legacy CPU, which is the only place the defect is visible."
     },
     {
+      "id": "test/parity-cross-backend/backend/test_device_gen_default_path.py::test_default_seed_fresh_process_streams[metal]",
+      "job": "E2E Slow (macOS ARM64 rest)",
+      "ci_seconds": 70,
+      "reason": "Guards fresh-process default GPU stream independence: four children with seeds 0, 0, 1, 1, one server and one worker each, require default/default and default/seed-1 relative L2 > 1e-3 and seed-1 replay < 1e-5. Sibling device-gen and seed unit tests stay in-process, where counter advancement hides a repeated first-process stream; batch-invariance and strong-shape subprocess tests pin seeds 42 and 1. Four fresh interpreter, library and Metal session start-ups around 500k-ray 128x64 renders are retained because fresh invocation is the quantity under test. Hosted 67.39s in run 51716583625 at 8610eb709; the 105s warning line leaves 56% headroom. Its e2e-slow-correctness phase used 347.3/600s, so no other test needs deletion or relocation."
+    },
+    {
       "id": "test/e2e-correctness/test_smoke.py::TestSmoke::test_config_color",
       "job": "e2e-test",
       "ci_seconds": 40,
