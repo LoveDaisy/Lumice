@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <utility>
 #include <vector>
 
 #include "core/shared/pcg_shared.h"
@@ -424,6 +426,200 @@ TEST(FullFaceSunEntry, ExactExcludedEntryAndOneHitExitSupport) {
     }
     EXPECT_GT(accepted, 0u);
   }
+}
+
+namespace {
+
+void ExpectAcceptedEntrySupport(const lumice::FilterSpec& filter) {
+  const auto support = filter.EntryFaces();
+  if (support) {
+    EXPECT_TRUE(std::is_sorted(support->begin(), support->end()));
+    EXPECT_EQ(std::adjacent_find(support->begin(), support->end()), support->end());
+    for (auto label : *support) {
+      EXPECT_GE(label, 1);
+      EXPECT_LE(label, 8);
+    }
+  }
+  const std::array<std::array<float, 3>, 4> directions{ { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } } };
+  size_t accepted = 0;
+  for (const auto& direction : directions) {
+    lumice::RaySeg ray{};
+    std::copy(direction.begin(), direction.end(), ray.d_);
+    for (lumice::IdType first = 1; first <= 8; ++first) {
+      for (lumice::IdType middle = 0; middle <= 8; ++middle) {
+        for (lumice::IdType last = 0; last <= 8; ++last) {
+          lumice::RaypathRecorder rec;
+          rec.Clear();
+          rec << first;
+          if (middle) {
+            rec << middle;
+          }
+          if (last) {
+            rec << last;
+          }
+          if (filter.Check(ray, rec)) {
+            ++accepted;
+            if (support) {
+              EXPECT_TRUE(std::binary_search(support->begin(), support->end(), first));
+            }
+          }
+        }
+      }
+    }
+  }
+  EXPECT_GT(accepted, 0u);
+}
+
+}  // namespace
+
+TEST(FullFaceSunEntry, CompositeExclusionEquivalentBasalFormsActivate) {
+  const auto crystal = lumice::Crystal::CreatePrism(2.f);
+  lumice::EntryExitFilterParam top{}, bottom{};
+  top.entry_ = 1;
+  bottom.entry_ = 2;
+  lumice::ComplexFilterParam both{}, single{};
+  both.filters_ = { { { 1, lumice::SimpleFilterParam{ top } } }, { { 2, lumice::SimpleFilterParam{ bottom } } } };
+  single.filters_ = { { { 1, lumice::SimpleFilterParam{ top } } } };
+  std::vector<std::pair<lumice::IdType, bool>> reference_signs;
+  for (int form = 0; form < 3; ++form) {
+    SCOPED_TRACE(form);
+    lumice::FilterConfig config{};
+    config.action_ = lumice::FilterConfig::kFilterOut;
+    config.symmetry_ = form == 0 ? lumice::FilterConfig::kSymNone : lumice::FilterConfig::kSymB;
+    if (form == 2) {
+      config.param_ = lumice::SimpleFilterParam{ top };
+    } else {
+      config.param_ = form == 0 ? both : single;
+    }
+    const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{});
+    const auto support = filter->EntryFaces();
+    EXPECT_TRUE(support.has_value());
+    if (support) {
+      EXPECT_EQ(*support, (std::vector<lumice::IdType>{ 3, 4, 5, 6, 7, 8 }));
+    }
+    for (lumice::IdType face = 1; face <= 8; ++face) {
+      lumice::RaypathRecorder rec;
+      rec.Clear();
+      rec << face;
+      EXPECT_EQ(filter->Check(lumice::RaySeg{}, rec), face >= 3);
+    }
+    std::vector<lumice::detail::EntrySubTri> tris(lumice::detail::CountEntrySubTris(crystal.CfGeom()));
+    lumice::detail::BuildEntrySubTris(crystal.CfGeom(), tris.data());
+    EXPECT_TRUE(lumice::detail::RestrictEntryAreas(crystal, filter.get(), tris.data(), tris.size()));
+    EXPECT_LT(tris.front().area, 0.f);
+    std::vector<std::pair<lumice::IdType, bool>> signs;
+    for (const auto& tri : tris) {
+      EXPECT_EQ(tri.area > 0, crystal.GetFn(tri.face_id) >= 3);
+      signs.emplace_back(tri.face_id, tri.area > 0);
+    }
+    if (form == 0) {
+      reference_signs = signs;
+    } else {
+      EXPECT_EQ(signs, reference_signs);
+    }
+    ExpectAcceptedEntrySupport(*filter);
+  }
+}
+
+TEST(FullFaceSunEntry, CompositeExclusionKeepsMixedClauseEntries) {
+  const auto crystal = lumice::Crystal::CreatePrism(2.f);
+  lumice::EntryExitFilterParam top{}, bottom{};
+  top.entry_ = 1;
+  bottom.entry_ = 2;
+  lumice::DirectionFilterParam cone{ 0, 0, 10 };
+  lumice::ComplexFilterParam expression{};
+  expression.filters_ = { { { 1, lumice::SimpleFilterParam{ top } }, { 2, lumice::SimpleFilterParam{ cone } } },
+                          { { 3, lumice::SimpleFilterParam{ bottom } } } };
+  lumice::FilterConfig config{};
+  config.action_ = lumice::FilterConfig::kFilterOut;
+  config.param_ = expression;
+  const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{});
+  const auto support = filter->EntryFaces();
+  EXPECT_TRUE(support.has_value());
+  if (support) {
+    EXPECT_EQ(*support, (std::vector<lumice::IdType>{ 1, 3, 4, 5, 6, 7, 8 }));
+  }
+  lumice::RaypathRecorder rec;
+  rec.Clear();
+  rec << 1;
+  lumice::RaySeg ray{};
+  ray.d_[1] = 1;
+  EXPECT_TRUE(filter->Check(ray, rec));
+  ray.d_[0] = 1;
+  ray.d_[1] = 0;
+  EXPECT_FALSE(filter->Check(ray, rec));
+  ExpectAcceptedEntrySupport(*filter);
+}
+
+TEST(FullFaceSunEntry, CompositeExclusionUnknownClausesKeepLegalWitnesses) {
+  const auto crystal = lumice::Crystal::CreatePrism(2.f);
+  lumice::EntryExitFilterParam ends{}, length{}, bounded{};
+  ends.entry_ = length.entry_ = bounded.entry_ = 1;
+  ends.exit_ = 2;
+  length.min_len_ = 2;
+  bounded.max_len_ = 1;
+  lumice::RaypathFilterParam path{};
+  path.raypath_ = { 1, 2 };
+  const std::vector<std::pair<lumice::SimpleFilterParam, std::vector<lumice::IdType>>> cases{
+    { ends, { 1 } }, { length, { 1 } }, { path, { 1 } }, { bounded, { 1, 3 } }
+  };
+  for (const auto& [term, witness] : cases) {
+    SCOPED_TRACE(term.index());
+    lumice::ComplexFilterParam expression{};
+    expression.filters_ = { { { 1, term } } };
+    lumice::FilterConfig config{};
+    config.action_ = lumice::FilterConfig::kFilterOut;
+    config.param_ = expression;
+    const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{});
+    EXPECT_FALSE(filter->EntryFaces().has_value());
+    lumice::RaypathRecorder rec;
+    rec.Clear();
+    for (auto label : witness) {
+      rec << label;
+    }
+    EXPECT_TRUE(filter->Check(lumice::RaySeg{}, rec));
+    ExpectAcceptedEntrySupport(*filter);
+  }
+  // Every OR clause is undecidable, including their combination.
+  lumice::ComplexFilterParam expression{};
+  expression.filters_ = { { { 1, lumice::SimpleFilterParam{ ends } } },
+                          { { 2, lumice::SimpleFilterParam{ length } } },
+                          { { 3, lumice::SimpleFilterParam{ path } } } };
+  lumice::FilterConfig config{};
+  config.action_ = lumice::FilterConfig::kFilterOut;
+  config.param_ = expression;
+  const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{});
+  EXPECT_FALSE(filter->EntryFaces().has_value());
+  lumice::RaypathRecorder rec;
+  rec.Clear();
+  rec << 1;
+  EXPECT_TRUE(filter->Check(lumice::RaySeg{}, rec));
+  ExpectAcceptedEntrySupport(*filter);
+}
+
+TEST(FullFaceSunEntry, CompositeExclusionContradictoryAndDropsNoFaces) {
+  const auto crystal = lumice::Crystal::CreatePrism(2.f);
+  lumice::EntryExitFilterParam top{}, bottom{};
+  top.entry_ = 1;
+  bottom.entry_ = 2;
+  lumice::ComplexFilterParam expression{};
+  expression.filters_ = { { { 1, lumice::SimpleFilterParam{ top } }, { 2, lumice::SimpleFilterParam{ bottom } } } };
+  lumice::FilterConfig config{};
+  config.action_ = lumice::FilterConfig::kFilterOut;
+  config.param_ = expression;
+  const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{});
+  const auto support = filter->EntryFaces();
+  EXPECT_TRUE(support.has_value());
+  if (support) {
+    EXPECT_EQ(*support, (std::vector<lumice::IdType>{ 1, 2, 3, 4, 5, 6, 7, 8 }));
+  }
+  std::vector<lumice::detail::EntrySubTri> tris(lumice::detail::CountEntrySubTris(crystal.CfGeom()));
+  lumice::detail::BuildEntrySubTris(crystal.CfGeom(), tris.data());
+  EXPECT_FALSE(lumice::detail::RestrictEntryAreas(crystal, filter.get(), tris.data(), tris.size()));
+  for (const auto& tri : tris) {
+    EXPECT_GT(tri.area, 0);
+  }
+  ExpectAcceptedEntrySupport(*filter);
 }
 
 TEST(FullFaceSunEntry, RefinementStreamCoordinatesAndCpuReset) {
