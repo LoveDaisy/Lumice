@@ -4259,6 +4259,19 @@ Crystal CudaTraceBackend::Impl::PrepareGeometry(const SessionSpec& spec) {
     for (const auto& entry : layer.setting_) {
       entries.push_back({ { "crystal", entry.crystal_ }, { "filter", entry.filter_ },
                           { "crystal_kind", entry.crystal_.param_.index() } });
+      // Public complex JSON stores references only. Cache validity also needs
+      // the resolved predicates, in their original OR/AND clause structure.
+      if (const auto* complex = std::get_if<ComplexFilterParam>(&entry.filter_.param_)) {
+        auto clauses = nlohmann::json::array();
+        for (const auto& clause : complex->filters_) {
+          auto terms = nlohmann::json::array();
+          for (const auto& term : clause) {
+            terms.push_back(nlohmann::json(term.second));
+          }
+          clauses.push_back(std::move(terms));
+        }
+        entries.back()["resolved_clauses"] = std::move(clauses);
+      }
     }
     populations.push_back(std::move(entries));
   }

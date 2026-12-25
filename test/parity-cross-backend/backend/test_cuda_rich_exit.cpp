@@ -1766,6 +1766,83 @@ TEST(CudaEntryWeight, KShapePoolMeanWeightIsHalfOnEveryShape) {
   }
 }
 
+TEST(CudaFullFaceSunEntry, ReusedComplexChildValuesMatchFreshBackend) {
+  const auto check = [&](bool host_gen) {
+    if (host_gen) {
+      test::SetEnvVar("LUMICE_DISABLE_DEVICE_GEN", "1");
+    } else {
+      test::UnsetEnvVar("LUMICE_DISABLE_DEVICE_GEN");
+    }
+    auto scene = MakePrismScene(4);
+    auto& setting = scene.ms_[0].setting_[0];
+    setting.crystal_.axis_ = MakeRandomAxisScene(4, 0).ms_[0].setting_[0].crystal_.axis_;
+    setting.filter_.id_ = 12;
+    setting.filter_.action_ = FilterConfig::kFilterIn;
+    setting.filter_.symmetry_ = FilterConfig::kSymNone;
+    ComplexFilterParam complex;
+    complex.filters_ = { { { 7, SimpleFilterParam{ RaypathFilterParam{ { 3, 5 } } } } } };
+    setting.filter_.param_ = complex;
+    auto colors = std::make_shared<RaypathColorConfig>();
+    ColorClassConfig paths;
+    for (const auto& path : { RaypathFilterParam{ { 3, 5 } }, RaypathFilterParam{ { 1, 4 } } }) {
+      RaypathColorRef ref;
+      ref.crystal_ = setting.crystal_.id_;
+      ref.predicate_ = path;
+      paths.match_.push_back(ref);
+    }
+    colors->classes_.push_back(paths);
+    auto render = MakeFullViewRender();
+    SessionSpec spec{};
+    spec.scene = &scene;
+    spec.renders = { &render };
+    spec.raypath_color = colors;
+    spec.wl = WlParam{ 550.f, 1.f };
+    spec.seed = 81273;
+    const auto crystal = Crystal::CreatePrism(1.f);
+    const auto run = [&](CudaTraceBackend& backend, IdType expected_entry, uint64_t expected_mask) {
+      backend.SetCaptureRayMask(true);
+      backend.BeginSession(spec);
+      CudaTraceBackendTestHooks hooks(backend);
+      HostRayBatch batch{};
+      batch.count = 131072;
+      auto handle = backend.TraceLayer(RootRaySource::FromHost(batch));
+      ASSERT_NE(handle, nullptr);
+      std::vector<float> weights, points;
+      std::vector<uint32_t> faces;
+      ASSERT_EQ(hooks.ReadbackRootW(weights, batch.count), batch.count);
+      ASSERT_EQ(hooks.ReadbackRootEntryPoint(points, faces, batch.count), batch.count);
+      size_t positive = 0;
+      for (size_t j = 0; j < batch.count; ++j) {
+        if (weights[j] > 0) {
+          ++positive;
+          EXPECT_EQ(crystal.GetFn(static_cast<IdType>(faces[j])), expected_entry);
+        }
+      }
+      EXPECT_GT(positive, 0u);
+      std::vector<uint64_t> masks;
+      std::vector<float> exit_weights;
+      backend.ReadbackRayMask(masks, exit_weights);
+      backend.EndSession();
+      ASSERT_FALSE(masks.empty());
+      EXPECT_EQ(masks.size(), exit_weights.size());
+      for (auto mask : masks) {
+        EXPECT_EQ(mask, expected_mask);
+      }
+    };
+    CudaTraceBackend reused;
+    run(reused, 3, 1);
+    const nlohmann::json public_before = setting.filter_;
+    std::get<ComplexFilterParam>(setting.filter_.param_).filters_[0][0].second = RaypathFilterParam{ { 1, 4 } };
+    EXPECT_EQ(nlohmann::json(setting.filter_), public_before);
+    run(reused, 1, 2);
+    CudaTraceBackend fresh;
+    run(fresh, 1, 2);
+  };
+  check(false);
+  check(true);
+  test::UnsetEnvVar("LUMICE_DISABLE_DEVICE_GEN");
+}
+
 TEST(CudaFullFaceSunEntry, NativeHostAndContinuationRoots) {
   const auto check = [&](bool host_gen) {
     if (host_gen) {
