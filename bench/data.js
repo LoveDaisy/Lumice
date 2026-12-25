@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798227834758,
+  "lastUpdate": 1798227837384,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "d83a45542856da796d27423a6bb32e172507246b",
-          "message": "Merge pull request #774 from LoveDaisy/goal/cut-release-5-0-1\n\nCut release 5.0.1",
-          "timestamp": "2026-12-11T09:00:20+08:00",
-          "tree_id": "c8f6a0c640127dd824aa2bc0a4b5c4d014bea596",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/d83a45542856da796d27423a6bb32e172507246b"
-        },
-        "date": 1796950976880,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 87.5,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.4,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "1d8e166d7917e7261d9c5dab721a7ef8bc257e93",
           "message": "Merge pull request #775 from LoveDaisy/goal/correct-5-0-1-lamp-statements\n\nCorrect 5.0.1 lamp statements",
           "timestamp": "2026-12-11T09:31:11+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.4,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "abc7c910e604a76cbe937fd9839c30b9af48f010",
+          "message": "Merge pull request #887 from LoveDaisy/goal/unify-literal-raypath-capacity-to-64-hits\n\nUnify literal raypath capacity to 64 hits",
+          "timestamp": "2026-12-26T03:39:54+08:00",
+          "tree_id": "bbf7d80bf575138ee63866ae29db42dbd3049743",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/abc7c910e604a76cbe937fd9839c30b9af48f010"
+        },
+        "date": 1798227836645,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 81.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.2,
             "unit": "%"
           }
         ]
