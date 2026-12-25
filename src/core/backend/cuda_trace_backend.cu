@@ -2994,11 +2994,11 @@ namespace {
 // triangles to the four SoA arrays (vtx: 9/tri, norm: 3/tri, area+tri2poly: 1/tri).
 void AppendCfGeomTriangles(const Crystal& crystal, size_t tri_cnt, std::vector<float>& vtx9,
                            std::vector<float>& norm3, std::vector<float>& area, std::vector<uint16_t>& tri2poly,
-                           const ScatteringSetting* entry_setting) {
+                           const ScatteringSetting* entry_setting, size_t reachable_hits) {
   std::vector<detail::EntrySubTri> sub(tri_cnt);
   detail::BuildEntrySubTris(crystal.CfGeom(), sub.data());
   if (entry_setting) {
-    auto filter = FilterSpec::Create(entry_setting->filter_, crystal, entry_setting->crystal_.axis_);
+    auto filter = FilterSpec::Create(entry_setting->filter_, crystal, entry_setting->crystal_.axis_, reachable_hits);
     detail::RestrictEntryAreas(crystal, filter.get(), sub.data(), sub.size());
   }
   for (size_t t = 0; t < tri_cnt; ++t) {
@@ -3047,7 +3047,7 @@ void CudaTraceBackend::Impl::UploadCrystalGeometry(const Crystal& crystal, const
   h_tri_norm.reserve(3 * tri_cnt);
   h_tri_area.reserve(tri_cnt);
   h_tri2poly.reserve(tri_cnt);
-  AppendCfGeomTriangles(crystal, tri_cnt, h_tri_vtx, h_tri_norm, h_tri_area, h_tri2poly, entry_setting);
+  AppendCfGeomTriangles(crystal, tri_cnt, h_tri_vtx, h_tri_norm, h_tri_area, h_tri2poly, entry_setting, scene_ ? scene_->max_hits_ : kMaxHits);
   CheckCuda(cudaMemcpy(d_tri_vtx_, h_tri_vtx.data(), 9 * tri_cnt * sizeof(float),
                        cudaMemcpyHostToDevice), "UploadCrystalGeometry cudaMemcpy d_tri_vtx");
   CheckCuda(cudaMemcpy(d_tri_norm_, h_tri_norm.data(), 3 * tri_cnt * sizeof(float),
@@ -3322,7 +3322,7 @@ void CudaTraceBackend::Impl::BuildGeomPool(const SceneConfig& scene, size_t ray_
         // not the crystal's triangle Mesh cache. face_id is the compact present-face
         // LOCAL id carried by each sub-tri (no PolygonFaceOfTri reverse lookup, no
         // kInvalidId path — always in range for a cf_geom-built crystal).
-        AppendCfGeomTriangles(crystal, tri_cnt, h_tri_vtx, h_tri_norm, h_tri_area, h_tri2poly, scene.light_source_.lamp_ ? nullptr : &settings[ci]);
+        AppendCfGeomTriangles(crystal, tri_cnt, h_tri_vtx, h_tri_norm, h_tri_area, h_tri2poly, scene.light_source_.lamp_ ? nullptr : &settings[ci], scene.max_hits_);
 
         pool_poly_off_.push_back(poly_acc);
         pool_poly_cnt_.push_back(static_cast<uint32_t>(poly_cnt));
@@ -4786,7 +4786,7 @@ void CudaTraceBackend::Impl::PrepareRootInput(const LayerExecution& layer, const
       unit_weight_wl.weight_ = 1.0f;
       InitRayFirstMs(rng_, scene_->light_source_.param_, unit_weight_wl, crystal.ci_n, *crystal.ci_crystal_fb,
                      ms_layer_idx_, axis_dist, workspace, all_data, 1.0f,
-                     FilterSpec::Create(ms_setting.filter_, *crystal.ci_crystal_fb, axis_dist).get());
+                     FilterSpec::Create(ms_setting.filter_, *crystal.ci_crystal_fb, axis_dist, scene_->max_hits_).get());
       for (size_t i = 0; i < crystal.ci_n; ++i) {
         const auto& r = all_data[i];
         pinned_dirs_[i * 3 + 0] = r.d_[0];

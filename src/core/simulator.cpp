@@ -1087,7 +1087,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
         // Reuse spec across cn batches when crystal is invariant (deterministic).
         // Random crystals: rebuild per cn batch since each batch may produce a new crystal.
         if (!spec || !deterministic) {
-          spec = FilterSpec::Create(s.filter_, curr_crystal, s.crystal_.axis_);
+          spec = FilterSpec::Create(s.filter_, curr_crystal, s.crystal_.axis_, config.max_hits_);
           // Design 2 + scrum-color-predicate-symmetry: build per-symmetry
           // color spec groups. Each group synthesises one ComplexFilterParam
           // (its predicates as OR-summands) wrapped in a FilterConfig carrying

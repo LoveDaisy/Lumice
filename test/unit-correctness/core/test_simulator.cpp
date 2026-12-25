@@ -1736,22 +1736,35 @@ TEST(SimulatorIlluminantWavelength, PhysicsBatchesAreStratifiedAcrossTheBandAndR
 
 namespace {
 
-std::vector<SimData> RunBatchesAndCollect(const SceneConfig& scene, const std::vector<SimBatch>& shapes) {
+std::vector<SimData> RunBatchesAndCollect(const SceneConfig& scene, const std::vector<SimBatch>& shapes,
+                                          bool backend = false) {
   auto config_queue = std::make_shared<Queue<SimBatch>>();
   auto data_queue = std::make_shared<Queue<SimData>>();
   Simulator sim(config_queue, data_queue, /*seed=*/4321);
+  RenderConfig render{};
+  render.lens_.type_ = LensParam::kFisheyeEqualArea;
+  render.lens_.fov_ = 180.f;
+  render.resolution_[0] = render.resolution_[1] = 64;
+  render.view_.el_ = 90.f;
+  auto renders = std::make_shared<const std::vector<RenderConfig>>(std::vector<RenderConfig>{ render });
   auto shared_scene = std::make_shared<const SceneConfig>(scene);
   for (const auto& shape : shapes) {
     SimBatch batch;
     batch.ray_num_ = shape.ray_num_;
     batch.physics_ray_num_ = shape.physics_ray_num_;
     batch.scene_ = shared_scene;
+    if (backend) {
+      batch.renders_ = renders;
+    }
     batch.generation_ = 1;
     config_queue->Emplace(std::move(batch));
   }
   config_queue->Emplace(SimBatch{});  // ray_num_ == 0 → Run() exits
   std::thread runner([&] { sim.Run(); });
   runner.join();
+  if (backend) {
+    EXPECT_TRUE(sim.BackendActive());
+  }
   std::vector<SimData> out;
   while (!data_queue->Empty()) {
     out.push_back(data_queue->Get());
@@ -2154,13 +2167,13 @@ TEST(FullFaceSunEntrySimulator, SceneCapReachesBothCpuRoutes) {
     EntryExitFilterParam entry{};
     entry.entry_ = 1;
     filter.param_ = SimpleFilterParam{ entry };
-    const auto omitted = RunBatchesAndCollect(scene, { Shape(8192) });
+    const auto omitted = RunBatchesAndCollect(scene, { Shape(8192) }, explicit_backend);
     entry.max_len_ = 8;
     filter.param_ = SimpleFilterParam{ entry };
-    const auto covered = RunBatchesAndCollect(scene, { Shape(8192) });
+    const auto covered = RunBatchesAndCollect(scene, { Shape(8192) }, explicit_backend);
     entry.max_len_ = 7;
     filter.param_ = SimpleFilterParam{ entry };
-    const auto shorter = RunBatchesAndCollect(scene, { Shape(8192) });
+    const auto shorter = RunBatchesAndCollect(scene, { Shape(8192) }, explicit_backend);
     EXPECT_FALSE(omitted.empty());
     EXPECT_EQ(covered.size(), omitted.size());
     EXPECT_EQ(shorter.size(), omitted.size());

@@ -271,8 +271,8 @@ class EntryExitSpec : public FilterSpec {
                std::nullopt;
   }
 
-  std::optional<std::vector<IdType>> ExcludedEntryFaces() const override {
-    if (!has_entry_ || has_exit_ || min_len_ > 1 || max_len_) {
+  std::optional<std::vector<IdType>> ExcludedEntryFaces(size_t reachable_hits) const override {
+    if (!has_entry_ || has_exit_ || min_len_ > 1 || (max_len_ && *max_len_ < reachable_hits)) {
       return std::nullopt;
     }
     const auto rejected = OrbitEntryFaces(orbit_);
@@ -419,13 +419,13 @@ class ComplexSpec : public FilterSpec {
     return result;
   }
 
-  std::optional<std::vector<IdType>> ExcludedEntryFaces() const override {
+  std::optional<std::vector<IdType>> ExcludedEntryFaces(size_t reachable_hits) const override {
     std::optional<std::vector<IdType>> result;
     for (const auto& clause : filters_) {
       std::vector<IdType> clause_complement;
       bool decidable = !clause.empty();
       for (const auto& term : clause) {
-        auto faces = term->NonMatchingEntryFaces();
+        auto faces = term->NonMatchingEntryFaces(reachable_hits);
         if (!faces) {
           decidable = false;
           break;
@@ -522,7 +522,7 @@ struct TopSpecCreator {
 }  // namespace
 
 std::unique_ptr<FilterSpec> FilterSpec::Create(const FilterConfig& config, const Crystal& crystal,
-                                               const AxisDistribution& axis_dist) {
+                                               const AxisDistribution& axis_dist, size_t reachable_hits) {
   // D's ensemble half is the same in both symmetry regimes (detail::DeriveDSymmetryParams, shared
   // with MakeChainIdLayerContext) and is not part of SymmetryGating.
   auto d_params = detail::DeriveDSymmetryParams(axis_dist);
@@ -536,6 +536,7 @@ std::unique_ptr<FilterSpec> FilterSpec::Create(const FilterConfig& config, const
                                          gating.b_applicable, gating.geom },
                          config.param_);
   spec->action_ = config.action_;
+  spec->reachable_hits_ = reachable_hits == 0 ? kMaxHits : std::min(reachable_hits, kMaxHits);
   return spec;
 }
 

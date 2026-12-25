@@ -373,7 +373,7 @@ LayerHandlePtr CpuTraceBackend::TraceLayer(const RootRaySource& roots) {
       }
     }
 
-    auto filter_spec = FilterSpec::Create(setting.filter_, crystal, crystal_axis);
+    auto filter_spec = FilterSpec::Create(setting.filter_, crystal, crystal_axis, spec_.scene->max_hits_);
 
     // Design 2: slice the placement-scoped color-gate table by the user-visible
     // CrystalConfig::id_ (NOT ci, NOT crystal_spec.crystal_id) — the ref key

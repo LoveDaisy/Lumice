@@ -4,8 +4,13 @@ Each generated Sun population, at every scattering layer, derives a necessary
 entry-label set from its `FilterSpec`. Literal paths expand the same orbit used
 by the final path predicate. Entry/exit filters use the orbit's first label when
 entry is specified; an exit-only predicate restricts entry when its maximum
-length is one. Pure entry-only exclusions use the exact complement over physical
-labels. `P` and `B` retain filter label equivalence even for asymmetric physical shapes; `D`
+length is one. Entry-determined exclusions use the exact complement over physical
+labels. Purity is relative to reachable recorded lengths [1,K], where K is
+scene.max_hits (or kMaxHits for callers without a scene-bound proof): entry must
+be specified, exit absent, min_len <= 1, and max_len absent or >= K. A shorter
+upper bound remains unknown because longer paths can pass exclusion. Exit,
+raypath, direction, crystal and None predicates remain unknown for exclusion at
+every K; even K=1 does not enable exit-to-entry aliasing. `P` and `B` retain filter label equivalence even for asymmetric physical shapes; `D`
 retains the existing ensemble gating. For complex inclusion, AND intersects
 necessary sets and OR unions them. Unknown terms are the universe; an unknown
 OR clause makes the inclusion set unknown. For complex exclusion, an AND clause

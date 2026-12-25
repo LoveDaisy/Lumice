@@ -430,7 +430,7 @@ TEST(FullFaceSunEntry, ExactExcludedEntryAndOneHitExitSupport) {
 
 namespace {
 
-void ExpectAcceptedEntrySupport(const lumice::FilterSpec& filter) {
+void ExpectAcceptedEntrySupport(const lumice::FilterSpec& filter, size_t cap = lumice::kMaxHits) {
   const auto support = filter.EntryFaces();
   if (support) {
     EXPECT_TRUE(std::is_sorted(support->begin(), support->end()));
@@ -457,7 +457,7 @@ void ExpectAcceptedEntrySupport(const lumice::FilterSpec& filter) {
           if (last) {
             rec << last;
           }
-          if (filter.Check(ray, rec)) {
+          if (rec.size_ <= cap && filter.Check(ray, rec)) {
             ++accepted;
             if (support) {
               EXPECT_TRUE(std::binary_search(support->begin(), support->end(), first));
@@ -678,5 +678,76 @@ TEST(FullFaceSunEntry, ExplicitGlobalLengthBoundEqualsOmitted) {
       }
       ExpectAcceptedEntrySupport(*filter);
     }
+  }
+}
+
+TEST(FullFaceSunEntry, ReachableLengthDomainControlsExclusionPurity) {
+  const auto crystal = lumice::Crystal::CreatePrism(2.f);
+  for (int form : { 0, 1, 2 }) {
+    for (size_t cap : { 8u, 64u }) {
+      for (size_t bound : { 0u, 64u, 8u, 7u, 3u }) {
+        lumice::EntryExitFilterParam top{}, bottom{};
+        top.entry_ = 1;
+        bottom.entry_ = 2;
+        if (bound) {
+          top.max_len_ = bottom.max_len_ = bound;
+        }
+        lumice::FilterConfig config{};
+        config.action_ = lumice::FilterConfig::kFilterOut;
+        config.symmetry_ = form == 2 ? lumice::FilterConfig::kSymNone : lumice::FilterConfig::kSymB;
+        config.param_ = lumice::SimpleFilterParam{ top };
+        if (form) {
+          lumice::ComplexFilterParam expr{};
+          expr.filters_ = { { { 1, lumice::SimpleFilterParam{ top } } } };
+          if (form == 2) {
+            expr.filters_.push_back({ { 2, lumice::SimpleFilterParam{ bottom } } });
+          }
+          config.param_ = expr;
+        }
+        const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, cap);
+        const bool exact = !bound || bound >= cap;
+        const auto support = filter->EntryFaces();
+        EXPECT_EQ(support.has_value(), exact);
+        if (support) {
+          EXPECT_EQ(*support, (std::vector<lumice::IdType>{ 3, 4, 5, 6, 7, 8 }));
+        }
+        for (lumice::IdType face = 1; face <= 8; ++face) {
+          lumice::RaypathRecorder rec;
+          rec.Clear();
+          rec << face;
+          EXPECT_EQ(filter->Check(lumice::RaySeg{}, rec), face >= 3);
+        }
+        if (!exact) {
+          lumice::RaypathRecorder rec;
+          rec.Clear();
+          for (size_t i = 0; i < std::min(cap, bound + 1); ++i) {
+            rec << 1;
+          }
+          EXPECT_TRUE(filter->Check(lumice::RaySeg{}, rec));
+        }
+        std::vector<lumice::detail::EntrySubTri> tris(lumice::detail::CountEntrySubTris(crystal.CfGeom()));
+        lumice::detail::BuildEntrySubTris(crystal.CfGeom(), tris.data());
+        EXPECT_EQ(lumice::detail::RestrictEntryAreas(crystal, filter.get(), tris.data(), tris.size()), exact);
+        for (const auto& tri : tris) {
+          EXPECT_EQ(tri.area > 0, !exact || crystal.GetFn(tri.face_id) >= 3);
+        }
+        ExpectAcceptedEntrySupport(*filter, cap);
+        if (bound == 8) {
+          const auto global = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{});
+          EXPECT_FALSE(global->EntryFaces().has_value());
+        }
+      }
+    }
+  }
+  lumice::EntryExitFilterParam exit{};
+  exit.exit_ = 1;
+  for (const auto& term : { lumice::SimpleFilterParam{ exit }, lumice::SimpleFilterParam{ lumice::NoneFilterParam{} },
+                            lumice::SimpleFilterParam{ lumice::RaypathFilterParam{ { 1 } } },
+                            lumice::SimpleFilterParam{ lumice::DirectionFilterParam{ 0, 0, 10 } },
+                            lumice::SimpleFilterParam{ lumice::CrystalFilterParam{ 1 } } }) {
+    lumice::FilterConfig config{};
+    config.action_ = lumice::FilterConfig::kFilterOut;
+    config.param_ = term;
+    EXPECT_FALSE(lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, 1)->EntryFaces().has_value());
   }
 }

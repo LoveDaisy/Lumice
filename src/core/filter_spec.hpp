@@ -91,21 +91,31 @@ class FilterSpec {
   // Necessary entry labels. nullopt means unrestricted/unknown; an empty set
   // admits no path. Only exact pure-entry predicates have a known complement.
   std::optional<std::vector<IdType>> EntryFaces() const {
-    return action_ == FilterConfig::kFilterIn ? MatchEntryFaces() : ExcludedEntryFaces();
+    return action_ == FilterConfig::kFilterIn ? MatchEntryFaces() : ExcludedEntryFaces(reachable_hits_);
   }
 
   // Necessary labels for !Match(), independent of action. Pure-entry leaves
   // return exact complements; unknown leaf predicates return nullopt.
-  std::optional<std::vector<IdType>> NonMatchingEntryFaces() const { return ExcludedEntryFaces(); }
+  std::optional<std::vector<IdType>> NonMatchingEntryFaces(size_t reachable_hits = kMaxHits) const {
+    return ExcludedEntryFaces(reachable_hits);
+  }
 
   static std::unique_ptr<FilterSpec> Create(const FilterConfig& config, const Crystal& crystal,
-                                            const AxisDistribution& axis_dist);
+                                            const AxisDistribution& axis_dist, size_t reachable_hits = kMaxHits);
 
  protected:
-  virtual std::optional<std::vector<IdType>> ExcludedEntryFaces() const { return std::nullopt; }
+  virtual std::optional<std::vector<IdType>> ExcludedEntryFaces(size_t /*reachable_hits*/) const {
+    return std::nullopt;
+  }
   virtual std::optional<std::vector<IdType>> MatchEntryFaces() const { return std::nullopt; }
   // action_ is set by FilterSpec::Create after the derived class is fully
   // constructed; derived constructors must not depend on its value.
+  // InitRay_other_info resets each population (including continuation) to one
+  // entry label. TraceCrystalHit appends only the next interior face; CollectData
+  // gates outgoing children without that append. The hit loops in Simulator and
+  // CpuTraceBackend therefore gate lengths <= scene.max_hits_ <= kMaxHits.
+  // Callers without that scene-bound proof retain the global recorder cap.
+  size_t reachable_hits_ = kMaxHits;
   FilterConfig::Action action_ = FilterConfig::kFilterIn;
 };
 

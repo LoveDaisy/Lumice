@@ -2098,7 +2098,7 @@ void MetalTraceBackend::Impl::UploadCrystalPool(const std::vector<Crystal>& pool
     std::vector<detail::EntrySubTri> sub(tri_cnt);
     detail::BuildEntrySubTris(crystal.CfGeom(), sub.data());
     if (entry_setting) {
-      auto filter = FilterSpec::Create(entry_setting->filter_, crystal, entry_setting->crystal_.axis_);
+      auto filter = FilterSpec::Create(entry_setting->filter_, crystal, entry_setting->crystal_.axis_, spec.scene->max_hits_);
       detail::RestrictEntryAreas(crystal, filter.get(), sub.data(), sub.size());
     }
     for (uint32_t t = 0; t < tri_cnt; t++) {
@@ -2276,7 +2276,7 @@ size_t MetalTraceBackend::Impl::GenerateFirstLayerRootsForCi(const ScatteringSet
   unit_weight_wl.weight_ = 1.0f;
   InitRayFirstMs(rng, spec.scene->light_source_.param_, unit_weight_wl, crystal_ray_num,
                  current_crystal, /*crystal_id=*/ci, crystal_axis,
-                 workspace, all_data, 1.0f, FilterSpec::Create(setting.filter_, current_crystal, crystal_axis).get());
+                 workspace, all_data, 1.0f, FilterSpec::Create(setting.filter_, current_crystal, crystal_axis, spec.scene->max_hits_).get());
 
   // EnsureRootBuffers is called by TraceLayer at the top of each layer with
   // total_ray_num so per-ci root buffers are guaranteed >= crystal_ray_num.
