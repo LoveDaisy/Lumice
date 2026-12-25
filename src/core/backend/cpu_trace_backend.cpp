@@ -120,6 +120,7 @@ void TraceCrystalBatch(RandomNumberGenerator& rng, const CrystalTraceSpec& cryst
     // reuse storage. (Sizing *2 for workspace[0] was the scrum-253.4 fix.)
     ResetHitLoopBuffers(workspace, batch.layer_ray_num);
 
+    bool entry_misses = false;
     if (batch.first_ms && batch.host != nullptr) {
       // Host-ray injection bypass: rays are pre-sampled in crystal-local
       // space; skip light-source sampling and InitRay_p_fid. Slice host arrays
@@ -145,13 +146,14 @@ void TraceCrystalBatch(RandomNumberGenerator& rng, const CrystalTraceSpec& cryst
       InitRay_other_info(crystal_spec.crystal, crystal_spec.crystal_id, buffers.all_data.Size(), workspace);
       buffers.all_data.EmplaceBack(workspace[0]);
     } else if (batch.first_ms) {
-      InitRayFirstMs(rng, batch.sun_param, batch.wl_param, curr_ray_num,                     //
-                     crystal_spec.crystal, crystal_spec.crystal_id, crystal_spec.axis_dist,  //
-                     workspace, buffers.all_data, batch.weight_correction);
+      entry_misses = InitRayFirstMs(rng, batch.sun_param, batch.wl_param, curr_ray_num,                     //
+                                    crystal_spec.crystal, crystal_spec.crystal_id, crystal_spec.axis_dist,  //
+                                    workspace, buffers.all_data, batch.weight_correction, batch.filter_spec);
     } else {
-      InitRayOtherMs(rng, buffers.prev_init, curr_ray_num,                                   //
-                     crystal_spec.crystal, crystal_spec.crystal_id, crystal_spec.axis_dist,  //
-                     workspace, buffers.all_data, buffers.init_ray_offset, batch.weight_correction);
+      entry_misses = InitRayOtherMs(rng, buffers.prev_init, curr_ray_num,                                   //
+                                    crystal_spec.crystal, crystal_spec.crystal_id, crystal_spec.axis_dist,  //
+                                    workspace, buffers.all_data, buffers.init_ray_offset, batch.weight_correction,
+                                    batch.filter_spec);
     }
 
     for (size_t i = 0; i < batch.max_hits; i++) {
@@ -161,10 +163,10 @@ void TraceCrystalBatch(RandomNumberGenerator& rng, const CrystalTraceSpec& cryst
       // past depth 0: without it, curr_batch_size at i >= 1 is always 0.
       RayBuffer init_for_collect[2]{};
       std::swap(init_for_collect[1], buffers.cont_collect);
-      TraceCrystalHit(
-          rng,
-          { crystal_spec.crystal, crystal_spec.refractive_index, batch.ms_info, batch.filter_spec, batch.color_groups },
-          workspace, init_for_collect, [](RayBuffer&) {});
+      TraceCrystalHit(rng,
+                      { crystal_spec.crystal, crystal_spec.refractive_index, batch.ms_info, batch.filter_spec,
+                        batch.color_groups, entry_misses && i == 0 },
+                      workspace, init_for_collect, [](RayBuffer&) {});
       std::swap(init_for_collect[1], buffers.cont_collect);
 
       // Count history and collect outgoing records from the live workspace.
@@ -371,7 +373,7 @@ LayerHandlePtr CpuTraceBackend::TraceLayer(const RootRaySource& roots) {
       }
     }
 
-    auto filter_spec = FilterSpec::Create(setting.filter_, crystal, crystal_axis);
+    auto filter_spec = FilterSpec::Create(setting.filter_, crystal, crystal_axis, spec_.scene->max_hits_);
 
     // Design 2: slice the placement-scoped color-gate table by the user-visible
     // CrystalConfig::id_ (NOT ci, NOT crystal_spec.crystal_id) — the ref key

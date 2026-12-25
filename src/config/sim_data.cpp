@@ -312,6 +312,11 @@ void RayBuffer::SwapRay(size_t i, size_t j) {
   }
 }
 
+void RayBuffer::SwapRayWithRecorder(size_t i, size_t j) {
+  SwapRay(i, j);
+  std::swap(recorders_[i], recorders_[j]);
+}
+
 void RayBuffer::Reset(size_t capacity, bool chain_id_enabled) {
   bool grew = false;
   if (capacity > capacity_) {

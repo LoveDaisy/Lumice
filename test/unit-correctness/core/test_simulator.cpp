@@ -28,6 +28,8 @@
 #include "core/shared/lat_path_selection.hpp"
 #include "core/simulator.hpp"
 #include "core/trace_ops.hpp"
+#include "support/env_var.hpp"
+#include "support/incidence_sampling_oracle.hpp"
 #include "util/illuminant.hpp"
 #include "util/queue.hpp"
 
@@ -1734,22 +1736,35 @@ TEST(SimulatorIlluminantWavelength, PhysicsBatchesAreStratifiedAcrossTheBandAndR
 
 namespace {
 
-std::vector<SimData> RunBatchesAndCollect(const SceneConfig& scene, const std::vector<SimBatch>& shapes) {
+std::vector<SimData> RunBatchesAndCollect(const SceneConfig& scene, const std::vector<SimBatch>& shapes,
+                                          bool backend = false) {
   auto config_queue = std::make_shared<Queue<SimBatch>>();
   auto data_queue = std::make_shared<Queue<SimData>>();
   Simulator sim(config_queue, data_queue, /*seed=*/4321);
+  RenderConfig render{};
+  render.lens_.type_ = LensParam::kFisheyeEqualArea;
+  render.lens_.fov_ = 180.f;
+  render.resolution_[0] = render.resolution_[1] = 64;
+  render.view_.el_ = 90.f;
+  auto renders = std::make_shared<const std::vector<RenderConfig>>(std::vector<RenderConfig>{ render });
   auto shared_scene = std::make_shared<const SceneConfig>(scene);
   for (const auto& shape : shapes) {
     SimBatch batch;
     batch.ray_num_ = shape.ray_num_;
     batch.physics_ray_num_ = shape.physics_ray_num_;
     batch.scene_ = shared_scene;
+    if (backend) {
+      batch.renders_ = renders;
+    }
     batch.generation_ = 1;
     config_queue->Emplace(std::move(batch));
   }
   config_queue->Emplace(SimBatch{});  // ray_num_ == 0 → Run() exits
   std::thread runner([&] { sim.Run(); });
   runner.join();
+  if (backend) {
+    EXPECT_TRUE(sim.BackendActive());
+  }
   std::vector<SimData> out;
   while (!data_queue->Empty()) {
     out.push_back(data_queue->Get());
@@ -2054,15 +2069,60 @@ struct RootTally {
   std::map<IdType, double> birth;  // Σ birth weight (BirthWeightOf), by the same key
 };
 
-RootTally TallyRoots(const RayBuffer& all_data, const std::vector<Crystal>& crystals) {
+RootTally TallyRoots(const RayBuffer& all_data, const std::vector<Crystal>& crystals,
+                     const SceneConfig* scene = nullptr) {
   RootTally t;
+  std::map<IdType, std::pair<double, size_t>> restricted_birth;
   for (size_t i = 0; i < all_data.size_; i++) {
     if (!IsRootSegmentAt(all_data, i)) {
       continue;
     }
     const auto& r = all_data[i];
     t.count[r.crystal_idx_]++;
+    if (scene) {
+      const auto& crystal = crystals.at(r.crystal_idx_);
+      const auto& setting = scene->ms_[0].setting_.at(r.crystal_idx_);
+      const auto filter = FilterSpec::Create(setting.filter_, crystal, setting.crystal_.axis_);
+      const auto support = filter->EntryFaces();
+      if (support && !support->empty()) {
+        const auto faces = test_support::BuildPresentFaceGeom(crystal.CfGeom());
+        double admitted = 0;
+        const double surface = test_support::ComputeSurfaceArea(faces);
+        for (size_t f = 0; f < faces.size(); ++f) {
+          if (std::find(support->begin(), support->end(), crystal.GetFn(static_cast<IdType>(f))) != support->end()) {
+            for (const auto& triangle : faces[f].tris) {
+              admitted += triangle.area3d;
+            }
+          }
+        }
+        if (admitted > 0 && admitted < surface) {
+          auto& observed = restricted_birth[r.crystal_idx_];
+          if (r.to_face_ != kInvalidId && r.w_ > 0) {
+            const auto& normal = faces.at(r.to_face_).normal;
+            const double cosine = -(normal[0] * r.d_[0] + normal[1] * r.d_[1] + normal[2] * r.d_[2]);
+            const double factor = std::max(0., cosine) * admitted / (surface * .5);
+            EXPECT_GT(factor, 0.);
+            if (factor > 0) {
+              observed.first += r.w_ / factor;
+              ++observed.second;
+            }
+          } else {
+            EXPECT_EQ(r.w_, 0);
+          }
+          continue;
+        }
+      }
+    }
     t.birth[r.crystal_idx_] += BirthWeightOf(r, crystals);
+  }
+  // Allocation birth weight is constant within each entry of these one-line
+  // spectrum fixtures. Recover it from positive roots; zero-projection attempts
+  // still carry that emitted charge, although their transport weight is zero.
+  for (const auto& [id, observed] : restricted_birth) {
+    EXPECT_GT(observed.second, 0u);
+    if (observed.second) {
+      t.birth[id] = t.count.at(id) * observed.first / observed.second;
+    }
   }
   return t;
 }
@@ -2094,6 +2154,82 @@ std::vector<double> SharesOf(const RayAllocationSnapshot& snapshot, size_t mi) {
 }
 
 }  // namespace
+
+TEST(FullFaceSunEntrySimulator, SceneCapReachesBothCpuRoutes) {
+  for (bool explicit_backend : { false, true }) {
+    test::SetEnvVar("LUMICE_TRACE_BACKEND", explicit_backend ? "cpu_backend" : "legacy");
+    auto scene = MakeTwoEntryScene(SceneConfig::RayAllocationMode::kProportional);
+    scene.ms_[0].setting_.resize(1);
+    scene.max_hits_ = 8;
+    auto& filter = scene.ms_[0].setting_[0].filter_;
+    filter.action_ = FilterConfig::kFilterOut;
+    filter.symmetry_ = FilterConfig::kSymB;
+    EntryExitFilterParam entry{};
+    entry.entry_ = 1;
+    filter.param_ = SimpleFilterParam{ entry };
+    const auto omitted = RunBatchesAndCollect(scene, { Shape(8192) }, explicit_backend);
+    entry.max_len_ = 8;
+    filter.param_ = SimpleFilterParam{ entry };
+    const auto covered = RunBatchesAndCollect(scene, { Shape(8192) }, explicit_backend);
+    auto low = entry;
+    low.max_len_ = 4;
+    entry.min_len_ = 5;
+    ComplexFilterParam expression{};
+    expression.filters_ = { { { 1, SimpleFilterParam{ low } } }, { { 2, SimpleFilterParam{ entry } } } };
+    filter.param_ = expression;
+    const auto split = RunBatchesAndCollect(scene, { Shape(8192) }, explicit_backend);
+    entry.min_len_ = 6;
+    expression.filters_[1][0].second = entry;
+    filter.param_ = expression;
+    const auto hole = RunBatchesAndCollect(scene, { Shape(8192) }, explicit_backend);
+    entry.min_len_ = 1;
+    entry.max_len_ = 7;
+    filter.param_ = SimpleFilterParam{ entry };
+    const auto shorter = RunBatchesAndCollect(scene, { Shape(8192) }, explicit_backend);
+    expression.filters_.clear();
+    filter.symmetry_ = FilterConfig::kSymP | FilterConfig::kSymB;
+    entry.min_len_ = 1;
+    entry.max_len_ = scene.max_hits_;
+    for (IdType exit = 1; exit <= 3; ++exit) {
+      entry.exit_ = exit;
+      expression.filters_.push_back({ { exit, entry } });
+    }
+    filter.param_ = expression;
+    const auto all_exits = RunBatchesAndCollect(scene, { Shape(8192) }, explicit_backend);
+    expression.filters_.pop_back();
+    filter.param_ = expression;
+    const auto missing_exit = RunBatchesAndCollect(scene, { Shape(8192) }, explicit_backend);
+    EXPECT_FALSE(omitted.empty());
+    EXPECT_EQ(covered.size(), omitted.size());
+    EXPECT_EQ(split.size(), omitted.size());
+    EXPECT_EQ(hole.size(), omitted.size());
+    EXPECT_EQ(shorter.size(), omitted.size());
+    EXPECT_EQ(all_exits.size(), omitted.size());
+    EXPECT_EQ(missing_exit.size(), omitted.size());
+    for (size_t i = 0; i < std::min(omitted.size(), covered.size()); ++i) {
+      EXPECT_EQ(covered[i].outgoing_w_, omitted[i].outgoing_w_);
+      EXPECT_EQ(covered[i].outgoing_d_, omitted[i].outgoing_d_);
+      if (i < split.size()) {
+        EXPECT_EQ(split[i].outgoing_w_, omitted[i].outgoing_w_);
+        EXPECT_EQ(split[i].outgoing_d_, omitted[i].outgoing_d_);
+      }
+      if (i < all_exits.size()) {
+        EXPECT_EQ(all_exits[i].outgoing_w_, omitted[i].outgoing_w_);
+        EXPECT_EQ(all_exits[i].outgoing_d_, omitted[i].outgoing_d_);
+      }
+      if (i < missing_exit.size()) {
+        EXPECT_NE(missing_exit[i].outgoing_d_, omitted[i].outgoing_d_);
+      }
+      if (i < hole.size()) {
+        EXPECT_NE(hole[i].outgoing_d_, omitted[i].outgoing_d_);
+      }
+      if (i < shorter.size()) {
+        EXPECT_NE(shorter[i].outgoing_d_, omitted[i].outgoing_d_);
+      }
+    }
+  }
+  test::UnsetEnvVar("LUMICE_TRACE_BACKEND");
+}
 
 TEST(RayAllocationLegacyPath, AdaptiveDealsByQAndChargesByP) {
   // p = (1, 1), q = (1, 2): the partition must deal 1000 rays as (333, 667) —
@@ -2501,7 +2637,7 @@ TEST(RayAllocationOnline, EachBatchDealsByWhatTheBatchesBeforeItMeasuredAndCharg
   const auto prisms = PrismsOfHeights({ 1.0f, 1.0f, 1.0f });
   std::vector<RootTally> roots;
   for (const auto& all_data : out.all_data) {
-    roots.push_back(TallyRoots(all_data, prisms));
+    roots.push_back(TallyRoots(all_data, prisms, &scene));
   }
   // Batch 0: the cold start, 2000 each.
   EXPECT_EQ(roots[0].count.at(0), 2000u);
@@ -2547,7 +2683,7 @@ TEST(RayAllocationOnline, EmittedEnergyIsTheExactChargeWhenTheRelativeFloorBinds
   constexpr size_t kN = 6000;
   auto out = RunLegacy(scene, kN, 1, 31, online);
   ASSERT_EQ(out.batches.size(), 1u);
-  const auto roots = TallyRoots(out.all_data[0], PrismsOfHeights({ 1.0f, 1.0f, 1.0f }));
+  const auto roots = TallyRoots(out.all_data[0], PrismsOfHeights({ 1.0f, 1.0f, 1.0f }), &scene);
   ASSERT_EQ(roots.count.size(), 3u);
   const double q_total = static_cast<double>(q[0]) + q[1] + q[2];
   EXPECT_NEAR(static_cast<double>(roots.count.at(1)), kN * q[1] / q_total, 1.0) << "dealt by the floored q";

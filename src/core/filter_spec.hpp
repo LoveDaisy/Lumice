@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "config/filter_config.hpp"
@@ -18,6 +19,7 @@ struct ColorGatePlacement;
 // RaypathOrbit: canonical representative + membership test under symmetry.
 struct RaypathOrbit {
   RaypathRecorder canonical_;
+  size_t canonical_length_ = 0;  // Length before inline truncation; entry support only.
   uint8_t symmetry_ = FilterConfig::kSymNone;
   int sigma_a_ = 0;
   // The orientation ensemble's D / P / B conditions (DeriveSymmetryGating for P: the retained
@@ -87,12 +89,31 @@ class FilterSpec {
     return action_ == FilterConfig::kFilterIn ? matched : !matched;
   }
 
+  // A wildcard in a record pattern is kInvalidId. Empty possible patterns mean
+  // impossible. Guaranteed patterns constrain only the endpoints: matching
+  // those endpoints guarantees the predicate for every interior record/ray.
+  // Keep them unprojected until Boolean composition and physical-exit coverage.
+  struct EntryDomain {
+    std::vector<std::vector<IdType>> possible;
+    std::vector<std::vector<IdType>> guaranteed;
+  };
+  virtual EntryDomain DescribeEntryLength(size_t length) const {
+    return { { std::vector<IdType>(length, kInvalidId) }, {} };
+  }
+  std::optional<std::vector<IdType>> EntryFaces() const;
   static std::unique_ptr<FilterSpec> Create(const FilterConfig& config, const Crystal& crystal,
-                                            const AxisDistribution& axis_dist);
+                                            const AxisDistribution& axis_dist, size_t reachable_hits = kMaxHits);
 
  protected:
+  std::vector<IdType> physical_labels_;
   // action_ is set by FilterSpec::Create after the derived class is fully
   // constructed; derived constructors must not depend on its value.
+  // InitRay_other_info resets each population (including continuation) to one
+  // entry label. TraceCrystalHit appends only the next interior face; CollectData
+  // gates outgoing children without that append. The hit loops in Simulator and
+  // CpuTraceBackend therefore gate lengths <= scene.max_hits_ <= kMaxHits.
+  // Callers without that scene-bound proof retain the global recorder cap.
+  size_t reachable_hits_ = kMaxHits;
   FilterConfig::Action action_ = FilterConfig::kFilterIn;
 };
 

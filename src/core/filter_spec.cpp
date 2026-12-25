@@ -1,9 +1,11 @@
 #include "core/filter_spec.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -151,9 +153,10 @@ RaypathOrbit BuildOrbit(const Crystal& crystal, const std::vector<IdType>& rp, u
   RaypathOrbit orbit;
   auto canonical_vec =
       ReduceRaypathByPeriod(rp, symmetry, sigma_a, d_applicable, p_retained, b_applicable, crystal.FnPeriod(), geom);
+  orbit.canonical_length_ = canonical_vec.size();
   orbit.canonical_.Clear();
-  for (auto fn : canonical_vec) {
-    orbit.canonical_ << fn;
+  for (size_t i = 0; i < std::min(canonical_vec.size(), size_t(RaypathRecorder::kInlineCap)); ++i) {
+    orbit.canonical_ << canonical_vec[i];
   }
   orbit.symmetry_ = symmetry;
   orbit.sigma_a_ = sigma_a;
@@ -172,10 +175,77 @@ RaypathOrbit BuildOrbit(const Crystal& crystal, const std::vector<IdType>& rp, u
 // always 0b1 — so no override is needed here.
 class NoneSpec : public FilterSpec {
  public:
+  EntryDomain DescribeEntryLength(size_t length) const override {
+    const std::vector<IdType> wildcard(length, kInvalidId);
+    return { { wildcard }, { wildcard } };
+  }
+
   bool Match(const RaySeg& /*ray*/, const RaypathRecorder& /*rec*/, const uint8_t* /*arena*/) const override {
     return true;
   }
 };
+
+std::vector<std::vector<IdType>> OrbitPaths(const RaypathOrbit& orbit) {
+  std::vector<IdType> path;
+  for (size_t i = 0; i < orbit.canonical_.size_; ++i)
+    path.push_back(orbit.canonical_.data_[i]);
+  return ExpandRaypathByPeriod(path, orbit.symmetry_, orbit.sigma_a_, orbit.d_applicable_, orbit.p_retained_,
+                               orbit.b_applicable_, orbit.fn_period_, orbit.geom_symmetry_);
+}
+using LabelSet = std::optional<std::vector<IdType>>;
+LabelSet CombineLabels(const LabelSet& a, const LabelSet& b, bool intersection) {
+  if (!a)
+    return intersection ? b : a;
+  if (!b)
+    return intersection ? a : b;
+  std::vector<IdType> result;
+  if (intersection)
+    std::set_intersection(a->begin(), a->end(), b->begin(), b->end(), std::back_inserter(result));
+  else
+    std::set_union(a->begin(), a->end(), b->begin(), b->end(), std::back_inserter(result));
+  return result;
+}
+LabelSet FirstLabels(const std::vector<std::vector<IdType>>& patterns) {
+  std::vector<IdType> labels;
+  for (const auto& pattern : patterns) {
+    if (pattern.front() == kInvalidId)
+      return std::nullopt;
+    labels.push_back(pattern.front());
+  }
+  std::sort(labels.begin(), labels.end());
+  labels.erase(std::unique(labels.begin(), labels.end()), labels.end());
+  return labels;
+}
+
+using RecordPatterns = std::vector<std::vector<IdType>>;
+RecordPatterns IntersectPatterns(const RecordPatterns& a, const RecordPatterns& b) {
+  RecordPatterns compatible;
+  for (const auto& left : a)
+    for (const auto& right : b) {
+      auto pattern = left;
+      bool valid = true;
+      for (size_t i = 0; i < pattern.size(); ++i) {
+        if (left[i] != kInvalidId && right[i] != kInvalidId && left[i] != right[i]) {
+          valid = false;
+          break;
+        }
+        if (right[i] != kInvalidId)
+          pattern[i] = right[i];
+      }
+      if (valid)
+        compatible.push_back(std::move(pattern));
+    }
+  std::sort(compatible.begin(), compatible.end());
+  compatible.erase(std::unique(compatible.begin(), compatible.end()), compatible.end());
+  return compatible;
+}
+
+bool CoversEndpoints(const RecordPatterns& guaranteed, IdType entry, IdType exit) {
+  return std::any_of(guaranteed.begin(), guaranteed.end(), [entry, exit](const auto& pattern) {
+    return (pattern.front() == kInvalidId || pattern.front() == entry) &&
+           (pattern.back() == kInvalidId || pattern.back() == exit);
+  });
+}
 
 class RaypathSpec : public FilterSpec {
  public:
@@ -185,6 +255,19 @@ class RaypathSpec : public FilterSpec {
 
   bool Match(const RaySeg& /*ray*/, const RaypathRecorder& rec, const uint8_t* arena) const override {
     return orbit_.Contains(rec, arena);
+  }
+
+ public:
+  EntryDomain DescribeEntryLength(size_t length) const override {
+    // Stock CPU and device matching differ beyond the inline canonical capacity.
+    // A wildcard at every length preserves the support of both semantics.
+    if (orbit_.canonical_length_ > RaypathRecorder::kInlineCap)
+      return FilterSpec::DescribeEntryLength(length);
+    if (length != orbit_.canonical_.size_)
+      return {};
+    auto paths = OrbitPaths(orbit_);
+    auto guaranteed = length <= 2 ? paths : RecordPatterns{};
+    return { std::move(paths), std::move(guaranteed) };
   }
 
  private:
@@ -229,6 +312,30 @@ class EntryExitSpec : public FilterSpec {
     }
     // ee is inline-only by construction → arena=nullptr.
     return orbit_.Contains(ee, nullptr);
+  }
+
+ public:
+  EntryDomain DescribeEntryLength(size_t length) const override {
+    if (length < min_len_ || (max_len_ && length > *max_len_))
+      return {};
+    if (!has_orbit_) {
+      const std::vector<IdType> wildcard(length, kInvalidId);
+      return { { wildcard }, { wildcard } };
+    }
+    EntryDomain domain;
+    for (const auto& ends : OrbitPaths(orbit_)) {
+      std::vector<IdType> pattern(length, kInvalidId);
+      if (has_entry_)
+        pattern.front() = ends.front();
+      if (has_exit_) {
+        if (length == 1 && has_entry_ && pattern.front() != ends.back())
+          continue;
+        pattern.back() = ends.back();
+      }
+      domain.possible.push_back(std::move(pattern));
+    }
+    domain.guaranteed = domain.possible;
+    return domain;
   }
 
  private:
@@ -338,6 +445,23 @@ class ComplexSpec : public FilterSpec {
     return mask;
   }
 
+ public:
+  EntryDomain DescribeEntryLength(size_t length) const override {
+    EntryDomain result;
+    for (const auto& clause : filters_) {
+      const std::vector<IdType> wildcard(length, kInvalidId);
+      EntryDomain conjunction{ { wildcard }, { wildcard } };
+      for (const auto& term : clause) {
+        const auto domain = term->DescribeEntryLength(length);
+        conjunction.possible = IntersectPatterns(conjunction.possible, domain.possible);
+        conjunction.guaranteed = IntersectPatterns(conjunction.guaranteed, domain.guaranteed);
+      }
+      result.possible.insert(result.possible.end(), conjunction.possible.begin(), conjunction.possible.end());
+      result.guaranteed.insert(result.guaranteed.end(), conjunction.guaranteed.begin(), conjunction.guaranteed.end());
+    }
+    return result;
+  }
+
  private:
   std::vector<std::vector<std::unique_ptr<FilterSpec>>> filters_;
 };
@@ -406,8 +530,52 @@ struct TopSpecCreator {
 
 }  // namespace
 
+std::optional<std::vector<IdType>> FilterSpec::EntryFaces() const {
+  LabelSet result = std::vector<IdType>{};
+  for (size_t length = 1; length <= reachable_hits_; ++length) {
+    auto domain = DescribeEntryLength(length);
+    LabelSet faces;
+    if (action_ == FilterConfig::kFilterIn) {
+      // Project only physically realizable whole patterns, after symmetry
+      // expansion and conjunction. A present first face cannot rescue a
+      // missing exit or interior face, even under label-only symmetry.
+      domain.possible.erase(std::remove_if(domain.possible.begin(), domain.possible.end(),
+                                           [this](const auto& pattern) {
+                                             return std::any_of(pattern.begin(), pattern.end(), [this](IdType label) {
+                                               return label != kInvalidId &&
+                                                      !std::binary_search(physical_labels_.begin(),
+                                                                          physical_labels_.end(), label);
+                                             });
+                                           }),
+                            domain.possible.end());
+      faces = FirstLabels(domain.possible);
+    } else {
+      std::vector<IdType> admitted;
+      for (auto entry : physical_labels_) {
+        // A one-hit record has identical first/last labels. For longer
+        // records every physical exit must be covered by the composed OR,
+        // with no assumptions about optical reachability or interior hits.
+        const bool covered =
+            length == 1 ? CoversEndpoints(domain.guaranteed, entry, entry) :
+                          std::all_of(physical_labels_.begin(), physical_labels_.end(),
+                                      [&](IdType exit) { return CoversEndpoints(domain.guaranteed, entry, exit); });
+        if (!covered)
+          admitted.push_back(entry);
+      }
+      faces = std::move(admitted);
+    }
+    result = CombineLabels(result, faces, false);
+    if (!result)
+      return std::nullopt;
+  }
+  result = CombineLabels(result, LabelSet{ physical_labels_ }, true);
+  if (result && *result == physical_labels_)
+    return std::nullopt;
+  return result;
+}
+
 std::unique_ptr<FilterSpec> FilterSpec::Create(const FilterConfig& config, const Crystal& crystal,
-                                               const AxisDistribution& axis_dist) {
+                                               const AxisDistribution& axis_dist, size_t reachable_hits) {
   // D's ensemble half is the same in both symmetry regimes (detail::DeriveDSymmetryParams, shared
   // with MakeChainIdLayerContext) and is not part of SymmetryGating.
   auto d_params = detail::DeriveDSymmetryParams(axis_dist);
@@ -420,7 +588,13 @@ std::unique_ptr<FilterSpec> FilterSpec::Create(const FilterConfig& config, const
   auto spec = std::visit(TopSpecCreator{ crystal, config.symmetry_, sigma_a, d_applicable, gating.p_retained,
                                          gating.b_applicable, gating.geom },
                          config.param_);
+  for (size_t i = 0; i < crystal.PolygonFaceCount(); ++i)
+    spec->physical_labels_.push_back(crystal.GetFn(static_cast<IdType>(i)));
+  std::sort(spec->physical_labels_.begin(), spec->physical_labels_.end());
+  spec->physical_labels_.erase(std::unique(spec->physical_labels_.begin(), spec->physical_labels_.end()),
+                               spec->physical_labels_.end());
   spec->action_ = config.action_;
+  spec->reachable_hits_ = reachable_hits == 0 ? kMaxHits : std::min(reachable_hits, kMaxHits);
   return spec;
 }
 

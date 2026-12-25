@@ -98,6 +98,45 @@ TEST(CudaGeomPoolRebuild, DeterministicScene_BuildsPoolOnce) {
                           << rebuilds << " rebuild(s) across " << kCycles << " cycle(s).";
 }
 
+TEST(CudaGeomPoolRebuild, InPlaceContentChangesInvalidateAndIdenticalValuesReuse) {
+  if (ShouldSkipCudaTests()) {
+    GTEST_SKIP() << "no CUDA device enumerated";
+  }
+  auto scene = MakeDeterministicPrismScene(4);
+  auto render = MakeRenderConfig();
+  CudaTraceBackend backend;
+  CudaTraceBackendTestHooks hooks(backend);
+  hooks.EnableGeomPoolRebuildCount();
+  SessionSpec spec{};
+  spec.scene = &scene;
+  spec.renders = { &render };
+  spec.wl = WlParam{ 550.f, 1.f };
+  spec.seed = 42;
+  const auto cycle = [&](uint32_t expected) {
+    backend.BeginSession(spec);
+    backend.EndSession();
+    EXPECT_EQ(hooks.ReadbackGeomPoolRebuildCount(), expected);
+  };
+  cycle(1);
+  cycle(1);
+  auto& entry = scene.ms_[0].setting_[0];
+  entry.filter_.param_ = SimpleFilterParam{ RaypathFilterParam{ { 3, 5 } } };
+  entry.filter_.action_ = FilterConfig::kFilterIn;
+  entry.filter_.symmetry_ = FilterConfig::kSymNone;
+  cycle(2);
+  entry.filter_.symmetry_ = FilterConfig::kSymP;
+  cycle(3);
+  entry.crystal_.axis_.roll_dist = { DistributionType::kNoRandom, 17.f, 0.f };
+  cycle(4);
+  scene.light_source_.lamp_ = LampParam{};
+  cycle(5);
+  auto replacement = scene;
+  spec.scene = &replacement;
+  cycle(5);
+  replacement.light_source_.lamp_.reset();
+  cycle(6);
+}
+
 // -----------------------------------------------------------------------------
 // AC1 (Layer 2) — uniform-stochastic scene: BuildGeomPool must run EVERY
 // BeginSession cycle so each SimBatch draws fresh shapes. Combined with the

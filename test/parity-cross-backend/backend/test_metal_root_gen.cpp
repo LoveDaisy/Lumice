@@ -24,6 +24,8 @@
 
 #include <gtest/gtest.h>
 
+#include "support/sun_entry_capacity.hpp"
+
 #if defined(__APPLE__)
 
 #include <algorithm>
@@ -1614,6 +1616,304 @@ TEST(MetalEntryWeight, KShapePoolMeanWeightIsHalfOnEveryShape) {
         << "slot " << k << " (tri_cnt " << table[k][3] << "): mean entry weight " << sum_w[k] / n << " over "
         << dealt[k] << " rays";
   }
+}
+
+TEST(MetalFullFaceSunEntry, SceneHitCapAndReusedGeometry) {
+  if (ShouldSkipMetalTests()) {
+    GTEST_SKIP() << "Metal disabled";
+  }
+  for (bool host : { false, true }) {
+    if (host) {
+      ForceHostGenForByteIdentity();
+    } else {
+      EnableDeviceGenForStatisticalParity();
+    }
+    auto scene = MakeMetalScene(8, 1);
+    SetUniformOrientation(scene.ms_[0].setting_[0]);
+    auto render = MakeRectangularRender();
+    SessionSpec spec{};
+    spec.scene = &scene;
+    spec.renders = { &render };
+    spec.wl = WlParam{ 550.f, 1.f };
+    spec.seed = 81723;
+    MetalTraceBackend backend;
+    MetalTraceBackendTestHooks hooks(backend);
+    const auto crystal = Crystal::CreatePrism(1.f);
+    // A scene-cap change must rebuild the same backend's derived entry areas.
+    for (size_t cap : { 8u, 9u, 8u }) {
+      for (size_t bound : { 8u, 7u }) {
+        for (int form : { 0, 1, 2, 3, 4 }) {
+          SCOPED_TRACE(form);
+          scene.max_hits_ = cap;
+          EntryExitFilterParam entry{};
+          entry.entry_ = 1;
+          entry.max_len_ = bound;
+          auto& filter = scene.ms_[0].setting_[0].filter_;
+          filter.action_ = FilterConfig::kFilterOut;
+          filter.symmetry_ = FilterConfig::kSymB;
+          filter.param_ = SimpleFilterParam{ entry };
+          if (form == 1 || form == 2) {
+            auto low = entry;
+            low.max_len_ = 4;
+            entry.min_len_ = form == 1 ? 5 : 6;
+            ComplexFilterParam expression{};
+            expression.filters_ = { { { 1, SimpleFilterParam{ low } } }, { { 2, SimpleFilterParam{ entry } } } };
+            filter.param_ = expression;
+          }
+          if (form >= 3) {
+            filter.symmetry_ = FilterConfig::kSymP | FilterConfig::kSymB;
+            ComplexFilterParam expression{};
+            for (IdType exit = 1; exit <= (form == 3 ? 3 : 2); ++exit) {
+              auto ends = entry;
+              ends.exit_ = exit;
+              expression.filters_.push_back({ { exit, ends } });
+            }
+            filter.param_ = expression;
+          }
+          backend.BeginSession(spec);
+          HostRayBatch batch{};
+          batch.count = 8192;
+          auto handle = backend.TraceLayer(RootRaySource::FromHost(batch));
+          EXPECT_NE(handle, nullptr);
+          std::vector<float> weights, points;
+          std::vector<uint32_t> faces;
+          EXPECT_EQ(hooks.ReadbackRootW(weights, batch.count), batch.count);
+          EXPECT_EQ(hooks.ReadbackRootTf(faces, batch.count), batch.count);
+          size_t basal = 0, positive = 0;
+          for (size_t i = 0; i < std::min(weights.size(), faces.size()); ++i) {
+            if (weights[i] > 0 && faces[i] != 0xffffffffu) {
+              ++positive;
+              if (crystal.GetFn(static_cast<IdType>(faces[i])) <= 2) {
+                ++basal;
+              }
+            }
+          }
+          EXPECT_GT(positive, 0u);
+          if (bound >= cap && form != 2 && form != 4) {
+            EXPECT_EQ(basal, 0u);
+          } else {
+            EXPECT_GT(basal, 0u);
+          }
+          handle.reset();
+          backend.EndSession();
+        }
+      }
+    }
+  }
+  EnableDeviceGenForStatisticalParity();
+}
+
+
+TEST(MetalFullFaceSunEntry, CapacityBoundaryStockProposalAndContinuation) {
+  if (ShouldSkipMetalTests()) {
+    GTEST_SKIP() << "Metal disabled";
+  }
+  struct Snapshot {
+    std::vector<float> weights, points, directions;
+    std::vector<uint32_t> faces;
+  };
+  for (bool host : { false, true }) {
+    if (host) {
+      ForceHostGenForByteIdentity();
+    } else {
+      EnableDeviceGenForStatisticalParity();
+    }
+    for (size_t length : { 15u, 16u, 17u, 64u }) {
+      auto scene = MakeMetalScene(length, 2);
+      scene.max_hits_ = length;
+      scene.light_source_.spectrum_ = std::vector<WlParam>{ { 550.f, 1.f } };
+      scene.ms_[0].prob_ = 1.f;
+      for (auto& layer : scene.ms_) {
+        SetUniformOrientation(layer.setting_[0]);
+        layer.setting_[0].filter_.param_ = SimpleFilterParam{ NoneFilterParam{} };
+      }
+      auto render = MakeRectangularRender();
+      SessionSpec spec{};
+      spec.scene = &scene;
+      spec.renders = { &render };
+      spec.wl = WlParam{ 550.f, 1.f };
+      spec.seed = 81273;
+      for (size_t target : { 0u, 1u }) {
+        const auto run = [&](const FilterConfig& filter) {
+          scene.ms_[target].setting_[0].filter_ = filter;
+          MetalTraceBackend backend;
+          MetalTraceBackendTestHooks hooks(backend);
+          RandomNumberGenerator::GetInstance().SetSeed(spec.seed);
+          backend.BeginSession(spec);
+          HostRayBatch batch{};
+          // A single producer fixes continuation append order for exact replay.
+          batch.count = target ? 1 : 1024;
+          auto handle = backend.TraceLayer(RootRaySource::FromHost(batch));
+          EXPECT_NE(handle, nullptr);
+          size_t count = batch.count;
+          if (target && handle) {
+            count = handle->ContinuationCount();
+            EXPECT_GT(count, 0u);
+            RecombineSpec recombine{};
+            auto roots = backend.Recombine(std::move(handle), recombine);
+            handle = backend.TraceLayer(roots);
+            EXPECT_NE(handle, nullptr);
+          }
+          Snapshot snapshot;
+          EXPECT_EQ(hooks.ReadbackRootW(snapshot.weights, count), count);
+          EXPECT_EQ(hooks.ReadbackRootTf(snapshot.faces, count), count);
+          EXPECT_EQ(hooks.ReadbackRootP(snapshot.points, count), 3 * count);
+          EXPECT_EQ(hooks.ReadbackGenDirs(snapshot.directions, count), 3 * count);
+          handle.reset();
+          backend.EndSession();
+          return snapshot;
+        };
+        FilterConfig stock{};
+        stock.param_ = SimpleFilterParam{ NoneFilterParam{} };
+        scene.ms_[0].setting_[0].filter_ = stock;
+        scene.ms_[1].setting_[0].filter_ = stock;
+        const auto expected = run(stock);
+        for (uint8_t symmetry : { uint8_t(0), uint8_t(FilterConfig::kSymP), uint8_t(FilterConfig::kSymB) })
+          for (int form : { 0, 1, 2, 3 })
+            for (auto action : { FilterConfig::kFilterIn, FilterConfig::kFilterOut }) {
+              SCOPED_TRACE(::testing::Message() << host << "/" << length << "/" << target << "/" << int(symmetry) << "/"
+                                                << form << "/" << int(action));
+              const auto actual = run(test::CapacityEntryFilter(length, symmetry, action, form));
+              if (length > RaypathRecorder::kInlineCap || action == FilterConfig::kFilterOut) {
+                // Exact positions, weights and directions prove the stock proposal and random slots.
+                EXPECT_EQ(actual.weights, expected.weights);
+                EXPECT_EQ(actual.points, expected.points);
+                EXPECT_EQ(actual.directions, expected.directions);
+                EXPECT_EQ(actual.faces, expected.faces);
+              } else {
+                EXPECT_NE(actual.points, expected.points);
+                EXPECT_EQ(actual.directions, expected.directions);
+              }
+            }
+      }
+    }
+  }
+  EnableDeviceGenForStatisticalParity();
+}
+
+TEST(MetalFullFaceSunEntry, NativeHostAndContinuationRoots) {
+  if (ShouldSkipMetalTests()) {
+    GTEST_SKIP() << "Metal disabled";
+  }
+  const auto check = [&](bool host_gen) {
+    if (host_gen) {
+      ForceHostGenForByteIdentity();
+    } else {
+      EnableDeviceGenForStatisticalParity();
+    }
+    auto scene = MakeMetalScene(4, 2);
+    scene.light_source_.spectrum_ = std::vector<WlParam>{ { 550.f, 1.f } };
+    for (auto& layer : scene.ms_) {
+      auto& setting = layer.setting_[0];
+      SetUniformOrientation(setting);
+      RaypathFilterParam path{};
+      path.raypath_ = { 3, 5 };
+      setting.filter_.param_ = SimpleFilterParam{ path };
+      setting.filter_.action_ = FilterConfig::kFilterIn;
+      setting.filter_.symmetry_ = FilterConfig::kSymNone;
+    }
+    scene.ms_[0].prob_ = 1.f;
+    auto render = MakeRectangularRender();
+    SessionSpec spec{};
+    spec.scene = &scene;
+    spec.renders = { &render };
+    spec.wl = WlParam{ 550.f, 1.f };
+    spec.seed = 81273;
+    MetalTraceBackend metal;
+    metal.BeginSession(spec);
+    MetalTraceBackendTestHooks hooks(metal);
+    HostRayBatch batch{};
+    batch.count = 32768;
+    auto roots = RootRaySource::FromHost(batch);
+    auto handle = metal.TraceLayer(roots);
+    ASSERT_NE(handle, nullptr);
+    std::vector<float> weights, points;
+    std::vector<uint32_t> faces;
+    ASSERT_EQ(hooks.ReadbackRootW(weights, batch.count), batch.count);
+    ASSERT_EQ(hooks.ReadbackRootTf(faces, batch.count), batch.count);
+    ASSERT_EQ(hooks.ReadbackRootP(points, batch.count), 3 * batch.count);
+    size_t zero = 0, positive = 0;
+    const auto crystal = Crystal::CreatePrism(1.f);
+    std::vector<float> directions;
+    ASSERT_EQ(hooks.ReadbackGenDirs(directions, batch.count), 3 * batch.count);
+    const auto geometry = test_support::BuildPresentFaceGeom(crystal.CfGeom());
+    const double half_surface = test_support::ComputeSurfaceArea(geometry) * .5;
+    size_t admitted_face = 0;
+    double admitted_area = 0;
+    for (size_t face = 0; face < geometry.size(); ++face) {
+      if (crystal.GetFn(static_cast<IdType>(face)) == 3) {
+        admitted_face = face;
+        for (const auto& triangle : geometry[face].tris) {
+          admitted_area += triangle.area3d;
+        }
+      }
+    }
+    for (size_t i = 0; i < batch.count; ++i) {
+      if (weights[i] == 0) {
+        ++zero;
+        EXPECT_EQ(faces[i], 0xffffffffu);
+      } else {
+        ++positive;
+        EXPECT_EQ(crystal.GetFn(static_cast<IdType>(faces[i])), 3);
+      }
+      const auto& normal = geometry[admitted_face].tris.front().n;
+      const double cosine =
+          -(directions[3 * i] * normal[0] + directions[3 * i + 1] * normal[1] + directions[3 * i + 2] * normal[2]);
+      const double expected = std::max(cosine, 0.) * admitted_area / half_surface;
+      EXPECT_NEAR(weights[i], expected, 2e-6);
+      EXPECT_TRUE(std::isfinite(weights[i]));
+    }
+    EXPECT_GT(zero, 0u);
+    EXPECT_GT(positive, 0u);
+    const size_t continuations = handle->ContinuationCount();
+    EXPECT_GT(continuations, 0u);
+    RecombineSpec recombine{};
+    roots = metal.Recombine(std::move(handle), recombine);
+    auto second = metal.TraceLayer(roots);
+    ASSERT_NE(second, nullptr);
+    ASSERT_EQ(hooks.ReadbackRootW(weights, continuations), continuations);
+    ASSERT_EQ(hooks.ReadbackRootTf(faces, continuations), continuations);
+    for (size_t i = 0; i < continuations; ++i) {
+      if (weights[i] == 0) {
+        EXPECT_EQ(faces[i], 0xffffffffu);
+      } else {
+        EXPECT_EQ(crystal.GetFn(static_cast<IdType>(faces[i])), 3);
+      }
+    }
+    metal.EndSession();
+    // The side union has more than half the total surface at this height.
+    // Native and host-generated roots must retain physically valid weights >1.
+    for (auto& layer : scene.ms_) {
+      layer.setting_[0].filter_.symmetry_ = FilterConfig::kSymP;
+    }
+    MetalTraceBackend side_backend;
+    MetalTraceBackendTestHooks side_hooks(side_backend);
+    side_backend.BeginSession(spec);
+    roots = RootRaySource::FromHost(batch);
+    auto side = side_backend.TraceLayer(roots);
+    ASSERT_NE(side, nullptr);
+    ASSERT_EQ(side_hooks.ReadbackRootW(weights, batch.count), batch.count);
+    EXPECT_GT(*std::max_element(weights.begin(), weights.end()), 1.f);
+    side_backend.EndSession();
+    // A zero birth/carried weight is the representable state produced by
+    // underflow as well as an explicitly zero spectral weight. Valid sampled
+    // face metadata must never let that state allocate continuation roots.
+    SessionSpec zero_spec = spec;
+    zero_spec.wl.weight_ = 0.f;
+    MetalTraceBackend zero_backend;
+    MetalTraceBackendTestHooks zero_hooks(zero_backend);
+    zero_backend.BeginSession(zero_spec);
+    roots = RootRaySource::FromHost(batch);
+    auto zero_handle = zero_backend.TraceLayer(roots);
+    ASSERT_NE(zero_handle, nullptr);
+    ASSERT_EQ(zero_hooks.ReadbackRootW(weights, batch.count), batch.count);
+    EXPECT_EQ(*std::max_element(weights.begin(), weights.end()), 0.f);
+    EXPECT_EQ(zero_handle->ContinuationCount(), 0u);
+    zero_backend.EndSession();
+  };
+  check(false);
+  check(true);
+  EnableDeviceGenForStatisticalParity();
 }
 
 }  // namespace

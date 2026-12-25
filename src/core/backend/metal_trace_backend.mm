@@ -1252,7 +1252,7 @@ struct MetalTraceBackend::Impl {
   // "shape_slot → tri_off + local_tri → tri_to_poly[..] → abs poly_idx" without
   // needing a second offset addition on the hot path. P_ci == 1 collapses to
   // poly_off/tri_off == 0 and reproduces the historical layout bit-for-bit.
-  void UploadCrystalPool(const std::vector<Crystal>& pool);
+  void UploadCrystalPool(const std::vector<Crystal>& pool, const ScatteringSetting* entry_setting);
   // Largest sub-triangle count (CountEntrySubTris(CfGeom())) across all
   // pool_crystals_ shapes (0 if pool is empty).
   // Used by gen/transit paths to test the kMaxTriPerKernel=64 bound against every
@@ -2003,7 +2003,7 @@ uint32_t MetalTraceBackend::Impl::PoolMaxTriangleCount() const {
   return max_tri;
 }
 
-void MetalTraceBackend::Impl::UploadCrystalPool(const std::vector<Crystal>& pool) {
+void MetalTraceBackend::Impl::UploadCrystalPool(const std::vector<Crystal>& pool, const ScatteringSetting* entry_setting) {
   // Release-safe guard: caller must supply at least one crystal so we have a
   // legal shape 0 to flatten. Instead of downstream buffers ending up unwritten
   // (poly/tri_* left at prior contents), abort the upload — TraceLayer sees
@@ -2097,6 +2097,10 @@ void MetalTraceBackend::Impl::UploadCrystalPool(const std::vector<Crystal>& pool
     // id directly, so no PolygonFaceOfTri reverse lookup is needed.
     std::vector<detail::EntrySubTri> sub(tri_cnt);
     detail::BuildEntrySubTris(crystal.CfGeom(), sub.data());
+    if (entry_setting) {
+      auto filter = FilterSpec::Create(entry_setting->filter_, crystal, entry_setting->crystal_.axis_, spec.scene->max_hits_);
+      detail::RestrictEntryAreas(crystal, filter.get(), sub.data(), sub.size());
+    }
     for (uint32_t t = 0; t < tri_cnt; t++) {
       std::memcpy(tri_vtx_ptr + (tri_off + t) * 9, sub[t].v, 9 * sizeof(float));
       std::memcpy(tri_norm_ptr + (tri_off + t) * 3, sub[t].n, 3 * sizeof(float));
@@ -2202,7 +2206,7 @@ void MetalTraceBackend::Impl::ResolveLayerCrystalForCi(const ScatteringSetting& 
   }
   current_crystal = pool_crystals_.front();
   have_crystal = true;
-  UploadCrystalPool(pool_crystals_);
+  UploadCrystalPool(pool_crystals_, !use_host && !spec.scene->light_source_.lamp_ ? &setting : nullptr);
   // 330.2 S3b: rebuild the latitude LUT at the same per-ci cadence — it depends
   // only on the axis distribution and is shared by the gen and transit passes of
   // this ci. EnsureLatLutBuffers (inside) keeps the buffers non-nil for binding.
@@ -2272,7 +2276,7 @@ size_t MetalTraceBackend::Impl::GenerateFirstLayerRootsForCi(const ScatteringSet
   unit_weight_wl.weight_ = 1.0f;
   InitRayFirstMs(rng, spec.scene->light_source_.param_, unit_weight_wl, crystal_ray_num,
                  current_crystal, /*crystal_id=*/ci, crystal_axis,
-                 workspace, all_data);
+                 workspace, all_data, 1.0f, FilterSpec::Create(setting.filter_, current_crystal, crystal_axis, spec.scene->max_hits_).get());
 
   // EnsureRootBuffers is called by TraceLayer at the top of each layer with
   // total_ray_num so per-ci root buffers are guaranteed >= crystal_ray_num.

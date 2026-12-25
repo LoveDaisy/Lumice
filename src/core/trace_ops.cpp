@@ -15,6 +15,7 @@
 #include "core/sample_transform.hpp"
 #include "core/shared/lat_path_selection.hpp"
 #include "core/shared/pcg_shared.h"
+#include "core/shared/sun_entry_shared.h"
 #include "util/fatal.hpp"
 
 namespace lumice {
@@ -99,11 +100,51 @@ void BuildEntrySubTris(const CrystalGeom& cf, EntrySubTri* out) {
   }
 }
 
+bool RestrictEntryAreas(const Crystal& crystal, const FilterSpec* filter, EntrySubTri* triangles, size_t count) {
+  if (!filter) {
+    return false;
+  }
+  const auto labels = filter->EntryFaces();
+  if (!labels || labels->empty()) {
+    return false;
+  }
+  bool admitted = false, excluded = false;
+  float total = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const auto& triangle = triangles[i];
+    if (!std::isfinite(triangle.area) || triangle.area < 0) {
+      return false;
+    }
+    total += triangle.area;
+    if (triangle.area == 0) {
+      continue;
+    }
+    const bool in = std::binary_search(labels->begin(), labels->end(), crystal.GetFn(triangle.face_id));
+    admitted = admitted || in;
+    excluded = excluded || !in;
+  }
+  if (!admitted || !excluded || !std::isfinite(total) || total <= 0) {
+    return false;
+  }
+  for (size_t i = 0; i < count; ++i) {
+    auto& triangle = triangles[i];
+    if (!std::binary_search(labels->begin(), labels->end(), crystal.GetFn(triangle.face_id))) {
+      triangle.area = -triangle.area;
+    }
+  }
+  // A proper subset always has an excluded positive-area triangle. Put it
+  // first as the O(1) proposal tag; polygon ids travel with each triangle.
+  const auto first_excluded =
+      std::find_if(triangles, triangles + count, [](const auto& triangle) { return triangle.area < 0; });
+  std::iter_swap(triangles, first_excluded);
+  return true;
+}
+
 }  // namespace detail
 
-void InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr) {
+bool InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr, const FilterSpec* entry_filter) {
   if (!ray_buf_ptr) {
-    return;
+    return false;
   }
 
   RayBuffer& ray_buf = *ray_buf_ptr;
@@ -126,7 +167,7 @@ void InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr) {
       r.to_face_ = kInvalidId;
       r.w_ = 0.0f;
     }
-    return;
+    return true;
   }
 
   // Sub-triangle table + per-ray projected-weight buffer, both built once.
@@ -146,6 +187,37 @@ void InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr) {
     proj_prob = proj_prob_heap.get();
   }
   detail::BuildEntrySubTris(cf, subtri);
+
+  if (detail::RestrictEntryAreas(curr_crystal, entry_filter, subtri, subtri_cnt)) {
+    float area_stack[kMaxSubTris];
+    std::unique_ptr<float[]> area_heap;
+    float* areas = area_stack;
+    if (subtri_cnt > kMaxSubTris) {
+      area_heap = std::make_unique<float[]>(subtri_cnt);
+      areas = area_heap.get();
+    }
+    for (size_t i = 0; i < subtri_cnt; ++i) {
+      areas[i] = subtri[i].area;
+    }
+    const auto measure = sun_entry::Prepare(areas, 0u, static_cast<uint32_t>(subtri_cnt));
+    auto& random = RandomNumberGenerator::GetInstance();
+    struct EntryWords {
+      RandomNumberGenerator& rng;
+      uint32_t Next() { return rng.GetEntryBits(); }
+    } bits{ random };
+    for (auto& ray : ray_buf) {
+      // Reserve the stock categorical slot. Refinement draws fresh words from
+      // a persistent dedicated stream, leaving both point slots unchanged.
+      const uint32_t word = random.GetRawBits();
+      const auto selected =
+          sun_entry::ChooseFromWord(word, bits, areas, 0u, static_cast<uint32_t>(subtri_cnt), measure);
+      SampleTrianglePoint(subtri[selected].v, ray.p_);
+      ray.w_ *= sun_entry::Weight(ray.d_, subtri[selected].n, measure);
+      ray.from_face_ = kInvalidId;
+      ray.to_face_ = ray.w_ == 0 ? kInvalidId : subtri[selected].face_id;
+    }
+    return true;
+  }
 
   // Projected-area entry weight. A ray born with a fixed weight hits orientation
   // o of shape g with probability proportional to p(o)·p(g)·A(o,g,d), where A is
@@ -186,6 +258,7 @@ void InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr) {
     r.from_face_ = kInvalidId;
     r.to_face_ = subtri[tri_id].face_id;
   }
+  return false;
 }
 
 static void SampleRayDir(const SunParam& p, float* d, size_t num, size_t step) {
@@ -275,11 +348,11 @@ void InitRay_other_info(const Crystal& curr_crystal, size_t curr_crystal_id, siz
 
 
 // NOLINTNEXTLINE(readability-function-size)
-void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, const WlParam& wl_param,
+bool InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, const WlParam& wl_param,
                     size_t curr_ray_num,                                                                        // input
                     const Crystal& curr_crystal, size_t curr_crystal_id, const AxisDistribution& crystal_axis,  // input
-                    RayBuffer buffer_data[2], SegmentHistory all_data,  // output
-                    float weight_correction) {                          // input
+                    RayBuffer buffer_data[2], SegmentHistory all_data,          // output
+                    float weight_correction, const FilterSpec* entry_filter) {  // input
   buffer_data[0].size_ = curr_ray_num;
 
   // 1.0 init crystal_rot
@@ -289,7 +362,7 @@ void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, con
   InitRay_d_w_previdx(light_param, wl_param, curr_ray_num, buffer_data + 0, weight_correction);
 
   // 1.2 init p & fid
-  InitRay_p_fid(curr_crystal, buffer_data + 0);
+  const bool entry_misses = InitRay_p_fid(curr_crystal, buffer_data + 0, entry_filter);
 
   // 1.3 init crystal_id, root_ray_idx, rp, state
   InitRay_other_info(curr_crystal, curr_crystal_id, all_data.Size(), buffer_data);
@@ -315,13 +388,14 @@ void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, con
   }
 
   all_data.EmplaceBack(buffer_data[0]);
+  return entry_misses;
 }
 
 
-void InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], size_t curr_ray_num,              // input
+bool InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], size_t curr_ray_num,              // input
                     const Crystal& curr_crystal, size_t curr_crystal_id, const AxisDistribution& crystal_axis,  // input
                     RayBuffer buffer_data[2], SegmentHistory all_data, size_t& init_ray_offset,  // output
-                    float weight_correction) {                                                   // input
+                    float weight_correction, const FilterSpec* entry_filter) {                   // input
   buffer_data[0].size_ = 0;
 
   // 1.0 copy previous rays.
@@ -345,7 +419,7 @@ void InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], si
   }
 
   // 1.2 init p & fid
-  InitRay_p_fid(curr_crystal, buffer_data + 0);
+  const bool entry_misses = InitRay_p_fid(curr_crystal, buffer_data + 0, entry_filter);
 
   // 1.3 init crystal_id, crystal_config_id, root_ray_idx, rp, state
   InitRay_other_info(curr_crystal, curr_crystal_id, all_data.Size(), buffer_data);
@@ -358,6 +432,7 @@ void InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], si
   }
 
   all_data.EmplaceBack(buffer_data[0]);
+  return entry_misses;
 }
 
 

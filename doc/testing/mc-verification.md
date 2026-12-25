@@ -142,3 +142,33 @@ Do not commit NPZ samples, raw campaign dumps, generated binaries or image
 galleries with the tools. Keep inputs and the JSON diagnostics in the caller's
 external evidence directory. See [MC numerical boundaries](../geometry/mc-sampling-numerical-boundaries.md)
 for the derivations and limits these checks enforce.
+
+
+## Full-face Sun campaigns
+
+`python scripts/verify_full_face_sun_entry.py --phase PHASE --manifest MANIFEST --out OUT`
+runs isolated stock/candidate library processes. Phases are `preflight`,
+`correctness`, `pilot`, `references`, `campaign` and `analyze`. The JSON manifest
+provides absolute `libraries` paths, optional per-arm `sha256`, an exclusive
+machine `lock` file, and `jobs` with `id`, `phase`, `backend`, `arm`, `seed`,
+`config`, and either `rays` or `seconds`. Analysis `groups` contain `name`,
+`references` directories and ordered stock/candidate `pairs` of directories.
+The runner refuses to overwrite a job directory. Measurement locking uses
+POSIX flock; when run on WSL, additionally hold the physical Windows/WSL lease
+specified in the machine registry. Run no competing build or measurement on
+the same physical machine. Binary hashes and completed-frame timing are
+retained per job; acquire time and teardown are reported separately.
+
+Use seed zero for the default CPU pool, and positive seeds for reproducible
+single-worker CPU evidence; keep those results separate. Fix pair order,
+windows, independent reference budgets and masks after pilot timing, before
+inspecting quality differences. The runner verifies actual backend routing,
+replays relative display byte for byte with the product drawable mask, and
+saves raw XYZ, full-sky anchor luminance, emitted energy and actual RGB.
+References pool raw planes and energy before computing exposure. Analysis
+reports full-domain and reference-defined weak-signal linear XYZ, relative
+RGB and fixed RGB at EV0/+3, paired bootstrap intervals, reference halves and
+leave-one-out sensitivity, plus image panels for human inspection. Undefined
+zero-error ratios are recorded as uninformative. Panels and measurements do
+not substitute for the independent support/measure tests described in
+[filtered Sun entry](../geometry/full-face-sun-entry.md).
