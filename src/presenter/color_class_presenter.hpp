@@ -14,7 +14,7 @@ inline constexpr size_t kExclusiveMaxGroupsPerPopulation = 4;
 inline constexpr size_t kExclusiveMaxTerms = 32;
 inline constexpr size_t kExclusiveMaxConditions = 16;
 inline constexpr size_t kExclusiveMaxPerGroup = 8;
-inline constexpr size_t kExclusiveMaxFaces = 15;
+inline constexpr size_t kExclusiveMaxFaces = LUMICE_MAX_CONFIG_RAYPATH_LEN;
 
 // Physical slots bind server lanes. Display ordering must never move those slots.
 std::vector<size_t> ColorClassDisplayOrder(const SceneDocument& document);

@@ -288,7 +288,7 @@ TEST(RaypathColorDocumentChain, EveryClassShapeEmitsTheSameBlockUnderBothIntents
 TEST(RaypathColorDocumentChain, ExclusiveLimitsMatchEngineCommitBoundaries) {
   using Json = nlohmann::json;
   static_assert(kExclusiveMaxClasses == 16 && kExclusiveMaxTerms == 32 && kExclusiveMaxConditions == 16);
-  static_assert(kExclusiveMaxGroupsPerPopulation == 4 && kExclusiveMaxPerGroup == 8 && kExclusiveMaxFaces == 15);
+  static_assert(kExclusiveMaxGroupsPerPopulation == 4 && kExclusiveMaxPerGroup == 8 && kExclusiveMaxFaces == 64);
   auto doc = InitDefaultState();
   doc.sim.infinite = false;
   doc.sim.ray_num_millions = .001f;
@@ -345,12 +345,24 @@ TEST(RaypathColorDocumentChain, ExclusiveLimitsMatchEngineCommitBoundaries) {
     ref["symmetry"] = symmetry[i / 6];
     return ref;
   });
-  check("faces", kExclusiveMaxFaces, [&](size_t n) {
-    auto cls = rule;
-    cls["match"] =
-        Json::array({ { { "population", population }, { "type", "raypath" }, { "raypath", std::vector<int>(n, 3) } } });
-    return Json::array({ cls });
-  });
+  // Literal raypaths above kMaxHits (64) are rejected at JSON parse time by
+  // LUMICE_SceneSetExclusiveColors (consistent with filter_config.cpp).
+  {
+    SCOPED_TRACE("faces");
+    const auto make_face_colors = [&](size_t n) {
+      auto cls = rule;
+      cls["match"] = Json::array(
+          { { { "population", population }, { "type", "raypath" }, { "raypath", std::vector<int>(n, 3) } } });
+      return Json{ { "assignment", "exclusive" }, { "classes", Json::array({ cls }) } }.dump();
+    };
+    ASSERT_EQ(LUMICE_SceneSetExclusiveColors(scene.get(), make_face_colors(kExclusiveMaxFaces).c_str(), &population, 1),
+              LUMICE_OK);
+    EXPECT_EQ(LUMICE_CommitScene(server.get(), scene.get(), nullptr), LUMICE_OK);
+    LUMICE_StopServer(server.get());
+    EXPECT_EQ(
+        LUMICE_SceneSetExclusiveColors(scene.get(), make_face_colors(kExclusiveMaxFaces + 1).c_str(), &population, 1),
+        LUMICE_ERR_INVALID_CONFIG);
+  }
 }
 
 TEST(RaypathColorDocumentChain, ExclusiveIdentitySurvivesProjectAndEntryReorder) {

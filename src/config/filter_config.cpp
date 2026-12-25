@@ -74,6 +74,10 @@ void from_json(const nlohmann::json& j, SimpleFilterParam& p) {
   } else if (type == "raypath") {
     RaypathFilterParam rp{};
     j.at("raypath").get_to(rp.raypath_);
+    if (rp.raypath_.size() > kMaxHits) {
+      throw std::runtime_error("raypath filter: length (" + std::to_string(rp.raypath_.size()) +
+                               ") exceeds kMaxHits (" + std::to_string(kMaxHits) + ")");
+    }
     p = rp;
   } else if (type == "entry_exit") {
     EntryExitFilterParam ee{};

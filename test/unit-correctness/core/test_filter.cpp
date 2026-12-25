@@ -978,3 +978,34 @@ TEST(EntryExitJson, MaxLenExceedsKMaxHitsRejected) {
   FilterConfig cfg{};
   EXPECT_THROW(from_json(j, cfg), std::runtime_error);
 }
+
+TEST(RaypathJson, AcceptsUpToKMaxHitsAndEmptyRejectsOverKMaxHits) {
+  std::vector<IdType> path64(kMaxHits);
+  for (size_t i = 0; i < kMaxHits; ++i) {
+    path64[i] = static_cast<IdType>((i % 2) ? 5 : 3);
+  }
+  nlohmann::json j_ok = {
+    { "id", 1 }, { "type", "raypath" }, { "action", "filter_in" }, { "symmetry", "" }, { "raypath", path64 }
+  };
+  FilterConfig cfg{};
+  ASSERT_NO_THROW(from_json(j_ok, cfg));
+  const auto& sp = std::get<SimpleFilterParam>(cfg.param_);
+  EXPECT_EQ(std::get<RaypathFilterParam>(sp).raypath_, path64);
+
+  nlohmann::json j_empty = { { "id", 2 },
+                             { "type", "raypath" },
+                             { "action", "filter_in" },
+                             { "symmetry", "" },
+                             { "raypath", nlohmann::json::array() } };
+  FilterConfig cfg_empty{};
+  ASSERT_NO_THROW(from_json(j_empty, cfg_empty));
+  EXPECT_TRUE(std::get<RaypathFilterParam>(std::get<SimpleFilterParam>(cfg_empty.param_)).raypath_.empty());
+
+  auto path65 = path64;
+  path65.push_back(3);
+  nlohmann::json j_bad = {
+    { "id", 3 }, { "type", "raypath" }, { "action", "filter_in" }, { "symmetry", "" }, { "raypath", path65 }
+  };
+  FilterConfig cfg_bad{};
+  EXPECT_THROW(from_json(j_bad, cfg_bad), std::runtime_error);
+}

@@ -132,6 +132,10 @@ static void ColorPredicateToJson(const LUMICE_ColorPredicate& p, nlohmann::json&
       j["type"] = "none";
       break;
     case LUMICE_FILTER_TYPE_RAYPATH: {
+      if (p.raypath_count < 0 || p.raypath_count > LUMICE_MAX_CONFIG_RAYPATH_LEN) {
+        throw std::invalid_argument("LUMICE_ColorPredicate.raypath_count out of range: " +
+                                    std::to_string(p.raypath_count));
+      }
       j["type"] = "raypath";
       nlohmann::json rp = nlohmann::json::array();
       for (int k = 0; k < p.raypath_count; k++) {
@@ -283,6 +287,10 @@ void EncodeSimpleFilterBody(const LUMICE_FilterParam& f, nlohmann::json& j) {
       j["type"] = "none";
       break;
     case LUMICE_FILTER_TYPE_RAYPATH: {
+      if (f.raypath_count < 0 || f.raypath_count > LUMICE_MAX_CONFIG_RAYPATH_LEN) {
+        throw std::invalid_argument("LUMICE_FilterParam.raypath_count out of range: " +
+                                    std::to_string(f.raypath_count));
+      }
       j["type"] = "raypath";
       nlohmann::json rp = nlohmann::json::array();
       for (int k = 0; k < f.raypath_count; k++) {

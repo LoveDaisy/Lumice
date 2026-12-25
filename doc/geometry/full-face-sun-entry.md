@@ -6,7 +6,7 @@ when no scene-bound proof is supplied). Each leaf describes possible records and
 endpoint patterns for which matching is guaranteed regardless of interior hits
 or ray state. Entry/exit terms are impossible outside their length interval. Inside, entry/exit orbit
 constraints retain their joint symmetry; length-only terms allow every label.
-Literal paths within the recorder's inline capacity are possible only at their own length. None always matches;
+Literal paths up to `kMaxHits` (64 hits) are possible only at their own length. None always matches;
 direction and crystal predicates remain possibly satisfied and unsatisfied.
 
 AND combines compatible record constraints, intersecting necessary entry sets;
@@ -27,8 +27,6 @@ unions and direct entry exclusions agree. Interior labels in longer literals,
 direction and crystal identity remain conservative: they supply possible record
 constraints for inclusion but no guaranteed endpoint matches for exclusion.
 This boundary can retain extra entry faces, never remove a legal one.
-Literals longer than the recorder's inline capacity (15 hits) provide no entry constraint
-at any reachable length, falling back to stock projected sampling when support would depend on them.
 Full physical support is represented by nullopt; an empty set is impossible.
 
 `RestrictEntryAreas` maps those labels through each live crystal's `GetFn` and

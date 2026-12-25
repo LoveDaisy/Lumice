@@ -1295,9 +1295,20 @@ TEST(FullFaceSunEntry, LiteralCapacityBoundaryAndStockCpuIdentity) {
           lumice::detail::BuildEntrySubTris(crystal.CfGeom(), triangles.data());
           const bool active =
               lumice::detail::RestrictEntryAreas(crystal, filter.get(), triangles.data(), triangles.size());
-          if (length > lumice::RaypathRecorder::kInlineCap) {
+          const bool inclusion = action == lumice::FilterConfig::kFilterIn;
+          EXPECT_EQ(active, inclusion);
+          if (inclusion) {
+            std::vector<lumice::IdType> expected = symmetry == lumice::FilterConfig::kSymP ?
+                                                       std::vector<lumice::IdType>{ 3, 4, 5, 6, 7, 8 } :
+                                                       std::vector<lumice::IdType>{ 3 };
+            if (form >= 2) {
+              expected.insert(expected.begin(), 1);
+              if (symmetry == lumice::FilterConfig::kSymB)
+                expected.insert(expected.begin() + 1, 2);
+            }
+            EXPECT_EQ(support, std::optional<std::vector<lumice::IdType>>{ expected });
+          } else {
             EXPECT_FALSE(support.has_value());
-            EXPECT_FALSE(active);
             for (const auto& triangle : triangles)
               EXPECT_GE(triangle.area, 0);
             // Exercise the actual CPU entry path against its null-filter stock proposal.
@@ -1326,23 +1337,6 @@ TEST(FullFaceSunEntry, LiteralCapacityBoundaryAndStockCpuIdentity) {
               EXPECT_EQ(stock[i].to_face_, candidate[i].to_face_);
               EXPECT_EQ(stock[i].from_face_, candidate[i].from_face_);
               EXPECT_EQ(0, std::memcmp(&stock[i].w_, &candidate[i].w_, sizeof(float)));
-            }
-          } else {
-            // Frozen decisions at the inline boundary, before the conservative fallback.
-            const bool inclusion = action == lumice::FilterConfig::kFilterIn;
-            EXPECT_EQ(active, inclusion);
-            if (inclusion) {
-              std::vector<lumice::IdType> expected = symmetry == lumice::FilterConfig::kSymP ?
-                                                         std::vector<lumice::IdType>{ 3, 4, 5, 6, 7, 8 } :
-                                                         std::vector<lumice::IdType>{ 3 };
-              if (form >= 2) {
-                expected.insert(expected.begin(), 1);
-                if (symmetry == lumice::FilterConfig::kSymB)
-                  expected.insert(expected.begin() + 1, 2);
-              }
-              EXPECT_EQ(support, std::optional<std::vector<lumice::IdType>>{ expected });
-            } else {
-              EXPECT_FALSE(support.has_value());
             }
           }
           ++configurations;
@@ -1416,6 +1410,8 @@ TEST(FullFaceSunEntry, GeneratedCapacitySoundnessAudit) {
             if (action == lumice::FilterConfig::kFilterOut)
               device = !device;
             const bool cpu = filter->Check(lumice::RaySeg{}, rec, arena);
+            EXPECT_EQ(cpu, device) << "length=" << length << " record=" << path.size() << " symmetry=" << int(symmetry)
+                                   << " form=" << form << " action=" << int(action) << " entry=" << path.front();
             cpu_accepted += cpu;
             device_accepted += device;
             ++records;

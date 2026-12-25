@@ -501,5 +501,88 @@ TEST(DeviceFilterCheckHost, LabelGatingIgnoresShapeAndEnsemble) {
   }
 }
 
+TEST(DeviceFilterCheckHost, LongLiteralRaypath16To64ParityWithFilterSpec) {
+  const Crystal crystal = MakeHexPrism();
+  const auto getfn = detail::BuildDeviceGetFnBytes(crystal);
+  std::vector<uint8_t> fn_to_poly(256, 0u);
+  for (size_t pi = 0; pi < getfn.size(); ++pi) {
+    fn_to_poly[getfn[pi]] = static_cast<uint8_t>(pi);
+  }
+  const float dir[3]{ 0.0f, 0.0f, 1.0f };
+  const AxisDistribution axes[] = { MakeAxis(false), MakeAxis(true) };
+  const uint8_t symmetries[] = {
+    FilterConfig::kSymNone,
+    FilterConfig::kSymP,
+    FilterConfig::kSymB,
+    FilterConfig::kSymD,
+    static_cast<uint8_t>(FilterConfig::kSymP | FilterConfig::kSymB | FilterConfig::kSymD),
+  };
+
+  auto check_case = [&](const FilterSpec& spec, const DeviceFilterDesc& desc, const std::vector<IdType>& faces,
+                        bool expected_match, const char* kind, size_t len, uint8_t sym, bool is_in) {
+    RaypathRecorder rec{};
+    rec.Clear();
+    uint8_t arena[kMaxHits]{};
+    const uint8_t* arena_ptr = nullptr;
+    if (faces.size() <= RaypathRecorder::kInlineCap) {
+      for (auto fn : faces) {
+        rec << fn;
+      }
+    } else {
+      rec.size_ = static_cast<uint8_t>(faces.size());
+      rec.overflow_idx_ = 0;
+      for (size_t i = 0; i < faces.size(); ++i) {
+        arena[i] = static_cast<uint8_t>(faces[i]);
+      }
+      arena_ptr = arena;
+    }
+    std::vector<uint8_t> raw_poly(faces.size());
+    for (size_t i = 0; i < faces.size(); ++i) {
+      raw_poly[i] = fn_to_poly[faces[i]];
+    }
+    RaySeg ray{};
+    ray.d_[2] = 1.0f;
+    const bool host = spec.Check(ray, rec, arena_ptr);
+    const bool dev = lm_filter::DeviceFilterCheck(desc, nullptr, nullptr, raw_poly.data(),
+                                                  static_cast<uint32_t>(raw_poly.size()), getfn.data(), 0u, dir, 0u);
+    EXPECT_EQ(host, dev) << kind << " len=" << len << " rec=" << faces.size() << " sym=" << int(sym) << " in=" << is_in;
+    EXPECT_EQ(host, expected_match) << kind << " len=" << len << " rec=" << faces.size() << " sym=" << int(sym)
+                                    << " in=" << is_in;
+  };
+
+  for (size_t len : { 16u, 17u, 32u, 33u, 63u, 64u }) {
+    std::vector<IdType> path(len);
+    for (size_t i = 0; i < len; ++i) {
+      path[i] = static_cast<IdType>(3 + ((i * 5 + 1) % 6));
+    }
+    path[0] = 1;  // include a basal face so B symmetry changes the canonical representation
+    std::vector<IdType> prefix15(path.begin(), path.begin() + 15);
+    std::vector<IdType> prefix_short(path.begin(), path.end() - 1);
+    std::vector<IdType> mutated = path;
+    mutated[len - 1] = (mutated[len - 1] == 3) ? 4 : 3;
+    std::vector<IdType> mutated_mid = path;
+    mutated_mid[15] = (mutated_mid[15] == 3) ? 4 : 3;
+
+    for (const auto& axis : axes) {
+      for (uint8_t sym : symmetries) {
+        for (auto action : { FilterConfig::kFilterIn, FilterConfig::kFilterOut }) {
+          FilterConfig cfg{};
+          cfg.symmetry_ = sym;
+          cfg.action_ = action;
+          cfg.param_ = SimpleFilterParam{ RaypathFilterParam{ path } };
+          auto spec = FilterSpec::Create(cfg, crystal, axis);
+          const DeviceFilterDesc desc = detail::BuildDeviceFilterDesc(cfg, crystal, axis);
+          const bool is_in = action == FilterConfig::kFilterIn;
+          check_case(*spec, desc, path, is_in, "exact", len, sym, is_in);
+          check_case(*spec, desc, prefix15, !is_in, "prefix15", len, sym, is_in);
+          check_case(*spec, desc, prefix_short, !is_in, "prefix_short", len, sym, is_in);
+          check_case(*spec, desc, mutated, !is_in, "mutated_tail", len, sym, is_in);
+          check_case(*spec, desc, mutated_mid, !is_in, "mutated_idx15", len, sym, is_in);
+        }
+      }
+    }
+  }
+}
+
 }  // namespace
 }  // namespace lumice

@@ -45,7 +45,8 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 505        // ABI 版本，编码为 major*100 + minor（v5.05）
+#define LUMICE_API_VERSION 506        // ABI 版本，编码为 major*100 + minor（v5.06）
+// v5.06 将 LUMICE_MAX_CONFIG_RAYPATH_LEN 从 32 扩到 64（对齐 core kMaxHits）；须重新编译场景客户端。
 // v5.04 追加 SceneSetExclusiveColors、SetNaturalVisible、FrameGetColorAssignment
 // 和 LUMICE_ColorAssignment；既有符号及结构体布局不变。
 // v5.03 追加 GetActiveScatteringLayerCount；既有符号及结构体布局不变。
@@ -66,6 +67,8 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 #define LUMICE_MAX_RENDER_RESULTS 16  // 渲染结果数组最大容量
 #define LUMICE_MAX_STATS_RESULTS 1    // 统计结果数组最大容量
 ```
+
+**ABI 506：必须重新编译场景客户端。** `LUMICE_MAX_CONFIG_RAYPATH_LEN` 从 32 扩到 64（对齐 core `kMaxHits`），`LUMICE_FilterParam` 184 → 312 字节、`LUMICE_ColorPredicate` 172 → 300 字节、`LUMICE_ColorClass` 5788 → 9884 字节。
 
 **ABI 505：必须重新编译场景客户端。** `LUMICE_GridLine` 24 → 36 字节、`LUMICE_RenderParam` 6460 → 9560 字节。新增 `width_px`（0 取 3 px，旧 `width` 仍无效），`angular_dist` 的 `center`（0 为太阳，否则为标记 ID + 1）、`draw`（0 沿用开关，位 0 线、位 1 字）。渲染器新增 `custom_horizon_style`、`horizon_color`、`horizon_opacity`、独立的 `horizon_width_px` 和 `display_overlay`。见[配置说明](../configuration_zh.md)。
 

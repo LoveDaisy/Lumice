@@ -120,19 +120,13 @@ void ReduceBuffer(uint8_t* data, size_t size, uint8_t symmetry, int sigma_a, boo
 
 }  // namespace detail
 
-bool RaypathOrbit::Contains(const RaypathRecorder& rp_input, const uint8_t* overflow_arena) const {
-  assert(!rp_input.HasOverflow() || overflow_arena != nullptr);
-  if (rp_input.size_ != canonical_.size_) {
+bool RaypathOrbit::Contains(const uint8_t* src, size_t size) const {
+  if (size != canonical_.size_) {
     return false;
   }
-  // Resolve the raw hit buffer: arena slot for overflow recorders, otherwise
-  // inline data_. Inline-only callers (EntryExitSpec ee, unit tests) pass
-  // overflow_arena=nullptr; if they ever feed an overflow recorder we crash
-  // loudly here rather than silently misread inline bytes.
-  const uint8_t* src =
-      rp_input.HasOverflow() ? overflow_arena + static_cast<size_t>(rp_input.overflow_idx_) * kMaxHits : rp_input.data_;
-  size_t size = rp_input.size_;
-
+  if (size == 0) {
+    return true;
+  }
   if (fn_period_ < 0 || symmetry_ == FilterConfig::kSymNone) {
     return std::memcmp(src, canonical_.data_, size) == 0;
   }
@@ -144,6 +138,17 @@ bool RaypathOrbit::Contains(const RaypathRecorder& rp_input, const uint8_t* over
   return std::memcmp(scratch, canonical_.data_, size) == 0;
 }
 
+bool RaypathOrbit::Contains(const RaypathRecorder& rp_input, const uint8_t* overflow_arena) const {
+  assert(!rp_input.HasOverflow() || overflow_arena != nullptr);
+  // Resolve the raw hit buffer: arena slot for overflow recorders, otherwise
+  // inline data_. Inline-only callers (unit tests) pass overflow_arena=nullptr;
+  // if they ever feed an overflow recorder we crash loudly here rather than
+  // silently misread inline bytes.
+  const uint8_t* src =
+      rp_input.HasOverflow() ? overflow_arena + static_cast<size_t>(rp_input.overflow_idx_) * kMaxHits : rp_input.data_;
+  return Contains(src, rp_input.size_);
+}
+
 namespace {
 
 // `geom` is the filter's shape gating (DeriveSymmetryGating(kLabel, ...).geom), never
@@ -153,10 +158,11 @@ RaypathOrbit BuildOrbit(const Crystal& crystal, const std::vector<IdType>& rp, u
   RaypathOrbit orbit;
   auto canonical_vec =
       ReduceRaypathByPeriod(rp, symmetry, sigma_a, d_applicable, p_retained, b_applicable, crystal.FnPeriod(), geom);
-  orbit.canonical_length_ = canonical_vec.size();
-  orbit.canonical_.Clear();
-  for (size_t i = 0; i < std::min(canonical_vec.size(), size_t(RaypathRecorder::kInlineCap)); ++i) {
-    orbit.canonical_ << canonical_vec[i];
+  assert(canonical_vec.size() <= ExitFaceSeq::kCap);
+  const size_t n = std::min<size_t>(canonical_vec.size(), ExitFaceSeq::kCap);
+  orbit.canonical_.size_ = static_cast<uint8_t>(n);
+  for (size_t i = 0; i < n; ++i) {
+    orbit.canonical_.data_[i] = static_cast<uint8_t>(canonical_vec[i] & 0xFF);
   }
   orbit.symmetry_ = symmetry;
   orbit.sigma_a_ = sigma_a;
@@ -259,10 +265,6 @@ class RaypathSpec : public FilterSpec {
 
  public:
   EntryDomain DescribeEntryLength(size_t length) const override {
-    // Stock CPU and device matching differ beyond the inline canonical capacity.
-    // A wildcard at every length preserves the support of both semantics.
-    if (orbit_.canonical_length_ > RaypathRecorder::kInlineCap)
-      return FilterSpec::DescribeEntryLength(length);
     if (length != orbit_.canonical_.size_)
       return {};
     auto paths = OrbitPaths(orbit_);
@@ -300,18 +302,15 @@ class EntryExitSpec : public FilterSpec {
     // Resolve first/last byte; they may live in the arena for overflow recorders.
     assert(!rec.HasOverflow() || arena != nullptr);
     const uint8_t* data = rec.HasOverflow() ? arena + static_cast<size_t>(rec.overflow_idx_) * kMaxHits : rec.data_;
-    RaypathRecorder ee;
-    ee.Clear();
-    if (has_entry_ && has_exit_) {
-      ee << static_cast<IdType>(data[0]);
-      ee << static_cast<IdType>(data[size - 1]);
-    } else if (has_entry_) {
-      ee << static_cast<IdType>(data[0]);
-    } else {
-      ee << static_cast<IdType>(data[size - 1]);
+    uint8_t ee[2]{};
+    size_t ee_size = 0;
+    if (has_entry_) {
+      ee[ee_size++] = data[0];
     }
-    // ee is inline-only by construction → arena=nullptr.
-    return orbit_.Contains(ee, nullptr);
+    if (has_exit_) {
+      ee[ee_size++] = data[size - 1];
+    }
+    return orbit_.Contains(ee, ee_size);
   }
 
  public:

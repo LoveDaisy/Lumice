@@ -39,8 +39,8 @@ Masks SegmentMasks(const ScatteringSetting& entry, const ColorGateTable& gates) 
     };
     if (const auto* path = std::get_if<RaypathFilterParam>(&gate.predicate_)) {
       const auto n = path->raypath_.size();
-      if (!n || n > RaypathRecorder::kInlineCap)
-        throw std::invalid_argument("Colors: literal path must fit the inline filter recorder (1..15 faces)");
+      if (!n || n > kMaxHits)
+        throw std::invalid_argument("Colors: literal path must contain 1..64 faces");
       lengths.insert(n);
       lengths.insert(n + 1);
       for (const auto& w : expand(path->raypath_))
