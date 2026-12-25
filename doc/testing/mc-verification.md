@@ -60,8 +60,12 @@ python3 scripts/compare_cuda_sass.py before.cubin after.cubin --arch 120 --kerne
 ```
 
 The tool reads little-endian ELF64 CUDA objects embedded uncompressed in an
-executable/shared library, or an extracted cubin. It selects the SM byte in
-`e_flags`, compares each `.text.*` PROGBITS section's size and SHA256, and
+executable/shared library, or an extracted cubin. `EI_OSABI` selects the SM
+field in `e_flags`: legacy `ELFOSABI_CUDA` (51, hex `0x33`) uses bits 0–7;
+new-layout cubins (hex `0x41`, decimal 65) use bits 8–15. The tool also accepts
+LLVM's `ELFOSABI_CUDA_V2` constant (decimal 41) for the new layout. Unknown CUDA
+OS ABIs are errors. The tool compares each
+`.text.*` PROGBITS section's size and SHA256, and
 preserves multiplicity when multiple modules contain the same kernel. Added,
 removed and changed selected kernels fail. A missing architecture or unmatched
 kernel filter is an error, never an empty successful comparison. No GPU, driver,

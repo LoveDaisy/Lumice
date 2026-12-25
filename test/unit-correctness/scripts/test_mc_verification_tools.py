@@ -1,5 +1,6 @@
 """Independent fixtures for offline kernel and physical/angular verification."""
 
+import json
 import struct
 
 import numpy as np
@@ -9,8 +10,8 @@ from scripts import compare_cuda_sass as sass
 from scripts import mc_angular_oracle as oracle
 
 
-def cubin(kernels, arch=120):
-    """Minimal ELF64 with a string table and actual PROGBITS kernel sections."""
+def cubin(kernels, osabi=0x41, flags=0x06007802, abi_version=8):
+    """Minimal ELF64 with explicit CUDA ABI/flags and PROGBITS kernel sections."""
     names = bytearray(b"\0.shstrtab\0")
     payloads = bytearray()
     offsets = []
@@ -20,8 +21,9 @@ def cubin(kernels, arch=120):
         payloads.extend(code)
     count = len(kernels) + 2
     data_start = 64 + count*64
-    header = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01" + bytes(9),
-                         2, 190, 1, 0, 0, 64, arch << 8, 64, 0, 0, 64, count, 1)
+    ident = b"\x7fELF\x02\x01\x01" + bytes([osabi, abi_version]) + bytes(7)
+    header = struct.pack("<16sHHIQQQIHHHHHH", ident,
+                         2, 190, 1, 0, 0, 64, flags, 64, 0, 0, 64, count, 1)
     sections = bytes(64) + struct.pack("<IIQQQQIIQQ", 1, 3, 0, 0, data_start, len(names), 0, 0, 1, 0)
     for name, offset, size in offsets:
         sections += struct.pack("<IIQQQQIIQQ", name, 1, 6, 0, data_start+len(names)+offset, size, 0, 0, 16, 0)
@@ -30,13 +32,57 @@ def cubin(kernels, arch=120):
 
 def test_sass_embedded_arch_and_multiplicity():
     a = cubin([(".text.trace", b"abcd")])
-    other = cubin([(".text.trace", b"different")], 80)
+    other = cubin([(".text.trace", b"different")], osabi=51, flags=0x500550, abi_version=7)
     before = sass.kernel_sections(b"host prefix" + a + other + a, 120)
     assert len(before[".text.trace"]) == 2
     assert not sass.compare(before, before)["changed"]
     after = sass.kernel_sections(a + cubin([(".text.trace", b"abce")]), 120)
     assert ".text.trace" in sass.compare(before, after)["changed"]
     assert ".text.trace" in sass.compare(before, sass.kernel_sections(a, 120))["changed"]
+
+
+@pytest.mark.parametrize("arch,osabi,flags,abi_version,feature_byte", [
+    (75, 51, 0x4b054b, 7, 5), (86, 51, 0x560556, 7, 5), (89, 51, 0x590559, 7, 5),
+    (120, 41, 0x787805, 8, 5), (120, 0x41, 0x06007802, 8, 2), (89, 0x41, 0x06005904, 8, 4),
+])
+def test_sass_cuda_abi_architecture_selection(arch, osabi, flags, abi_version, feature_byte):
+    blob = cubin([(".text.trace", b"abcd")], osabi=osabi, flags=flags, abi_version=abi_version)
+    assert ".text.trace" in sass.kernel_sections(blob, arch)
+    # The feature byte in the other layout must never be mistaken for an SM.
+    with pytest.raises(sass.CubinError, match=f"no uncompressed sm_{feature_byte} "):
+        sass.kernel_sections(blob, feature_byte)
+
+
+@pytest.mark.parametrize("arch", [89, 120])
+@pytest.mark.parametrize("new_osabi,new_flags", [(41, 0x787805), (0x41, 0x06007802)])
+def test_sass_mixed_cuda_abis_detect_only_selected_arch_drift(arch, new_osabi, new_flags, tmp_path, capsys):
+    def mixed(old_code, new_code):
+        return (b"host prefix" + cubin([(".text.trace", old_code)], osabi=51, flags=0x590559, abi_version=7)
+                + cubin([(".text.trace", new_code)], osabi=new_osabi, flags=new_flags))
+
+    before, after = tmp_path / "before", tmp_path / "after"
+    before.write_bytes(mixed(b"old!", b"new!"))
+    args = [str(before), str(after), "--arch", str(arch)]
+    after.write_bytes(before.read_bytes())
+    assert sass.main(args) == 0
+    capsys.readouterr()
+    # Mutating only the unselected cubin leaves the selected kernel identical.
+    after.write_bytes(mixed(b"old!", b"new?") if arch == 89 else mixed(b"old?", b"new!"))
+    assert sass.main(args) == 0
+    capsys.readouterr()
+    after.write_bytes(mixed(b"old?", b"new!") if arch == 89 else mixed(b"old!", b"new?"))
+    assert sass.main(args) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["arch"] == arch
+    assert not report["added"] and not report["removed"]
+    assert list(report["changed"]) == [".text.trace"]
+    assert len(report["changed"][".text.trace"]["before"]) == 1
+    assert len(report["changed"][".text.trace"]["after"]) == 1
+
+
+def test_sass_unknown_cuda_abi_is_rejected():
+    with pytest.raises(sass.CubinError, match="unsupported CUDA ELF OS ABI"):
+        sass.kernel_sections(cubin([(".text.trace", b"abcd")], osabi=0), 120)
 
 
 def test_sass_added_removed_and_filter():

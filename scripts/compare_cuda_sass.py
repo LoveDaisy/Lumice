@@ -47,7 +47,15 @@ def kernel_sections(data, arch, normalize=False):
 
         header = read("<16sHHIQQQIHHHHHH", 0)
         flags, shoff, shsize, count, strindex = header[7], header[6], header[11], header[12], header[13]
-        if (flags >> 8) & 0xff != arch:
+        osabi = header[0][7]  # EI_OSABI selects the CUDA e_flags layout.
+        if osabi == 51:  # ELFOSABI_CUDA: EF_CUDA_SM occupies bits 0..7.
+            sm = flags & 0xff
+        # Emitted CUDA cubins use 0x41; LLVM's ELFOSABI_CUDA_V2 constant is 41.
+        elif osabi in (0x41, 41):  # EF_CUDA_SM_MASK occupies bits 8..15.
+            sm = (flags >> 8) & 0xff
+        else:
+            raise CubinError(f"unsupported CUDA ELF OS ABI {osabi} at offset {base}")
+        if sm != arch:
             continue
         if header[8] != 64 or shsize != 64 or not count or not 0 < strindex < count:
             raise CubinError("unsupported CUDA ELF section table (ELF64 required; no extended numbering)")
