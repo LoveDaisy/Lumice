@@ -89,15 +89,16 @@ class FilterSpec {
   }
 
   // Necessary entry labels. nullopt means unrestricted/unknown; an empty set
-  // admits no path. Exclusion cannot safely complement a necessary condition.
+  // admits no path. Only exact pure-entry predicates have a known complement.
   std::optional<std::vector<IdType>> EntryFaces() const {
-    return action_ == FilterConfig::kFilterIn ? MatchEntryFaces() : std::nullopt;
+    return action_ == FilterConfig::kFilterIn ? MatchEntryFaces() : ExcludedEntryFaces();
   }
 
   static std::unique_ptr<FilterSpec> Create(const FilterConfig& config, const Crystal& crystal,
                                             const AxisDistribution& axis_dist);
 
  protected:
+  virtual std::optional<std::vector<IdType>> ExcludedEntryFaces() const { return std::nullopt; }
   virtual std::optional<std::vector<IdType>> MatchEntryFaces() const { return std::nullopt; }
   // action_ is set by FilterSpec::Create after the derived class is fully
   // constructed; derived constructors must not depend on its value.

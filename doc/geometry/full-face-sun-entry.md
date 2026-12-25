@@ -3,11 +3,12 @@
 Each generated Sun population, at every scattering layer, derives a necessary
 entry-label set from its `FilterSpec`. Literal paths expand the same orbit used
 by the final path predicate. Entry/exit filters use the orbit's first label when
-entry is specified; an exit-only predicate gives no entry restriction. `P` and
-`B` retain filter label equivalence even for asymmetric physical shapes; `D`
+entry is specified; an exit-only predicate restricts entry when its maximum
+length is one. Pure entry-only exclusions use the exact complement over physical
+labels. `P` and `B` retain filter label equivalence even for asymmetric physical shapes; `D`
 retains the existing ensemble gating. Complex AND intersects necessary sets;
-OR unions them. Unknown terms are the universe, and exclusion never complements
-a necessary condition. An unknown OR clause makes the whole set unknown.
+OR unions them. Unknown terms are the universe; general exclusion never
+complements a necessary condition. An unknown OR clause makes the whole set unknown.
 
 `RestrictEntryAreas` maps those labels through each live crystal's `GetFn` and
 `BuildEntrySubTris`. It enables the proposal only if admitted and excluded
@@ -43,22 +44,30 @@ and the sum of absolute areas is the physical surface. Restricted slices put
 an excluded triangle first as a constant-time mode tag. Other slices call the
 original projected sampler with its original random slots; device refinement
 is a separate function to avoid increasing stock-kernel register pressure.
-This metadata is neither serialized nor exposed through the public API.
+This metadata is neither serialized nor exposed through the public API. CUDA
+geometry and filter uploads share an owned scene-content key covering source,
+full crystal values, axis distributions and filters; identical sessions reuse
+the uploads, while in-place changes invalidate both together.
 
 The categorical selector operates on represented binary32 areas. If exact
 integer dyadic masses fit in 32 bits, it selects a bounded integer ticket;
 equal normalized significands cancel before summing. Otherwise uniform
 triangle proposals use an integer-bit dyadic Bernoulli acceptance against a
 strict power-of-two envelope. Neither method rounds a positive probability to
-zero through a float CDF. Refinement uses a local WELL512a state; it does not
-advance the transport stream. Selection reserves one original categorical
+zero through a float CDF. GPU refinement uses a dedicated Philox4x32-10 counter
+stream with separate
+seed, root and entry-slot coordinates, producing fresh four-word blocks. CPU
+refinement draws from a persistent dedicated mt19937 stream reset with the
+worker seed. Neither advances the transport stream. Selection reserves one
+original categorical
 slot and triangle points use the original two point slots. The probability
 proof conditions on random bits, as usual for Monte Carlo estimators; it is
 not a proof of independence or surjectivity of the finite seeded generator.
 Surface sums, point coordinates and weights retain the engine's float
 arithmetic and its representability limits.
 
-Root history and emitted denominators retain every attempt. Before CPU optical
+Root history and emitted denominators retain every attempt. Before the first CPU
+optical
 fan-out, exact zero-weight invalid-face misses are removed from active transport
 with `SwapRayWithRecorder`, preserving recorder, component and hot-ray state
 alignment. They never enter continuation buffers. GPU invalid-face lanes use

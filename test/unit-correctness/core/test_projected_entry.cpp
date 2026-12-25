@@ -138,6 +138,10 @@ TEST(FullFaceSunEntry, UnequalAreaMeasureAndUnclampedWeight) {
     ++counts[sample.triangle];
     EXPECT_FLOAT_EQ(sample.weight, 1.5f);
     EXPECT_EQ(stream.slot, 7u);
+    lm_pcg::PcgStream point_stream{ 777u, i, 5u };
+    float expected_point[3];
+    lm_pcg::sample_triangle(point_stream, vertices + sample.triangle * 9, expected_point);
+    EXPECT_EQ(std::memcmp(point, expected_point, sizeof(point)), 0);
     EXPECT_GE(point[0], 0);
     EXPECT_GE(point[1], 0);
     EXPECT_LE(point[0] + point[1], 1.000001f);
@@ -275,19 +279,15 @@ TEST(FullFaceSunEntry, IntegerMassFastPathAndTinyAreaRefinement) {
   EXPECT_EQ(masses.total_mass, 5u * (1u << 22u));
   // Tickets on both sides of the exact 1 : 1.5 partition, without rounding
   // a CDF boundary or exercising the random refinement on this direct path.
+  auto bits = lumice::sun_entry::MakeBits(17, 23, 4);
   for (uint32_t ticket : { 0u, (1u << 23u) - 1u, 1u << 23u, 5u * (1u << 22u) - 1u }) {
-    EXPECT_EQ(lumice::sun_entry::ChooseFromWord(2u * masses.total_mass + ticket, general, 0, 3, masses),
+    EXPECT_EQ(lumice::sun_entry::ChooseFromWord(2u * masses.total_mass + ticket, bits, general, 0, 3, masses),
               ticket < (1u << 23u) ? 0u : 1u);
   }
   const float awkward[]{ 1, std::nextafter(2.f, 0.f), -4 };
   EXPECT_GT(lumice::sun_entry::Prepare(awkward, 0, 3).total_mass, 0u);
   const float tiny[]{ 1, std::numeric_limits<float>::denorm_min(), -4 };
   EXPECT_EQ(lumice::sun_entry::Prepare(tiny, 0, 3).total_mass, 0u);
-  // A nonzero full state with six leading zero words demonstrates that the
-  // refinement has no counter-permutation zero-prefix prohibition.
-  lumice::sun_entry::Bits bits{};
-  bits.state[1] = 1;
-  EXPECT_TRUE(lumice::sun_entry::Accept(bits, std::numeric_limits<float>::denorm_min(), 1));
 }
 
 TEST(FullFaceSunEntry, NecessarySupportContainsEveryAcceptedShortPath) {
@@ -327,4 +327,129 @@ TEST(FullFaceSunEntry, NecessarySupportContainsEveryAcceptedShortPath) {
       EXPECT_GT(accepted, 0u) << int(symmetry);
     }
   }
+}
+
+namespace {
+struct ControlledEntryWords {
+  std::vector<uint32_t> words;
+  size_t cursor = 0;
+  uint32_t Next() {
+    EXPECT_LT(cursor, words.size());
+    return cursor < words.size() ? words[cursor++] : 0xffffffffu;
+  }
+};
+}  // namespace
+
+TEST(FullFaceSunEntry, MultiwordRefinementOnHighlyUnequalLiveGeometry) {
+  const auto crystal = lumice::Crystal::CreatePrism(std::ldexp(1.f, 40));
+  lumice::EntryExitFilterParam basal{}, side{};
+  basal.entry_ = 1;
+  side.entry_ = 3;
+  lumice::ComplexFilterParam expression{};
+  expression.filters_ = { { { 1, lumice::SimpleFilterParam{ basal } } }, { { 2, lumice::SimpleFilterParam{ side } } } };
+  lumice::FilterConfig config{};
+  config.param_ = expression;
+  const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{});
+  std::vector<lumice::detail::EntrySubTri> tris(lumice::detail::CountEntrySubTris(crystal.CfGeom()));
+  lumice::detail::BuildEntrySubTris(crystal.CfGeom(), tris.data());
+  ASSERT_TRUE(lumice::detail::RestrictEntryAreas(crystal, filter.get(), tris.data(), tris.size()));
+  std::vector<float> areas;
+  for (const auto& tri : tris) {
+    areas.push_back(tri.area);
+  }
+  const auto measure = lumice::sun_entry::Prepare(areas.data(), 0, areas.size());
+  ASSERT_EQ(measure.total_mass, 0u);
+  uint32_t ordinal = 0;
+  for (size_t i = 0; i < tris.size(); ++i) {
+    if (areas[i] <= 0) {
+      continue;
+    }
+    const uint32_t threshold = (0u - measure.positive) % measure.positive;
+    const uint32_t proposal =
+        threshold + (ordinal + measure.positive - threshold % measure.positive) % measure.positive;
+    // Same first categorical word, different fresh refinement words can reach
+    // every admitted triangle, including basal probability below 2^-32.
+    ControlledEntryWords words{ { proposal, 0, 0, 0, 0, 0, 0 } };
+    EXPECT_EQ(lumice::sun_entry::ChooseFromWord(123, words, areas.data(), 0, areas.size(), measure), i);
+    if (crystal.GetFn(tris[i].face_id) == 1) {
+      EXPECT_LT(double(areas[i]) / measure.admitted, std::ldexp(1., -32));
+      EXPECT_GE(words.cursor, 3u);
+    }
+    ++ordinal;
+  }
+  // Minimum subnormal acceptance also consumes fresh words beyond 32 bits.
+  ControlledEntryWords zeros{ { 0, 0, 0, 0, 0, 0 } };
+  EXPECT_TRUE(lumice::sun_entry::Accept(zeros, std::numeric_limits<float>::denorm_min(), 1));
+  EXPECT_EQ(zeros.cursor, 6u);
+}
+
+TEST(FullFaceSunEntry, ExactExcludedEntryAndOneHitExitSupport) {
+  const auto crystal = lumice::Crystal::CreatePrism(2.f);
+  for (bool excluded : { false, true }) {
+    lumice::EntryExitFilterParam ends{};
+    lumice::FilterConfig config{};
+    if (excluded) {
+      ends.entry_ = 3;
+      config.symmetry_ = lumice::FilterConfig::kSymP;
+      config.action_ = lumice::FilterConfig::kFilterOut;
+    } else {
+      ends.exit_ = 5;
+      ends.max_len_ = 1;
+    }
+    config.param_ = lumice::SimpleFilterParam{ ends };
+    const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{});
+    const auto support = filter->EntryFaces();
+    if (!support) {
+      ADD_FAILURE() << "decidable entry support missing";
+      continue;
+    }
+    EXPECT_EQ(*support, excluded ? (std::vector<lumice::IdType>{ 1, 2 }) : (std::vector<lumice::IdType>{ 5 }));
+    std::vector<lumice::detail::EntrySubTri> tris(lumice::detail::CountEntrySubTris(crystal.CfGeom()));
+    lumice::detail::BuildEntrySubTris(crystal.CfGeom(), tris.data());
+    EXPECT_TRUE(lumice::detail::RestrictEntryAreas(crystal, filter.get(), tris.data(), tris.size()));
+    size_t accepted = 0;
+    for (lumice::IdType first = 1; first <= 8; ++first) {
+      for (lumice::IdType last = 0; last <= 8; ++last) {
+        lumice::RaypathRecorder rec;
+        rec.Clear();
+        rec << first;
+        if (last) {
+          rec << last;
+        }
+        if (filter->Check(lumice::RaySeg{}, rec)) {
+          ++accepted;
+          EXPECT_TRUE(std::binary_search(support->begin(), support->end(), first));
+        }
+      }
+    }
+    EXPECT_GT(accepted, 0u);
+  }
+}
+
+TEST(FullFaceSunEntry, RefinementStreamCoordinatesAndCpuReset) {
+  auto a = lumice::sun_entry::MakeBits(17, 23, 4);
+  auto b = lumice::sun_entry::MakeBits(17, 24, 4);
+  auto c = lumice::sun_entry::MakeBits(18, 23, 4);
+  auto d = lumice::sun_entry::MakeBits(17, 23, 5);
+  auto replay = a;
+  for (size_t i = 0; i < 20; ++i) {
+    const auto word = a.Next();
+    EXPECT_EQ(word, replay.Next());
+    EXPECT_NE(word, b.Next());
+    EXPECT_NE(word, c.Next());
+    EXPECT_NE(word, d.Next());
+  }
+  lumice::RandomNumberGenerator rng(17);
+  lumice::RandomNumberGenerator transport(17);
+  for (size_t i = 0; i < 20; ++i) {
+    rng.GetEntryBits();
+    EXPECT_EQ(rng.GetRawBits(), transport.GetRawBits());
+  }
+  rng.Reset();
+  const auto first = rng.GetEntryBits();
+  EXPECT_NE(first, rng.GetEntryBits());
+  rng.Reset();
+  EXPECT_EQ(first, rng.GetEntryBits());
+  rng.SetSeed(18);
+  EXPECT_NE(first, rng.GetEntryBits());
 }

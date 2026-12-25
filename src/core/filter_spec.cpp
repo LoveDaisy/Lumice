@@ -222,7 +222,13 @@ class EntryExitSpec : public FilterSpec {
                 PRotationSet p_retained, bool b_applicable, const GeometricSymmetry& geom)
       : min_len_(min_len), max_len_(max_len), has_entry_(entry.has_value()), has_exit_(exit.has_value()),
         has_orbit_(has_entry_ || has_exit_), orbit_(BuildOrbitFromEnds(crystal, entry, exit, symmetry, sigma_a,
-                                                                       d_applicable, p_retained, b_applicable, geom)) {}
+                                                                       d_applicable, p_retained, b_applicable, geom)) {
+    for (size_t i = 0; i < crystal.PolygonFaceCount(); ++i) {
+      physical_labels_.push_back(crystal.GetFn(static_cast<IdType>(i)));
+    }
+    std::sort(physical_labels_.begin(), physical_labels_.end());
+    physical_labels_.erase(std::unique(physical_labels_.begin(), physical_labels_.end()), physical_labels_.end());
+  }
 
   bool Match(const RaySeg& /*ray*/, const RaypathRecorder& rec, const uint8_t* arena) const override {
     size_t size = rec.size_;
@@ -257,7 +263,23 @@ class EntryExitSpec : public FilterSpec {
 
  protected:
   std::optional<std::vector<IdType>> MatchEntryFaces() const override {
-    return has_entry_ ? std::optional<std::vector<IdType>>(OrbitEntryFaces(orbit_)) : std::nullopt;
+    if (max_len_ && (*max_len_ < min_len_ || *max_len_ == 0)) {
+      return std::vector<IdType>{};
+    }
+    return has_entry_ || (has_exit_ && max_len_ && *max_len_ == 1) ?
+               std::optional<std::vector<IdType>>(OrbitEntryFaces(orbit_)) :
+               std::nullopt;
+  }
+
+  std::optional<std::vector<IdType>> ExcludedEntryFaces() const override {
+    if (!has_entry_ || has_exit_ || min_len_ > 1 || max_len_) {
+      return std::nullopt;
+    }
+    const auto rejected = OrbitEntryFaces(orbit_);
+    std::vector<IdType> admitted;
+    std::set_difference(physical_labels_.begin(), physical_labels_.end(), rejected.begin(), rejected.end(),
+                        std::back_inserter(admitted));
+    return admitted;
   }
 
  private:
@@ -281,6 +303,7 @@ class EntryExitSpec : public FilterSpec {
     return BuildOrbit(crystal, rp, symmetry, sigma_a, d_applicable, p_retained, b_applicable, geom);
   }
 
+  std::vector<IdType> physical_labels_;
   size_t min_len_;
   std::optional<size_t> max_len_;
   bool has_entry_;

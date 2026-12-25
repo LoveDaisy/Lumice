@@ -2149,14 +2149,9 @@ struct CudaTraceBackend::Impl {
   std::vector<float> h_alloc_tally_prev_;  // same layout, last readback
   static constexpr float kAllocTallyResetAt = 268435456.0f;  // 2^28
   bool        geom_pool_built_ = false;
-  const void* pool_scene_      = nullptr;   // scene the pool was built for (rebuild guard)
-  // True iff any (layer, ci) crystal param in `pool_scene_` carries a
-  // stochastic shape distribution. Recomputed only on scene change (see the
-  // `pool_scene_` sentinel above); if true, BeginSession force-invalidates
-  // `geom_pool_built_` every batch so BuildGeomPool re-draws fresh shapes.
-  // Deterministic scenes: false → the per-scene build-once fast path (see the
-  // comment on `filter_built_` above for the same optimization family) stays
-  // in effect and per-batch H2D remains at zero.
+  nlohmann::json pool_content_key_;
+  // Stochastic shape pools refresh each batch; deterministic pools retain
+  // their allocation and upload while the owned content key is unchanged.
   bool        pool_stochastic_ = false;
   // [TEST-ONLY] rebuild counter for white-box tests. Production zero-cost:
   // only incremented when `geom_pool_rebuild_count_enabled_` is set via
@@ -2172,7 +2167,7 @@ struct CudaTraceBackend::Impl {
   // the dominant host-API cost: cudaFree 40% + cudaMemcpy 43%, nsys 4M-run).
   // The two flags have different invalidation rules:
   //  - filter_built_: filter descriptors depend on config only, so they are
-  //    rebuilt on scene change (pool_scene_ sentinel) or full teardown, nothing else.
+  //    rebuilt on content-key change or full teardown.
   //  - wl_pool_uploaded_: the pool depends on the crystal n_idx AND on which
   //    wavelength(s) this session samples. Under an illuminant spectrum every
   //    session of a scene carries the same empty spec.wl, so the pool is
@@ -2808,7 +2803,7 @@ void CudaTraceBackend::Impl::ReleaseRetainedResources() {
   orientation_count_this_batch_ = 0;
   emitted_ray_equivalent_delta_this_batch_ = 0.0;
   geom_pool_built_ = false;
-  pool_scene_ = nullptr;
+  pool_content_key_ = nullptr;
 
   cudaFree(d_lamp_plan_);
   d_lamp_plan_ = nullptr;
@@ -4254,13 +4249,24 @@ void CudaTraceBackend::Impl::PrepareBatch(const SessionSpec& spec) {
 }
 
 Crystal CudaTraceBackend::Impl::PrepareGeometry(const SessionSpec& spec) {
-  // Scene identity is the shared validity key; stochastic shapes also refresh per batch.
-  if (pool_scene_ != static_cast<const void*>(spec.scene)) {
+  // Own the values: the previous scene may be changed or destroyed after
+  // EndSession. Scene JSON alone contains only crystal/filter ids.
+  nlohmann::json content_key = *spec.scene;
+  content_key["raypath_color"] = spec.raypath_color ? nlohmann::json(*spec.raypath_color) : nlohmann::json();
+  auto& populations = content_key["population_values"];
+  for (const auto& layer : spec.scene->ms_) {
+    auto entries = nlohmann::json::array();
+    for (const auto& entry : layer.setting_) {
+      entries.push_back({ { "crystal", entry.crystal_ }, { "filter", entry.filter_ },
+                          { "crystal_kind", entry.crystal_.param_.index() } });
+    }
+    populations.push_back(std::move(entries));
+  }
+  if (pool_content_key_ != content_key) {
     geom_pool_built_ = false;
     filter_built_ = false;
     wl_pool_uploaded_ = false;
-    pool_scene_ = static_cast<const void*>(spec.scene);
-
+    pool_content_key_ = std::move(content_key);
     pool_stochastic_ = SceneHasStochasticGeometry(*spec.scene);
   }
 

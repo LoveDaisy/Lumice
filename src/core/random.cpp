@@ -86,6 +86,15 @@ float RandomNumberGenerator::GetUniform() {
 }
 
 
+uint32_t RandomNumberGenerator::GetEntryBits() {
+  if (!entry_generator_) {
+    std::seed_seq entry_seed{ seed_, 0x4cf5ad43u };
+    entry_generator_.emplace(entry_seed);
+  }
+  return (*entry_generator_)();
+}
+
+
 namespace detail {
 
 size_t ClampUniformToIndex(float u, size_t n) {
@@ -123,12 +132,13 @@ float RandomNumberGenerator::Get(Distribution dist) {
 
 void RandomNumberGenerator::Reset() {
   generator_.seed(seed_);
+  entry_generator_.reset();
 }
 
 
 void RandomNumberGenerator::SetSeed(uint32_t seed) {
   seed_ = seed;
-  generator_.seed(seed_);
+  Reset();
 }
 
 

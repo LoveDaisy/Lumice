@@ -49,8 +49,8 @@ class SegmentHistory {
 // caller; SegmentHistory only borrows it for the duration of a trace call.
 
 // Sample crystal origin (p, from_face_, to_face_). Direction d MUST already
-// be set on the buffer.
-void InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr, const FilterSpec* entry_filter = nullptr);
+// be set on the buffer. Returns whether entry misses may need compaction.
+bool InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr, const FilterSpec* entry_filter = nullptr);
 
 // Set initial direction d (sampled from light source), weight w, and
 // prev_ray_idx for `ray_num` rays. `weight_correction` is the ray-allocation
@@ -73,7 +73,7 @@ void InitRay_other_info(const Crystal& curr_crystal, size_t curr_crystal_id, siz
 // First-MS-layer init: sample direction from sun, sample p on crystal,
 // orient the crystal, fill bookkeeping, and EmplaceBack into all_data.
 // `weight_correction`: see InitRay_d_w_previdx.
-void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, const WlParam& wl_param,
+bool InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, const WlParam& wl_param,
                     size_t curr_ray_num, const Crystal& curr_crystal, size_t curr_crystal_id,
                     const AxisDistribution& crystal_axis, RayBuffer buffer_data[2], SegmentHistory all_data,
                     float weight_correction = 1.0f, const FilterSpec* entry_filter = nullptr);
@@ -84,7 +84,7 @@ void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, con
 // by curr_ray_num. `weight_correction` scales the carried-in weight of every
 // copied ray — the continuation layer re-deals rays across ITS entries, so the
 // correction is this layer's, compounding with whatever earlier layers applied.
-void InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], size_t curr_ray_num,
+bool InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], size_t curr_ray_num,
                     const Crystal& curr_crystal, size_t curr_crystal_id, const AxisDistribution& crystal_axis,
                     RayBuffer buffer_data[2], SegmentHistory all_data, size_t& init_ray_offset,
                     float weight_correction = 1.0f, const FilterSpec* entry_filter = nullptr);
@@ -299,7 +299,7 @@ struct CrystalHitSpec {
   const MsInfo& ms;
   const FilterSpec* filter;
   const std::vector<ColorSpecGroup>* colors;
-  bool sun_entry = false;
+  bool compact_entry_misses = false;
 };
 
 template <class SelectChildren>
@@ -307,7 +307,7 @@ void TraceCrystalHit(RandomNumberGenerator& rng, const CrystalHitSpec& spec, Ray
                      RayBuffer init_data[2], SelectChildren&& select_children) {
   // History already retains every launched root. Drop exact zero-weight
   // entry misses from active transport before fan-out, retaining denominators.
-  if (spec.sun_entry && spec.filter != nullptr && spec.filter->EntryFaces().has_value()) {
+  if (spec.compact_entry_misses) {
     auto& active = buffers[0];
     for (size_t i = 0; i < active.size_;) {
       if (active[i].w_ == 0 && active[i].to_face_ == kInvalidId) {

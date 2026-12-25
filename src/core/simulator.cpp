@@ -1105,20 +1105,21 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
         // 1. Initialize data
         const size_t divergent_root_base = all_data.Size();
         LampIncidence divergent_incident;
+        bool entry_misses = false;
         if (divergent_mode) {
           divergent_incident = InitDivergentRays(
               rng_, wl_param, curr_ray_num, curr_crystal, curr_crystal_id, buffer_data, all_data, corrections[ci],
               lamp_plan ? &*lamp_plan : nullptr, refractive_index, workspace.lamp_seed, workspace.lamp_root);
         } else if (first_ms) {
-          InitRayFirstMs(rng_, config.light_source_.param_, wl_param, curr_ray_num,  // input
-                         curr_crystal, curr_crystal_id, s.crystal_.axis_,            // input
-                         buffer_data, all_data,                                      // output
-                         corrections[ci], spec.get());                               // input
+          entry_misses = InitRayFirstMs(rng_, config.light_source_.param_, wl_param, curr_ray_num,  // input
+                                        curr_crystal, curr_crystal_id, s.crystal_.axis_,            // input
+                                        buffer_data, all_data,                                      // output
+                                        corrections[ci], spec.get());                               // input
         } else {
-          InitRayOtherMs(rng_, init_data, curr_ray_num,                    // input
-                         curr_crystal, curr_crystal_id, s.crystal_.axis_,  // input
-                         buffer_data, all_data, init_ray_offset,           // output
-                         corrections[ci], spec.get());                     // input
+          entry_misses = InitRayOtherMs(rng_, init_data, curr_ray_num,                    // input
+                                        curr_crystal, curr_crystal_id, s.crystal_.axis_,  // input
+                                        buffer_data, all_data, init_ray_offset,           // output
+                                        corrections[ci], spec.get());                     // input
         }
 
         if (single) {
@@ -1167,7 +1168,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
           const size_t continue_begin = init_data[1].size_;
           TraceCrystalHit(rng_,
                           { curr_crystal, refractive_index, collect_ms, spec.get(),
-                            color_groups.empty() ? nullptr : &color_groups, !divergent_mode },
+                            color_groups.empty() ? nullptr : &color_groups, entry_misses && i == 0 },
                           buffer_data, init_data, [&](RayBuffer& children) {
                             if (lamp_plan) {
                               SelectLampChildren(children, divergent_incident.literals, divergent_root_base, i);

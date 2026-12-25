@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <random>
 #include <string>
 
@@ -75,6 +76,8 @@ class RandomNumberGenerator {
 
   uint32_t GetRawBits() { return generator_(); }
 
+  uint32_t GetEntryBits();
+
   //! @brief Draw a uniform index in `[0, n)`. The single owner of the GetUniform()-to-subscript
   //!   conversion; see detail::ClampUniformToIndex for the boundary contract and the measurement
   //!   behind it.
@@ -92,6 +95,7 @@ class RandomNumberGenerator {
  private:
   uint32_t seed_;
   std::mt19937 generator_;
+  std::optional<std::mt19937> entry_generator_;
   std::normal_distribution<float> gauss_dist_;
   std::uniform_real_distribution<float> uniform_dist_;
 };

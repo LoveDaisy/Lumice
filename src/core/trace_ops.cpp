@@ -142,9 +142,9 @@ bool RestrictEntryAreas(const Crystal& crystal, const FilterSpec* filter, EntryS
 
 }  // namespace detail
 
-void InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr, const FilterSpec* entry_filter) {
+bool InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr, const FilterSpec* entry_filter) {
   if (!ray_buf_ptr) {
-    return;
+    return false;
   }
 
   RayBuffer& ray_buf = *ray_buf_ptr;
@@ -167,7 +167,7 @@ void InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr, const Fi
       r.to_face_ = kInvalidId;
       r.w_ = 0.0f;
     }
-    return;
+    return true;
   }
 
   // Sub-triangle table + per-ray projected-weight buffer, both built once.
@@ -201,25 +201,22 @@ void InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr, const Fi
     }
     const auto measure = sun_entry::Prepare(areas, 0u, static_cast<uint32_t>(subtri_cnt));
     auto& random = RandomNumberGenerator::GetInstance();
-    sun_entry::Bits bits{};
-    bool first = true;
+    struct EntryWords {
+      RandomNumberGenerator& rng;
+      uint32_t Next() { return rng.GetEntryBits(); }
+    } bits{ random };
     for (auto& ray : ray_buf) {
-      // Reserve the stock categorical slot on every root. Refinement uses its
-      // own batch-local stream; the native two point draws retain their slots.
-      const uint32_t seed = random.GetRawBits();
-      if (first) {
-        bits = sun_entry::MakeBits(seed ^ 0x4cf5ad43u);
-        first = false;
-      }
-      const auto selected = measure.total_mass ?
-                                sun_entry::ChooseFromWord(seed, areas, 0u, static_cast<uint32_t>(subtri_cnt), measure) :
-                                sun_entry::Choose(bits, areas, 0u, static_cast<uint32_t>(subtri_cnt), measure);
+      // Reserve the stock categorical slot. Refinement draws fresh words from
+      // a persistent dedicated stream, leaving both point slots unchanged.
+      const uint32_t word = random.GetRawBits();
+      const auto selected =
+          sun_entry::ChooseFromWord(word, bits, areas, 0u, static_cast<uint32_t>(subtri_cnt), measure);
       SampleTrianglePoint(subtri[selected].v, ray.p_);
       ray.w_ *= sun_entry::Weight(ray.d_, subtri[selected].n, measure);
       ray.from_face_ = kInvalidId;
       ray.to_face_ = ray.w_ == 0 ? kInvalidId : subtri[selected].face_id;
     }
-    return;
+    return true;
   }
 
   // Projected-area entry weight. A ray born with a fixed weight hits orientation
@@ -261,6 +258,7 @@ void InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr, const Fi
     r.from_face_ = kInvalidId;
     r.to_face_ = subtri[tri_id].face_id;
   }
+  return false;
 }
 
 static void SampleRayDir(const SunParam& p, float* d, size_t num, size_t step) {
@@ -350,7 +348,7 @@ void InitRay_other_info(const Crystal& curr_crystal, size_t curr_crystal_id, siz
 
 
 // NOLINTNEXTLINE(readability-function-size)
-void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, const WlParam& wl_param,
+bool InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, const WlParam& wl_param,
                     size_t curr_ray_num,                                                                        // input
                     const Crystal& curr_crystal, size_t curr_crystal_id, const AxisDistribution& crystal_axis,  // input
                     RayBuffer buffer_data[2], SegmentHistory all_data,          // output
@@ -364,7 +362,7 @@ void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, con
   InitRay_d_w_previdx(light_param, wl_param, curr_ray_num, buffer_data + 0, weight_correction);
 
   // 1.2 init p & fid
-  InitRay_p_fid(curr_crystal, buffer_data + 0, entry_filter);
+  const bool entry_misses = InitRay_p_fid(curr_crystal, buffer_data + 0, entry_filter);
 
   // 1.3 init crystal_id, root_ray_idx, rp, state
   InitRay_other_info(curr_crystal, curr_crystal_id, all_data.Size(), buffer_data);
@@ -390,10 +388,11 @@ void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, con
   }
 
   all_data.EmplaceBack(buffer_data[0]);
+  return entry_misses;
 }
 
 
-void InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], size_t curr_ray_num,              // input
+bool InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], size_t curr_ray_num,              // input
                     const Crystal& curr_crystal, size_t curr_crystal_id, const AxisDistribution& crystal_axis,  // input
                     RayBuffer buffer_data[2], SegmentHistory all_data, size_t& init_ray_offset,  // output
                     float weight_correction, const FilterSpec* entry_filter) {                   // input
@@ -420,7 +419,7 @@ void InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], si
   }
 
   // 1.2 init p & fid
-  InitRay_p_fid(curr_crystal, buffer_data + 0, entry_filter);
+  const bool entry_misses = InitRay_p_fid(curr_crystal, buffer_data + 0, entry_filter);
 
   // 1.3 init crystal_id, crystal_config_id, root_ray_idx, rp, state
   InitRay_other_info(curr_crystal, curr_crystal_id, all_data.Size(), buffer_data);
@@ -433,6 +432,7 @@ void InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], si
   }
 
   all_data.EmplaceBack(buffer_data[0]);
+  return entry_misses;
 }
 
 

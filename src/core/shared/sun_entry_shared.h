@@ -9,34 +9,52 @@
 namespace lumice {
 namespace sun_entry {
 
-// WELL512a is local to entry selection. Its 512-bit state avoids the
-// counter-permutation's prohibition on repeated full words. As with the
-// transport RNG, seeded trials are reproducibility controls, not a proof of
-// global independence. The selector below is exact conditional on random bits.
+// Dedicated Philox4x32-10 counter stream. Keep root, seed and entry slot as
+// separate coordinates; each refinement block adds a fresh 64-bit counter.
+// Transport and triangle point slots never advance during refinement.
 struct Bits {
-  uint32_t state[16];
-  uint32_t index;
+  uint32_t seed, root, slot;
+  uint32_t counter_lo = 0, counter_hi = 0;
+  uint32_t words[4]{};
+  uint32_t index = 4;
+  LM_FN uint32_t Next();
 };
-LM_FN Bits MakeBits(uint32_t seed) {
-  Bits bits;
-  bits.index = 0;
-  for (uint32_t i = 0; i < 16; ++i) {
-    bits.state[i] = lm_pcg::pcg_hash(seed + i * 0x9e3779b9u);
-  }
+LM_FN Bits MakeBits(uint32_t seed, uint32_t root, uint32_t slot) {
+  Bits bits{};
+  bits.seed = seed;
+  bits.root = root;
+  bits.slot = slot;
   return bits;
 }
 LM_FN uint32_t Next(LM_THREAD Bits& bits) {
-  uint32_t a = bits.state[bits.index];
-  uint32_t c = bits.state[(bits.index + 13u) & 15u];
-  const uint32_t b = a ^ c ^ (a << 16u) ^ (c << 15u);
-  c = bits.state[(bits.index + 9u) & 15u];
-  c ^= c >> 11u;
-  a = bits.state[bits.index] = b ^ c;
-  const uint32_t d = a ^ ((a << 5u) & 0xda442d24u);
-  bits.index = (bits.index + 15u) & 15u;
-  a = bits.state[bits.index];
-  bits.state[bits.index] = a ^ b ^ d ^ (a << 2u) ^ (b << 18u) ^ (c << 28u);
-  return bits.state[bits.index];
+  if (bits.index == 4u) {
+    uint32_t x0 = bits.counter_lo, x1 = bits.counter_hi, x2 = bits.root, x3 = bits.slot;
+    uint32_t k0 = bits.seed, k1 = 0x4cf5ad43u;
+    for (uint32_t round = 0; round < 10u; ++round) {
+      const uint64_t p0 = uint64_t(0xd2511f53u) * x0;
+      const uint64_t p1 = uint64_t(0xcd9e8d57u) * x2;
+      const uint32_t y0 = uint32_t(p1 >> 32u) ^ x1 ^ k0;
+      const uint32_t y2 = uint32_t(p0 >> 32u) ^ x3 ^ k1;
+      x0 = y0;
+      x1 = uint32_t(p1);
+      x2 = y2;
+      x3 = uint32_t(p0);
+      k0 += 0x9e3779b9u;
+      k1 += 0xbb67ae85u;
+    }
+    bits.words[0] = x0;
+    bits.words[1] = x1;
+    bits.words[2] = x2;
+    bits.words[3] = x3;
+    if (++bits.counter_lo == 0u) {
+      ++bits.counter_hi;
+    }
+    bits.index = 0;
+  }
+  return bits.words[bits.index++];
+}
+LM_FN uint32_t Bits::Next() {
+  return sun_entry::Next(*this);
 }
 LM_FN uint32_t Word(float x) {
 #if defined(__METAL_VERSION__)
@@ -49,17 +67,19 @@ LM_FN uint32_t Word(float x) {
   return word;
 #endif
 }
-LM_FN uint32_t Bounded(LM_THREAD Bits& bits, uint32_t count) {
+template <class WordSource>
+LM_FN uint32_t Bounded(LM_THREAD WordSource& bits, uint32_t count) {
   const uint32_t threshold = (0u - count) % count;
   uint32_t word;
   do {
-    word = Next(bits);
+    word = bits.Next();
   } while (word < threshold);
   return word % count;
 }
 // area / 2^power, evaluated with integer bits, including float subnormals.
 // power strictly exceeds floor(log2(maximum area)), hence prefix >= 0.
-LM_FN bool Accept(LM_THREAD Bits& bits, float area, int power) {
+template <class WordSource>
+LM_FN bool Accept(LM_THREAD WordSource& bits, float area, int power) {
   const uint32_t word = Word(area);
   const uint32_t biased = (word >> 23u) & 255u;
   const uint32_t mantissa = (word & 0x7fffffu) | (biased ? 0x800000u : 0u);
@@ -74,13 +94,13 @@ LM_FN bool Accept(LM_THREAD Bits& bits, float area, int power) {
   int prefix = power - exponent - int(width);
   while (prefix > 0) {
     const uint32_t take = prefix > 32 ? 32u : uint32_t(prefix);
-    const uint32_t word_bits = Next(bits);
+    const uint32_t word_bits = bits.Next();
     if ((take == 32u ? word_bits : word_bits >> (32u - take)) != 0u) {
       return false;
     }
     prefix -= int(take);
   }
-  return (Next(bits) >> (32u - width)) < mantissa;
+  return (bits.Next() >> (32u - width)) < mantissa;
 }
 struct Entry {
   uint32_t triangle;
@@ -173,7 +193,8 @@ LM_FN Measure Prepare(LM_DEVICE const float* areas, uint32_t offset, uint32_t co
   }
   return measure;
 }
-LM_FN uint32_t Choose(LM_THREAD Bits& bits, LM_DEVICE const float* areas, uint32_t offset, uint32_t count,
+template <class WordSource>
+LM_FN uint32_t Choose(LM_THREAD WordSource& bits, LM_DEVICE const float* areas, uint32_t offset, uint32_t count,
                       LM_THREAD const Measure& measure) {
   for (;;) {
     uint32_t ordinal = Bounded(bits, measure.positive);
@@ -192,15 +213,15 @@ LM_FN uint32_t Choose(LM_THREAD Bits& bits, LM_DEVICE const float* areas, uint32
 // Exact integer masses are used whenever the represented dyadic sum fits.
 // Equal normalized significands reduce to powers of two before summation.
 // No float probability rounding is used; wider sums retain the general path.
-LM_FN uint32_t ChooseFromWord(uint32_t word, LM_DEVICE const float* areas, uint32_t offset, uint32_t count,
-                              LM_THREAD const Measure& measure) {
+template <class WordSource>
+LM_FN uint32_t ChooseFromWord(uint32_t word, LM_THREAD WordSource& bits, LM_DEVICE const float* areas, uint32_t offset,
+                              uint32_t count, LM_THREAD const Measure& measure) {
   if (measure.total_mass) {
     const uint32_t threshold = (0u - measure.total_mass) % measure.total_mass;
     uint32_t ticket;
     if (word >= threshold) {
       ticket = word % measure.total_mass;
     } else {
-      Bits bits = MakeBits(word ^ 0x4cf5ad43u);
       ticket = Bounded(bits, measure.total_mass);
     }
     for (uint32_t i = 0; i < count; ++i) {
@@ -216,7 +237,6 @@ LM_FN uint32_t ChooseFromWord(uint32_t word, LM_DEVICE const float* areas, uint3
       ticket -= mass;
     }
   }
-  Bits bits = MakeBits(word ^ 0x4cf5ad43u);
   return Choose(bits, areas, offset, count, measure);
 }
 LM_FN float Weight(LM_THREAD const float* direction, LM_DEVICE const float* normal, LM_THREAD const Measure& measure) {
@@ -241,9 +261,10 @@ LM_ENTRY_FN Entry SampleRestricted(LM_THREAD lm_pcg::PcgStream& stream, LM_THREA
     point[0] = point[1] = point[2] = 0;
     return { offset, 0 };
   }
-  const uint32_t seed = lm_pcg::pcg_hash(stream.seed ^ lm_pcg::pcg_hash(stream.global_idx * 1000003u + stream.slot));
+  Bits bits = MakeBits(stream.seed, stream.global_idx, stream.slot);
+  const uint32_t word = lm_pcg::pcg_hash(stream.seed ^ lm_pcg::pcg_hash(stream.global_idx * 1000003u + stream.slot));
   ++stream.slot;
-  const uint32_t selected = ChooseFromWord(seed, areas, offset, count, measure);
+  const uint32_t selected = ChooseFromWord(word, bits, areas, offset, count, measure);
   lm_pcg::sample_triangle(stream, vertices + selected * 9u, point);
   return { selected, Weight(direction, normals + selected * 3u, measure) };
 }

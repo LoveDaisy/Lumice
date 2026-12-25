@@ -50,6 +50,7 @@
 #include "core/crystal.hpp"
 #include "core/device_filter_desc.hpp"
 #include "core/exit_seam.hpp"
+#include "core/filter_spec.hpp"
 #include "core/lamp_path_plan.hpp"
 #include "core/raypath.hpp"
 #include "core/shared/lamp_path_shared.h"
@@ -1857,15 +1858,47 @@ TEST(CudaFullFaceSunEntry, NativeHostAndContinuationRoots) {
     for (auto& layer : scene.ms_) {
       layer.setting_[0].filter_.symmetry_ = FilterConfig::kSymP;
     }
-    CudaTraceBackend side_backend;
-    CudaTraceBackendTestHooks side_hooks(side_backend);
-    side_backend.BeginSession(spec);
+    backend.BeginSession(spec);
     roots = RootRaySource::FromHost(batch);
-    auto side = side_backend.TraceLayer(roots);
+    auto side = backend.TraceLayer(roots);
     ASSERT_NE(side, nullptr);
-    ASSERT_EQ(side_hooks.ReadbackRootW(weights, batch.count), batch.count);
+    ASSERT_EQ(hooks.ReadbackRootW(weights, batch.count), batch.count);
     EXPECT_GT(*std::max_element(weights.begin(), weights.end()), 1.f);
-    side_backend.EndSession();
+    ASSERT_EQ(hooks.ReadbackRootEntryPoint(points, faces, batch.count), batch.count);
+    std::set<IdType> seen_faces;
+    for (size_t i = 0; i < batch.count; ++i) {
+      if (weights[i] > 0) {
+        const auto label = crystal.GetFn(static_cast<IdType>(faces[i]));
+        EXPECT_GE(label, 3);
+        seen_faces.insert(label);
+      }
+    }
+    EXPECT_EQ(seen_faces.size(), 6u);
+    EXPECT_GT(side->ContinuationCount(), 0u);
+    roots = backend.Recombine(std::move(side), recombine);
+    auto side_second = backend.TraceLayer(roots);
+    ASSERT_NE(side_second, nullptr);
+    std::vector<ExitRayRecord> side_exits;
+    backend.DrainExits(side_exits);
+    ASSERT_FALSE(side_exits.empty());
+    const auto gate =
+        FilterSpec::Create(scene.ms_[0].setting_[0].filter_, crystal, scene.ms_[0].setting_[0].crystal_.axis_);
+    std::set<IdType> exit_entries;
+    for (const auto& exit : side_exits) {
+      if (exit.path.size_ == 0) {
+        ADD_FAILURE() << "empty final exit path";
+        continue;
+      }
+      exit_entries.insert(exit.path.data_[0]);
+      RaypathRecorder rec;
+      rec.Clear();
+      for (size_t j = 0; j < exit.path.size_; ++j) {
+        rec << static_cast<IdType>(exit.path.data_[j]);
+      }
+      EXPECT_TRUE(gate->Check(RaySeg{}, rec));
+    }
+    EXPECT_EQ(exit_entries.size(), 6u);
+    backend.EndSession();
     SessionSpec zero_spec = spec;
     zero_spec.wl.weight_ = 0.f;
     CudaTraceBackend zero_backend;
