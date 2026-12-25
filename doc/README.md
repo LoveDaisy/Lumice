@@ -18,6 +18,7 @@ Lumice documentation is organized by audience and topic. Start with the user man
 - [System architecture](architecture.md): modules, dependencies, and data flow
 - [Developer guide](developer-guide.md): setup, coding conventions, testing, and debugging
 - [Testing architecture](testing/testing-architecture.md): test layers, ownership, scope, and comparison rulers
+- [Offline MC verification](testing/mc-verification.md): exact display/anchor hooks, CUDA SASS and angular/support oracles
 - [Environment-variable policy](env-var-policy.md): decision gate and ownership rules for environment knobs
 - [Contributing guide](../CONTRIBUTING.md): branches, pull requests, releases, and contributor workflow
 
@@ -34,6 +35,7 @@ Coordinate conventions, crystal representation, orientation sampling, numerical 
 - [Geometry randomization value and measurement](geometry/geometry-randomization-value-and-measurement.md)
 - [Near-pole area-measure sampling](geometry/near-pole-area-measure-sampling.md)
 - [Numerical robustness](geometry/numerical-robustness.md)
+- [MC sampling numerical boundaries](geometry/mc-sampling-numerical-boundaries.md)
 
 ### GUI
 

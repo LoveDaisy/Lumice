@@ -108,6 +108,7 @@ add_executable(unit_correctness_test
   "${PROJ_TEST_DIR}/support/lumice_test_api.cpp"
   # Holds LUMICE_TEST_ComputeRenderDomainMask byte-for-byte to the product API's drawable mask.
   "${PROJ_TEST_DIR}/unit-correctness/server/test_render_domain_mask_parity.cpp"
+  "${PROJ_TEST_DIR}/unit-correctness/server/test_mc_verification.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/server/test_c_api_scene.cpp"
   # LUMICE_ContinueRender: a continuation adds to the accumulation (count, energy, planes, anchor)
   # and traces a new random stream, also under a fixed seed and on the Metal and CUDA routes.

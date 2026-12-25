@@ -40,6 +40,7 @@ set(LUMICE_ENGINE_SURFACE_HEADERS
 # for liblumice, root CMakeLists.txt).
 set(LUMICE_TESTAPI_SURFACE_HEADERS
   ${LUMICE_ENGINE_SURFACE_HEADERS}
+  # Offline display, full-sky anchor and prism proposal verification stay test-only.
   test/support/lumice_test_api.h
 )
 

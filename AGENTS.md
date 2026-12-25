@@ -402,6 +402,7 @@ Valuable design/architecture docs live in `doc/` (tracked); most have a `_zh`/`.
   - `raypath-elements.md` — the per-element algebra under those bits: all 24 D6h members' three views (label permutation / pose compensation / sky action) in closed form, the improper-conjugation trap, per-element measure retention reduced to the existing per-bit family predicates, and exactness (what is bit-exact and why). Read before `CrystalElement` / local-class work / pose-compensation or sky-action changes.
   - `overlay-label-placement.md` — curve-centric overlay text-label placement. Read before label-placement work.
   - `numerical-robustness.md` — geometric numerical-stability conventions (7 rules). Read before adding or **modifying** any geometric predicate.
+  - `doc/geometry/mc-sampling-numerical-boundaries.md` — scalar/color wavelength variance, float corridor support, finite ticket laws, continuation underflow and GPU atomic repeatability. Read before changing MC proposals or their numerical acceptance criteria.
   - `crystal-geometry-representation.md` — crystal geometry generation + in-memory representation (closed-form planes + face-existence mask; as-built). Read before redesigning geometry (predicate-only changes: `numerical-robustness.md`).
   - `near-pole-area-measure-sampling.md` — near-pole orientation sampling blueprint (area-measure importance sampling). Read before near-pole sampling / Rayleigh path / `ComputeJacobianEnvelope` / GPU device gen sampler changes.
 - **GUI**:
@@ -429,6 +430,7 @@ Valuable design/architecture docs live in `doc/` (tracked); most have a `_zh`/`.
   - `trace-backend-frame-lifecycle.md` — Metal frame lifecycle, multi-MS transit, parity harness methodology.
   - `gpu-single-engine-implementation.md` — §0 as-built handover notes (read first when taking over the GPU route); §10 XYZ device-plane drain-window precision (read before `AccumXyzToPixel` / `FoldDeviceXyzBatch` / fold cadence / `LUMICE_XYZ_DRAIN_BATCHES` semantics); §8.1 CPU-side standard-light wavelengths (read before CPU wavelength sampling).
 - **Perf / testing**: `performance-testing.md`, `windows-remote-testing.md`, `xyz-stats-tool.md`
+  - `doc/testing/mc-verification.md` — test-only exact display/full-sky anchor bridge and offline CUDA SASS/angular/support tools. Read before adding an offline MC verification script.
   - `geometry-randomization-value-and-measurement.md` — the two-axis framework (variance vs bias) + bias-axis measurement methodology. Read before designing randomization quality/throughput gates.
   - `geometry-randomization-perf.md` — the randomization cost model + frontier map. Read before optimizing the randomization path (pair with the value doc).
   - `machines.md` — role → machine binding, the single source of truth; when machines change, change only this file.

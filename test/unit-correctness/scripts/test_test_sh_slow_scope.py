@@ -567,15 +567,21 @@ def test_ensure_shared_lib_still_requires_liblumice_on_cuda_configure(sandbox):
     assert _read_jsonl(root / "build-sh-calls.jsonl") == [["-sj", "release"]]
 
 
-def test_ensure_shared_lib_detects_stale_sibling_even_when_testapi_is_fresh(sandbox):
+@pytest.mark.parametrize("source", [
+    "src/core/foo.cpp", "test/support/lumice_test_api.h",
+    "test/support/lumice_test_api.cpp", "cmake/export_surfaces.cmake",
+])
+def test_ensure_shared_lib_detects_stale_sibling_even_when_testapi_is_fresh(sandbox, source):
     root, _ = sandbox
     lib_dir = _populate_shared_libs(
         root, ["liblumice_testapi.so", "liblumice.so", "liblumice_analytic.so"], mtime=1000.0
     )
     _populate_shared_cli(root, mtime=3000.0)
-    src = _write(root / "src/core/foo.cpp", "// modified\n")
-    _touch_mtime(root / "src", 500.0)
-    _touch_mtime(root / "src/core", 500.0)
+    src = _write(root / source, "// modified\n")
+    for parent in src.parents:
+        if parent == root:
+            break
+        _touch_mtime(parent, 500.0)
     _touch_mtime(src, 2000.0)
     # Partial rebuild touched only liblumice_testapi and CLI, leaving liblumice stale.
     _touch_mtime(lib_dir / "liblumice_testapi.so", 3000.0)
@@ -583,7 +589,7 @@ def test_ensure_shared_lib_detects_stale_sibling_even_when_testapi_is_fresh(sand
     result = _run(sandbox, "slow")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "[PASS] shared-lib" in result.stdout
-    assert "stale (src/core/foo.cpp is newer)" in result.stdout
+    assert f"stale ({source} is newer)" in result.stdout
     assert _read_jsonl(root / "build-sh-calls.jsonl") == [["-sj", "release"]]
 
 

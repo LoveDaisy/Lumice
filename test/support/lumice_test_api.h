@@ -70,6 +70,35 @@ LUMICE_TEST_API LUMICE_ErrorCode LUMICE_TEST_ComputeRenderDomainMask(const LUMIC
 // zero-initialized or already-released struct.
 LUMICE_TEST_API void LUMICE_TEST_ReleaseRenderDomainMask(LUMICE_TEST_RenderDomainMask* mask);
 
+// Offline natural-color display: interleaved float32 XYZ -> interleaved RGB bytes. This forwards
+// to the product conversion (gamut mapping, sRGB transfer, truncation); gain is applied in float32
+// before conversion. Matches PostSnapshot for natural-color screen output with no background,
+// annotations or visibility clipping. Inputs must be finite; buffers must hold 3*pixel_count values
+// and must not overlap. Count outside [0,INT_MAX/3] or nonfinite/negative gain returns INVALID_VALUE; NULL
+// buffers return NULL_ARG, including for count=0. No output is written on validation failure.
+LUMICE_TEST_API LUMICE_ErrorCode LUMICE_TEST_DisplayXyzToSrgb(const float* xyz, unsigned char* rgb, int pixel_count,
+                                                              float gain);
+
+// Query the product full-sky Y-plane dimensions, so offline tools do not duplicate its constants.
+LUMICE_TEST_API LUMICE_ErrorCode LUMICE_TEST_GetAnchorLayout(int* width, int* height);
+
+// Evaluate the product AnchorL99Sky on a row-major float64 accumulated Y plane, with no exposure
+// or emission normalization. The dimensions must match GetAnchorLayout exactly. Finite,
+// nonnegative input is required. NULL arguments return NULL_ARG, wrong dimensions INVALID_VALUE,
+// allocation failure UNKNOWN. *out is unchanged on failure.
+LUMICE_TEST_API LUMICE_ErrorCode LUMICE_TEST_AnchorL99Sky(const double* plane, int width, int height, float* out);
+
+// Host-float observations of the shared prism proposal for the regular unit-circumdiameter 3->5
+// literal (entry normal +x, no basal reflections). This fixture supplies the unfolded endpoint
+// coefficients; it does NOT exercise the product plan builder. index>1 and height>0 must be finite;
+// count>=0. z,t,y hold count finite values with z*z+t*t<index*index; callers check physical support in double
+// independently. out holds count rows of [t_lo,t_hi,y_lo,y_hi,h_lo,h_hi,draw_h,inverse_height_pdf].
+// h is positive along axial travel. The draw uses DrawLampHeight with stream (seed,7301,0).
+// NULL arguments return NULL_ARG; invalid scalar parameters return INVALID_VALUE. Buffers must
+// not overlap. Proposal intervals may be empty; no physical hit is implied by their presence.
+LUMICE_TEST_API LUMICE_ErrorCode LUMICE_TEST_Prism35Ranges(float index, float height, unsigned int seed, int count,
+                                                           const float* z, const float* t, const float* y, float* out);
+
 #ifdef __cplusplus
 }
 #endif

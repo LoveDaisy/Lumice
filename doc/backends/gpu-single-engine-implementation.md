@@ -520,3 +520,13 @@ The same slices size allocations, populate native descriptors and serve readback
 shape-change resets, allocations and synchronization remain in each backend. CUDA retains
 its double fold and Metal its shared storage. Landed weight and the independent fixed-sky
 exposure anchor retain their separate accounting and drain paths.
+
+## MC finite-precision verification boundaries
+
+For changes to proposal weights, continuation or accumulation, use the
+[MC numerical boundary contract](../geometry/mc-sampling-numerical-boundaries.md)
+and [offline verification tools](../testing/mc-verification.md). In particular,
+pre-continuation scaling interacts with float32 subnormal rounding and device
+flush modes; multi-layer atomic/compaction order requires measured same-build
+repeatability controls. Neither a single-layer byte gate nor identical kernel
+SASS proves multi-layer physical parity.
