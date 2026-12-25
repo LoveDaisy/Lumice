@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798211240149,
+  "lastUpdate": 1798211242566,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9603,50 +9603,6 @@ window.BENCHMARK_DATA = {
             "username": "LoveDaisy"
           },
           "committer": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "distinct": true,
-          "id": "20bde5f9392602d10aaba3159ea5d9a31acf5a63",
-          "message": "goal(add-random-3d-radial-analysis-kernel-and-c-api): Add Random 3D radial analysis kernel and C API",
-          "timestamp": "2026-12-11T01:09:11+08:00",
-          "tree_id": "c3e0840968aaf3f17a0dad764aeb3ece9bd55c7b",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/20bde5f9392602d10aaba3159ea5d9a31acf5a63"
-        },
-        "date": 1796922945230,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 83.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.7,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
             "email": "noreply@github.com",
             "name": "GitHub",
             "username": "web-flow"
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "108b98b8aafdc18327b91027f3b3bb1748ff537f",
+          "message": "Merge pull request #885 from LoveDaisy/goal/generalize-and-ship-full-face-sun-entry-across-c\n\nGeneralize and ship Full-Face Sun Entry across CPU, Metal, and CUDA",
+          "timestamp": "2026-12-25T23:04:22+08:00",
+          "tree_id": "271a8020b0778202156ca34b155d9ce4a70258ac",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/108b98b8aafdc18327b91027f3b3bb1748ff537f"
+        },
+        "date": 1798211241883,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 88.5,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.8,
             "unit": "%"
           }
         ]
