@@ -88,26 +88,21 @@ class FilterSpec {
     return action_ == FilterConfig::kFilterIn ? matched : !matched;
   }
 
-  // Necessary entry labels. nullopt means unrestricted/unknown; an empty set
-  // admits no path. Exclusions compose at each reachable length before the
-  // legal labels are unioned across lengths.
-  std::optional<std::vector<IdType>> EntryFaces() const;
-
-  // Necessary labels for !Match() at one exact recorded length, independent
-  // of action. nullopt means unrestricted/unknown at that length. Entry-only
-  // leaves return exact complements inside their length interval.
-  std::optional<std::vector<IdType>> NonMatchingEntryFacesAtLength(size_t length) const {
-    return ExcludedEntryFacesAtLength(length);
+  // A wildcard in a possible record is kInvalidId. Empty patterns mean
+  // impossible; certain labels are predicates decided by entry and length.
+  struct EntryDomain {
+    std::vector<std::vector<IdType>> possible;
+    std::optional<std::vector<IdType>> certain = std::vector<IdType>{};
+  };
+  virtual EntryDomain DescribeEntryLength(size_t length) const {
+    return { { std::vector<IdType>(length, kInvalidId) }, std::vector<IdType>{} };
   }
-
+  std::optional<std::vector<IdType>> EntryFaces() const;
   static std::unique_ptr<FilterSpec> Create(const FilterConfig& config, const Crystal& crystal,
                                             const AxisDistribution& axis_dist, size_t reachable_hits = kMaxHits);
 
  protected:
-  virtual std::optional<std::vector<IdType>> ExcludedEntryFacesAtLength(size_t /*length*/) const {
-    return std::nullopt;
-  }
-  virtual std::optional<std::vector<IdType>> MatchEntryFaces() const { return std::nullopt; }
+  std::vector<IdType> physical_labels_;
   // action_ is set by FilterSpec::Create after the derived class is fully
   // constructed; derived constructors must not depend on its value.
   // InitRay_other_info resets each population (including continuation) to one

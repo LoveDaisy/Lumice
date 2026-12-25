@@ -1,29 +1,30 @@
 # Filtered Sun entry sampling
 
-Each generated Sun population, at every scattering layer, derives a necessary
-entry-label set from its `FilterSpec`. Literal paths expand the same orbit used
-by the final path predicate. Entry/exit filters use the orbit's first label when
-entry is specified; an exit-only predicate restricts entry when its maximum
-length is one. Entry-determined exclusions use the exact complement over physical
-labels at each reachable recorded length in [1,K], where K is scene.max_hits
-(or kMaxHits for callers without a scene-bound proof). At a fixed length, an
-entry-only term has an exact complement when the length is inside its interval;
-outside that interval every entry can pass its exclusion. Exit,
-raypath, direction, crystal and None predicates remain unknown for exclusion at
-every K; even K=1 does not enable exit-to-entry aliasing. `P` and `B` retain filter label equivalence even for asymmetric physical shapes; `D`
-retains the existing ensemble gating. For complex inclusion, AND intersects
-necessary sets and OR unions them. Unknown terms are the universe; an unknown
-OR clause makes the inclusion set unknown. For complex exclusion, an AND clause
-is decidable at a length only when every term has an exact entry complement. Failing
-that clause uses the union of its terms' complements; failing the excluded OR
-uses the intersection over decidable clauses. Each mixed or unknown clause
-contributes the universe, so known clauses can still restrict the result.
-With no decidable clause the result is unrestricted/unknown at that length.
-The final legal entry set unions these per-length results. Thus entry-only
-`[1,4] OR [5,8]` exclusions with K=8 restrict the same faces as `[1,8]`, while
-`[1,4] OR [6,8]` leaves length 5 legal and cannot drop those faces. AND intersects
-length coverage before OR combines it; unknown predicates stay conservative.
-This never complements an approximate necessary set or removes a legal entry face.
+Each generated Sun population uses one length-aware rule for both filter actions.
+For each reachable recorded length n in [1,K], K is scene.max_hits (or kMaxHits
+when no scene-bound proof is supplied). Each leaf describes possible records and
+labels for which matching is guaranteed by entry and length alone. Entry/exit
+terms are impossible outside their length interval. Inside, entry/exit orbit
+constraints retain their joint symmetry; length-only terms allow every label.
+Literal paths are possible only at their own length. None always matches;
+direction and crystal predicates remain possibly satisfied and unsatisfied.
+
+AND combines compatible record constraints, intersecting necessary entry sets;
+an impossible term makes its clause impossible. OR unions possible clauses.
+Inclusion projects possible records onto first labels at each length. Exclusion
+complements only the labels guaranteed to match the whole expression at that
+length. Both actions union their admitted labels across lengths. This preserves
+adjacent interval coverage and rejects disjoint AND intervals before projection.
+`P` and `B` use existing label equivalence; `D` retains ensemble gating.
+
+Constraints on other quantities (exit labels at two or more hits, interior path
+labels, direction and crystal identity) may be unsatisfied at every hit cap.
+Their possible record constraints help inclusion, but they provide no guaranteed
+matches for exclusion. Consequently clauses jointly covering every exit label
+are deliberately not recognized as exhaustive exclusions. This conservative
+boundary can retain extra entry faces, never remove a legal one. Literal
+one-hit paths, entry-only, length-only and None are decided by entry and length.
+Full physical support is represented by nullopt; an empty set is impossible.
 
 `RestrictEntryAreas` maps those labels through each live crystal's `GetFn` and
 `BuildEntrySubTris`. It enables the proposal only if admitted and excluded

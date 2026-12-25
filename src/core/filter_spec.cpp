@@ -174,28 +174,45 @@ RaypathOrbit BuildOrbit(const Crystal& crystal, const std::vector<IdType>& rp, u
 // always 0b1 — so no override is needed here.
 class NoneSpec : public FilterSpec {
  public:
+  EntryDomain DescribeEntryLength(size_t length) const override {
+    return { { std::vector<IdType>(length, kInvalidId) }, std::nullopt };
+  }
+
   bool Match(const RaySeg& /*ray*/, const RaypathRecorder& /*rec*/, const uint8_t* /*arena*/) const override {
     return true;
   }
 };
 
-std::vector<IdType> OrbitEntryFaces(const RaypathOrbit& orbit) {
+std::vector<std::vector<IdType>> OrbitPaths(const RaypathOrbit& orbit) {
   std::vector<IdType> path;
-  for (size_t i = 0; i < orbit.canonical_.size_; ++i) {
+  for (size_t i = 0; i < orbit.canonical_.size_; ++i)
     path.push_back(orbit.canonical_.data_[i]);
-  }
+  return ExpandRaypathByPeriod(path, orbit.symmetry_, orbit.sigma_a_, orbit.d_applicable_, orbit.p_retained_,
+                               orbit.b_applicable_, orbit.fn_period_, orbit.geom_symmetry_);
+}
+using LabelSet = std::optional<std::vector<IdType>>;
+LabelSet CombineLabels(const LabelSet& a, const LabelSet& b, bool intersection) {
+  if (!a)
+    return intersection ? b : a;
+  if (!b)
+    return intersection ? a : b;
   std::vector<IdType> result;
-  if (path.empty()) {
-    return result;
-  }
-  for (const auto& member :
-       ExpandRaypathByPeriod(path, orbit.symmetry_, orbit.sigma_a_, orbit.d_applicable_, orbit.p_retained_,
-                             orbit.b_applicable_, orbit.fn_period_, orbit.geom_symmetry_)) {
-    result.push_back(member.front());
-  }
-  std::sort(result.begin(), result.end());
-  result.erase(std::unique(result.begin(), result.end()), result.end());
+  if (intersection)
+    std::set_intersection(a->begin(), a->end(), b->begin(), b->end(), std::back_inserter(result));
+  else
+    std::set_union(a->begin(), a->end(), b->begin(), b->end(), std::back_inserter(result));
   return result;
+}
+LabelSet FirstLabels(const std::vector<std::vector<IdType>>& patterns) {
+  std::vector<IdType> labels;
+  for (const auto& pattern : patterns) {
+    if (pattern.front() == kInvalidId)
+      return std::nullopt;
+    labels.push_back(pattern.front());
+  }
+  std::sort(labels.begin(), labels.end());
+  labels.erase(std::unique(labels.begin(), labels.end()), labels.end());
+  return labels;
 }
 
 class RaypathSpec : public FilterSpec {
@@ -208,8 +225,14 @@ class RaypathSpec : public FilterSpec {
     return orbit_.Contains(rec, arena);
   }
 
- protected:
-  std::optional<std::vector<IdType>> MatchEntryFaces() const override { return OrbitEntryFaces(orbit_); }
+ public:
+  EntryDomain DescribeEntryLength(size_t length) const override {
+    if (length != orbit_.canonical_.size_)
+      return {};
+    auto paths = OrbitPaths(orbit_);
+    auto certain = length == 1 ? FirstLabels(paths) : LabelSet{ std::vector<IdType>{} };
+    return { std::move(paths), std::move(certain) };
+  }
 
  private:
   RaypathOrbit orbit_;
@@ -222,13 +245,7 @@ class EntryExitSpec : public FilterSpec {
                 PRotationSet p_retained, bool b_applicable, const GeometricSymmetry& geom)
       : min_len_(min_len), max_len_(max_len), has_entry_(entry.has_value()), has_exit_(exit.has_value()),
         has_orbit_(has_entry_ || has_exit_), orbit_(BuildOrbitFromEnds(crystal, entry, exit, symmetry, sigma_a,
-                                                                       d_applicable, p_retained, b_applicable, geom)) {
-    for (size_t i = 0; i < crystal.PolygonFaceCount(); ++i) {
-      physical_labels_.push_back(crystal.GetFn(static_cast<IdType>(i)));
-    }
-    std::sort(physical_labels_.begin(), physical_labels_.end());
-    physical_labels_.erase(std::unique(physical_labels_.begin(), physical_labels_.end()), physical_labels_.end());
-  }
+                                                                       d_applicable, p_retained, b_applicable, geom)) {}
 
   bool Match(const RaySeg& /*ray*/, const RaypathRecorder& rec, const uint8_t* arena) const override {
     size_t size = rec.size_;
@@ -261,25 +278,27 @@ class EntryExitSpec : public FilterSpec {
     return orbit_.Contains(ee, nullptr);
   }
 
- protected:
-  std::optional<std::vector<IdType>> MatchEntryFaces() const override {
-    if (max_len_ && (*max_len_ < min_len_ || *max_len_ == 0)) {
-      return std::vector<IdType>{};
+ public:
+  EntryDomain DescribeEntryLength(size_t length) const override {
+    if (length < min_len_ || (max_len_ && length > *max_len_))
+      return {};
+    if (!has_orbit_)
+      return { { std::vector<IdType>(length, kInvalidId) }, std::nullopt };
+    EntryDomain domain;
+    for (const auto& ends : OrbitPaths(orbit_)) {
+      std::vector<IdType> pattern(length, kInvalidId);
+      if (has_entry_)
+        pattern.front() = ends.front();
+      if (has_exit_) {
+        if (length == 1 && has_entry_ && pattern.front() != ends.back())
+          continue;
+        pattern.back() = ends.back();
+      }
+      domain.possible.push_back(std::move(pattern));
     }
-    return has_entry_ || (has_exit_ && max_len_ && *max_len_ == 1) ?
-               std::optional<std::vector<IdType>>(OrbitEntryFaces(orbit_)) :
-               std::nullopt;
-  }
-
-  std::optional<std::vector<IdType>> ExcludedEntryFacesAtLength(size_t length) const override {
-    if (!has_entry_ || has_exit_ || length < min_len_ || (max_len_ && length > *max_len_)) {
-      return std::nullopt;
-    }
-    const auto rejected = OrbitEntryFaces(orbit_);
-    std::vector<IdType> admitted;
-    std::set_difference(physical_labels_.begin(), physical_labels_.end(), rejected.begin(), rejected.end(),
-                        std::back_inserter(admitted));
-    return admitted;
+    if (!has_exit_)
+      domain.certain = FirstLabels(domain.possible);
+    return domain;
   }
 
  private:
@@ -303,7 +322,6 @@ class EntryExitSpec : public FilterSpec {
     return BuildOrbit(crystal, rp, symmetry, sigma_a, d_applicable, p_retained, b_applicable, geom);
   }
 
-  std::vector<IdType> physical_labels_;
   size_t min_len_;
   std::optional<size_t> max_len_;
   bool has_entry_;
@@ -390,66 +408,36 @@ class ComplexSpec : public FilterSpec {
     return mask;
   }
 
- protected:
-  std::optional<std::vector<IdType>> MatchEntryFaces() const override {
-    std::vector<IdType> result;
+ public:
+  EntryDomain DescribeEntryLength(size_t length) const override {
+    EntryDomain result;
     for (const auto& clause : filters_) {
-      std::optional<std::vector<IdType>> intersection;
+      EntryDomain conjunction{ { std::vector<IdType>(length, kInvalidId) }, std::nullopt };
       for (const auto& term : clause) {
-        auto faces = term->EntryFaces();
-        if (!faces) {
-          continue;
-        }
-        if (!intersection) {
-          intersection = std::move(faces);
-          continue;
-        }
-        std::vector<IdType> next;
-        std::set_intersection(intersection->begin(), intersection->end(), faces->begin(), faces->end(),
-                              std::back_inserter(next));
-        intersection = std::move(next);
+        const auto domain = term->DescribeEntryLength(length);
+        std::vector<std::vector<IdType>> compatible;
+        for (const auto& left : conjunction.possible)
+          for (const auto& right : domain.possible) {
+            auto pattern = left;
+            bool valid = true;
+            for (size_t i = 0; i < length; ++i) {
+              if (left[i] != kInvalidId && right[i] != kInvalidId && left[i] != right[i]) {
+                valid = false;
+                break;
+              }
+              if (right[i] != kInvalidId)
+                pattern[i] = right[i];
+            }
+            if (valid)
+              compatible.push_back(std::move(pattern));
+          }
+        std::sort(compatible.begin(), compatible.end());
+        compatible.erase(std::unique(compatible.begin(), compatible.end()), compatible.end());
+        conjunction.possible = std::move(compatible);
+        conjunction.certain = CombineLabels(conjunction.certain, domain.certain, true);
       }
-      if (!intersection) {
-        return std::nullopt;
-      }
-      result.insert(result.end(), intersection->begin(), intersection->end());
-    }
-    std::sort(result.begin(), result.end());
-    result.erase(std::unique(result.begin(), result.end()), result.end());
-    return result;
-  }
-
-  std::optional<std::vector<IdType>> ExcludedEntryFacesAtLength(size_t length) const override {
-    std::optional<std::vector<IdType>> result;
-    for (const auto& clause : filters_) {
-      std::vector<IdType> clause_complement;
-      bool decidable = !clause.empty();
-      for (const auto& term : clause) {
-        auto faces = term->NonMatchingEntryFacesAtLength(length);
-        if (!faces) {
-          decidable = false;
-          break;
-        }
-        clause_complement.insert(clause_complement.end(), faces->begin(), faces->end());
-      }
-      // Only exact leaf complements can prove that every path from a face
-      // matches a clause at this length. Unknown or out-of-interval terms
-      // therefore make this clause contribute universe.
-      if (!decidable) {
-        continue;
-      }
-      // Failing an AND clause is the union of its terms' exact complements.
-      std::sort(clause_complement.begin(), clause_complement.end());
-      clause_complement.erase(std::unique(clause_complement.begin(), clause_complement.end()), clause_complement.end());
-      if (!result) {
-        result = std::move(clause_complement);
-        continue;
-      }
-      // Passing an excluded OR requires failing every decidable clause.
-      std::vector<IdType> next;
-      std::set_intersection(result->begin(), result->end(), clause_complement.begin(), clause_complement.end(),
-                            std::back_inserter(next));
-      result = std::move(next);
+      result.possible.insert(result.possible.end(), conjunction.possible.begin(), conjunction.possible.end());
+      result.certain = CombineLabels(result.certain, conjunction.certain, false);
     }
     return result;
   }
@@ -523,21 +511,27 @@ struct TopSpecCreator {
 }  // namespace
 
 std::optional<std::vector<IdType>> FilterSpec::EntryFaces() const {
-  if (action_ == FilterConfig::kFilterIn) {
-    return MatchEntryFaces();
-  }
-  std::vector<IdType> result;
-  // Keep the length coordinate through Boolean composition. Projecting each
-  // leaf first would lose complementary OR intervals such as [1,4] + [5,8].
+  LabelSet result = std::vector<IdType>{};
   for (size_t length = 1; length <= reachable_hits_; ++length) {
-    const auto faces = NonMatchingEntryFacesAtLength(length);
-    if (!faces) {
-      return std::nullopt;
+    const auto domain = DescribeEntryLength(length);
+    LabelSet faces;
+    if (action_ == FilterConfig::kFilterIn) {
+      faces = FirstLabels(domain.possible);
+    } else if (domain.certain) {
+      std::vector<IdType> complement;
+      std::set_difference(physical_labels_.begin(), physical_labels_.end(), domain.certain->begin(),
+                          domain.certain->end(), std::back_inserter(complement));
+      faces = std::move(complement);
+    } else {
+      faces = std::vector<IdType>{};
     }
-    std::vector<IdType> next;
-    std::set_union(result.begin(), result.end(), faces->begin(), faces->end(), std::back_inserter(next));
-    result = std::move(next);
+    result = CombineLabels(result, faces, false);
+    if (!result)
+      return std::nullopt;
   }
+  result = CombineLabels(result, LabelSet{ physical_labels_ }, true);
+  if (result && *result == physical_labels_)
+    return std::nullopt;
   return result;
 }
 
@@ -555,6 +549,11 @@ std::unique_ptr<FilterSpec> FilterSpec::Create(const FilterConfig& config, const
   auto spec = std::visit(TopSpecCreator{ crystal, config.symmetry_, sigma_a, d_applicable, gating.p_retained,
                                          gating.b_applicable, gating.geom },
                          config.param_);
+  for (size_t i = 0; i < crystal.PolygonFaceCount(); ++i)
+    spec->physical_labels_.push_back(crystal.GetFn(static_cast<IdType>(i)));
+  std::sort(spec->physical_labels_.begin(), spec->physical_labels_.end());
+  spec->physical_labels_.erase(std::unique(spec->physical_labels_.begin(), spec->physical_labels_.end()),
+                               spec->physical_labels_.end());
   spec->action_ = config.action_;
   spec->reachable_hits_ = reachable_hits == 0 ? kMaxHits : std::min(reachable_hits, kMaxHits);
   return spec;

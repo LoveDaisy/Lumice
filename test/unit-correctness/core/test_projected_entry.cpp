@@ -4,10 +4,15 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
 #include <limits>
+#include <map>
 #include <utility>
 #include <vector>
 
+#include "config/config_manager.hpp"
 #include "core/shared/pcg_shared.h"
 
 namespace {
@@ -609,10 +614,7 @@ TEST(FullFaceSunEntry, CompositeExclusionContradictoryAndDropsNoFaces) {
   config.param_ = expression;
   const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{});
   const auto support = filter->EntryFaces();
-  EXPECT_TRUE(support.has_value());
-  if (support) {
-    EXPECT_EQ(*support, (std::vector<lumice::IdType>{ 1, 2, 3, 4, 5, 6, 7, 8 }));
-  }
+  EXPECT_FALSE(support.has_value());
   std::vector<lumice::detail::EntrySubTri> tris(lumice::detail::CountEntrySubTris(crystal.CfGeom()));
   lumice::detail::BuildEntrySubTris(crystal.CfGeom(), tris.data());
   EXPECT_FALSE(lumice::detail::RestrictEntryAreas(crystal, filter.get(), tris.data(), tris.size()));
@@ -741,8 +743,8 @@ TEST(FullFaceSunEntry, ReachableLengthDomainControlsExclusionPurity) {
   }
   lumice::EntryExitFilterParam exit{};
   exit.exit_ = 1;
-  for (const auto& term : { lumice::SimpleFilterParam{ exit }, lumice::SimpleFilterParam{ lumice::NoneFilterParam{} },
-                            lumice::SimpleFilterParam{ lumice::RaypathFilterParam{ { 1 } } },
+  for (const auto& term : { lumice::SimpleFilterParam{ exit },
+
                             lumice::SimpleFilterParam{ lumice::DirectionFilterParam{ 0, 0, 10 } },
                             lumice::SimpleFilterParam{ lumice::CrystalFilterParam{ 1 } } }) {
     lumice::FilterConfig config{};
@@ -833,5 +835,215 @@ TEST(FullFaceSunEntry, CompositeExclusionCombinesLengthsBeforeProjectingFaces) {
     }
     // Covering [1,8] is insufficient when the reachable domain is the global cap.
     EXPECT_FALSE(lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{})->EntryFaces().has_value());
+  }
+}
+
+namespace {
+std::vector<lumice::IdType> AuditFaces(const lumice::FilterSpec& filter) {
+  return filter.EntryFaces().value_or(std::vector<lumice::IdType>{ 1, 2, 3, 4, 5, 6, 7, 8 });
+}
+void RunEntryDomainAudit(bool wide) {
+  const auto crystal = lumice::Crystal::CreatePrism(2.f);
+  auto entry = [](int face, size_t first, size_t last) {
+    lumice::EntryExitFilterParam p{};
+    if (face)
+      p.entry_ = static_cast<lumice::IdType>(face);
+    p.min_len_ = first;
+    p.max_len_ = last;
+    return lumice::SimpleFilterParam{ p };
+  };
+  std::vector<lumice::SimpleFilterParam> leaves{ entry(1, 1, 3),
+                                                 entry(3, 1, 3),
+                                                 entry(1, 1, 1),
+                                                 entry(1, 2, 3),
+                                                 entry(0, 1, 2),
+                                                 entry(0, 3, 3),
+                                                 lumice::NoneFilterParam{},
+                                                 lumice::RaypathFilterParam{ { 1 } },
+                                                 lumice::RaypathFilterParam{ { 1, 2 } },
+                                                 lumice::RaypathFilterParam{ { 1, 3 } },
+                                                 lumice::RaypathFilterParam{ { 3, 4, 5, 6 } } };
+  std::vector<std::vector<std::pair<lumice::IdType, lumice::SimpleFilterParam>>> clauses;
+  for (size_t a = 0; a < leaves.size(); ++a) {
+    clauses.push_back({ { 1, leaves[a] } });
+    for (size_t b = 0; b < leaves.size(); ++b)
+      clauses.push_back({ { 1, leaves[a] }, { 2, leaves[b] } });
+  }
+  size_t family = 0, records = 0, counterexamples = 0;
+  for (size_t cap : { 1u, 2u, 3u })
+    for (uint8_t symmetry : { uint8_t(0), uint8_t(lumice::FilterConfig::kSymP), uint8_t(lumice::FilterConfig::kSymB),
+                              uint8_t(lumice::FilterConfig::kSymP | lumice::FilterConfig::kSymB) }) {
+      std::vector<lumice::RaypathRecorder> paths;
+      for (size_t n = 1; n <= cap; ++n) {
+        size_t count = 1;
+        for (size_t i = 0; i < n; ++i)
+          count *= 8;
+        for (size_t code = 0; code < count; ++code) {
+          auto value = code;
+          lumice::RaypathRecorder rec;
+          rec.Clear();
+          for (size_t i = 0; i < n; ++i) {
+            rec << static_cast<lumice::IdType>(1 + value % 8);
+            value /= 8;
+          }
+          paths.push_back(rec);
+        }
+      }
+      std::map<std::vector<bool>, std::vector<lumice::IdType>> equivalent;
+      for (size_t a = 0; a < clauses.size(); ++a)
+        for (size_t b = 0; b < (wide ? clauses.size() + 1 : 2); ++b) {
+          lumice::ComplexFilterParam expression{};
+          expression.filters_.push_back(clauses[a]);
+          if (b)
+            expression.filters_.push_back(clauses[wide ? b - 1 : (a * 37 + 19) % clauses.size()]);
+          for (auto action : { lumice::FilterConfig::kFilterIn, lumice::FilterConfig::kFilterOut }) {
+            lumice::FilterConfig config{};
+            config.symmetry_ = symmetry;
+            config.action_ = action;
+            config.param_ = expression;
+            const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, cap);
+            const auto support = AuditFaces(*filter);
+            std::vector<bool> signature;
+            std::vector<lumice::IdType> oracle;
+            for (const auto& rec : paths) {
+              bool pass = filter->Check(lumice::RaySeg{}, rec);
+              signature.push_back(pass);
+              ++records;
+              if (pass)
+                oracle.push_back(rec[0]);
+            }
+            std::sort(oracle.begin(), oracle.end());
+            oracle.erase(std::unique(oracle.begin(), oracle.end()), oracle.end());
+            bool sound = std::includes(support.begin(), support.end(), oracle.begin(), oracle.end());
+            bool exact = support == oracle;
+            auto previous = equivalent.emplace(signature, support);
+            bool invariant = previous.second || previous.first->second == support;
+            if (!sound || !exact || !invariant)
+              ++counterexamples;
+            EXPECT_TRUE(sound && exact && invariant)
+                << "cap=" << cap << " sym=" << int(symmetry) << " a=" << a << " b=" << b << " action=" << int(action);
+            std::vector<lumice::detail::EntrySubTri> tris(lumice::detail::CountEntrySubTris(crystal.CfGeom()));
+            lumice::detail::BuildEntrySubTris(crystal.CfGeom(), tris.data());
+            const bool active = lumice::detail::RestrictEntryAreas(crystal, filter.get(), tris.data(), tris.size());
+            EXPECT_EQ(active, !oracle.empty() && oracle.size() < 8);
+            for (const auto& tri : tris)
+              EXPECT_EQ(tri.area > 0,
+                        !active || std::binary_search(oracle.begin(), oracle.end(), crystal.GetFn(tri.face_id)));
+            ++family;
+          }
+        }
+    }
+  std::cout << "ENTRY_AUDIT family=" << family << " records=" << records << " counterexamples=" << counterexamples
+            << "\n";
+}
+}  // namespace
+TEST(FullFaceSunEntry, GeneratedEntryDomainAudit) {
+  RunEntryDomainAudit(false);
+}
+TEST(FullFaceSunEntry, DISABLED_WideEntryDomainAudit) {
+  RunEntryDomainAudit(true);
+}
+
+TEST(FullFaceSunEntry, LengthDomainExamplesAndSimpleComplexAgreement) {
+  const auto crystal = lumice::Crystal::CreatePrism(2.f);
+  auto entry = [](int face, size_t low, size_t high) {
+    lumice::EntryExitFilterParam p{};
+    if (face)
+      p.entry_ = face;
+    p.min_len_ = low;
+    p.max_len_ = high;
+    return lumice::SimpleFilterParam{ p };
+  };
+  for (size_t cap : { 8u, 9u })
+    for (int form : { 0, 1, 2, 3, 4 })
+      for (auto action : { lumice::FilterConfig::kFilterIn, lumice::FilterConfig::kFilterOut }) {
+        lumice::ComplexFilterParam expression{};
+        if (form == 0)
+          expression.filters_ = { { { 1, entry(3, 1, 9) } }, { { 2, entry(1, 9, 9) } } };
+        if (form == 1 || form == 2)
+          expression.filters_ = { { { 1, entry(3, 1, 9) } },
+                                  { { 2, entry(1, 1, form == 1 ? 4 : 5) }, { 3, entry(1, 5, 8) } } };
+        if (form == 3)
+          expression.filters_ = { { { 1, entry(1, 1, 9) }, { 2, entry(0, 1, 4) } } };
+        if (form == 4)
+          expression.filters_ = { { { 1, entry(1, 1, 4) } } };
+        lumice::FilterConfig config{};
+        config.action_ = action;
+        config.symmetry_ = lumice::FilterConfig::kSymP | lumice::FilterConfig::kSymB;
+        config.param_ = expression;
+        const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, cap);
+        std::vector<lumice::IdType> oracle;
+        for (lumice::IdType face = 1; face <= 8; ++face)
+          for (size_t n = 1; n <= cap; ++n) {
+            lumice::RaypathRecorder rec;
+            rec.Clear();
+            rec << face;
+            for (size_t i = 1; i < n; ++i)
+              rec << 3;
+            if (filter->Check(lumice::RaySeg{}, rec))
+              oracle.push_back(face);
+          }
+        std::sort(oracle.begin(), oracle.end());
+        oracle.erase(std::unique(oracle.begin(), oracle.end()), oracle.end());
+        EXPECT_EQ(AuditFaces(*filter), oracle) << form << " cap=" << cap;
+        std::vector<lumice::detail::EntrySubTri> tris(lumice::detail::CountEntrySubTris(crystal.CfGeom()));
+        lumice::detail::BuildEntrySubTris(crystal.CfGeom(), tris.data());
+        bool active = lumice::detail::RestrictEntryAreas(crystal, filter.get(), tris.data(), tris.size());
+        EXPECT_EQ(active, !oracle.empty() && oracle.size() < 8);
+        for (const auto& tri : tris)
+          EXPECT_EQ(tri.area > 0,
+                    !active || std::binary_search(oracle.begin(), oracle.end(), crystal.GetFn(tri.face_id)));
+        if (form >= 3) {
+          config.param_ = entry(1, 1, 4);
+          const auto simple = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, cap);
+          EXPECT_EQ(AuditFaces(*simple), oracle);
+        }
+      }
+  for (const auto& term : std::vector<lumice::SimpleFilterParam>{
+           entry(1, 1, 2), entry(0, 2, 3), lumice::NoneFilterParam{}, lumice::RaypathFilterParam{ { 3, 5 } },
+           lumice::RaypathFilterParam{ { 1, 2, 3, 4 } } })
+    for (size_t cap : { 1u, 2u, 3u })
+      for (auto action : { lumice::FilterConfig::kFilterIn, lumice::FilterConfig::kFilterOut }) {
+        lumice::FilterConfig config{};
+        config.action_ = action;
+        config.symmetry_ = lumice::FilterConfig::kSymP | lumice::FilterConfig::kSymB;
+        config.param_ = term;
+        const auto simple = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, cap);
+        lumice::ComplexFilterParam wrapped{};
+        wrapped.filters_ = { { { 1, term } } };
+        config.param_ = wrapped;
+        const auto complex = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, cap);
+        EXPECT_EQ(AuditFaces(*simple), AuditFaces(*complex));
+      }
+}
+
+TEST(FullFaceSunEntry, QualityFixtureDecisionIdentity) {
+  const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
+  for (const auto* name : { "literal", "side", "basal", "multi" }) {
+    std::ifstream input(root / "test/fixtures/full-face-sun-entry" / (std::string(name) + ".json"));
+    nlohmann::json json;
+    input >> json;
+    const auto config = json.get<lumice::ConfigManager>();
+    lumice::RandomNumberGenerator rng(17);
+    size_t layer_index = 0;
+    for (const auto& layer : config.scene_.ms_) {
+      for (const auto& setting : layer.setting_) {
+        const auto crystal = lumice::MakeCrystal(rng, setting.crystal_.param_);
+        const auto filter =
+            lumice::FilterSpec::Create(setting.filter_, crystal, setting.crystal_.axis_, config.scene_.max_hits_);
+        const std::vector<lumice::IdType> expected =
+            std::string(name) == "literal" ?
+                std::vector<lumice::IdType>{ 3 } :
+                (std::string(name) == "basal" || layer_index == 1 ? std::vector<lumice::IdType>{ 1, 2 } :
+                                                                    std::vector<lumice::IdType>{ 3, 4, 5, 6, 7, 8 });
+        EXPECT_EQ(filter->EntryFaces(), std::optional<std::vector<lumice::IdType>>{ expected });
+        std::vector<lumice::detail::EntrySubTri> tris(lumice::detail::CountEntrySubTris(crystal.CfGeom()));
+        lumice::detail::BuildEntrySubTris(crystal.CfGeom(), tris.data());
+        EXPECT_TRUE(lumice::detail::RestrictEntryAreas(crystal, filter.get(), tris.data(), tris.size()));
+        for (const auto& tri : tris)
+          EXPECT_EQ(tri.area > 0, std::binary_search(expected.begin(), expected.end(), crystal.GetFn(tri.face_id)));
+      }
+      ++layer_index;
+    }
   }
 }
