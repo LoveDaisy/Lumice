@@ -15,8 +15,7 @@ RaypathRecorder& RaypathRecorder::operator<<(IdType fn) {
 }
 
 IdType RaypathRecorder::operator[](size_t idx) const {
-  // Inline-only access (used by EntryExitSpec::Match on the inline `ee`
-  // scratch recorder and by overflow-free production recorders). For
+  // Inline-only access (for overflow-free production recorders). For
   // overflow-capable reads, use RayBuffer::RecorderDataPtr(idx)[idx].
   if (idx >= size_ || idx >= kInlineCap || data_[idx] == 0xff) {
     return kInvalidId;
@@ -51,8 +50,8 @@ size_t RaypathHash::operator()(const std::vector<IdType>& rp) {
 }
 
 size_t RaypathHash::operator()(const RaypathRecorder& rp) {
-  // Hash only inline data; overflow recorders are not expected here (canonical_
-  // raypaths in filter_spec are always ≤ kInlineCap).
+  // Hash only inline data; overflow recorders are not expected here
+  // (callers must guarantee !rp.HasOverflow()).
   assert(!rp.HasOverflow());
   RaypathHashHelper h;
   for (auto x : rp) {

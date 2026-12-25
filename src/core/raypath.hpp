@@ -26,7 +26,8 @@ namespace lumice {
 // and returns either data_ or overflow_arena_ + overflow_idx_*kMaxHits.
 // Append path: use RayBuffer::RecorderAppend(idx, fn) — operator<< on a bare
 // recorder is inline-only (asserts size_ < kInlineCap) and is reserved for
-// canonical_ / EntryExitSpec scratch recorders.
+// short inline-only scratch/test recorders (filter_spec canonical_ uses
+// 65B ExitFaceSeq instead).
 struct RaypathRecorder {
   static constexpr uint8_t kInlineCap = 15;
   static constexpr uint16_t kNoOverflow = 0xFFFFu;
@@ -100,8 +101,8 @@ static_assert(std::is_trivially_copyable_v<ExitFaceSeq>,
 
 struct RaypathHash {
   size_t operator()(const std::vector<IdType>& rp);
-  // Precondition: !rp.HasOverflow(). Hash consumers (filter_spec canonical_)
-  // never feed overflow recorders; callers must guard externally.
+  // Precondition: !rp.HasOverflow(). Inline-only hash; callers must guard
+  // externally.
   size_t operator()(const RaypathRecorder& rp);
 };
 

@@ -561,7 +561,17 @@ TEST_F(ColorClassPresenter, CopiesOnlyFaithfulIncludesAndNeverPartOfAFilter) {
   filter.param.push_back({ "1-2;3-5", gui::ParseSummandText("1-2;3-5") });
   EXPECT_FALSE(gui::CopyFilterConditions(filter, 42, copy).empty());
   EXPECT_EQ(copy.match.size(), 1u);
-  EXPECT_FALSE(gui::ValidateColorCondition("1-2-3-4-5-6-7-8-1-2-3-4-5-6-7-8").empty());
+  const auto make_path = [](size_t count) {
+    std::string text;
+    for (size_t i = 0; i < count; ++i) {
+      if (!text.empty())
+        text += '-';
+      text += std::to_string(1 + (i % 8));
+    }
+    return text;
+  };
+  EXPECT_TRUE(gui::ValidateColorCondition(make_path(64)).empty());
+  EXPECT_FALSE(gui::ValidateColorCondition(make_path(65)).empty());
   EXPECT_FALSE(gui::ValidateColorCondition("entry:3 & len:65").empty());
 }
 
