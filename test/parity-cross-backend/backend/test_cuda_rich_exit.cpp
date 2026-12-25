@@ -1769,6 +1769,9 @@ TEST(CudaEntryWeight, KShapePoolMeanWeightIsHalfOnEveryShape) {
 }
 
 TEST(CudaFullFaceSunEntry, ReusedComplexChildValuesMatchFreshBackend) {
+  if (!CudaDeviceAvailable()) {
+    GTEST_SKIP() << "No CUDA device available on this host; requires a CUDA-capable GPU.";
+  }
   const auto check = [&](bool host_gen) {
     if (host_gen) {
       test::SetEnvVar("LUMICE_DISABLE_DEVICE_GEN", "1");
@@ -1846,6 +1849,9 @@ TEST(CudaFullFaceSunEntry, ReusedComplexChildValuesMatchFreshBackend) {
 }
 
 TEST(CudaFullFaceSunEntry, SceneHitCapAndReusedGeometry) {
+  if (!CudaDeviceAvailable()) {
+    GTEST_SKIP() << "No CUDA device available on this host; requires a CUDA-capable GPU.";
+  }
   for (bool host : { false, true }) {
     if (host) {
       test::SetEnvVar("LUMICE_DISABLE_DEVICE_GEN", "1");
@@ -1929,6 +1935,9 @@ TEST(CudaFullFaceSunEntry, SceneHitCapAndReusedGeometry) {
 
 
 TEST(CudaFullFaceSunEntry, CapacityBoundaryStockProposalAndContinuation) {
+  if (!CudaDeviceAvailable()) {
+    GTEST_SKIP() << "No CUDA device available on this host; requires a CUDA-capable GPU.";
+  }
   struct Snapshot {
     std::vector<float> weights, points, directions;
     std::vector<uint32_t> faces;
@@ -2012,6 +2021,9 @@ TEST(CudaFullFaceSunEntry, CapacityBoundaryStockProposalAndContinuation) {
 }
 
 TEST(CudaFullFaceSunEntry, NativeHostAndContinuationRoots) {
+  if (!CudaDeviceAvailable()) {
+    GTEST_SKIP() << "No CUDA device available on this host; requires a CUDA-capable GPU.";
+  }
   const auto check = [&](bool host_gen) {
     if (host_gen) {
       test::SetEnvVar("LUMICE_DISABLE_DEVICE_GEN", "1");
