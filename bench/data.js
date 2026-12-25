@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798171866237,
+  "lastUpdate": 1798171868689,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "7d0fe5cebfd0a318ea04b3325f877567033d189c",
-          "message": "Merge pull request #770 from LoveDaisy/goal/use-n-ids-in-analyze-list-and-gate-run-analyze-o\n\nUse #N IDs in Analyze list and gate Run Analyze on clean Run",
-          "timestamp": "2026-12-10T11:17:44+08:00",
-          "tree_id": "2cb5ec8e42b8fcfd23ef8f3a5279408e62cba47a",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/7d0fe5cebfd0a318ea04b3325f877567033d189c"
-        },
-        "date": 1796872854917,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 87.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "9ec2d64a2b5258ac5ad8a352e489f5983c587873",
           "message": "Merge pull request #771 from LoveDaisy/goal/fix-random-skeleton-classification-and-guard-lar\n\nFix Random skeleton classification and guard large-angle blur envelopes",
           "timestamp": "2026-12-10T22:56:31+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.4,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9dd41871743158297f811d53e04612a7c1323ded",
+          "message": "Merge pull request #884 from LoveDaisy/goal/smooth-nthelementp99-quantile-to-eliminate-spars\n\nSmooth NthElementP99 quantile to eliminate sparse-scene rank jump",
+          "timestamp": "2026-12-25T12:08:08+08:00",
+          "tree_id": "7d6bc9968af6d2376bfb4bb70adaec08a1c06bfe",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/9dd41871743158297f811d53e04612a7c1323ded"
+        },
+        "date": 1798171868164,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 90.5,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.2,
             "unit": "%"
           }
         ]
