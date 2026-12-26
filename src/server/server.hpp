@@ -444,6 +444,7 @@ class Server {
   Error SetCompositeBackground(const float rgb[3]);
 
  private:
+  friend class ServerSnapshotTestHooks;
   std::shared_ptr<ServerImpl> impl_;
 };
 
