@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798317268168,
+  "lastUpdate": 1798317270543,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "4ccd013963a7709892a3c6eef0adf9456447f639",
-          "message": "Merge pull request #780 from LoveDaisy/goal/integrate-random-3d-radial-analysis-in-presenter\n\nIntegrate Random 3D radial analysis in Presenter and GUI",
-          "timestamp": "2026-12-11T21:41:42+08:00",
-          "tree_id": "45983398bf76587ad47053bbc7395dd57e0b4c07",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/4ccd013963a7709892a3c6eef0adf9456447f639"
-        },
-        "date": 1796996762334,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 92.7,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.9,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 90.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "30d845f7b614ef3029deb181172c528bf131b3e5",
           "message": "Merge pull request #781 from LoveDaisy/goal/replace-corridor-overlapmargin-with-chebyshev-in\n\nReplace corridor OverlapMargin with Chebyshev inradius margin",
           "timestamp": "2026-12-12T01:59:13+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.7,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ed31aeee5135504585ee654874d3f972245f73c2",
+          "message": "Merge pull request #893 from LoveDaisy/goal/fix-cuda-lamp-placement-addressing\n\nFix CUDA Lamp placement addressing",
+          "timestamp": "2026-12-27T04:29:15+08:00",
+          "tree_id": "5b2591a4425a682caecf17efa8a65ac51c990898",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/ed31aeee5135504585ee654874d3f972245f73c2"
+        },
+        "date": 1798317269948,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 88.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.5,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95.3,
             "unit": "%"
           }
         ]
