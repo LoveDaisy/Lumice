@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798258654502,
+  "lastUpdate": 1798258658477,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "1d8e166d7917e7261d9c5dab721a7ef8bc257e93",
-          "message": "Merge pull request #775 from LoveDaisy/goal/correct-5-0-1-lamp-statements\n\nCorrect 5.0.1 lamp statements",
-          "timestamp": "2026-12-11T09:31:11+08:00",
-          "tree_id": "165125fdb3f6ec5c2956ec9f4ea006279a75c8d2",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/1d8e166d7917e7261d9c5dab721a7ef8bc257e93"
-        },
-        "date": 1796952892142,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 95.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "9de5e23ce62068a8bfc52dc2f74be03d1a05603f",
           "message": "Merge pull request #776 from LoveDaisy/goal/amend-changelog-rules-found-by-the-5-0-1-cut\n\nAmend CHANGELOG rules found by the 5.0.1 cut",
           "timestamp": "2026-12-11T09:49:19+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.2,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d7d1ff27cecf519a61f60b1605b894a3c084a7c7",
+          "message": "Merge pull request #888 from LoveDaisy/goal/eliminate-cpu-long-path-storage-overflow\n\nEliminate CPU long-path storage overflow",
+          "timestamp": "2026-12-26T12:13:02+08:00",
+          "tree_id": "2e46ccfc69037c89ce73417cf649d1f834e80f43",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/d7d1ff27cecf519a61f60b1605b894a3c084a7c7"
+        },
+        "date": 1798258656482,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 113.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.7,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.1,
             "unit": "%"
           }
         ]
