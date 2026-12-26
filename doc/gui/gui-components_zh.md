@@ -45,7 +45,7 @@ Render 与 Analyze 继续共用 ImGui。11 月 25 日的反馈揭示了两个根
 `DrawDomainScalar` 另支持窄 Spread 格子的纯输入形态与显式键盘焦点请求，不另造数值控件。外部文档值变化时才重载活跃数值编辑事务。`DrawValidatedText` 尊重已排队的保留光标重载（Filter Enter 交接拥有该策略），不会用 select-all 覆盖它。
 
 
-标量编辑经存储投影或量化的宿主，在同帧同步处理返回的编辑后，立即于绘制时相同的窗口与 ID scope 调用 `AcknowledgeScalarEdit(id, ReadFloat(document))`。它记录实际模型反馈，包含量化后的无变化；活动文本与激活快照仍由 `SliderWithInput`/ImGui 持有。Lamp 主表单、Lamp Scene 与注册编辑器使用这项交接。后续模型变化仍精确比较并重载全选，包含键入下一帧的一 ULP 外部变化；不按显示精度设重同步容差。Enter/失焦与 Escape 延续既有 ImGui 行为。直接存储返回 float 的宿主无需确认反馈。
+标量编辑经存储投影或量化的宿主，在同帧同步处理返回的编辑后，立即于绘制时相同的窗口与 ID scope 调用 `AcknowledgeScalarEdit(id, ReadFloat(document))`。它记录实际模型反馈，包含量化后的无变化；活动文本与激活快照仍由 `SliderWithInput`/ImGui 持有。Lamp 主表单、Lamp Scene 与注册编辑器使用这项交接。共享事务另记本次活动输入已消费的数值，抑制空闲帧及 Enter/失焦时对同一草稿的重复提交，避免投影累积漂移；外部变化、新激活、Escape 及滑块交互清除这项记录。后续模型变化仍精确比较并重载全选，包含键入下一帧的一 ULP 外部变化；不按显示精度设重同步容差。Enter/失焦与 Escape 延续既有 ImGui 行为。直接存储返回 float 的宿主无需确认反馈。
 
 **2.13 命令换行。** `CommandLayout::columns` 每 N 项起新行，`wrap_width` 在下一项超过设计宽度前起新行；零关闭该限制，两者合用时先到者生效。稳定 ID、已选单选项无操作及原来的 command 样式保持。换行锚定命令组实际放置的 x（包括偏移的卡片动作栏），不退回所在窗口左边界。已有 toolbar 的 `slot_width` 仍为已缩放窗口坐标。`equal_width` 按活字体最长标题给全部槽等宽，只在实际内容宽度不够时换行；Lamp 光束预设复用此入口。
 

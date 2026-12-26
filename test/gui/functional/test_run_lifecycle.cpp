@@ -216,6 +216,71 @@ bool TypeLampCoordinate(ImGuiTestContext* ctx, const ImGuiWindow* host, const ch
   return kept;
 }
 
+bool LampCoordinateIdleFrames(ImGuiTestContext* ctx, const ImGuiWindow* host, const char* key, bool blur) {
+  gui::g_state.lamp = gui::LampConfig{};
+  ctx->Yield(3);
+  const auto input = ImHashStr("###scalar_input", 0, ImHashStr(key, 0, host->ID));
+  ctx->ItemClick(input);
+  ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_A);
+  ctx->KeyChars("128");
+  const auto first = gui::g_state.lamp;
+  const auto stable = [&] {
+    return gui::g_state.lamp.distance == first.distance && gui::g_state.lamp.altitude == first.altitude;
+  };
+  bool ok = true;
+  for (int frame = 0; frame < 60; ++frame) {
+    ctx->Yield();
+    ok &= stable();
+  }
+  const auto* draft = ImGui::GetInputTextState(input);
+  ok &= draft && std::string(draft->TextA.Data) == "128";
+  ok &= lumice::test::DrawnAscii(*host->DrawList, ctx->ItemInfo(input).RectFull) == "128";
+  ctx->LogInfo("%s idle 128: distance %.9g -> %.9g, altitude %.9g -> %.9g", key, first.distance,
+               gui::g_state.lamp.distance, first.altitude, gui::g_state.lamp.altitude);
+  const std::string capture = std::string("idle_") + std::to_string(host->ID) + "_" + key + ".png";
+  ok &= CaptureLampFrame(ctx, capture.c_str());
+  if (blur)
+    ctx->ItemClick(ImHashStr("###scalar_input", 0, ImHashStr("lamp.radius", 0, host->ID)));
+  else
+    ctx->KeyPress(ImGuiKey_Enter);
+  ctx->Yield(3);
+  ok &= stable();
+  ctx->KeyPress(ImGuiKey_Escape);
+  // A new activation without typing must not resurrect the previously acknowledged draft.
+  ctx->ItemClick(input);
+  ctx->Yield(3);
+  ok &= stable();
+
+  // An exact external change must invalidate the consumed draft even after a long idle.
+  const auto* field = gui::FindFieldSchema(key);
+  const float local = field->ReadFloat(gui::g_state);
+  for (int i = 0; i < 32 && field->ReadFloat(gui::g_state) == local; ++i)
+    gui::g_state.lamp.distance = std::nextafter(gui::g_state.lamp.distance, std::numeric_limits<float>::infinity());
+  const auto external = gui::g_state.lamp;
+  const float projected = field->ReadFloat(gui::g_state);
+  ok &= projected != local && std::abs(projected - local) < 1e-3f;
+  ctx->Yield(60);
+  ok &= gui::g_state.lamp.distance == external.distance && gui::g_state.lamp.altitude == external.altitude;
+  char exact[32];
+  std::snprintf(exact, sizeof(exact), "%.9g", projected);
+  draft = ImGui::GetInputTextState(input);
+  ok &= draft && std::string(draft->TextA.Data) == exact;
+  ctx->KeyPress(ImGuiKey_Enter);
+  ctx->Yield(3);
+  ok &= gui::g_state.lamp.distance == external.distance && gui::g_state.lamp.altitude == external.altitude;
+  ctx->ItemClick(input);
+  ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_A);
+  ctx->KeyChars("128");
+  const auto retyped = gui::g_state.lamp;
+  ok &= retyped.distance != external.distance || retyped.altitude != external.altitude;
+  ctx->Yield(60);
+  ok &= gui::g_state.lamp.distance == retyped.distance && gui::g_state.lamp.altitude == retyped.altitude;
+  ctx->KeyPress(ImGuiKey_Enter);
+  ctx->Yield(3);
+  ok &= gui::g_state.lamp.distance == retyped.distance && gui::g_state.lamp.altitude == retyped.altitude;
+  return ok;
+}
+
 bool LampCoordinateResyncAndCancel(ImGuiTestContext* ctx, const ImGuiWindow* host, const char* key) {
   const auto input = ImHashStr("###scalar_input", 0, ImHashStr(key, 0, host->ID));
   const auto* field = gui::FindFieldSchema(key);
@@ -297,6 +362,8 @@ void CheckLampKeyboardEdits(ImGuiTestContext* ctx, bool scene) {
   const auto* host =
       ctx->ItemInfo(scene ? "**/lamp.eye_height/###scalar_input" : "**/lamp.radius/###scalar_input").Window;
   IM_CHECK(host);
+  IM_CHECK(LampCoordinateIdleFrames(ctx, host, "lamp.ground_distance", scene));
+  IM_CHECK(LampCoordinateIdleFrames(ctx, host, "lamp.height", !scene));
   int kept = 0;
   for (const char* key : { "lamp.ground_distance", "lamp.height" }) {
     for (const char* text : { "15", "137.5", "9.25" }) {
@@ -333,6 +400,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       const auto* host = ImGui::FindWindowByName("Registered Lamp fields");
       IM_CHECK(host);
+      IM_CHECK(LampCoordinateIdleFrames(ctx, host, "lamp.ground_distance", false));
+      IM_CHECK(LampCoordinateIdleFrames(ctx, host, "lamp.height", true));
       int kept = 0;
       for (const char* key : { "lamp.ground_distance", "lamp.height" }) {
         for (const char* text : { "15", "137.5", "9.25" })

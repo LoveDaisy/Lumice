@@ -331,7 +331,12 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
   auto* storage = ImGui::GetStateStorage();
   const auto value_id = ImGui::GetID("last_value");
   const auto seen_id = ImGui::GetID("seen_value");
-  if (storage->GetBool(seen_id) && storage->GetFloat(value_id) != value) {
+  const auto submitted_id = ImGui::GetID("submitted_value");
+  const auto has_submission_id = ImGui::GetID("has_submission");
+  const auto input_id = ImGui::GetID("###scalar_input");
+  const bool input_was_active = ImGui::GetActiveID() == input_id;
+  const bool external_change = storage->GetBool(seen_id) && storage->GetFloat(value_id) != value;
+  if (external_change) {
     if (spec.input_only) {
       ReloadInputTextIfActive(ImGui::GetID("###scalar_input"));
     } else {
@@ -365,8 +370,30 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
         SliderWithInput(label.c_str(), &shown, spec.min, spec.max, spec.format, spec.scale, spec.layout.label, nullptr,
                         nullptr, 0, spec.focus_input_now, spec.slider_domain, spec.compact_exact, spec.compact_format);
   }
+  const auto& g = *ImGui::GetCurrentContext();
+  const bool input_active = g.ActiveId == input_id;
+  const bool input_transaction = (input_active || input_was_active || g.ActiveIdPreviousFrame == input_id) &&
+                                 g.ActiveId != ImGui::GetID("###scalar_slider");
+  // InputFloat can return the same parsed draft every frame when model feedback differs.
+  // Consume that numeric input once, including its Enter/blur replay, without changing the
+  // exact model baseline. Escape must still submit the activation snapshot independently.
+  if (external_change || !input_transaction || (input_active && g.ActiveIdIsJustActivated) ||
+      (input_transaction && ImGui::IsKeyPressed(ImGuiKey_Escape))) {
+    storage->SetBool(has_submission_id, false);
+  }
+  if (input_transaction && storage->GetBool(has_submission_id) && storage->GetFloat(submitted_id) == shown) {
+    edited = false;
+  }
+  const bool publish = edited && spec.enabled && std::isfinite(shown) && shown != value;
+  if (publish) {
+    storage->SetFloat(submitted_id, shown);
+    storage->SetBool(has_submission_id, true);
+  }
+  if (!input_active) {
+    storage->SetBool(has_submission_id, false);
+  }
   storage->SetBool(seen_id, true);
-  storage->SetFloat(value_id, edited ? shown : value);
+  storage->SetFloat(value_id, publish ? shown : value);
   ImGui::EndGroup();
   ImGui::EndDisabled();
   const char* note = spec.enabled ? spec.inactive_note : spec.disabled_reason;
@@ -374,7 +401,7 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
     ItemTooltip(note);
   }
   ImGui::PopID();
-  return edited && spec.enabled && std::isfinite(shown) && shown != value ? std::optional<float>(shown) : std::nullopt;
+  return publish ? std::optional<float>(shown) : std::nullopt;
 }
 
 std::optional<int> DrawDomainInt(const char* id, const char* label, int value, int minimum, int maximum,
