@@ -21,6 +21,23 @@
 namespace {
 namespace comp = lumice::gui::components;
 
+struct OverlayProbe {
+  std::vector<comp::Command> rows;
+  std::string key;
+  int edits = 0;
+};
+OverlayProbe overlay_probe;
+
+void DrawOverlayProbe(ImGuiTestContext*) {
+  ImGui::SetNextWindowPos(ImVec2(420, 120), ImGuiCond_Always);
+  ImGui::Begin("Overlay probe", nullptr, ImGuiWindowFlags_NoSavedSettings);
+  if (const auto key = comp::DrawOverlayMenu("overlays", { overlay_probe.rows.data(), overlay_probe.rows.size() })) {
+    overlay_probe.key = *key;
+    ++overlay_probe.edits;
+  }
+  ImGui::End();
+}
+
 struct Probe {
   int mode = 0;
   gui::GuiState input;
@@ -397,6 +414,43 @@ void StartKit(ImGuiTestContext* ctx, int mode) {
 }  // namespace
 
 void RegisterComponentTests(ImGuiTestEngine* engine) {
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "overlay_keys_survive_reorder_omission_and_disabled_rows");
+    t->GuiFunc = DrawOverlayProbe;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      overlay_probe = {};
+      overlay_probe.rows = { { "first", "First" },
+                             { "second", "Second" },
+                             { "blocked", "Unavailable", nullptr, false, "No active path" } };
+      ctx->Yield(3);
+      ctx->SetRef("Overlay probe");
+      ctx->ItemClick("Overlays");
+      ctx->SetRef("//$FOCUSED");
+      const auto first_id = ctx->ItemInfo("###first").ID;
+      ctx->ItemClick("###second");
+      IM_CHECK(overlay_probe.key == "second");
+      IM_CHECK_EQ(overlay_probe.edits, 1);
+      std::swap(overlay_probe.rows[0], overlay_probe.rows[1]);
+      ctx->Yield(2);
+      IM_CHECK_EQ(ctx->ItemInfo("###first").ID, first_id);
+      ctx->ItemClick("###first");
+      IM_CHECK(overlay_probe.key == "first");
+      IM_CHECK_EQ(overlay_probe.edits, 2);
+      const auto blocked = ctx->ItemInfo("###blocked");
+      IM_CHECK((blocked.ItemFlags & ImGuiItemFlags_Disabled) != 0);
+      ctx->MouseMoveToPos(blocked.RectFull.GetCenter());
+      ctx->MouseClick(0);
+      IM_CHECK_EQ(overlay_probe.edits, 2);
+      overlay_probe.rows.erase(overlay_probe.rows.begin());
+      ctx->Yield(2);
+      IM_CHECK(!ctx->ItemExists("###second"));
+      ctx->ItemClick("###first");
+      IM_CHECK(overlay_probe.key == "first");
+      IM_CHECK_EQ(overlay_probe.edits, 3);
+      ctx->KeyPress(ImGuiKey_Escape);
+    };
+  }
   {
     auto* t = IM_REGISTER_TEST(engine, "components", "typed_fields_and_domain_borrow_values_in_both_label_layouts");
     t->GuiFunc = DrawKit;

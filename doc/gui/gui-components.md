@@ -45,7 +45,10 @@ axis, extent and clamped bounds and returns the proposed extent; active/hover
 feedback and mouse ownership remain in the registered component. `DrawSelector`
 borrows stable command keys and returns a selected row index. `DrawDisclosure`
 uses ordinary per-window fold state (initially closed). `DrawCurveLegend` returns
-a factor index without owning its visibility. `CanvasHover` reads the just-submitted
+a factor index without owning its visibility. `DrawOverlayMenu` returns the activated
+command key, independent of row order or omission, and leaves toggle state with the host.
+Analyze shares overlay identities and `InspectorEdit` projections while each surface supplies
+its own availability and help; canvas-local commands keep their existing owners. `CanvasHover` reads the just-submitted
 canvas item, and `DrawValueTooltip` presents the host's exact transient values through
 the wrapped tooltip owner. These live in the already registered `controls` pair;
 none stores a cursor, pane ratio, factor state or query.

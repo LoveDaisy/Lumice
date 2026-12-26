@@ -1,5 +1,6 @@
 #include "gui/analyze_region_wheel.hpp"
 #include "gui/crystal_renderer.hpp"
+#include "gui/inspector_overlay_commands.hpp"
 #include "gui/views/inspector_drawing.hpp"
 #include "gui/viz_palette.hpp"
 
@@ -48,14 +49,13 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
     ImGui::SameLine();
   }
   const comp::Command overlays[]{
-    { "faces", "Face labels", nullptr, true, nullptr, comp::Command::Role::kAction, frame.display.crystal_face_labels },
-    { "energy", "Energy %", nullptr, true, nullptr, comp::Command::Role::kAction, frame.display.crystal_energy }
+    inspector_overlays::Describe(InspectorEdit::Kind::kCrystalFaceLabels, frame.display, frame.model),
+    inspector_overlays::Describe(InspectorEdit::Kind::kCrystalEnergy, frame.display, frame.model)
   };
-  if (auto choice = comp::DrawOverlayMenu("crystal_layers", { overlays, 2 })) {
-    auto edit =
-        ModeEdit(*choice == 0 ? InspectorEdit::Kind::kCrystalFaceLabels : InspectorEdit::Kind::kCrystalEnergy, 0);
-    edit.enabled = !overlays[*choice].selected;
-    edits.push_back(edit);
+  if (const auto key = comp::DrawOverlayMenu("crystal_layers", { overlays, std::size(overlays) })) {
+    if (const auto edit = inspector_overlays::Edit(*key, { overlays, std::size(overlays) })) {
+      edits.push_back(*edit);
+    }
   }
   InfoIcon("crystal_gestures",
            "Drag: orbit / Wheel: zoom / Double-click: reset.\n"

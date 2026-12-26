@@ -18,6 +18,7 @@
 #include "gui/crystal_card.hpp"
 #include "gui/export_fbo_renderer.hpp"
 #include "gui/gui_logger.hpp"
+#include "gui/inspector_overlay_commands.hpp"
 #include "gui/panels.hpp"
 #include "gui/panorama_viewport.hpp"
 #include "gui/preview_coordinates.hpp"
@@ -177,50 +178,29 @@ void DrawPathControls(bool quick_toggles) {
       g_canvas_layers.show_path_density, notice ? notice : "Show selected-path brightness on sky." },
     { "arcs", "Arc Curves", nullptr, g_path_active, reason, components::Command::Role::kToggle, g_arc_curves,
       "Show or hide raypath arc curves." },
-    { "blur", "Blur Band", nullptr, g_path_active, reason, components::Command::Role::kToggle, display.blur,
-      "Show the one-sigma sky blur band." },
-    { "dispersion", "Dispersion", nullptr, g_path_active, reason, components::Command::Role::kToggle, display.chromatic,
-      "Show red/blue position and TIR separation." },
-    { "tir_markers", "TIR Markers", nullptr, g_path_active, reason, components::Command::Role::kToggle,
-      display.tir_markers, "Show total internal reflection onset markers." },
-    { "tir_arcs", "TIR Arcs", nullptr, g_path_active, reason, components::Command::Role::kToggle,
-      g_inspector.Model().LayerVisible(presenter::CurveLayer::kTir),
-      "Dashed critical-angle curves, by literal step and piece." },
-    { "corridor_walls", "Corridor Walls", nullptr, g_path_active, reason, components::Command::Role::kToggle,
-      display.corridor_walls, "Dotted geometric references only; never intercept a pick." },
-    { "optical_bounds", "Optical Bounds", nullptr, g_path_active, reason, components::Command::Role::kToggle,
-      display.optical_bounds, "Show optical bounds and closed radial critical rings." },
+    inspector_overlays::Describe(InspectorEdit::Kind::kBlur, display, g_inspector.Model(),
+                                 "Show the one-sigma sky blur band.", g_path_active, reason),
+    inspector_overlays::Describe(InspectorEdit::Kind::kChromatic, display, g_inspector.Model(),
+                                 "Show red/blue position and TIR separation.", g_path_active, reason),
+    inspector_overlays::Describe(InspectorEdit::Kind::kTirMarkers, display, g_inspector.Model(),
+                                 "Show total internal reflection onset markers.", g_path_active, reason),
+    inspector_overlays::Describe(InspectorEdit::Kind::kLayer, display, g_inspector.Model(),
+                                 "Dashed critical-angle curves, by literal step and piece.", g_path_active, reason),
+    inspector_overlays::Describe(InspectorEdit::Kind::kCorridorWalls, display, g_inspector.Model(),
+                                 "Dotted geometric references only; never intercept a pick.", g_path_active, reason),
+    inspector_overlays::Describe(InspectorEdit::Kind::kOpticalBounds, display, g_inspector.Model(),
+                                 "Show optical bounds and closed radial critical rings.", g_path_active, reason),
   };
-  if (const auto changed = components::DrawOverlayMenu("canvas_layers", { layers, 9 }, "Layers###canvas_layers")) {
-    switch (*changed) {
-      case 0:
-        g_canvas_layers.show_mc = !g_canvas_layers.show_mc;
-        break;
-      case 1:
-        SetDensityVisible(!g_canvas_layers.show_path_density);
-        break;
-      case 2:
-        g_arc_curves = !g_arc_curves;
-        break;
-      case 6: {
-        InspectorEdit edit;
-        edit.kind = InspectorEdit::Kind::kLayer;
-        edit.index = static_cast<int>(presenter::CurveLayer::kTir);
-        edit.enabled = !layers[*changed].selected;
-        g_inspector.Apply(edit);
-        break;
-      }
-      default: {
-        InspectorEdit edit;
-        edit.kind = *changed == 3 ? InspectorEdit::Kind::kBlur :
-                    *changed == 4 ? InspectorEdit::Kind::kChromatic :
-                    *changed == 5 ? InspectorEdit::Kind::kTirMarkers :
-                    *changed == 7 ? InspectorEdit::Kind::kCorridorWalls :
-                                    InspectorEdit::Kind::kOpticalBounds;
-        edit.enabled = !layers[*changed].selected;
-        g_inspector.Apply(edit);
-        break;
-      }
+  if (const auto changed =
+          components::DrawOverlayMenu("canvas_layers", { layers, std::size(layers) }, "Layers###canvas_layers")) {
+    if (*changed == "mc") {
+      g_canvas_layers.show_mc = !g_canvas_layers.show_mc;
+    } else if (*changed == "density") {
+      SetDensityVisible(!g_canvas_layers.show_path_density);
+    } else if (*changed == "arcs") {
+      g_arc_curves = !g_arc_curves;
+    } else if (const auto edit = inspector_overlays::Edit(*changed, { layers, std::size(layers) })) {
+      g_inspector.Apply(*edit);
     }
   }
   InfoIcon("analyze_picture_gestures",

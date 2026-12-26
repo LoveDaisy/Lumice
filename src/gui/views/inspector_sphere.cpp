@@ -1,4 +1,5 @@
 #include "gui/analyze_region_wheel.hpp"
+#include "gui/inspector_overlay_commands.hpp"
 #include "gui/views/inspector_drawing.hpp"
 
 namespace lumice::gui::views {
@@ -130,18 +131,14 @@ void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press,
     return;
   }
   const comp::Command layers[]{
-    { "contours", "Contours", nullptr, true, nullptr, comp::Command::Role::kAction, frame.display.sphere_contours },
-    { "tir", "TIR", nullptr, true, nullptr, comp::Command::Role::kAction, frame.display.sphere_tir },
-    { "trajectory", "Trajectory", nullptr, true, nullptr, comp::Command::Role::kAction,
-      frame.display.sphere_trajectory }
+    inspector_overlays::Describe(InspectorEdit::Kind::kSphereContours, frame.display, frame.model),
+    inspector_overlays::Describe(InspectorEdit::Kind::kSphereTir, frame.display, frame.model),
+    inspector_overlays::Describe(InspectorEdit::Kind::kSphereTrajectory, frame.display, frame.model)
   };
-  if (auto command = comp::DrawOverlayMenu("sphere_layers", { layers, 3 })) {
-    auto edit = ModeEdit(*command == 0 ? InspectorEdit::Kind::kSphereContours :
-                         *command == 1 ? InspectorEdit::Kind::kSphereTir :
-                                         InspectorEdit::Kind::kSphereTrajectory,
-                         0);
-    edit.enabled = !layers[*command].selected;
-    edits.push_back(edit);
+  if (const auto key = comp::DrawOverlayMenu("sphere_layers", { layers, std::size(layers) })) {
+    if (const auto edit = inspector_overlays::Edit(*key, { layers, std::size(layers) })) {
+      edits.push_back(*edit);
+    }
   }
   ImGui::SameLine();
   const comp::Command reset{ "reset", "Reset" };

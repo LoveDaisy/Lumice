@@ -377,7 +377,7 @@ float PopupMenuButtonWidth(const char* caption);  // already-scaled trigger widt
 // Popup content width is in design units, excluding window padding; clamped to the host viewport.
 void DrawPopupMenu(const char* id, const char* caption, const std::function<void()>& body, bool enabled = true,
                    const char* disabled_reason = nullptr, const char* notice = nullptr, float content_width = 320);
-std::optional<int> DrawOverlayMenu(const char* id, Rows<Command> layers, const char* caption = "Overlays");
+std::optional<std::string> DrawOverlayMenu(const char* id, Rows<Command> layers, const char* caption = "Overlays");
 void DrawValueTooltip(const std::string& text);
 void ItemTooltip(const char* text);  // wrapped help for the immediately preceding shared control
 

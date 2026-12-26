@@ -1,4 +1,5 @@
 #include "gui/components/form_layout.hpp"
+#include "gui/inspector_overlay_commands.hpp"
 #include "gui/semantic_colors.hpp"
 #include "gui/views/inspector_drawing.hpp"
 
@@ -39,13 +40,14 @@ void DrawRadialProfile(const InspectorFrame& frame, comp::PressCapture& press, I
     edit.enabled = *choice == "full";
     edits.push_back(edit);
   }
-  const comp::Command overlays[]{ { "optical_bounds", "Optical Bounds", nullptr, true, nullptr,
-                                    comp::Command::Role::kToggle, frame.display.optical_bounds,
-                                    "Show optical bounds and closed critical rings on the profile and Sky Map." } };
-  if (comp::DrawOverlayMenu("profile_overlays", { overlays, 1 }, "Overlays###profile_overlays")) {
-    auto edit = ModeEdit(InspectorEdit::Kind::kOpticalBounds, 0);
-    edit.enabled = !frame.display.optical_bounds;
-    edits.push_back(edit);
+  const comp::Command overlays[]{ inspector_overlays::Describe(
+      InspectorEdit::Kind::kOpticalBounds, frame.display, frame.model,
+      "Show optical bounds and closed critical rings on the profile and Sky Map.") };
+  if (const auto key =
+          comp::DrawOverlayMenu("profile_overlays", { overlays, std::size(overlays) }, "Overlays###profile_overlays")) {
+    if (const auto edit = inspector_overlays::Edit(*key, { overlays, std::size(overlays) })) {
+      edits.push_back(*edit);
+    }
   }
   const char* names[]{ "Total (I)", "<A>", "T_bar_A", "I_R / I_B" };
   const char* keys[]{ "total", "area", "transmission", "rgb_tp" };
@@ -336,20 +338,18 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     comp::ItemTooltip("Switch between whole-fiber average and measure-weighted arc density.");
   }
   const comp::Command overlays[]{
-    { "tir_markers", "TIR Markers", nullptr, true, nullptr, comp::Command::Role::kToggle, frame.display.tir_markers,
-      "Legacy onset markers; independent of critical-angle arcs." },
-    { "tir_arcs", "TIR Arcs", nullptr, true, nullptr, comp::Command::Role::kToggle,
-      frame.model.LayerVisible(presenter::CurveLayer::kTir), "Dashed critical-angle contours on the sky." },
-    { "corridor_walls", "Corridor Walls", nullptr, true, nullptr, comp::Command::Role::kToggle,
-      frame.display.corridor_walls, "Dotted geometry only; no picks, list entries or profiles." }
+    inspector_overlays::Describe(InspectorEdit::Kind::kTirMarkers, frame.display, frame.model,
+                                 "Legacy onset markers; independent of critical-angle arcs."),
+    inspector_overlays::Describe(InspectorEdit::Kind::kLayer, frame.display, frame.model,
+                                 "Dashed critical-angle contours on the sky."),
+    inspector_overlays::Describe(InspectorEdit::Kind::kCorridorWalls, frame.display, frame.model,
+                                 "Dotted geometry only; no picks, list entries or profiles.")
   };
-  if (const auto choice = comp::DrawOverlayMenu("profile_overlays", { overlays, 3 }, "Overlays###profile_overlays")) {
-    auto edit = ModeEdit(*choice == 0 ? InspectorEdit::Kind::kTirMarkers :
-                         *choice == 1 ? InspectorEdit::Kind::kLayer :
-                                        InspectorEdit::Kind::kCorridorWalls,
-                         static_cast<int>(presenter::CurveLayer::kTir));
-    edit.enabled = !overlays[*choice].selected;
-    edits.push_back(edit);
+  if (const auto key =
+          comp::DrawOverlayMenu("profile_overlays", { overlays, std::size(overlays) }, "Overlays###profile_overlays")) {
+    if (const auto edit = inspector_overlays::Edit(*key, { overlays, std::size(overlays) })) {
+      edits.push_back(*edit);
+    }
   }
   comp::ItemTooltip("Choose profile overlays, including TIR onset markers.");
   const bool point_image = index >= 0 && presenter::InspectorPointImage(curves[index]);
