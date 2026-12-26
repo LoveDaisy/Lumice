@@ -232,3 +232,71 @@
 > ⚠️ **两个 CUDA 参照机角色目前由同一台物理机的两个环境承担**（见 `machines.md`）。
 > 因此第 3、4 步**不要并行跑**——共享 CPU 与 GPU 会让任何吞吐数字失真，
 > 正确性验证也会被拖慢到看起来像挂起。
+
+## 5. Lamp placement 参数寻址回归（nvcc 12.9.86）
+
+`EmitPlacedToDeviceXyz` 的 `DeviceParams` 必须按 const reference 传入。该参数只读；
+共享 `divergent::SampleEvent` 的值参数、采样顺序、权重和物理公式不需要改变。
+修复依据 GalliumBoride 的
+[`2f2b1824dc72ca8794653950d38ffbefedca8249`](https://github.com/GalliumBoride/Lumice/commit/2f2b1824dc72ca8794653950d38ffbefedca8249)，
+并在本仓 `ca9c818c7`（API 506，64 hits）重新编译核实，未导入上游分支的其他改动。
+
+### 地址来源与生成代码判据
+
+在 Linux nvcc **12.9.86**、Release `-O3 -DNDEBUG -std=c++17`、默认精度
+（没有 `--use_fast_math`）的真实 `cuda_trace_backend.cu` 上，
+`trace_single_ms_kernel<true, false>` 和 `<true, true>` 都有错误的参数地址到 local 地址转换。
+ELF 的 kernel 参数表将 `DeviceParams` 标为 ordinal 59、offset `0x36c`、size `0xf0`。
+加上 kernel 参数 ABI 起点 `0x160`，该值在 constant bank 0 的 `0x4cc` 处。
+以下是修复前 sm_75 全出口 Lamp kernel 的实际 SASS，省去无关指令：
+
+```text
+/*ea30*/ MOV   R0, c[0x0][0x40]
+/*ea50*/ IADD3 R0, R0, 0x160, RZ
+/*ea70*/ IADD3 R0, R0, 0x36c, RZ
+/*ea80*/ IADD3 R191, R0, -c[0x0][0x20], RZ
+...
+/*33770*/ LDL R13, [R191+0x8]
+/*33780*/ LDL R12, [R191+0xc]
+/*33790*/ LDL R11, [R191+0x4]
+/*337a0*/ LDL R10, [R191+0x10]
+```
+
+`c[0][0x40]` 提供参数区地址来源；`c[0][0x20]` 用于 generic → local 转换。
+这里把参数区的地址当成了线程 local 存储。后续 `LDL` 读的是 Lamp center/radius 等字段，
+却没有指向 `R1` 所属线程栈中的副本。对照同一 kernel 中正确的临时副本，
+它们先从 `c[0][0x4cc + field_offset]` 取值，写入 `[R1 + stack_offset]`，再用 `LDL` 读取。
+这是生成代码的地址空间错误，不是光线预算、几何越界或采样容差问题。
+
+| 原生代码目标 | 修复前参数区 → local 转换起点（全出口 / 单出口） | 修复后 |
+|---|---|---|
+| sm_75 | `0xea30` / `0x333f0` | 两处错误链均消失 |
+| sm_86 | `0xe340` / `0x326b0` | 两处错误链均消失 |
+| sm_89 | `0xe340` / `0x326b0` | 两处错误链均消失 |
+
+const reference 保留了 kernel 参数的来源，让编译器正确取值和物化后续采样副本。
+不要把“PTX 中出现 `cvta.local`”本身当作缺陷：合法的 device 函数值参数也可物化到 local。
+须追踪真实 kernel 的调用、参数表、地址转换以及最终加载指令。
+上述 PC、寄存器和 ordinal 仅适用于该基线和工具链，不是跨版本固定的匹配字符串。
+
+### 重放与证据边界
+
+1. 在同一独占参照机上分别构建当前版本与仅撤回该参数修改的对照版本。
+   开启 `CMAKE_EXPORT_COMPILE_COMMANDS=ON`，保存 CUDA TU 的完整编译命令、源码 SHA256、
+   nvcc 版本、configure/build/install 退出码和产物 SHA256。使用项目默认架构表。
+2. 对真实 CUDA 对象运行 `cuobjdump --dump-elf` 和 `cuobjdump --dump-sass`，
+   分别保存原始输出；结合 kernel 参数表追踪上述两种 Lamp specialization 的地址来源。
+   若需 PTX，按 compile_commands 中同一命令添加 `--keep --keep-dir <独占绝对目录>`
+   重编该 TU，保留各目标的 PTX；不得用缩小的替身 kernel 代替真实路径。
+   带源码行号的辅助编译用 `--generate-line-info`，以 `nvdisasm -g -c` 读 cubin，
+   并将其额外编译标志与原始产品编译分开记录。
+3. 按 §2/§3 跑七文件 CUDA parity battery，以及完整
+   `test/parity-cross-backend/backend/test_divergent_light_parity.py`。
+   C++ filter 使用 `Cuda*:*ComponentMask*:DivergentAllocation.Cuda*`，保存 XML 和每项 skip。
+   Lamp 测试必须断言真实 CUDA 路由且无 fallback，并读取非零、有限的设备 XYZ/placement tally；
+   不能只检查请求了 CUDA 或进程返回 0。
+
+本次受影响 sm_75/86/89 的证据来自上述生成代码对照；原生执行来自参照机 sm_120，
+两种证据分别成立。sm_120 原版没有该错误链，其运行通过不能证明受影响目标已修复。
+compute_61 的前后 PTX也已生成，但本次没有 sm_61 原生执行或对应 SASS 判据，
+不据此推断它是否受影响。仍须通过项目的本地 inner、冻结 quick、fresh shared + slow 和 PR CI。

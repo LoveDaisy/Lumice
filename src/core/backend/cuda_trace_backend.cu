@@ -590,6 +590,9 @@ __device__ inline void EmitToDeviceXyz(float* __restrict__ d_xyz_buf,
 }
 
 // Placement is the only difference between lamp and solar accumulation.
+// Borrow the kernel parameter: nvcc 12.9.86 loses the address provenance of
+// a by-value copy here on sm_75/86/89. Keep this reference even though the
+// shared sampler takes its own value; that inner copy is compiled correctly.
 template <bool kLamp>
 __device__ inline void EmitPlacedToDeviceXyz(
     float* d_xyz_buf, float* landed_acc, const float exit_world[3],
@@ -597,7 +600,7 @@ __device__ inline void EmitPlacedToDeviceXyz(
     const RendererPlaneDesc* d_renderers, uint32_t num_renderers,
     float* d_class_lane_buf, const ColorGateParams& color_params, unsigned long long this_mask,
     float* d_anchor_buf, const lm_proj::ProjParams& anchor_proj,
-    divergent::PlacementMoments& tally, divergent::DeviceParams params, divergent::Vec3 incident,
+    divergent::PlacementMoments& tally, const divergent::DeviceParams& params, divergent::Vec3 incident,
     lm_pcg::PcgStream& rng, const float* theta, const float* cdf, const float* flip_lut) {
   if constexpr (!kLamp) {
     const float* direction = exit_world;
