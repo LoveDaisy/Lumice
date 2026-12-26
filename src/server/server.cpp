@@ -57,6 +57,8 @@ namespace lumice {
 // each waiter gets a ticket and is served in order.
 // See doc/rendering/accumulator-consumer-architecture.md §4.1.
 class TicketMutex {
+  friend class ServerSnapshotTestHooks;
+
  public:
   void lock() {  // NOLINT(readability-identifier-naming) — C++ Lockable requires lowercase
     auto ticket = next_ticket_.fetch_add(1, std::memory_order_relaxed);
@@ -2528,9 +2530,12 @@ void ServerImpl::ConsumeData() {
           for (auto& c : consumers_) {
             c->Consume(accounting);
           }
+          snapshot_dirty_ = true;
+          if (snapshot_test_hooks_ && snapshot_test_hooks_->after_filtered_dirty_) {
+            snapshot_test_hooks_->after_filtered_dirty_();
+          }
+          has_ever_consumed_ = true;
         }
-        snapshot_dirty_ = true;
-        has_ever_consumed_ = true;
         ILOG_DEBUG(logger_, "ConsumeData: 0-exit batch (all filtered) — marking valid_data, zero snapshot");
       }
     }
@@ -2990,14 +2995,23 @@ void ServerImpl::SetLogLevel(LogLevel level) {
 
 // =============== Server ===============
 ServerSnapshotTestHooks::ServerSnapshotTestHooks(Server& server, std::function<void()> after_freeze,
-                                                 std::function<void()> after_load, std::function<void()> before_reuse)
+                                                 std::function<void()> after_load, std::function<void()> before_reuse,
+                                                 std::function<void()> after_filtered_dirty)
     : impl_(server.impl_), after_freeze_(std::move(after_freeze)), after_load_(std::move(after_load)),
-      before_reuse_(std::move(before_reuse)) {
+      before_reuse_(std::move(before_reuse)), after_filtered_dirty_(std::move(after_filtered_dirty)) {
   impl_->snapshot_test_hooks_ = this;
 }
 
 ServerSnapshotTestHooks::~ServerSnapshotTestHooks() {
   impl_->snapshot_test_hooks_ = nullptr;
+}
+
+bool ServerSnapshotTestHooks::ConsumerLockContended() const {
+  const auto& mutex = impl_->consumer_mutex_;
+  const auto serving = mutex.now_serving_.load(std::memory_order_acquire);
+  const auto next = mutex.next_ticket_.load(std::memory_order_relaxed);
+  // A stable owner plus at least one queued ticket; reject a sample spanning unlock.
+  return serving == mutex.now_serving_.load(std::memory_order_acquire) && next - serving > 1;
 }
 
 Server::Server() : impl_(std::make_shared<ServerImpl>()) {}

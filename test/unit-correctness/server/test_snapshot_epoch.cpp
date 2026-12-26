@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -13,6 +15,7 @@
 
 #include "server/server.hpp"
 #include "server/server_snapshot_test_hooks.hpp"
+#include "support/env_var.hpp"
 #include "support/live_server.hpp"
 
 namespace {
@@ -248,6 +251,68 @@ TEST(SnapshotEpoch, ConsumerReuseWaitsForFrozenSnapshotMetadata) {
   ExpectMetadata(*fresh, server.CommittedEpoch(), true);
   EXPECT_EQ(fresh->xyz_results_[0].intensity_factor_, 2.0f);
   retained.ExpectUnchanged();
+}
+
+TEST(SnapshotEpoch, SingleFilteredBatchPublishesValidBlackFrameDuringAcquisition) {
+  lumice::test::SetEnvVar("LUMICE_TRACE_BACKEND", "cpu_backend");
+  struct EnvGuard {
+    ~EnvGuard() { lumice::test::UnsetEnvVar("LUMICE_TRACE_BACKEND"); }
+  } env_guard;
+  Server server(1, 2468);
+  auto config = Scene();
+  config["scene"]["ray_num"] = 1;
+  config["scene"]["light_source"]["spectrum"] = nlohmann::json::array({ { { "wavelength", 550 }, { "weight", 1.0 } } });
+  config["filter"] = nlohmann::json::array({ { { "id", 1 }, { "type", "none" }, { "action", "filter_out" } } });
+  config["scene"]["scattering"][0]["entries"][0]["filter"] = 1;
+
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool dirty = false;
+  std::atomic<bool> acquired{ false };
+  int filtered_batches = 0;
+  ServerSnapshotTestHooks* probe = nullptr;
+  ServerSnapshotTestHooks hooks(server, {}, {}, {}, [&] {
+    ++filtered_batches;
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      dirty = true;
+      cv.notify_all();
+    }
+    // Fixed: the reader queues behind the accounting lock. Broken: it finishes
+    // freezing an invalid frame before consumed becomes true. Both are persistent
+    // observations; the deadline only bounds a broken harness, never selects timing.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!acquired.load() && !probe->ConsumerLockContended() && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::yield();
+    }
+    EXPECT_TRUE(acquired.load() || probe->ConsumerLockContended());
+  });
+  probe = &hooks;
+  ASSERT_FALSE(server.CommitConfig(config));
+  {
+    std::unique_lock<std::mutex> lock(mutex);
+    EXPECT_TRUE(cv.wait_for(lock, std::chrono::seconds(10), [&] { return dirty; }));
+  }
+  auto concurrent = server.AcquireResultFrame();
+  acquired = true;
+  const bool drained = Drain(server);
+  // No display edit, commit, Stop or other dirtying operation before final acquire.
+  auto final = server.AcquireResultFrame();
+  const auto lifecycle = server.GetSimLifecycle();
+  server.Stop();
+  EXPECT_TRUE(drained);
+  EXPECT_EQ(filtered_batches, 1);
+  const auto epoch = server.CommittedEpoch();
+  ExpectMetadata(*concurrent, epoch, true);
+  ExpectMetadata(*final, epoch, true);
+  EXPECT_EQ(final->snapshot_generation_, concurrent->snapshot_generation_);
+  EXPECT_EQ(final->stats_result_.value().sim_ray_num_, 1u);
+  for (const auto& row : final->xyz_results_) {
+    EXPECT_GT(row.snapshot_emitted_energy_, 0);
+    EXPECT_TRUE(std::all_of(row.xyz_buffer_, row.xyz_buffer_ + row.img_width_ * row.img_height_ * 3,
+                            [](float value) { return value == 0.0f; }));
+  }
+  EXPECT_EQ(lifecycle, lumice::SimLifecycle::kCompleted);
 }
 
 }  // namespace
