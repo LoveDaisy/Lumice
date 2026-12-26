@@ -505,20 +505,26 @@ TEST_F(PropagateTest, ChunkBoundaryConsistency) {
     Propagate(crystal_, 1, 1, d_in, p_in, wt_in, fi_src, p_out, fi_out);
   }
 
-  // Multi-chunk path (num=129 → chunk1=128, chunk2=1); only first ray is
-  // active, the rest are padded with w=-1 so they get skipped in scatter.
+  // Mix skipped slots, outward exits and live intersections, with a live
+  // zero-weight slot just across the chunk boundary.
   constexpr int kNum = 129;
   std::vector<float> dirs(kNum * 3, 0.0f);
   std::vector<float> positions(kNum * 3, 0.0f);
   std::vector<float> weights(kNum, -1.0f);
-  std::vector<float> pos_out_chunk(kNum * 3, 0.0f);
+  std::vector<float> pos_out_chunk(kNum * 3, -999.0f);
   std::vector<IdType> fid_chunk(kNum, kInvalidId);
   std::vector<IdType> src_fid_chunk(kNum, kInvalidId);
-
-  dirs[0] = dir[0];
-  dirs[1] = dir[1];
-  dirs[2] = dir[2];
-  weights[0] = 1.0f;
+  ASSERT_NE(fid_ref[0], kInvalidId);
+  for (int i = 0; i < kNum; ++i) {
+    dirs[3 * i] = dir[0];
+    if (i % 3 == 1) {
+      positions[3 * i] = pos_out_ref[0];
+      src_fid_chunk[i] = fid_ref[0];
+      weights[i] = 1;
+    } else if (i % 3 == 2) {
+      weights[i] = 0;
+    }
+  }
 
   {
     float_bf_t d_in(dirs.data(), 3 * sizeof(float));
@@ -530,10 +536,13 @@ TEST_F(PropagateTest, ChunkBoundaryConsistency) {
     Propagate(crystal_, kNum, 1, d_in, p_in, wt_in, fi_src, p_out, fi_out);
   }
 
-  EXPECT_NE(fid_ref[0], kInvalidId);
-  EXPECT_EQ(fid_ref[0], fid_chunk[0]);
-  for (int j = 0; j < 3; j++) {
-    EXPECT_NEAR(pos_out_ref[j], pos_out_chunk[j], 1e-5f);
+  for (int i = 0; i < kNum; ++i) {
+    SCOPED_TRACE(i);
+    EXPECT_EQ(fid_chunk[i], i % 3 == 2 ? fid_ref[0] : kInvalidId);
+    for (int j = 0; j < 3; ++j) {
+      const float expected = i % 3 == 0 ? -999.0f : (i % 3 == 1 ? positions[3 * i + j] : pos_out_ref[j]);
+      EXPECT_EQ(pos_out_chunk[3 * i + j], expected);
+    }
   }
 }
 

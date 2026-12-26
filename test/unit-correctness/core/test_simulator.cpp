@@ -1996,6 +1996,7 @@ std::shared_ptr<RayAllocationOnline> MakeOnline(const SceneConfig& scene, const 
 }
 
 struct AllocRunOutput {
+  size_t ordered_roots = 0;
   std::vector<RayBuffer> all_data;  // one snapshot per batch
   std::vector<SimData> batches;
 };
@@ -2029,6 +2030,7 @@ AllocRunOutput RunLegacy(const SceneConfig& scene, size_t ray_num, size_t batche
   config_queue->Emplace(SimBatch{});  // ray_num_ == 0 → Run() exits
   std::thread runner([&] { sim.Run(); });
   runner.join();
+  out.ordered_roots = sim.OrderedSunRootsForTest();
   while (!data_queue->Empty()) {
     out.batches.push_back(data_queue->Get());
   }
@@ -3302,6 +3304,19 @@ TEST(OrderedSun, StopIsObservedBetweenWavesEvenWithSaturatedPath) {
   EXPECT_EQ(length, 9u);
 }
 
+void ExpectSameSunBatch(const SimData& a, const SimData& b) {
+  EXPECT_EQ(a.root_ray_count_, b.root_ray_count_);
+  EXPECT_EQ(a.ray_seg_count_, b.ray_seg_count_);
+  EXPECT_EQ(a.emitted_energy_, b.emitted_energy_);
+  EXPECT_EQ(a.outgoing_d_, b.outgoing_d_);
+  EXPECT_EQ(a.outgoing_w_, b.outgoing_w_);
+  EXPECT_EQ(a.outgoing_component_, b.outgoing_component_);
+  EXPECT_EQ(a.stochastic_crystal_sample_count_, b.stochastic_crystal_sample_count_);
+  EXPECT_EQ(a.stochastic_orientation_sample_count_, b.stochastic_orientation_sample_count_);
+  EXPECT_EQ(a.deterministic_crystal_count_, b.deterministic_crystal_count_);
+  EXPECT_EQ(a.deterministic_orientation_count_, b.deterministic_orientation_count_);
+}
+
 TEST(OrderedSun, UnobservedPoolPreservesLayerReplayWithoutAnalysis) {
   for (uint32_t seed : { 17u, 541u }) {
     auto scene = MakeTwoEntryScene(SceneConfig::RayAllocationMode::kProportional);
@@ -3314,18 +3329,105 @@ TEST(OrderedSun, UnobservedPoolPreservesLayerReplayWithoutAnalysis) {
     EXPECT_EQ(plain.batches.size(), 3u);
     EXPECT_EQ(observed.batches.size(), 3u);
     for (size_t i = 0; i < std::min(plain.batches.size(), observed.batches.size()); ++i) {
-      const auto& a = observed.batches[i];
-      const auto& b = plain.batches[i];
-      EXPECT_EQ(a.root_ray_count_, b.root_ray_count_);
-      EXPECT_EQ(a.ray_seg_count_, b.ray_seg_count_);
-      EXPECT_EQ(a.emitted_energy_, b.emitted_energy_);
-      EXPECT_EQ(a.outgoing_d_, b.outgoing_d_);
-      EXPECT_EQ(a.outgoing_w_, b.outgoing_w_);
-      EXPECT_EQ(a.outgoing_component_, b.outgoing_component_);
-      EXPECT_EQ(a.stochastic_crystal_sample_count_, b.stochastic_crystal_sample_count_);
-      EXPECT_EQ(a.stochastic_orientation_sample_count_, b.stochastic_orientation_sample_count_);
+      ExpectSameSunBatch(observed.batches[i], plain.batches[i]);
     }
   }
+}
+
+TEST(OrderedSun, AdaptiveReplayWithRestrictedEntriesAcrossLayers) {
+  // No renders, colour gates or analysis. The history observer alone selects
+  // the materialized reference. Do not credit two batch runs as a differential.
+  if (DefaultPoolSchedule(false, false, false, false) != HitSchedule::kOrderedSun) {
+    GTEST_SKIP() << "This pool only uses the batch schedule";
+  }
+  ASSERT_EQ(DefaultPoolSchedule(false, true, false, false), HitSchedule::kBatch);
+  auto scene = MakeTwoEntryScene(SceneConfig::RayAllocationMode::kAdaptive, 0.5f);
+  EntryExitFilterParam basal{};
+  basal.entry_ = 1;
+  basal.min_len_ = 2;  // Reject direct reflections even on admitted entries.
+  auto& restricted = scene.ms_[0].setting_[1];
+  restricted.filter_.param_ = SimpleFilterParam{ basal };
+  // Turn the basal normal through both lit and unlit hemispheres.
+  restricted.crystal_.axis_.latitude_dist = { DistributionType::kNoRandom, 0.0f, 0.0f };
+  restricted.crystal_.axis_.azimuth_dist = { DistributionType::kUniform, 0.0f, 360.0f };
+  scene.ms_.push_back(scene.ms_.front());
+  scene.ms_[1].prob_ = 0;
+  auto reference = std::make_shared<RayAllocationOnline>(scene);
+  auto replay = std::make_shared<RayAllocationOnline>(scene);
+
+  // Hold the online state across runs, with fresh partition carry each time.
+  // This exposes the exact q consumed by the second deal on both layers.
+  constexpr size_t kRoots = 1024;
+  const auto check_deal = [&](uint32_t seed) {
+    SCOPED_TRACE(seed);
+    const auto before = reference->Cumulative();
+    const auto deal = reference->Load();
+    const auto observed = RunLegacy(scene, kRoots, 1, seed, reference, true);
+    const auto plain = RunLegacy(scene, kRoots, 1, seed, replay, false);
+    ASSERT_EQ(observed.all_data.size(), 1u);
+    ASSERT_TRUE(plain.all_data.empty());
+    ASSERT_EQ(observed.batches.size(), 1u);
+    ASSERT_EQ(plain.batches.size(), 1u);
+    const auto& batch = observed.batches.front();
+    const auto& history = observed.all_data.front();
+    EXPECT_EQ(batch.root_ray_count_, kRoots);
+    EXPECT_EQ(batch.ray_seg_count_, history.size_);
+    EXPECT_GT(batch.emitted_energy_, 0);
+    EXPECT_FALSE(batch.outgoing_w_.empty());
+    ExpectSameSunBatch(batch, plain.batches.front());
+
+    // The restricted setting on each layer must generate real entry misses
+    // AND valid roots on the requested face. Count the actual hand-offs too.
+    ASSERT_EQ(batch.crystals_.size(), 4u);
+    std::array<size_t, 4> misses{}, hits{};
+    size_t continued = 0;
+    for (size_t i = 0; i < history.size_; ++i) {
+      const auto& r = history[i];
+      continued += r.IsContinue();
+      if (IsRootSegmentAt(history, i) && (r.crystal_idx_ == 1 || r.crystal_idx_ == 3)) {
+        if (r.to_face_ == kInvalidId) {
+          EXPECT_EQ(r.w_, 0);
+          ++misses[r.crystal_idx_];
+        } else {
+          EXPECT_EQ(batch.crystals_[r.crystal_idx_].GetFn(r.to_face_), 1);
+          ++hits[r.crystal_idx_];
+        }
+      }
+    }
+    EXPECT_GT(continued, 0u);
+    EXPECT_EQ(observed.ordered_roots, 0u);
+    EXPECT_EQ(plain.ordered_roots, kRoots + continued);
+    const auto expected = reference->Cumulative();
+    const auto actual = replay->Cumulative();
+    const auto next = reference->Load();
+    EXPECT_EQ(next->q, replay->Load()->q);
+    for (size_t layer = 0; layer < 2; ++layer) {
+      SCOPED_TRACE(layer);
+      EXPECT_GT(misses[2 * layer + 1], 0u);
+      EXPECT_GT(hits[2 * layer + 1], 0u);
+      const size_t roots = layer == 0 ? kRoots : continued;
+      std::vector<double> carry(2);
+      const auto counts = PartitionCrystalRayNum(deal->q.at(layer), roots, carry);
+      if (before.at(layer).at(0).rays == 0) {
+        EXPECT_NE(next->q.at(layer).at(0), next->q.at(layer).at(1));
+      } else {
+        EXPECT_LT(counts[1], roots / 2);
+      }
+      for (size_t ci = 0; ci < 2; ++ci) {
+        const auto& a = expected.at(layer).at(ci);
+        const auto& b = actual.at(layer).at(ci);
+        const auto& old = before.at(layer).at(ci);
+        EXPECT_EQ(a.rays, old.rays + counts[ci]);
+        EXPECT_GT(a.sum_w, old.sum_w);
+        EXPECT_GT(a.sum_w2, old.sum_w2);
+        EXPECT_EQ(a.rays, b.rays);
+        EXPECT_EQ(a.sum_w, b.sum_w);
+        EXPECT_EQ(a.sum_w2, b.sum_w2);
+      }
+    }
+  };
+  check_deal(17);
+  check_deal(541);
 }
 
 }  // namespace

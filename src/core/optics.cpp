@@ -118,31 +118,34 @@ static void PropagateSlab(const Crystal& crystal, size_t num, size_t step, const
   alignas(64) float t_far[kMaxSlabRays];
   int far_face[kMaxSlabRays];
   int src_poly[kMaxSlabRays];
-  bool outward[kMaxSlabRays];
+  size_t slot[kMaxSlabRays];
 
+  // Compact only the slab scratch arrays. The caller still sees the original
+  // sibling slots, including untouched negative-weight transmission slots.
+  size_t count = 0;
   for (size_t i = 0; i < num; i++) {
+    if (w_in[i] < 0) {
+      continue;
+    }
     const float* d = d_in.Ptr(i);
     const float* p = p_in.Ptr(i / step);
-    dx[i] = d[0];
-    dy[i] = d[1];
-    dz[i] = d[2];
-    px[i] = p[0];
-    py[i] = p[1];
-    pz[i] = p[2];
-    t_far[i] = kNoHit;
-    far_face[i] = -1;
-    IdType src_id = from_face_in[i / step];
-    src_poly[i] = (src_id != kInvalidId) ? static_cast<int>(src_id) : -1;
-    // Birth classification: a child born on its source face with
-    // denom_src = d·n_src > 0 has LEFT the convex crystal — d·n_src > 0 means
-    // the signed distance to the source plane strictly increases along the
-    // ray, so no re-hit is possible. Pure sign test, no epsilon, identical in
-    // shape to CUDA's exit gates (entry external-reflect exits
-    // unconditionally; refracted exits gate on cos_exit > 0.0f,
-    // cuda_trace_backend.cu) — see traversal_shared.h. The scatter-back loop
-    // turns this flag into an exit. Rays with no source face (src_poly < 0,
-    // initial entry rays) are not classified and keep the plain slab path.
-    outward[i] = LeavesSource(d, pn, src_poly[i]);
+    const IdType source = from_face_in[i / step];
+    const int src = source == kInvalidId ? -1 : source;
+    if (LeavesSource(d, pn, src)) {
+      to_face_out[i] = FinishSlab(true, src, -1, kNoHit, p[0], p[1], p[2], d[0], d[1], d[2], p_out.Ptr(i));
+      continue;
+    }
+    slot[count] = i;
+    src_poly[count] = src;
+    dx[count] = d[0];
+    dy[count] = d[1];
+    dz[count] = d[2];
+    px[count] = p[0];
+    py[count] = p[1];
+    pz[count] = p[2];
+    t_far[count] = kNoHit;
+    far_face[count] = -1;
+    ++count;
   }
 
   // Face-outer, ray-inner: find minimum t among exit faces (denom > eps)
@@ -151,9 +154,8 @@ static void PropagateSlab(const Crystal& crystal, size_t num, size_t step, const
   // This "nearest plane the ray is exiting" next-face search is only correct for a
   // CONVEX crystal whose every polygon plane bounds a real (non-degenerate) face,
   // and its "min-t = exit face" invariant presupposes a ray that STARTS INSIDE the
-  // crystal. Outward-going children therefore never consume the search result:
-  // they are classified as exits at birth (denom_src > 0.0f, see the gather loop)
-  // and dropped at scatter-back. Feeding them to this search was the source of
+  // crystal. Outward-going children exit at birth (denom_src > 0.0f in the
+  // gather loop), before the scan. Feeding them to this search was the source of
   // phantom re-hits: a real birth point sits a few ulp INSIDE the source plane
   // (δ < 0), and a grazing outward denominator inflates t = |δ|/denom past the
   // +kFloatEps self-hit guard (a guard with the wrong dimensions — it compares a
@@ -186,29 +188,15 @@ static void PropagateSlab(const Crystal& crystal, size_t num, size_t step, const
     // comparison because t_far[i] is initialised to 1e30f — equivalent to the
     // prior explicit `denom > kFloatEps` gate. SoA face-outer/ray-inner shape
     // preserved for the inner loop to remain vectorisable.
-    for (size_t i = 0; i < num; i++) {
+    for (size_t i = 0; i < count; i++) {
       float t = lm_traversal::SlabFaceT(dx[i], dy[i], dz[i], px[i], py[i], pz[i], nx, ny, nz, fd);
       ConsiderPlane(t, static_cast<int>(fi), t_far[i], far_face[i]);
     }
   }
 
-  // Scatter results back to strided BufferWrapper
-  for (size_t i = 0; i < num; i++) {
-    if (w_in[i] < 0) {
-      continue;
-    }
-
-    float* out_pt = p_out.Ptr(i);
-    IdType* out_face = to_face_out.Ptr(i);
-
-    // Outward child (birth classification, see gather loop): exits right here
-    // with its position unchanged. The slab walk above still ran for this ray
-    // ON PURPOSE — keeping the face loop face-outer/ray-inner over the whole
-    // batch preserves the vectorisable SoA shape, and a per-ray early skip
-    // would break it. Only this scatter point discards the outward ray's slab
-    // result; do not "simplify" it into a per-ray skip inside the face loop.
-    *out_face =
-        FinishSlab(outward[i], src_poly[i], far_face[i], t_far[i], px[i], py[i], pz[i], dx[i], dy[i], dz[i], out_pt);
+  for (size_t i = 0; i < count; ++i) {
+    to_face_out[slot[i]] = FinishSlab(false, src_poly[i], far_face[i], t_far[i], px[i], py[i], pz[i], dx[i], dy[i],
+                                      dz[i], p_out.Ptr(slot[i]));
   }
 }
 

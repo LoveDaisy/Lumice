@@ -207,8 +207,8 @@ Simulator::Simulator(Simulator&& other) noexcept
       stop_(other.stop_.load()), idle_(other.idle_.load()), seed_(other.seed_), effective_seed_(other.effective_seed_),
       session_seed_(other.session_seed_),
       continuation_index_(other.continuation_index_.load(std::memory_order_acquire)),
-      all_data_observer_(other.all_data_observer_), all_data_observer_ctx_(other.all_data_observer_ctx_),
-      rng_(other.rng_), logger_(std::move(other.logger_)),
+      ordered_sun_roots_(other.ordered_sun_roots_), all_data_observer_(other.all_data_observer_),
+      all_data_observer_ctx_(other.all_data_observer_ctx_), rng_(other.rng_), logger_(std::move(other.logger_)),
       preferred_backend_(other.preferred_backend_.load(std::memory_order_acquire)),
       analysis_chain_id_(other.analysis_chain_id_.load(std::memory_order_acquire)),
       chain_id_session_(other.chain_id_session_), chain_id_table_(std::move(other.chain_id_table_)),
@@ -235,6 +235,7 @@ Simulator& Simulator::operator=(Simulator&& other) noexcept {
   effective_seed_ = other.effective_seed_;
   session_seed_ = other.session_seed_;
   continuation_index_.store(other.continuation_index_.load(std::memory_order_acquire), std::memory_order_release);
+  ordered_sun_roots_ = other.ordered_sun_roots_;
   all_data_observer_ = other.all_data_observer_;
   all_data_observer_ctx_ = other.all_data_observer_ctx_;
   other.all_data_observer_ = nullptr;
@@ -432,6 +433,7 @@ bool CanUseBackend(const TraceBackend* backend, const SimBatch& batch, Logger& l
 }  // namespace
 
 void Simulator::Run() {
+  ordered_sun_roots_ = 0;
   stop_ = false;
   ILOG_DEBUG(logger_, "Simulator::Run: entry");
 
@@ -1174,6 +1176,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
           };
           TraceOrderedSun(rng_, { curr_crystal, refractive_index, collect_ms, spec.get(), nullptr, entry_misses },
                           buffer_data, init_data[1], all_data, config.max_hits_, stop_, std::cref(accept));
+          ordered_sun_roots_ += curr_ray_num;
           continue;
         }
 
