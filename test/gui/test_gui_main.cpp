@@ -940,6 +940,7 @@ int main(int argc, char** argv) {
   RegisterFilterEditorTests(engine);
   RegisterEditModalTests(engine);
   RegisterSceneControlTests(engine);
+  RegisterRegisteredViewTests(engine);
   RegisterShellChromeTests(engine);
   RegisterLogPanelTests(engine);
   RegisterOverlayControlTests(engine);

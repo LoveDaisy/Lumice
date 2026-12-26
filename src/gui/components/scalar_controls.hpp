@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <string>
 #include <utility>
 
 #include "presenter/wedge_feedback.hpp"
@@ -73,6 +74,10 @@ bool DragFloatField(const char* label, float* value, float min_val, float max_va
 // kLeading and kTrailing reserve the SAME geometry — one kLabelColWidth and the same two gaps — and
 // differ only in draw order, so a row can switch between them without any other row moving.
 enum class LabelPlacement { kTrailing, kLeading, kNone };
+
+// Label-derived item identities shared with registered scalar transactions.
+std::string SliderInputLabel(const char* label);
+std::string SliderTrackLabel(const char* label);
 
 // Slider + InputFloat + label text, laid out per `label_placement` (default: [slider] [input] Label).
 // Uses a fixed label column width so vertically stacked sliders align.

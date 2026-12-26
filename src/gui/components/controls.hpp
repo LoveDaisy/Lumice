@@ -111,6 +111,8 @@ std::optional<LayerEdit> DrawLayerSwitches(RowCells& row, const char* key, Layer
 
 struct FieldLayout {
   LabelPlacement label = LabelPlacement::kTrailing;
+  // Preserve an existing SliderWithInput label##suffix identity in the current scope.
+  const char* slider_id_suffix = nullptr;
 };
 struct ScalarSpec {
   const char* label;
@@ -179,7 +181,7 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
 // in the same window/ID scope as DrawScalar/DrawDomainScalar. This preserves the active text even
 // when storage projects or quantizes it; unchanged numeric drafts are consumed once per input
 // transaction, and any later, exactly different model value still reloads.
-void AcknowledgeScalarEdit(const char* id, float model_value);
+void AcknowledgeScalarEdit(const char* id, float model_value, FieldLayout layout = {});
 // Input-only, leading-label integer domain; never round-trip worker counts or indices through float.
 // Optional committed reports deactivation after editing; staging until that event is host-owned.
 std::optional<int> DrawDomainInt(const char* id, const char* label, int value, int minimum, int maximum,

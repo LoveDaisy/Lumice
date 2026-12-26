@@ -11,5 +11,7 @@ struct FieldEditorEntry {
 };
 const FieldEditorEntry* FindFieldEditor(const std::string& key);
 FieldEditorConstraint ConstraintFor(const std::string& key, const GuiState& state);
+// Apply a registered float edit with its applicability, domain and GUI session side effects.
+bool EditRegisteredFloat(const char* key, GuiState& state, float value);
 bool TakeBackgroundFileDialogRequest();
 }  // namespace lumice::gui
