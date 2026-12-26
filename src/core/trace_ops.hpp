@@ -2,7 +2,10 @@
 #define CORE_TRACE_OPS_H_
 
 #include <algorithm>
+#include <atomic>
+#include <cassert>
 #include <cstddef>
+#include <functional>
 
 #include "config/light_config.hpp"
 #include "config/proj_config.hpp"
@@ -23,11 +26,15 @@ class SegmentHistory {
   SegmentHistory(RayBuffer& records) : length_(records.size_), capacity_(records.capacity_), records_(&records) {}
   SegmentHistory(size_t& length, size_t capacity) : length_(length), capacity_(capacity), records_(nullptr) {}
   size_t Size() const { return length_; }
+  void Count(size_t segments) const {
+    assert(!records_);
+    length_ += std::min(segments, capacity_ - length_);
+  }
   void EmplaceBack(const RayBuffer& source) const {
     if (records_ != nullptr) {
       records_->EmplaceBack(source);
     } else {
-      length_ += std::min(source.size_, capacity_ - length_);
+      Count(source.size_);
     }
   }
 
@@ -187,18 +194,21 @@ size_t DeterministicCrystalCount(const SceneConfig& config);
 // deterministic on one and stochastic on the other.
 size_t DeterministicOrientationCount(const SceneConfig& config);
 
-// Single owner of the hit-loop buffer-pair capacity contract. The pair is a
-// producer/consumer ping-pong (buffer_data[0] holds a hit's input rays,
-// buffer_data[1] receives their two-child fan-out), so their sizes are NOT
-// independent: buffer_data[1] must absorb twice whatever buffer_data[0] can
-// hold. Sizing the two separately is what let a fan-out write past the end of
-// buffer_data[1] — see the definition in trace_ops.cpp for the full mechanism.
-//
-// `chain_id_enabled` is forwarded to both RayBuffer::Reset calls — the
-// per-ray chain-id column exists on both halves of the pair or on neither.
-//
-// Internal: exposed for unit testing; not part of the public C API.
-void ResetHitLoopBuffers(RayBuffer buffer_data[2], size_t ray_num, bool chain_id_enabled = false);
+// Only the default CPU pool selects a schedule. Explicit backends use batches.
+enum class HitSchedule { kBatch, kOrderedSun };
+constexpr HitSchedule DefaultPoolSchedule(bool lamp, bool records, bool chains, bool colors) {
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
+  constexpr bool kPreferOrdered = true;
+#else
+  constexpr bool kPreferOrdered = false;
+#endif
+  return kPreferOrdered && !lamp && !records && !chains && !colors ? HitSchedule::kOrderedSun : HitSchedule::kBatch;
+}
+
+// Batch materializes twice the active capacity. Ordered Sun writes only
+// survivors and needs the active capacity on both sides.
+void ResetHitLoopBuffers(RayBuffer buffer_data[2], size_t ray_num, bool chain_id_enabled = false,
+                         HitSchedule schedule = HitSchedule::kBatch);
 
 // Per-batch ray dispatcher: classifies each ray via derived predicates
 // (IsNormal() / IsOutgoing() / IsContinue() / IsTir()) and routes
@@ -301,21 +311,38 @@ struct CrystalHitSpec {
   const ChainIdLayerContext* chain = nullptr;
 };
 
+// Visit accepted events in hit / parent / reflection-before-transmission
+// order. The borrowed path remains valid until the callback returns.
+using SunEventSink = std::function<void(const RaySeg&, const RaypathRecorder&)>;
+void TraceOrderedSun(RandomNumberGenerator& rng, const CrystalHitSpec& spec, RayBuffer buffers[2],
+                     RayBuffer& continuations, SegmentHistory history, size_t max_hits, const std::atomic_bool& stop,
+                     const SunEventSink& accept);
+
+struct CrystalPlanes;
+namespace detail {
+// One depth of the ordered queue. A null destination means the hit
+// budget is exhausted. Both children still get their exit decisions.
+struct SunWave {
+  RandomNumberGenerator& rng;
+  const CrystalHitSpec& spec;
+  const CrystalPlanes& planes;
+  RayBuffer& continuations;
+  const SunEventSink& accept;
+  RayBuffer* next;
+  size_t limit;
+
+  void Transport(const RaySeg& parent, const RaypathRecorder& path, const float directions[2][3],
+                 const float weights[2]) const;
+};
+}  // namespace detail
+
+void CompactEntryMisses(RayBuffer& active);
+
 template <class SelectChildren>
 void TraceCrystalHit(RandomNumberGenerator& rng, const CrystalHitSpec& spec, RayBuffer buffers[2],
                      RayBuffer init_data[2], SelectChildren&& select_children) {
-  // History already retains every launched root. Drop exact zero-weight
-  // entry misses from active transport before fan-out, retaining denominators.
   if (spec.compact_entry_misses) {
-    auto& active = buffers[0];
-    for (size_t i = 0; i < active.size_;) {
-      if (active[i].w_ == 0 && active[i].to_face_ == kInvalidId) {
-        active.SwapRayWithRecorder(i, active.size_ - 1);
-        --active.size_;
-      } else {
-        ++i;
-      }
-    }
+    CompactEntryMisses(buffers[0]);
   }
   TraceRayBasicInfo(spec.crystal, spec.refractive_index, buffers[0].size_, buffers);
   select_children(buffers[1]);

@@ -849,6 +849,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
   double emitted_ray_equivalent = static_cast<double>(original_ray_num);
 
   const bool divergent_mode = config.light_source_.lamp_.has_value();
+  const auto schedule = DefaultPoolSchedule(divergent_mode, observed, chain_ids_on, !color_gate_table.entries_.empty());
   bool first_ms = true;
   for (size_t mi = 0; mi < config.ActiveLayerCount() && !stop_; mi++) {
     const auto& m = config.ms_[mi];
@@ -873,7 +874,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
     emitted_ray_equivalent += deal.emitted_equivalent_delta;
 
     // NOTE: ray_num will change between scatterings.
-    ResetHitLoopBuffers(buffer_data, ray_num, chain_ids_on);
+    ResetHitLoopBuffers(buffer_data, ray_num, chain_ids_on, schedule);
 
     size_t init_ray_offset = 0;
     for (size_t ci = 0; ci < ms_crystal_cnt && !stop_; ci++) {
@@ -1163,6 +1164,18 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
             emit(j, -p.sky.x, -p.sky.y, -p.sky.z, p.weight, chain_id);
           }
         };
+
+        if (schedule == HitSchedule::kOrderedSun) {
+          const auto accept = [&emit](const RaySeg& ray, const RaypathRecorder&) {
+            if (ray.IsOutgoing()) {
+              uint32_t unused = ChainIdInterningTable::kRootChainId;
+              emit(kInfSize, ray.d_[0], ray.d_[1], ray.d_[2], ray.w_, unused);
+            }
+          };
+          TraceOrderedSun(rng_, { curr_crystal, refractive_index, collect_ms, spec.get(), nullptr, entry_misses },
+                          buffer_data, init_data[1], all_data, config.max_hits_, stop_, std::cref(accept));
+          continue;
+        }
 
         // 2. Start tracing
         for (size_t i = 0; i < config.max_hits_ && !stop_; i++) {

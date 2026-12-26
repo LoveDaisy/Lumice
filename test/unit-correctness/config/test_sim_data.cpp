@@ -514,6 +514,21 @@ TEST(RayBufferRecorderTest, HoldsLongPathsFarBeyondTheOldSlotLimit) {
 // rule, the two copy directions across a column-less buffer, and that the
 // column choice survives copy and move.
 
+TEST(RayBufferRecorderColumnTest, EmptyCopiesAgreeOnColumnPresence) {
+  RayBuffer empty(0);
+  EXPECT_FALSE(empty.HasRecorders());
+  empty.Reset(0, true);
+  const RayBuffer copy(empty);
+  EXPECT_FALSE(empty.HasRecorders());
+  EXPECT_FALSE(empty.HasChainIds());
+  EXPECT_EQ(copy.HasRecorders(), empty.HasRecorders());
+  EXPECT_EQ(copy.HasChainIds(), empty.HasChainIds());
+  empty.Reset(2, true);
+  empty.Reset(0, true);
+  EXPECT_TRUE(empty.HasRecorders());
+  EXPECT_TRUE(empty.HasChainIds());
+}
+
 TEST(RayBufferRecorderColumnTest, TrackedUnlessAskedOtherwise) {
   RayBuffer fresh;
   EXPECT_FALSE(fresh.HasRecorders()) << "a default-constructed buffer has no storage at all";

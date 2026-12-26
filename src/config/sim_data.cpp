@@ -225,12 +225,12 @@ void RayBuffer::ResetColumns(size_t capacity, bool chain_id_enabled, RecorderCol
   // The two on-demand columns follow their flags, not the growth: see the
   // header. Each is sized to capacity_ (the post-grow value) so it stays
   // parallel to the other arrays whether or not this call grew them.
-  if (recorders == RecorderColumn::kNone) {
+  if (capacity_ == 0 || recorders == RecorderColumn::kNone) {
     recorders_.reset();
   } else if (grew || !HasRecorders()) {
     recorders_ = std::make_unique<RaypathRecorder[]>(capacity_);
   }
-  if (chain_id_enabled) {
+  if (capacity_ != 0 && chain_id_enabled) {
     if (grew || chain_ids_ == nullptr) {
       chain_ids_ = std::make_unique<uint32_t[]>(capacity_);
     }
@@ -243,10 +243,10 @@ bool RayBuffer::Empty() const {
   return size_ == 0;
 }
 
-void RayBuffer::EmplaceBack(RaySeg r, const RaypathRecorder& rec) {
+void RayBuffer::EmplaceBack(RaySeg r, const RaypathRecorder& rec, size_t limit) {
   // N4 construction-time invariant gate. Debug only; noop in Release (NDEBUG).
   assert(r.IsValidComplete());
-  if (size_ + 1 < capacity_) {
+  if (size_ + 1 < std::min(capacity_, limit)) {
     rays_[size_] = r;
     if (HasRecorders()) {
       recorders_[size_] = rec;

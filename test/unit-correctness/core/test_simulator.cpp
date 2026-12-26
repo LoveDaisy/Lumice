@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -23,6 +24,7 @@
 #include "core/filter_spec.hpp"
 #include "core/geo3d.hpp"
 #include "core/math.hpp"
+#include "core/optics.hpp"
 #include "core/ray_allocation.hpp"
 #include "core/raypath.hpp"
 #include "core/shared/lat_path_selection.hpp"
@@ -3077,4 +3079,254 @@ TEST(SegmentHistory, EnablingRecordsAfterUnobservedGrowthStartsWithEmptyFullBuff
     }
   }
 }
+namespace {
+
+TEST(OrderedSun, OnlyUnobservedMacArmPoolUsesFusion) {
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
+  EXPECT_EQ(DefaultPoolSchedule(false, false, false, false), HitSchedule::kOrderedSun);
+#else
+  EXPECT_EQ(DefaultPoolSchedule(false, false, false, false), HitSchedule::kBatch);
+#endif
+  EXPECT_EQ(DefaultPoolSchedule(true, false, false, false), HitSchedule::kBatch);
+  EXPECT_EQ(DefaultPoolSchedule(false, true, false, false), HitSchedule::kBatch);
+  EXPECT_EQ(DefaultPoolSchedule(false, false, true, false), HitSchedule::kBatch);
+  EXPECT_EQ(DefaultPoolSchedule(false, false, false, true), HitSchedule::kBatch);
+}
+
+RaySeg SideHit(const Crystal& crystal, float dx, size_t root) {
+  RaySeg ray{};
+  ray.root_ray_idx_ = root;
+  ray.w_ = 1;
+  ray.d_[0] = dx;
+  ray.d_[1] = std::sqrt(1 - dx * dx);
+  ray.to_face_ = kInvalidId;
+  for (IdType i = 0; i < crystal.PolygonFaceCount(); ++i) {
+    if (crystal.GetPolygonFaceNormal()[3 * i] > 0.99999f) {
+      ray.to_face_ = i;
+      ray.p_[0] = -crystal.GetPolygonFaceDist()[i];
+      break;
+    }
+  }
+  return ray;
+}
+
+TEST(OrderedSun, InwardSiblingsOwnDistinctPathsAndRespectRecycledCapacity) {
+  const auto crystal = Crystal::CreatePrism(1.0f);
+  const CrystalPlanes planes(crystal);
+  const auto parent = SideHit(crystal, -1, 0);
+  ASSERT_NE(parent.to_face_, kInvalidId);
+  RaypathRecorder path;
+  path << crystal.GetFn(parent.to_face_);
+  RandomNumberGenerator rng(137);
+  MsInfo ms{};
+  const CrystalHitSpec spec{ crystal, 1.31f, ms, nullptr, nullptr };
+  RayBuffer buffers[2], pool(8);
+  ResetHitLoopBuffers(buffers, 2, true);
+  ResetHitLoopBuffers(buffers, 1, false, HitSchedule::kOrderedSun);
+  ASSERT_EQ(buffers[0].capacity_, 4u);
+  ASSERT_EQ(buffers[1].capacity_, 8u);
+  EXPECT_FALSE(buffers[1].HasChainIds());
+  const SunEventSink reject = [](const auto&, const auto&) { ADD_FAILURE() << "unexpected exit"; };
+  const detail::SunWave wave{ rng, spec, planes, pool, reject, &buffers[1], buffers[0].capacity_ };
+  // Prescribe the split at the optical boundary, so neither compiler
+  // rounding nor the rarity of a grazing birth determines coverage.
+  const float directions[2][3] = { { -1, 0, 0 }, { -0.6f, 0.8f, 0 } };
+  const float weights[] = { 0.25f, 0.75f };
+  wave.Transport(parent, path, directions, weights);
+  auto& next = buffers[1];
+  ASSERT_EQ(next.size_, 2u);
+  EXPECT_EQ(next[0].w_, weights[0]);
+  EXPECT_EQ(next[1].w_, weights[1]);
+  EXPECT_NE(next[0].to_face_, next[1].to_face_);
+  for (size_t i = 0; i < 2; ++i) {
+    EXPECT_EQ(next.RecorderAt(i).size_, 2);
+    EXPECT_EQ(next.RecorderAt(i)[0], path[0]);
+    EXPECT_EQ(next.RecorderAt(i)[1], crystal.GetFn(next[i].to_face_));
+  }
+  EXPECT_EQ(path.size_, 1);
+  wave.Transport(parent, path, directions, weights);
+  ASSERT_EQ(next.size_, 3u);
+  EXPECT_EQ(next[2].w_, weights[0]);
+  ResetHitLoopBuffers(buffers, 1, true);
+  EXPECT_TRUE(buffers[1].HasChainIds());
+  EXPECT_EQ(buffers[1].capacity_, 2 * buffers[0].capacity_);
+}
+
+struct SunEvent {
+  RaySeg ray;
+  RaypathRecorder path;
+};
+
+void ExpectEventRay(const RaySeg& a, const RaySeg& b) {
+  EXPECT_EQ(a.root_ray_idx_, b.root_ray_idx_);
+  EXPECT_EQ(a.from_face_, b.from_face_);
+  EXPECT_EQ(a.to_face_, b.to_face_);
+  EXPECT_EQ(a.IsContinue(), b.IsContinue());
+  EXPECT_EQ(a.w_, b.w_);
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_EQ(a.d_[i], b.d_[i]);
+    EXPECT_EQ(a.p_[i], b.p_[i]);
+  }
+}
+
+TEST(OrderedSun, AcceptedSequenceAndFollowingDrawMatchBatchThroughHit64) {
+  const auto crystal = Crystal::CreatePrism(1.0f);
+  constexpr float kIndex = 1.31f;
+  const float critical = std::sqrt(1 - 1 / (kIndex * kIndex));
+  // Miss, two grazes, edge birth, TIR, just transmitting, axial bounce.
+  const float dx[] = { -1, -0.003f, -0.000003f, -std::sqrt(0.75f), critical - 0.0001f, critical + 0.0001f, -1 };
+  MsInfo ms{};
+  ms.prob_ = 0.47f;
+  RayBuffer batch[2], fused[2], pool[2], carry;
+  const CrystalHitSpec spec{ crystal, kIndex, ms, nullptr, nullptr, true };
+  for (uint32_t seed : { 17u, 197u, 541u }) {
+    ResetHitLoopBuffers(batch, std::size(dx));
+    ResetHitLoopBuffers(fused, std::size(dx), false, HitSchedule::kOrderedSun);
+    for (size_t i = 0; i < std::size(dx); ++i) {
+      auto ray = SideHit(crystal, dx[i], i);
+      EXPECT_NE(ray.to_face_, kInvalidId);
+      if (i == 0) {
+        ray.to_face_ = kInvalidId;
+        ray.w_ = 0;
+      } else if (i <= 2) {
+        ray.p_[0] -= 1e-7f;
+      } else if (i == 3) {
+        ray.p_[0] -= 2.4e-7f;
+        ray.p_[1] = 0.25f;
+      }
+      RaypathRecorder path;
+      path << crystal.GetFn(ray.to_face_);
+      batch[0].EmplaceBack(ray, path);
+      fused[0].EmplaceBack(ray, path);
+    }
+    pool[1].Reset(11);
+    carry.Reset(11, false, RayBuffer::RecorderColumn::kNone);
+    RandomNumberGenerator reference(seed), actual(seed);
+    std::vector<SunEvent> expected, events;
+    size_t count = std::size(dx), length = count;
+    SegmentHistory history(length, 10000);
+    for (size_t hit = 0; hit < kMaxHits && !batch[0].Empty(); ++hit) {
+      auto step = spec;
+      step.compact_entry_misses = hit == 0;
+      TraceCrystalHit(reference, step, batch, pool, [](RayBuffer&) {});
+      count += batch[1].size_;
+      for (size_t i = 0; i < batch[1].size_; ++i) {
+        const auto& ray = batch[1][i];
+        if (ray.IsOutgoing() || ray.IsContinue()) {
+          expected.push_back({ ray, batch[1].RecorderAt(i) });
+        }
+      }
+    }
+    const std::atomic_bool stop{ false };
+    TraceOrderedSun(actual, spec, fused, carry, history, kMaxHits, stop,
+                    [&](const auto& ray, const auto& path) { events.push_back({ ray, path }); });
+    EXPECT_EQ(actual.GetRawBits(), reference.GetRawBits());
+    EXPECT_EQ(count, length);
+    EXPECT_EQ(events.size(), expected.size());
+    EXPECT_EQ(carry.size_, pool[1].size_);
+    EXPECT_EQ(carry.size_, 10u);
+    for (size_t i = 0; i < std::min(carry.size_, pool[1].size_); ++i) {
+      ExpectEventRay(carry[i], pool[1][i]);
+      EXPECT_EQ(carry.ComponentAt(i), 0u);
+    }
+    std::vector<size_t> first;
+    size_t longest = 0;
+    for (size_t i = 0; i < std::min(events.size(), expected.size()); ++i) {
+      SCOPED_TRACE(i);
+      ExpectEventRay(events[i].ray, expected[i].ray);
+      EXPECT_EQ(events[i].path, expected[i].path);
+      EXPECT_NE(events[i].ray.root_ray_idx_, 0u);
+      longest = std::max<size_t>(longest, events[i].path.size_);
+      if (events[i].path.size_ == 1)
+        first.push_back(events[i].ray.root_ray_idx_);
+    }
+    EXPECT_EQ(longest, kMaxHits);
+    EXPECT_EQ(first, (std::vector<size_t>{ 6, 1, 2, 3, 5 }));
+  }
+}
+
+TEST(OrderedSun, FilterChecksWorldExitAndDrawsOnlyOnPass) {
+  struct SecondFace final : FilterSpec {
+    bool Match(const RaySeg& ray, const RaypathRecorder& path) const override {
+      EXPECT_EQ(ray.to_face_, kInvalidId);
+      EXPECT_NEAR(std::abs(ray.d_[1]), 1.0f, 1e-6f);
+      return path.size_ == 2;
+    }
+  } filter;
+  const auto crystal = Crystal::CreatePrism(1.0f);
+  RayBuffer buffers[2], pool(8);
+  ResetHitLoopBuffers(buffers, 1, false, HitSchedule::kOrderedSun);
+  auto ray = SideHit(crystal, -1, 0);
+  const float axis[] = { 0, 0, 1 };
+  ray.crystal_rot_ = Rotation(axis, math::kPi / 2);
+  RaypathRecorder path;
+  path << crystal.GetFn(ray.to_face_);
+  buffers[0].EmplaceBack(ray, path);
+  std::atomic_bool stop{ false };
+  RandomNumberGenerator rng(17), expected(17);
+  MsInfo ms{};
+  size_t length = 1, accepted = 0;
+  TraceOrderedSun(rng, { crystal, 1.31f, ms, &filter, nullptr }, buffers, pool, SegmentHistory(length, 12), 3, stop,
+                  [&](const RaySeg& event, const RaypathRecorder& sequence) {
+                    EXPECT_TRUE(event.IsOutgoing());
+                    EXPECT_EQ(sequence.size_, 2);
+                    ++accepted;
+                  });
+  EXPECT_EQ(accepted, 1u);
+  EXPECT_EQ(length, 7u);
+  (void)expected.GetUniform();
+  EXPECT_EQ(rng.GetRawBits(), expected.GetRawBits());
+}
+
+TEST(OrderedSun, StopIsObservedBetweenWavesEvenWithSaturatedPath) {
+  const auto crystal = Crystal::CreatePrism(1.0f);
+  RayBuffer buffers[2], pool(8);
+  ResetHitLoopBuffers(buffers, 2, false, HitSchedule::kOrderedSun);
+  RaypathRecorder full;
+  for (size_t i = 0; i < kMaxHits; ++i)
+    full << 3;
+  buffers[0].EmplaceBack(SideHit(crystal, -1, 0), full);
+  buffers[0].EmplaceBack(SideHit(crystal, -1, 1), full);
+  std::atomic_bool stop{ false };
+  RandomNumberGenerator rng(17);
+  MsInfo ms{};
+  size_t length = 2;
+  std::vector<size_t> roots;
+  TraceOrderedSun(rng, { crystal, 1.31f, ms, nullptr, nullptr }, buffers, pool, SegmentHistory(length, 9), 8, stop,
+                  [&](const RaySeg& ray, const auto&) {
+                    roots.push_back(ray.root_ray_idx_);
+                    if (roots.size() == 3)
+                      stop = true;
+                  });
+  EXPECT_EQ(roots, (std::vector<size_t>{ 0, 1, 0, 1 }));
+  EXPECT_EQ(length, 9u);
+}
+
+TEST(OrderedSun, UnobservedPoolPreservesLayerReplayWithoutAnalysis) {
+  for (uint32_t seed : { 17u, 541u }) {
+    auto scene = MakeTwoEntryScene(SceneConfig::RayAllocationMode::kProportional);
+    scene.max_hits_ = 64;
+    scene.ms_[0].prob_ = 0.4f;
+    scene.ms_.push_back(scene.ms_[0]);
+    scene.ms_[1].prob_ = 0;
+    auto observed = RunLegacy(scene, 33, 3, seed, nullptr, true, false, { 33, 1, 65 });
+    auto plain = RunLegacy(scene, 33, 3, seed, nullptr, false, false, { 33, 1, 65 });
+    EXPECT_EQ(plain.batches.size(), 3u);
+    EXPECT_EQ(observed.batches.size(), 3u);
+    for (size_t i = 0; i < std::min(plain.batches.size(), observed.batches.size()); ++i) {
+      const auto& a = observed.batches[i];
+      const auto& b = plain.batches[i];
+      EXPECT_EQ(a.root_ray_count_, b.root_ray_count_);
+      EXPECT_EQ(a.ray_seg_count_, b.ray_seg_count_);
+      EXPECT_EQ(a.emitted_energy_, b.emitted_energy_);
+      EXPECT_EQ(a.outgoing_d_, b.outgoing_d_);
+      EXPECT_EQ(a.outgoing_w_, b.outgoing_w_);
+      EXPECT_EQ(a.outgoing_component_, b.outgoing_component_);
+      EXPECT_EQ(a.stochastic_crystal_sample_count_, b.stochastic_crystal_sample_count_);
+      EXPECT_EQ(a.stochastic_orientation_sample_count_, b.stochastic_orientation_sample_count_);
+    }
+  }
+}
+
+}  // namespace
 }  // namespace lumice

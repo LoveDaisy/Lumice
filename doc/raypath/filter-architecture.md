@@ -174,7 +174,7 @@ Every outgoing-ray candidate in the simulator calls `FilterSpec::Check(ray)` onc
 `FilterSpec::Create(config, crystal, axis_dist)` builds a spec from that entry's filter config and
 its referenced crystal/axis context.
 
-The call site is in `CollectData()` inside `src/core/simulator.cpp` — see §2 for the
+The call site is in `RouteExit()` inside `src/core/trace_ops.cpp` — see §2 for the
 decision rule.
 
 ### RenderConfig invariant
@@ -280,8 +280,7 @@ emit gate (in trace kernel, per-ray leaving):
 
 This gate is **correct-by-construction** for the multi-MS +16% bug: the path
 accumulator `path[]` lives in registers at the moment of gating, identical to
-CPU `CollectData`'s parallel `RaypathRecorder` at the same decision point (`CollectData` in
-`src/core/simulator.cpp`).
+the CPU `RaypathRecorder` available to `RouteExit` in `src/core/trace_ops.cpp`.
 
 **Parity validation**: `test_metal_filter_match_parity.mm` —
 `kFilterMatchTestKernelSrc` micro-kernel isolates `DeviceFilterCheck` against the
@@ -341,7 +340,7 @@ fields and introduced `anchor_p99_y` / `anchor_snapshot_intensity` (renamed to
 ### scrum-237 (remove-anchor-lane, 2026-05-28) — Anchor lane removal
 
 Removed the F1 anchor lane in favor of per-frame visible-framebuffer self-P99.5
-EV normalization. Filter-fail rays now terminate immediately in `CollectData`
+EV normalization. Filter-fail rays now terminate immediately in `RouteExit`
 (Design A semantics), eliminating the ~2× multi-scattering performance tax.
 ABI break: `LUMICE_RawXyzResult` lost `anchor_p995_y` and `anchor_snapshot_intensity`.
 The `test_partition_buffer_additivity` test was removed.
@@ -350,7 +349,7 @@ The `test_partition_buffer_additivity` test was removed.
 
 ## §7 CollectData Branch Table (Design A)
 
-`CollectData()` in `src/core/simulator.cpp` implements the following branch table for
+`RouteExit()` in `src/core/trace_ops.cpp` implements the following branch table for
 outgoing candidates:
 
 | filter | prob | outcome |
@@ -360,7 +359,7 @@ outgoing candidates:
 | fail | —    | ray terminates (`w_` set negative; not outgoing, not continue) |
 
 Filter-fail rays carry no special flag — `w_ = -1.0f` (the TIR sentinel) is reused to
-exclude them from `IsOutgoing()` and `IsContinue()`. They remain in `all_data` (with
+exclude them from `IsOutgoing()` and `IsContinue()`. Observers retain them in `all_data` (with
 TIR-like semantics) but never reach the consumer's outgoing accumulator.
 
 ### Current relative-exposure anchor
@@ -415,7 +414,7 @@ propagate filter-id changes to every member of that pair.
 |---------|----------|
 | Binding model, GUI linked-group invariants | `src/gui/gui_state.hpp` — `Linked group invariants`; `src/gui/edit_modals.cpp` — `PropagateFilterIdToLinked` |
 | Per-entry crystal/filter config | `src/config/proj_config.hpp` — `ScatteringSetting` |
-| Simulator-side filter check (Design A gate) | `src/core/simulator.cpp` — `CollectData()` |
+| Simulator-side filter check (Design A gate) | `src/core/trace_ops.cpp` — `RouteExit()` |
 | Empty-batch consumer contract (Design A) | `src/server/render.cpp` — `RenderConsumer::Consume()` |
 | FilterSpec algorithm interface | `src/core/filter_spec.hpp` |
 | Relative-exposure result fields | `src/include/lumice_engine.h` — `LUMICE_RawXyzResult.anchor_l99_sky` / `axis_solid_angle` |
