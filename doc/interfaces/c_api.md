@@ -46,7 +46,8 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 506        // ABI version, encoded major*100 + minor (v5.06)
+#define LUMICE_API_VERSION 507        // ABI version, encoded major*100 + minor (v5.07)
+// v5.07 adds AnalyzeTraceGrazingBoundariesControlled; existing symbols and layouts are unchanged.
 // v5.06 widens LUMICE_MAX_CONFIG_RAYPATH_LEN 32 -> 64 (matching core kMaxHits); recompile scene clients.
 // v5.04 adds SceneSetExclusiveColors, SetNaturalVisible and FrameGetColorAssignment
 // with LUMICE_ColorAssignment; existing symbols and layouts are unchanged.
@@ -357,6 +358,29 @@ Units and independent availability:
 The engine and test-api exports are generated from `lumice_analyze.h` via
 `cmake/export_surfaces.cmake`; the standalone `LUMICE_ANALYTIC_*` library ABI is unchanged.
 No GUI drawing, ridge/envelope extraction or chromatic curve tracking is part of this interface.
+
+### Q² optical grazing limits (v5.07)
+
+Call `AnalyzeTraceGrazingBoundariesControlled` with the same arguments and
+readers as the corridor query. It requires two free axes and at least two
+faces. The original corridor query still returns only walls and internal TIR.
+The new query follows the optical closure with partial reflections allowed.
+Finite-face overlap and density are outside this query.
+
+The entry residual is the signed incidence cosine. The exit residual is the outward
+incidence cosine minus `sqrt(1 - 1/n²)`. At this critical angle the outgoing
+direction is the normalized tangential component of the last internal segment.
+An exact unfolded parallel slab reports the coincident limit at entry only.
+All intermediate incidences constrain the admissible arc. Steps are zero-based.
+
+Use the step, face, branch, endpoints, q, residual and the geometry's param,
+pose, u, sky and arclength. Corridor margin and sky Jacobian are unavailable
+(NaN), regular is false, and derivative and side-probe fields are unused.
+These geometry samples carry no flux or TIR profile. Check coverage even
+when the status is SAMPLED. The finite search can miss subcell components.
+Joint gate witnesses use the available inward chart distance. If roundoff
+prevents resolving a strict feasible side, coverage.unresolved_cells increases;
+an empty trace with unresolved cells does not establish an infeasible limit.
 
 ### Retained capability version history
 

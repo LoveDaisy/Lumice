@@ -1330,11 +1330,11 @@ LUMICE_ErrorCode LUMICE_AnalyzeBoundaryDefaults(LUMICE_AnalyzeBoundaryOptions* o
   *out = { p.grid_n, p.max_evaluations, p.max_step, p.q_tolerance, p.max_refinement };
   return LUMICE_OK;
 }
-LUMICE_ErrorCode LUMICE_AnalyzeTraceCorridorBoundariesControlled(const LUMICE_AnalyzePath* path, const double sun[3],
-                                                                 const LUMICE_AnalyzeManifold* manifold,
-                                                                 const LUMICE_AnalyzeBoundaryOptions* options,
-                                                                 const LUMICE_AnalyzeControl* control,
-                                                                 LUMICE_AnalyzeResult** out) {
+namespace {
+LUMICE_ErrorCode TraceBoundaries(const LUMICE_AnalyzePath* path, const double sun[3],
+                                 const LUMICE_AnalyzeManifold* manifold, const LUMICE_AnalyzeBoundaryOptions* options,
+                                 const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out,
+                                 decltype(&a::TraceCorridorBoundaries) trace) {
   if (!path || !sun || !manifold || !out) {
     return LUMICE_ERR_NULL_ARG;
   }
@@ -1355,9 +1355,8 @@ LUMICE_ErrorCode LUMICE_AnalyzeTraceCorridorBoundariesControlled(const LUMICE_An
     stop.token = control ? &control->token : nullptr;
     p.stop = control ? &stop : nullptr;
     auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kBoundaryTrace);
-    r->boundary_trace =
-        a::TraceCorridorBoundaries(path->normals, path->polygons, path->slots.data(), Count(path->slots.size()),
-                                   path->value.field().RefractiveIndex(), sun, m, p);
+    r->boundary_trace = trace(path->normals, path->polygons, path->slots.data(), Count(path->slots.size()),
+                              path->value.field().RefractiveIndex(), sun, m, p);
     if (r->boundary_trace.status == a::BoundaryStatus::kInvalidInput) {
       throw std::invalid_argument("boundary options/context");
     }
@@ -1368,6 +1367,22 @@ LUMICE_ErrorCode LUMICE_AnalyzeTraceCorridorBoundariesControlled(const LUMICE_An
     std::copy_n(sun, 3, r->boundary_sun.begin());
     Publish(std::move(r), out);
   });
+}
+}  // namespace
+
+LUMICE_ErrorCode LUMICE_AnalyzeTraceCorridorBoundariesControlled(const LUMICE_AnalyzePath* path, const double sun[3],
+                                                                 const LUMICE_AnalyzeManifold* manifold,
+                                                                 const LUMICE_AnalyzeBoundaryOptions* options,
+                                                                 const LUMICE_AnalyzeControl* control,
+                                                                 LUMICE_AnalyzeResult** out) {
+  return TraceBoundaries(path, sun, manifold, options, control, out, a::TraceCorridorBoundaries);
+}
+LUMICE_ErrorCode LUMICE_AnalyzeTraceGrazingBoundariesControlled(const LUMICE_AnalyzePath* path, const double sun[3],
+                                                                const LUMICE_AnalyzeManifold* manifold,
+                                                                const LUMICE_AnalyzeBoundaryOptions* options,
+                                                                const LUMICE_AnalyzeControl* control,
+                                                                LUMICE_AnalyzeResult** out) {
+  return TraceBoundaries(path, sun, manifold, options, control, out, a::TraceGrazingBoundaries);
 }
 LUMICE_ErrorCode LUMICE_AnalyzeGetBoundaryTrace(const LUMICE_AnalyzeResult* result, LUMICE_AnalyzeBoundaryTrace* out) {
   Clear(out);

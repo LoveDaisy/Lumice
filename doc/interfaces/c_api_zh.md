@@ -45,7 +45,8 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 506        // ABI 版本，编码为 major*100 + minor（v5.06）
+#define LUMICE_API_VERSION 507        // ABI 版本，编码为 major*100 + minor（v5.07）
+// v5.07 新增 AnalyzeTraceGrazingBoundariesControlled；已有符号和布局不变。
 // v5.06 将 LUMICE_MAX_CONFIG_RAYPATH_LEN 从 32 扩到 64（对齐 core kMaxHits）；须重新编译场景客户端。
 // v5.04 追加 SceneSetExclusiveColors、SetNaturalVisible、FrameGetColorAssignment
 // 和 LUMICE_ColorAssignment；既有符号及结构体布局不变。
@@ -250,6 +251,24 @@ ProfileDefaults 的选项控制上下文校验、掠射提示及相对秩判据�
 完整 C 消费合同与后续 Inspector 接入顺序见[英文接口文档](c_api.md#q²-corridor-boundaries-and-tir-profiles-v502)。
 新增符号由 `lumice_analyze.h` 进入 engine/test-api 自动导出面；独立 analytic ABI 不变。
 不含 GUI、亮脊、包络、手绘或色散曲线追踪。
+
+### Q² 光学掠射边界（v5.07）
+
+`AnalyzeTraceGrazingBoundariesControlled` 与走廊边界查询共用参数、取消机制和读取器。
+它要求两个自由转轴及至少两个面，允许部分内反射，按无限延伸的晶面求光学极限。
+原有的走廊查询仍然只返回有限孔径边界和内部全反射临界线。
+
+入射掠射的残差为首面的带符号入射余弦。
+出射掠射的残差为出射面向外的入射余弦减去 `sqrt(1 - 1/n²)`。
+在临界点，取最后一段内部光线在出射面上的切向分量，归一化得到出射方向。
+展开后为平行平板时，出射临界与入射掠射重合，仅返回入射线。
+所有中间反射面仍会限制这两类曲线的可行范围。
+
+可读取面号、从 0 开始的步骤、分支、端点、q、残差和几何节点中的 param、pose、u、sky、arclength。
+走廊余量和天空雅可比为 NaN，regular 为假，不使用导数和侧探针字段。
+这些点仅供几何参考，无亮度或 TIR Profile。有限采样可能漏掉小环和相切点，需查看覆盖统计。
+联合 gate 的可行侧探测使用向内方向的可用角距离。舍入误差使严格可行侧无法解析时，
+coverage.unresolved_cells 会增加；带未解析单元的空结果不代表掠射极限不可行。
 
 ### 留存能力的版本记录
 

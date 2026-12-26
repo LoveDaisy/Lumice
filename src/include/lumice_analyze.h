@@ -674,7 +674,9 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetRandomRadial(const LUMICE_AnalyzeRe
 // All queries below are controlled-only; NULL control means no cancellation.
 typedef enum LUMICE_AnalyzeBoundaryKind_ {
   LUMICE_ANALYZE_CORRIDOR_WALL = 0,
-  LUMICE_ANALYZE_INTERNAL_TIR = 1
+  LUMICE_ANALYZE_INTERNAL_TIR = 1,
+  LUMICE_ANALYZE_ENTRY_GRAZING = 2,
+  LUMICE_ANALYZE_EXIT_GRAZING = 3
 } LUMICE_AnalyzeBoundaryKind;
 typedef enum LUMICE_AnalyzeBoundaryEnd_ {
   LUMICE_ANALYZE_BOUNDARY_CLOSED = 0,
@@ -728,6 +730,14 @@ typedef struct LUMICE_AnalyzeBoundaryTrace_ {
 } LUMICE_AnalyzeBoundaryTrace;
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeBoundaryDefaults(LUMICE_AnalyzeBoundaryOptions* out);
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeTraceCorridorBoundariesControlled(
+    const LUMICE_AnalyzePath* path, const double sun[3], const LUMICE_AnalyzeManifold* manifold,
+    const LUMICE_AnalyzeBoundaryOptions* options, const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out);
+// Entry and exit reference contours for paths with >=2 faces, partial reflections allowed.
+// No finite-aperture test. Exact parallel slabs report coincident limits at entry.
+// Residual is the signed incidence cosine (minus critical cosine at exit). Only
+// geometry.param/pose/u/sky/arclength, q and residual are meaningful on these
+// one-sided limits. regular is false. No ray, profile or flux is implied.
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeTraceGrazingBoundariesControlled(
     const LUMICE_AnalyzePath* path, const double sun[3], const LUMICE_AnalyzeManifold* manifold,
     const LUMICE_AnalyzeBoundaryOptions* options, const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out);
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetBoundaryTrace(const LUMICE_AnalyzeResult* result,
