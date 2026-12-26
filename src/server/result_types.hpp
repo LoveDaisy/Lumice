@@ -152,7 +152,7 @@ struct RawXyzResult {
   const float* xyz_buffer_;  // Points to snapshot_xyz_ (not color-converted)
   float snapshot_intensity_;
   float intensity_factor_;
-  bool has_valid_data_ = false;       // True after first ConsumeData; reset on Stop
+  bool has_valid_data_ = false;       // Frozen valid pixels of the acquired epoch; false after Stop
   uint64_t snapshot_generation_ = 0;  // Increments on each new snapshot
   int effective_pixels_ = 0;          // Non-zero pixel count for adaptive normalization
   // Total energy the light source emitted into this snapshot, RAW (not divided
@@ -168,8 +168,8 @@ struct RawXyzResult {
   // On-axis per-pixel solid angle of THIS renderer's view, in steradians — the factor that turns
   // the radiance above into the units xyz_buffer_ holds. Per-renderer, unlike anchor_l99_sky_.
   float axis_solid_angle_ = 0.0f;
-  // Lifecycle epoch (committed_epoch_ at snapshot time). Stamped when the frame is
-  // acquired; consumed by the GUI display-keying in 1.5. See
+  // Live epoch at acquisition; has_valid_data_ is false if the pixels were frozen
+  // under a different epoch. Consumed by the GUI display-keying. See
   // doc/gui/gui-preview-lifecycle-architecture.md §4/§5.
   uint64_t epoch_ = 0;
 };
@@ -448,7 +448,7 @@ struct ResultFrame {
 
   uint64_t snapshot_generation_ = 0;  ///< snapshot_generation_ this frame was built under
   uint64_t epoch_ = 0;                ///< committed_epoch_ as seen by the reader (see AcquireResultFrame)
-  bool has_valid_data_ = false;       ///< has_ever_consumed_ as seen by the reader
+  bool has_valid_data_ = false;       ///< Frozen data valid for epoch_, and the run has consumed
 
   /// The session's exposure anchor for this snapshot: the P99 sky radiance, per steradian
   /// (core/anchor_buffer.hpp). A FRAME-level scalar, held once here and broadcast into every

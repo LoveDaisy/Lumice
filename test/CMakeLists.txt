@@ -177,6 +177,7 @@ add_executable(unit_correctness_test
   # because that layer has no C++ target — it is pytest-only, and standing one up would be
   # new test infrastructure, not these guards.
   "${PROJ_TEST_DIR}/unit-correctness/server/test_result_frame_lifetime.cpp"
+  "${PROJ_TEST_DIR}/unit-correctness/server/test_snapshot_epoch.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/server/test_drain_contract.cpp"
   # CPU-route handoff backpressure (scene_cnt_cap_/scene_cnt_wake_/scene_cv_) liveness at a
   # large dispatch grain — the wake-predicate-must-move-with-the-cap regression class.

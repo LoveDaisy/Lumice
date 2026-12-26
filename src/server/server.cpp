@@ -39,6 +39,7 @@
 #include "server/render.hpp"
 #include "server/scene_batch_publish.hpp"
 #include "server/server.hpp"
+#include "server/server_snapshot_test_hooks.hpp"
 #include "server/stats.hpp"
 #include "util/color_space.hpp"
 #include "util/contrast_headroom.hpp"
@@ -75,6 +76,8 @@ class TicketMutex {
 
 // =============== ServerImpl ===============
 class ServerImpl {
+  friend class ServerSnapshotTestHooks;
+
  public:
   explicit ServerImpl(int num_workers = 0, uint32_t sim_seed = 0, BackendKind preferred_backend = BackendKind::kCpu);
   ~ServerImpl();
@@ -446,8 +449,10 @@ class ServerImpl {
   // lanes in Phase 2. That was already a torn-frame source; with Phase 1 now re-pointing the
   // consumer's buffer members (see FrameBufferPool) it would be a pointer-level race, so the
   // pass is made mutually exclusive. Outer lock of the two — always taken BEFORE
-  // consumer_mutex_, never while holding it.
+  // consumer_mutex_, never while holding it. Consumer reuse takes it too: ResetWith/Reset
+  // write configuration and frozen statistics still read by Phase 2.
   std::mutex do_snapshot_mutex_;
+  ServerSnapshotTestHooks* snapshot_test_hooks_ = nullptr;
 
   // Scratch for DoSnapshot Phase 2's composite pass, and used nowhere else. It was a
   // local std::vector inside the per-consumer loop, i.e. one W*H*3 float allocation and
@@ -1325,14 +1330,6 @@ Error ServerImpl::CommitConfig(const nlohmann::json& config_json, bool* out_reus
   // 1-bit classes") still triggers a rebuild. Orthogonal to the per-renderer
   // NeedsRebuild() layout check below.
   bool class_table_changed = NeedsRebuild(active_class_table_, class_table);
-  active_class_table_ = class_table;
-  // task-339.4: publish the composite mode in lockstep with the class table.
-  // Even a reused consumer set (same class shape) may carry a new mode (or
-  // new per-class colors / visibility already carried by active_class_table_),
-  // so this is refreshed unconditionally. DoSnapshot reads it under
-  // consumer_mutex_; Stop() above has drained all workers so there is no
-  // concurrent DoSnapshot here.
-  active_composite_mode_ = composite_mode;
 
   bool can_reuse = !consumers_.empty() && !was_analysis && !class_table_changed &&
                    (old_renderers.size() == config_manager_.renderers_.size());
@@ -1354,7 +1351,19 @@ Error ServerImpl::CommitConfig(const nlohmann::json& config_json, bool* out_reus
   const SunParam reference_light =
       light.lamp_ ? SunParam{ light.lamp_->altitude_, light.lamp_->azimuth_, 0 } : light.param_;
   {
+    // Stop joins workers, but a reader may still be baking the previous snapshot.
+    // ResetWith/Reset also write configuration and snapshot metadata read in Phase 2.
+    // Only reuse needs to wait: a rebuild leaves the captured old consumers untouched.
+    std::unique_lock<std::mutex> snapshot_pass(do_snapshot_mutex_, std::defer_lock);
+    if (can_reuse) {
+      if (snapshot_test_hooks_ && snapshot_test_hooks_->before_reuse_) {
+        snapshot_test_hooks_->before_reuse_();
+      }
+      snapshot_pass.lock();
+    }
     std::lock_guard<TicketMutex> lock(consumer_mutex_);
+    active_class_table_ = class_table;
+    active_composite_mode_ = composite_mode;
     if (can_reuse) {
       // Reuse path: reset accumulators + update appearance fields
       auto it = config_manager_.renderers_.begin();
@@ -1429,6 +1438,7 @@ Error ServerImpl::CommitConfig(const nlohmann::json& config_json, bool* out_reus
     // above has drained all workers, so no in-flight batch reads a half-updated
     // epoch. Pinned to the reset action (not to CommitConfig entry) so a future
     // continue-same-config path would correctly leave the epoch unchanged.
+    std::lock_guard<TicketMutex> consumer_lock(consumer_mutex_);
     committed_epoch_.fetch_add(1, std::memory_order_release);
   }
 
@@ -1519,6 +1529,7 @@ Error ServerImpl::ContinueRun(size_t additional_ray_num) {
     // scene_generation_ stays: no queued batch survived the Stop() above to be told apart,
     // and a new generation would only make each worker flush per-generation state
     // (ray-allocation carry, device XYZ window) that is already fresh at Run() entry.
+    std::lock_guard<TicketMutex> consumer_lock(consumer_mutex_);
     committed_epoch_.fetch_add(1, std::memory_order_release);
   }
 
@@ -1537,8 +1548,8 @@ void ServerImpl::PublishEmptyFrame() {
     // The generation is NOT bumped: this is not a new snapshot, it is the absence of one.
     // A poller comparing generations sees "nothing new", and has_valid_data_ says stale.
     empty->snapshot_generation_ = snapshot_generation_;
+    empty->epoch_ = committed_epoch_.load(std::memory_order_acquire);
   }
-  empty->epoch_ = committed_epoch_.load(std::memory_order_acquire);
   empty->has_valid_data_ = false;
   StorePublished(std::move(empty));
 }
@@ -1664,6 +1675,7 @@ Error ServerImpl::StartRaypathAnalysis(const nlohmann::json& scene_json, const R
       active_ray_alloc_.reset();
     }
     scene_generation_.fetch_add(1);
+    std::lock_guard<TicketMutex> consumer_lock(consumer_mutex_);
     committed_epoch_.fetch_add(1, std::memory_order_release);
   }
   Start();
@@ -1704,6 +1716,7 @@ bool ServerImpl::DoSnapshot() {
   float snap_composite_background[3] = { 0.0f, 0.0f, 0.0f };
   uint64_t generation = 0;
   bool valid_data = false;
+  uint64_t content_epoch = 0;
   {
     std::lock_guard<TicketMutex> lock(consumer_mutex_);
     if (!snapshot_dirty_) {
@@ -1741,6 +1754,9 @@ bool ServerImpl::DoSnapshot() {
     std::copy(std::begin(composite_background_linear_), std::end(composite_background_linear_),
               std::begin(snap_composite_background));
     valid_data = has_ever_consumed_;
+    // Pixel identity belongs to the freeze, even if a commit finishes before assembly.
+    // Epoch writers take this lock too; later consumption cannot change this observation.
+    content_epoch = committed_epoch_.load(std::memory_order_acquire);
     snapshot_dirty_ = false;
     // Bumping the generation is the shared owner's responsibility (it once lived only
     // in the raw-xyz getter's Phase-1).
@@ -1749,6 +1765,9 @@ bool ServerImpl::DoSnapshot() {
     // to any one consumer accessor.
     snapshot_generation_++;
     generation = snapshot_generation_;
+  }
+  if (snapshot_test_hooks_ && snapshot_test_hooks_->after_freeze_) {
+    snapshot_test_hooks_->after_freeze_();
   }
   // Phase 1.5: pixel counting outside consumer_mutex_ (snapshot_xyz_ is stable here).
   for (const auto& c : snapshot_consumers) {
@@ -1767,7 +1786,7 @@ bool ServerImpl::DoSnapshot() {
   // overwrite (a std::move over cached_composite_results_) was the use-after-free.
   auto frame = std::make_shared<ResultFrame>();
   frame->snapshot_generation_ = generation;
-  frame->epoch_ = committed_epoch_.load(std::memory_order_acquire);
+  frame->epoch_ = content_epoch;
   frame->has_valid_data_ = valid_data;
   // The exposure anchor, read once per snapshot from the session's single AnchorConsumer.
   // PrepareSnapshot (Phase 1, under consumer_mutex_) already froze it, so this reads a
@@ -1902,23 +1921,23 @@ bool ServerImpl::DoSnapshot() {
 // The single result entry point. Materializes a pending snapshot (if any),
 // then hands out a share of the published frame.
 //
-// The two lifecycle fields are stamped HERE, from the live server state, rather than being
-// taken from the frame as built: has_valid_data_ / epoch_ are answers to "what is true of
-// this server now", not "what was true when these pixels were made". Stop() clears
-// has_ever_consumed_ and CommitConfig bumps committed_epoch_ WITHOUT producing a new
-// snapshot, and the old getters read both live on every call — the GUI poller's staleness
-// gates are built on exactly that. Re-stamping onto a shallow copy (cheap: every pixel
-// payload sits behind a shared_ptr) preserves it without making frames mutable.
+// The read-time epoch stays live for the lifecycle/poller contract. Validity can only
+// be downgraded from the frozen frame: a newer run consuming data cannot validate old
+// pixels. A shallow copy updates all lifecycle fields without mutating retained handles.
 std::shared_ptr<const ResultFrame> ServerImpl::AcquireResultFrame() {
   DoSnapshot();
   auto frame = LoadPublished();  // never null (see published_frame_)
+  if (snapshot_test_hooks_ && snapshot_test_hooks_->after_load_) {
+    snapshot_test_hooks_->after_load_();
+  }
 
   bool valid_data = false;
+  uint64_t epoch = 0;
   {
     std::lock_guard<TicketMutex> lock(consumer_mutex_);
-    valid_data = has_ever_consumed_;
+    epoch = committed_epoch_.load(std::memory_order_acquire);
+    valid_data = has_ever_consumed_ && frame->has_valid_data_ && frame->epoch_ == epoch;
   }
-  const uint64_t epoch = committed_epoch_.load(std::memory_order_acquire);
   if (frame->has_valid_data_ == valid_data && frame->epoch_ == epoch) {
     return frame;
   }
@@ -2970,6 +2989,17 @@ void ServerImpl::SetLogLevel(LogLevel level) {
 
 
 // =============== Server ===============
+ServerSnapshotTestHooks::ServerSnapshotTestHooks(Server& server, std::function<void()> after_freeze,
+                                                 std::function<void()> after_load, std::function<void()> before_reuse)
+    : impl_(server.impl_), after_freeze_(std::move(after_freeze)), after_load_(std::move(after_load)),
+      before_reuse_(std::move(before_reuse)) {
+  impl_->snapshot_test_hooks_ = this;
+}
+
+ServerSnapshotTestHooks::~ServerSnapshotTestHooks() {
+  impl_->snapshot_test_hooks_ = nullptr;
+}
+
 Server::Server() : impl_(std::make_shared<ServerImpl>()) {}
 
 Server::Server(int num_workers, uint32_t sim_seed, BackendKind preferred_backend)

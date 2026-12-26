@@ -332,6 +332,7 @@ set(LUMICE_LAYER_engine_FILES
   server/c_api_engine_internal.hpp
   server/server.cpp
   server/server.hpp
+  server/server_snapshot_test_hooks.hpp
 )
 
 set(LUMICE_LAYER_capi_FILES

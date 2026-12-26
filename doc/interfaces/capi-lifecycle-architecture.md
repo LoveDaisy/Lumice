@@ -209,12 +209,19 @@ tempted to reach back for a per-server cache.
   in the constructor — see `server.hpp:210–222`).
 - **Internal**: `ServerImpl::AcquireResultFrame()` (`server.cpp:843–863`) calls `DoSnapshot()`
   (`server.cpp:703`, itself serialized by `do_snapshot_mutex_`), then loads the currently
-  published frame (`LoadPublished()`, `std::atomic_load`) and re-stamps `has_valid_data_` /
-  `epoch_` from the live `has_ever_consumed_` / `committed_epoch_` onto a shallow copy if either
-  has moved since the frame was built — a cheap shallow copy, because every pixel payload behind
-  it sits behind its own `shared_ptr` (see the `ResultFrame` struct doc, `server.hpp:189–208`).
+  published frame (`LoadPublished()`, `std::atomic_load`). Pixel origin is captured with
+  the pixels under `consumer_mutex_` in Phase 1, never during assembly. Acquisition samples
+  consumed state and the current epoch under that same lock; all epoch writers use it too.
+  It reports valid data only when the frozen frame was valid, its epoch matches the current
+  epoch, and the run has consumed data. New consumption cannot validate an old publication.
+  The live epoch and this validity are copied into the frame and every XYZ row when needed.
+  This is a cheap shallow copy: every pixel payload sits behind its own `shared_ptr` (see the `ResultFrame` struct doc, `server.hpp:189–208`).
   Two frames acquired back to back, or from two different threads, are fully independent: neither
   affects the other's contents or lifetime.
+  Consumer reuse takes `do_snapshot_mutex_` before `consumer_mutex_`: `ResetWith` and
+  `Reset` mutate configuration and snapshot statistics that Phase 2 still reads. A rebuild
+  needs only `consumer_mutex_`, because the in-flight snapshot retains the old consumers;
+  it may finish publishing after the new run starts, but acquisition marks it stale.
 
 #### `LUMICE_ReleaseResultFrame(frame)`
 
@@ -353,9 +360,10 @@ predicate is `has_valid_data && state == IDLE` (see `test/e2e/capi_runner.py`),
 so if `has_valid_data` never flips on an all-black run, the poller waits for
 valid data forever and times out (observed: 600 s hang).
 
-**Mechanism**. `has_valid_data` maps from the server flag `has_ever_consumed_`
-(`server.cpp` `ServerImpl::AcquireResultFrame`: `valid_data = has_ever_consumed_`). That flag
-is set when a batch is consumed in `ConsumeData`. Each produced batch carries
+**Mechanism**. `has_ever_consumed_` is set when a batch is consumed in `ConsumeData`.
+`AcquireResultFrame` additionally requires the frozen frame to have valid data and to belong
+to the current epoch. An earlier epoch's pixels remain invalid even after new data arrives.
+Each produced batch carries
 `root_ray_count_ > 0`, which distinguishes it from the queue-shutdown sentinel
 (`rays_` empty AND `root_ray_count_ == 0`); the sentinel breaks the loop and is
 never treated as data.
@@ -403,7 +411,7 @@ false and no snapshot is ever prepared). It still does **not** call
 | `LUMICE_AcquireResultFrame` | Yes | `do_snapshot_mutex_` (serializes the two-phase snapshot pass) + `consumer_mutex_` (reads `has_ever_consumed_`) + atomic `published_frame_` load | Materializes a pending snapshot if any, then hands the caller an independent, reference-counted share of the published frame — see §9 |
 | `LUMICE_ReleaseResultFrame` | Per-handle | caller-owned handle lifetime + atomic `shared_ptr` control-block refcount | NULL-safe no-op. All reads and borrowed-pointer uses on one wrapper must finish before that wrapper is released exactly once. Distinct acquired wrappers may be read or released concurrently; the publication's pixels are freed only when its last holder releases. |
 | All `LUMICE_FrameGet*` functions | Yes while that frame handle remains live | none needed for immutable frame data | Multiple threads may read the same live wrapper, but `ReleaseResultFrame` on that wrapper must wait for every read and borrowed-pointer use to finish. |
-| `LUMICE_SetRaypathColors` / `LUMICE_SetNaturalVisible` | Yes* | `consumer_mutex_` (TicketMutex) | Display-time only: updates color/visible/solo/z-order/mode or natural visibility on the active class table, sets `snapshot_dirty_`. Never touches Stop/Start/`scene_generation_`/`committed_epoch_`/`consumers_`. *Safe vs `AcquireResultFrame`/`FrameGet*`, but NOT vs a concurrent `LUMICE_CommitScene` (same single-owner rule; the commit writes `active_class_table_` partly outside `consumer_mutex_`, a pre-existing race). |
+| `LUMICE_SetRaypathColors` / `LUMICE_SetNaturalVisible` | Yes* | `consumer_mutex_` (TicketMutex) | Display-time only: updates color/visible/solo/z-order/mode or natural visibility on the active class table, sets `snapshot_dirty_`. Never touches Stop/Start/`scene_generation_`/`committed_epoch_`/`consumers_`. *Safe vs `AcquireResultFrame`/`FrameGet*`. Concurrent control mutations, including `LUMICE_CommitScene`, remain outside the supported single-owner contract. |
 | `LUMICE_SetCompositeBackground` | Yes* | `consumer_mutex_` (TicketMutex) | Display-time only: updates the composite-path background linear RGB, sets `snapshot_dirty_`. Never touches Stop/Start/`scene_generation_`/`committed_epoch_`/`consumers_`. *Same caveat as `LUMICE_SetRaypathColors`: safe vs `AcquireResultFrame`/`FrameGet*`, not vs a concurrent `LUMICE_CommitScene`. |
 | `LUMICE_GetCrystalMesh` | Yes | — | No shared state (no `server` param; uses a local RNG per call) |
 | `LUMICE_ValidateRaypathText` | Yes | — | Pure function |
