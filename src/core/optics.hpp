@@ -32,6 +32,22 @@ class IceRefractiveIndex {
 };
 
 
+// Non-owning plane table for a crystal batch. The children are always
+// reflection first, then transmission (negative weight for TIR).
+struct CrystalPlanes {
+  explicit CrystalPlanes(const Crystal& crystal)
+      : normals(crystal.GetPolygonFaceNormal()), distances(crystal.GetPolygonFaceDist()),
+        count(crystal.PolygonFaceCount()) {}
+
+  void Split(const float* d, float weight, IdType face, float index, float* reflected, float& reflection,
+             float* transmitted, float& transmission) const;
+  IdType PropagateOne(const float* d, const float* p, IdType source, float* endpoint) const;
+
+  const float* normals;
+  const float* distances;
+  size_t count;
+};
+
 void HitSurface(const Crystal& crystal, float n, size_t num,                             // input
                 const float_bf_t d_in, const float_bf_t w_in, const id_bf_t to_face_in,  // input
                 float_bf_t d_out, float_bf_t w_out);                                     // output

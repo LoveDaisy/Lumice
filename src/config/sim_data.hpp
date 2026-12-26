@@ -129,7 +129,9 @@ struct RayBuffer {
   //
   // Both store the source's path when this buffer carries the column and drop
   // it otherwise; a batch source without the column contributes an empty path.
-  void EmplaceBack(RaySeg r, const RaypathRecorder& rec);
+  // A recycled scratch buffer may have more storage than the logical queue
+  // it represents. Apply the same single-slot reservation to that limit.
+  void EmplaceBack(RaySeg r, const RaypathRecorder& rec, size_t limit = kInfSize);
   void EmplaceBack(const RayBuffer& buffer, size_t start = 0, size_t len = kInfSize);
 
   RaySeg* rays() const;

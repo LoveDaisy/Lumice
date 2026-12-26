@@ -19,7 +19,7 @@ valid range, and sentinel values.
 
 | Field | Type | Semantics | Coordinate Space | Source |
 |-------|------|-----------|-----------------|--------|
-| `d_[3]` | `float[3]` | Ray direction (unit vector). | Crystal-local when `IsNormal()`; world-space after `CollectData` rotation for outgoing/TIR. | `RaySeg::d_` |
+| `d_[3]` | `float[3]` | Ray direction (unit vector). | Crystal-local when `IsNormal()`; world-space after `RouteExit` rotation for outgoing/TIR. | `RaySeg::d_` |
 | `p_[3]` | `float[3]` | Ray **end** point (not start point). | Same coordinate-space rule as `d_`. | `RaySeg::p_` |
 | `w_` | `float` | Ray weight (intensity fraction). Non-negative for live rays; `-1.0f` is the TIR/filter-termination sentinel. | — | `RaySeg::w_` |
 | `from_face_` | `IdType` | Polygon-face index the segment originated from (parent's `to_face_`). `kInvalidId` for the first segment of a chain. | — | `RaySeg::from_face_` |
@@ -49,7 +49,7 @@ buffer carries that column only where a path is read (§2).
 
 **Note (2026-05-28)**: `is_filter_dropped_` and `is_prior_filter_failed_`
 plus the anchor-lane machinery were removed. Filter-fail rays now terminate
-immediately in `CollectData` by reusing the TIR sentinel (`w_ = -1.0f`), so no
+immediately in `RouteExit` by reusing the TIR sentinel (`w_ = -1.0f`), so no
 cross-MS-layer "prior filter failed" flag needs to persist. See
 `doc/raypath/filter-architecture.md §6` (removal rationale) and `§7` (current branch table) for
 the authoritative post-removal semantics.
@@ -72,17 +72,50 @@ buffer-to-buffer batch overload copies previously validated slots and does not r
 
 ## §2 Ray Chain Construction & Traversal
 
-### all_data Layout
+### CPU hit scheduling
 
-`all_data` (`RayBuffer`) is the flat append-only store for all segments across all crystals
-and MS layers within one CPU simulation run. Segments are appended by `InitRayFirstMs`,
-`InitRayOtherMs`, and the hit-loop batch moves in `src/core/simulator.cpp`:
+The default CPU pool selects a schedule once per wavelength in
+`DefaultPoolSchedule`. Sun renders on macOS arm64 use `TraceOrderedSun` when
+the worker has no segment observer, analysis chain or colour gate. Physical
+filters, multiple scattering and adaptive allocation are supported. Other
+platforms and observed runs use `TraceCrystalHit`. Lamp needs its child
+selection and placement steps. The explicit `CpuTraceBackend` always uses
+the batch schedule. GPU tracing has its own dispatch.
 
-```
-all_data = [ init_segs_crystal_0 | init_segs_crystal_1 | ... |
-             hit1_children_c0    | hit1_children_c1    | ... |
-             hit2_children_c0    | ...                        ]
-```
+Both CPU schedules process one depth at a time, in parent order, reflection
+before transmission. They compact entry misses in the same swap order.
+`CrystalPlanes::Split` owns the optical pair. The two slab walks share the
+source sign test, `SlabFaceT`, strict nearest-face comparison and endpoint
+test. The batch walk scans a contiguous array of children per plane to
+retain vectorization. Ordered Sun skips scans for negative-weight and
+outward children and scans the planes of each remaining child in order.
+It avoids the strided gather and scatter and the full two-child array.
+The scalar walk trades away vectorization across children. Paired M2 Max
+and Ryzen 9950X runs motivated limiting it to Apple Silicon.
+
+`RouteExit` rotates to world space, applies the physical filter, tags colour
+when requested and draws once per accepted candidate, including at probability
+zero. It inserts continuations before the existing layer shuffle. Immediate
+Sun output uses the same wavelength emitter and allocation tally as batched
+output. Neither consumes random numbers. The stop flag and explicit hit
+budget are checked between depths, independently of recorder saturation.
+
+Ordered Sun alternates pointers to two worker buffers. Either child or both
+can survive. Each next-depth queue uses the first buffer's high-water
+capacity and the existing single-insertion rule that reserves its last
+slot, even when the other buffer is larger after a batch run. A fresh pair
+needs two active capacities instead of three. Reuse retains earlier peaks.
+A path is copied and extended only for an admitted survivor with another
+hit to run. An exit borrows the parent's complete path until routing ends.
+
+### Segment history
+
+`SegmentHistory` appends every launched root before miss compaction, then
+charges two segments per active parent, including TIR and rejected children.
+The count saturates at the worker's retained history capacity. Only a full
+history observer materializes these records in `all_data`. This count is
+independent of the emitted energy denominator, which charges the first
+layer's launches with their allocation corrections.
 
 ### `prev_ray_idx_` / `root_ray_idx_` Bookkeeping
 
@@ -90,7 +123,7 @@ all_data = [ init_segs_crystal_0 | init_segs_crystal_1 | ... |
   filter path, and consumers do not read it, and no current assignment turns hit-loop children into
   a parent-index linked list. It must not be used as one without restoring and testing that contract.
 - `InitRay_other_info` assigns `root_ray_idx_` from the entry segment's forthcoming `all_data`
-  position. `TraceRayBasicInfo` copies that value to reflect/refract children.
+  position. Both schedules copy that value to reflect/refract children.
 - `InitRayOtherMs` calls `InitRay_other_info` again, so the value names the root of the **current
   crystal trace**, not a root spanning the whole multi-scatter chain. Cross-layer analysis identity
   is carried separately by `RayBuffer::chain_ids_`.
@@ -99,7 +132,7 @@ all_data = [ init_segs_crystal_0 | init_segs_crystal_1 | ... |
 ### crystal_idx_ Chain-Aware Propagation
 
 `crystal_idx_` is set once per crystal trace in `InitRay_other_info` and propagated to both child
-segments in `TraceRayBasicInfo`. It identifies which `Crystal` instance in
+segments in both schedules. It identifies which `Crystal` instance in
 `SimData::crystals_[]` the segment belongs to.
 
 ### from_face_ / to_face_ Split
@@ -108,8 +141,8 @@ The `from_face_` / `to_face_` pair implements a linked-list of polygon faces alo
 
 1. **Entry segment** (`InitRay_p_fid`): `from_face_ = kInvalidId`, `to_face_` = sampled
    polygon face.
-2. **Hit-loop children** (`TraceRayBasicInfo`): each child's `from_face_` = parent's
-   `to_face_` (the face just hit); `to_face_` = result of `Propagate` (next face hit, or
+2. **Hit-loop children**: each child's `from_face_` = parent's
+   `to_face_` (the face just hit); `to_face_` = result of the slab walk (next face hit, or
    `kInvalidId` for outgoing/TIR).
 
 The source-face guard passed to `Propagate` uses the parent's `to_face_` via
@@ -144,17 +177,17 @@ a tracked destination.
 
 - `InitRay_other_info` calls `RecorderClear(i)` and appends the entry face with
   `RecorderAppend(i, crystal.GetFn(to_face_))`.
-- `TraceRayBasicInfo` copies each parent recorder to both child slots through
+- In batch mode, `TraceRayBasicInfo` copies each parent recorder to both child slots through
   `RayBuffer::RecorderFanOut`: two plain value copies, the same for a two-face path and a
   sixty-four-face one.
-- `FillRayOtherInfo` appends the next face for each child that hit one.
+- In batch mode, `FillRayOtherInfo` appends the next face for each child that hit one.
 - `RayBuffer::EmplaceBack` moves the segment and its parallel recorder together across hit-loop
   buffers.
 - Length is capped at `kMaxHits` (64). A full recorder ignores further appends; only the hit
   loop's last children reach a 65th face, and they never leave the crystal.
 
 Because a continuation pool stores no path, the analysis chain id of a continuing ray is folded at
-the hand-off, inside `CollectData`, from the path `buffer_data[1]` still holds; the pool receives
+the hand-off, inside `RouteExit`, from the path `buffer_data[1]` still holds; the pool receives
 the child id. The true exits of the same hit are folded by the caller in the same idx order, so
 the two intern points visit rays in one fixed order.
 
@@ -192,34 +225,19 @@ flag (`is_continue_`). The four states are **mutually exclusive and exhaustive**
 | Outgoing | `to_face_ == kInvalidId && w_ >= 0 && !is_continue_` | Ray exits crystal, passes filter (or no filter), does not continue to next MS. Emitted to output. |
 | Continue | `is_continue_` (implies `to_face_ == kInvalidId && w_ >= 0`) | Ray exits crystal and continues to next MS layer. |
 
-### Transition Rules in CollectData
+### Exit transitions
 
-`CollectData` (`src/core/simulator.cpp`) is the sole state-assignment function.
-For the authoritative post-scrum-237 branch table (filter-fail = `w_ = -1.0f`
-sentinel, ray terminates immediately, no anchor lane, no cross-layer
-"prior filter failed" flag), see `doc/raypath/filter-architecture.md §7`. That section is
-the single source of truth for the Design A branch table; this document does not
-duplicate it to avoid a second drift point.
-
-**Pre-loop reset** (pool-reuse guard): `is_continue_` is explicitly reset to
-`false` for every segment at the top of the `CollectData` loop.
-
-**Coordinate rotation**: outgoing candidates have `d_` and `p_` rotated from crystal-local to
-world space with `crystal_rot_.Apply` before the filter check. TIR segments are rotated in the
-preceding TIR branch. Normal segments remain in crystal-local coordinates (`CollectData` in
-`src/core/simulator.cpp`).
-
-**Routing after state assignment**:
-- `IsNormal()` → re-enters `buffer_data[0]` for the next hit iteration.
-- `IsContinue()` → appended to `init_data[1]` for the next MS layer.
-- `IsOutgoing()` → collected in the wavelength loop into `outgoing_*` vectors.
-- `IsTir()` (including filter-fail) → stays in `all_data` but is not emitted.
+Both `CollectData` and `SunWave::Transport` call `RouteExit` in
+`src/core/trace_ops.cpp`. See [the filter branch table](filter-architecture.md#7-collectdata-branch-table-design-a).
+Normal segments remain in crystal-local coordinates until their next hit.
+Materialized TIR segments rotate to world space for history. The ordered
+schedule only charges their count.
 
 ### Reset Points Summary
 
 | Field | Reset Location | Trigger |
 |-------|---------------|---------|
-| `is_continue_` | `CollectData` loop top | Every segment, every hit iteration |
+| `is_continue_` | `CollectData` or `SunWave::Transport` | Every segment, every hit iteration |
 | `is_continue_` | `InitRayOtherMs` step 1.4 | Pool-reuse guard for MS layer entry |
 | Raypath recorder | `InitRay_other_info` | Each crystal initialization |
 
@@ -234,13 +252,13 @@ analysis chain id. This preserves the `sizeof(RaySeg) == 96` hot-loop invariant.
 
 ### FilterSpec::Check Preconditions
 
-`FilterSpec::Check(const RaySeg& ray, const RaypathRecorder& rec)` is called inside `CollectData`
+`FilterSpec::Check(const RaySeg& ray, const RaypathRecorder& rec)` is called inside `RouteExit`
 for outgoing candidates. At the call:
 
 1. **Coordinate space**: `ray.d_` and `ray.p_` have already been rotated to world space through
    `crystal_rot_.Apply()`.
-2. **Raypath**: `rec` is `buffer_data[1].RecorderAt(idx)`: the ray's whole face sequence for the
-   current crystal, up to `kMaxHits` faces, carried inside the recorder itself.
+2. **Raypath**: `rec` holds the whole current-crystal sequence up to `kMaxHits`.
+   The batch child owns it. An ordered exit borrows it from the active parent.
 3. **Segment kind**: `to_face_ == kInvalidId && w_ >= 0` (outgoing candidate).
 
 The segment and recorder are one logical input even though they occupy separate arrays. Calling a

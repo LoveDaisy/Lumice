@@ -1,6 +1,7 @@
 #include "optics.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 
 #include "core/math.hpp"
@@ -14,14 +15,26 @@ float GetReflectRatio(float delta, float rr) {
   return lm_optics::GetReflectRatio(delta, rr);
 }
 
-// NOLINTNEXTLINE(readability-function-size)
+void CrystalPlanes::Split(const float* d, float weight, IdType face, float index, float* reflected, float& reflection,
+                          float* transmitted, float& transmission) const {
+  assert(face < count);
+  const float* normal = normals + face * 3;
+  const float cosine = Dot3(d, normal);
+  const float rr = cosine > 0 ? index : 1.0f / index;
+  const float delta = (1.0f - rr * rr) / (cosine * cosine) + rr * rr;
+  const bool tir = delta <= 0.0f;
+  reflection = GetReflectRatio(std::max(delta, 0.0f), rr) * weight;
+  transmission = tir ? -1 : weight - reflection;
+  for (int j = 0; j < 3; ++j) {
+    reflected[j] = d[j] - 2 * cosine * normal[j];
+    transmitted[j] = tir ? reflected[j] : rr * d[j] - (rr - std::sqrt(delta)) * cosine * normal[j];
+  }
+}
+
 void HitSurface(const Crystal& crystal, float n, size_t num,                             // input
                 const float_bf_t d_in, const float_bf_t w_in, const id_bf_t to_face_in,  // input
                 float_bf_t d_out, float_bf_t w_out) {                                    // output
-  // Polygon-face normals are equivalent to per-triangle normals (Build matches
-  // by dot > 1 - 1e-3) but indexed by polygon face — matches RaySeg::to_face_.
-  const auto* poly_norm = crystal.GetPolygonFaceNormal();
-
+  const CrystalPlanes planes(crystal);
   for (size_t i = 0; i < num; i++) {
     if (to_face_in[i] == kInvalidId) {
       // No valid hit face — zero both output weights (and leave directions unchanged).
@@ -29,29 +42,61 @@ void HitSurface(const Crystal& crystal, float n, size_t num,                    
       w_out[2 * i + 1] = 0.0f;
       continue;
     }
-    const float* tmp_dir = d_in.Ptr(i);
-    const float* tmp_norm = poly_norm + to_face_in[i] * 3;
-
-    float cos_theta = Dot3(tmp_dir, tmp_norm);
-    float rr = cos_theta > 0 ? n : 1.0f / n;
-    float d = (1.0f - rr * rr) / (cos_theta * cos_theta) + rr * rr;
-
-    bool is_total_reflected = d <= 0.0f;
-
-    w_out[2 * i + 0] = GetReflectRatio(std::max(d, 0.0f), rr) * w_in[i];
-    w_out[2 * i + 1] = is_total_reflected ? -1 : w_in[i] - w_out[2 * i + 0];
-
-    float* tmp_dir_reflection = d_out.Ptr(i * 2 + 0);
-    float* tmp_dir_refraction = d_out.Ptr(i * 2 + 1);
-    for (int j = 0; j < 3; j++) {
-      tmp_dir_reflection[j] = tmp_dir[j] - 2 * cos_theta * tmp_norm[j];  // Reflection
-      tmp_dir_refraction[j] = is_total_reflected ?
-                                  tmp_dir_reflection[j] :
-                                  rr * tmp_dir[j] - (rr - std::sqrt(d)) * cos_theta * tmp_norm[j];  // Refraction
-    }
+    planes.Split(d_in.Ptr(i), w_in[i], to_face_in[i], n, d_out.Ptr(2 * i), w_out[2 * i], d_out.Ptr(2 * i + 1),
+                 w_out[2 * i + 1]);
   }
 }
 
+namespace {
+constexpr float kNoHit = 1e30f;
+
+bool LeavesSource(const float* d, const float* normals, int source) {
+  if (source < 0) {
+    return false;
+  }
+  const auto* n = normals + 3 * source;
+  return d[0] * n[0] + d[1] * n[1] + d[2] * n[2] > 0.0f;
+}
+
+// Strict comparison preserves polygon order at equal distances.
+void ConsiderPlane(float t, int face, float& best, int& selected) {
+  if (t < best) {
+    best = t;
+    selected = face;
+  }
+}
+
+// Allow t near zero at a different face (TIR at an edge), never at the source.
+IdType FinishSlab(bool outward, int source, int face, float t, float px, float py, float pz, float dx, float dy,
+                  float dz, float* endpoint) {
+  const float threshold = source >= 0 && face != source ? -math::kFloatEps : math::kFloatEps;
+  if (!outward && face >= 0 && t > threshold) {
+    endpoint[0] = px + t * dx;
+    endpoint[1] = py + t * dy;
+    endpoint[2] = pz + t * dz;
+    return static_cast<IdType>(face);
+  }
+  endpoint[0] = px;
+  endpoint[1] = py;
+  endpoint[2] = pz;
+  return kInvalidId;
+}
+}  // namespace
+
+IdType CrystalPlanes::PropagateOne(const float* d, const float* p, IdType source, float* endpoint) const {
+  const int src = source == kInvalidId ? -1 : source;
+  const bool outward = LeavesSource(d, normals, src);
+  float best = kNoHit;
+  int selected = -1;
+  if (!outward) {
+    for (size_t i = 0; i < count; ++i) {
+      const auto* n = normals + 3 * i;
+      const float t = lm_traversal::SlabFaceT(d[0], d[1], d[2], p[0], p[1], p[2], n[0], n[1], n[2], distances[i]);
+      ConsiderPlane(t, static_cast<int>(i), best, selected);
+    }
+  }
+  return FinishSlab(outward, src, selected, best, p[0], p[1], p[2], d[0], d[1], d[2], endpoint);
+}
 
 constexpr size_t kMaxSlabRays = 128;
 // Chunk boundary in Propagate() must be a multiple of the position-sharing
@@ -84,7 +129,7 @@ static void PropagateSlab(const Crystal& crystal, size_t num, size_t step, const
     px[i] = p[0];
     py[i] = p[1];
     pz[i] = p[2];
-    t_far[i] = 1e30f;
+    t_far[i] = kNoHit;
     far_face[i] = -1;
     IdType src_id = from_face_in[i / step];
     src_poly[i] = (src_id != kInvalidId) ? static_cast<int>(src_id) : -1;
@@ -97,11 +142,7 @@ static void PropagateSlab(const Crystal& crystal, size_t num, size_t step, const
     // cuda_trace_backend.cu) — see traversal_shared.h. The scatter-back loop
     // turns this flag into an exit. Rays with no source face (src_poly < 0,
     // initial entry rays) are not classified and keep the plain slab path.
-    outward[i] = false;
-    if (src_poly[i] >= 0) {
-      const float* n_src = pn + src_poly[i] * 3;
-      outward[i] = dx[i] * n_src[0] + dy[i] * n_src[1] + dz[i] * n_src[2] > 0.0f;
-    }
+    outward[i] = LeavesSource(d, pn, src_poly[i]);
   }
 
   // Face-outer, ray-inner: find minimum t among exit faces (denom > eps)
@@ -147,10 +188,7 @@ static void PropagateSlab(const Crystal& crystal, size_t num, size_t step, const
     // preserved for the inner loop to remain vectorisable.
     for (size_t i = 0; i < num; i++) {
       float t = lm_traversal::SlabFaceT(dx[i], dy[i], dz[i], px[i], py[i], pz[i], nx, ny, nz, fd);
-      if (t < t_far[i]) {
-        t_far[i] = t;
-        far_face[i] = static_cast<int>(fi);
-      }
+      ConsiderPlane(t, static_cast<int>(fi), t_far[i], far_face[i]);
     }
   }
 
@@ -169,34 +207,8 @@ static void PropagateSlab(const Crystal& crystal, size_t num, size_t step, const
     // batch preserves the vectorisable SoA shape, and a per-ray early skip
     // would break it. Only this scatter point discards the outward ray's slab
     // result; do not "simplify" it into a per-ray skip inside the face loop.
-    if (outward[i]) {
-      out_pt[0] = px[i];
-      out_pt[1] = py[i];
-      out_pt[2] = pz[i];
-      *out_face = kInvalidId;
-      continue;
-    }
-
-    // Use relaxed threshold for non-source faces to accept t≈0 TIR-edge hits.
-    // Source face keeps +kFloatEps to prevent self-selection. With the birth
-    // classification above, an inward child (denom_src ≤ 0 < kSlabEps) never
-    // offers its source plane as a slab candidate — SlabFaceT's denominator
-    // gate excludes it — so the source-face +eps branch below is structurally
-    // dead for src_poly >= 0 and survives only as the defensive path for
-    // src_poly == -1 (no source face to classify against).
-    float eps_thr = (src_poly[i] >= 0 && far_face[i] != src_poly[i]) ? -math::kFloatEps : math::kFloatEps;
-    if (far_face[i] >= 0 && t_far[i] > eps_thr) {
-      float t = t_far[i];
-      out_pt[0] = px[i] + t * dx[i];
-      out_pt[1] = py[i] + t * dy[i];
-      out_pt[2] = pz[i] + t * dz[i];
-      *out_face = static_cast<IdType>(far_face[i]);
-    } else {
-      out_pt[0] = px[i];
-      out_pt[1] = py[i];
-      out_pt[2] = pz[i];
-      *out_face = kInvalidId;
-    }
+    *out_face =
+        FinishSlab(outward[i], src_poly[i], far_face[i], t_far[i], px[i], py[i], pz[i], dx[i], dy[i], dz[i], out_pt);
   }
 }
 

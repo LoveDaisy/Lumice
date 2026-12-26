@@ -549,47 +549,18 @@ RayBuffer AllocateAllData(const SceneConfig& config, size_t ray_num) {
 
 // Single owner of the hit-loop buffer-pair capacity contract.
 //
-// The pair is a producer/consumer ping-pong: buffer_data[0] holds the rays that
-// enter a hit, buffer_data[1] receives their two-child fan-out (reflect +
-// refract), and CollectData feeds the surviving children back into
-// buffer_data[0] for the next hit. So the sizes are NOT independent —
-// buffer_data[1] must be able to absorb 2x whatever buffer_data[0] can hold.
-//
-// Until this function existed both were reset to `ray_num * 2` at the call
-// site, which sized buffer_data[1] for the NOMINAL fan-out (`curr_ray_num` is
-// capped by geom_clock_, so `2 * curr_ray_num <= 2 * ray_num` fits exactly) and
-// left ZERO margin. The nominal case rests on an assumption nothing enforces:
-// that each parent yields at most one "normal" child (the reflected one stays
-// inside, the refracted one exits). A single ray violating it — a grazing /
-// near-edge hit whose refracted child still finds a next face — pushed
-// buffer_data[0].size_ to curr_ray_num + 1, and the next hit's fan-out then
-// wrote 2 slots past the end of buffer_data[1]'s rays_/recorders_/components_
-// arrays. Measured: LUMICE_DISPATCH_RAY_NUM=32 on an ms-1 scene reached
-// batch=33 with both capacities at 64, corrupting the adjacent heap and
-// surfacing much later as a wild slot index in the recorder overflow storage
-// the buffer pair then owned. The crash was dispatch-size-dependent for exactly
-// this reason: curr_ray_num = min(geom_clock_, ...) = min(32, ray_num), so only
-// ray_num <= 32 hit the zero-margin regime; larger batches got
-// 2 * ray_num - 64 slots of accidental slack and survived.
-//
-// The bound below closes that: RayBuffer::EmplaceBack's `size_ + 1 < capacity_`
-// guard caps buffer_data[0].size_ at capacity_ - 1, so a fan-out needs at most
-// 2 * capacity_ - 2 slots, which twice buffer_data[0]'s capacity covers with two
-// slots to spare. The relationship holds regardless of how many extra normal
-// children a hit produces, and no ray is dropped to achieve it.
-//
-// Both halves track face sequences: the hit loop writes them here and the
-// filter, colour pass and chain fold read them from here.
-//
-// Both the default CPU workers and CpuTraceBackend call this helper, so their
-// workspace pairs share the same capacity bound.
-void ResetHitLoopBuffers(RayBuffer buffer_data[2], size_t ray_num, bool chain_id_enabled) {
+// The batch schedule writes two children per parent through unchecked
+// strided views. A grazing ray can leave BOTH children active, so the
+// nominal launch size is not a bound on later waves. Size fan-out from
+// the actual high-water input capacity. Ordered Sun writes only through
+// checked single-ray insertion, with that same active limit on both sides.
+void ResetHitLoopBuffers(RayBuffer buffer_data[2], size_t ray_num, bool chain_id_enabled, HitSchedule schedule) {
   buffer_data[0].Reset(ray_num * 2, chain_id_enabled);
   // Read the capacity back rather than recomputing `ray_num * 2`: Reset is
   // grow-never-shrink, so a buffer recycled from a larger batch keeps the
   // larger capacity, and the invariant must hold against the capacity that
   // actually bounds buffer_data[0].size_.
-  buffer_data[1].Reset(buffer_data[0].capacity_ * 2, chain_id_enabled);
+  buffer_data[1].Reset(buffer_data[0].capacity_ * (schedule == HitSchedule::kBatch ? 2 : 1), chain_id_enabled);
 }
 
 
@@ -681,131 +652,176 @@ void FillRayOtherInfo(const Crystal& curr_crystal, RayBuffer buffer_data[2]) {
 }
 
 
-// Design A filter semantics: filter-fail = ray terminates (not outgoing, not continue).
-// See doc/raypath/raypath-rayseg-architecture.md §3 for the segment state-machine transition rules.
-//
-// Multi-group implementation (per-symmetry groups): `color_groups`
-// carries one entry per distinct color-predicate symmetry value at this
-// placement. Physical filter check + prob roll still happen exactly once per
-// ray (outside the group loop) so RNG order is invariant to color-config
-// changes. Each group contributes its matched summand bits into the ray's
-// mask via OR; distinct groups are additive.
-// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+void CompactEntryMisses(RayBuffer& active) {
+  // History already counts all launched roots. Preserve the swap order,
+  // which determines the next assignment of continuation draws.
+  for (size_t i = 0; i < active.size_;) {
+    if (active[i].w_ == 0 && active[i].to_face_ == kInvalidId) {
+      active.SwapRayWithRecorder(i, active.size_ - 1);
+      --active.size_;
+    } else {
+      ++i;
+    }
+  }
+}
+
+namespace {
+uint64_t ColorBits(const std::vector<ColorSpecGroup>& groups, const RaySeg& r, const RaypathRecorder& rec) {
+  uint64_t produced = 0;
+  for (const auto& g : groups) {
+    if (g.spec == nullptr || g.bits == nullptr) {
+      continue;
+    }
+    uint64_t summand_mask = 0;
+    (void)g.spec->CheckSummandMask(r, rec, &summand_mask);
+    if (summand_mask == 0) {
+      continue;
+    }
+    const std::vector<uint8_t>& cb = *g.bits;
+    for (size_t k = 0; k < cb.size() && k < 64; k++) {
+      if ((summand_mask & (1ull << k)) != 0) {
+        uint8_t bit = cb[k];
+        if (bit < ComponentTable::kMaxBits) {
+          produced |= (1ull << bit);
+        }
+      }
+    }
+  }
+  return produced;
+}
+
+// A materialized child can carry observation columns. A transient child
+// borrows its parent's path and has no mask or analysis consumer.
+struct ExitColumns {
+  RayBuffer& children;
+  size_t index;
+  const std::vector<ColorSpecGroup>* colors;
+  const ChainIdLayerContext* chain;
+};
+
+// The only world-frame filter and probability draw. A rejected exit uses
+// the same negative sentinel as TIR in a materialized history.
+void RouteExit(RandomNumberGenerator& rng, const MsInfo& ms, const FilterSpec* filter, RaySeg& ray,
+               const RaypathRecorder& path, RayBuffer& pool, const ExitColumns* columns) {
+  ray.crystal_rot_.Apply(ray.d_);
+  ray.crystal_rot_.Apply(ray.p_);
+  if (ray.IsTir()) {
+    return;
+  }
+  if (filter && !filter->Check(ray, path)) {
+    ray.w_ = -1.0f;
+    return;
+  }
+  if (columns && columns->colors) {
+    auto& children = columns->children;
+    const auto i = columns->index;
+    const auto bits = ColorBits(*columns->colors, ray, path);
+    if (bits) {
+      children.SetComponent(i, children.ComponentAt(i) | bits);
+    }
+  }
+  ray.is_continue_ = rng.GetUniform() < ms.prob_;
+  if (!ray.IsContinue()) {
+    return;
+  }
+  const size_t dst = pool.size_;
+  pool.EmplaceBack(ray, path);
+  if (pool.size_ == dst) {
+    return;
+  }
+  pool.SetComponent(dst, columns ? columns->children.ComponentAt(columns->index) : 0);
+  // Intern only after insertion succeeds. The continuation pool carries no path.
+  if (columns && columns->children.HasChainIds()) {
+    const auto& children = columns->children;
+    const auto i = columns->index;
+    pool.SetChainId(dst, columns->chain ? InternRayChainId(*columns->chain, children, i) : children.ChainIdAt(i));
+  }
+}
+}  // namespace
+
 void CollectData(RandomNumberGenerator& rng, const MsInfo& ms_info, const FilterSpec* spec,  // input
                  RayBuffer* buffer_data, RayBuffer* init_data,                               // output
                  const std::vector<ColorSpecGroup>* color_groups,                            // input
                  const ChainIdLayerContext* chain_ctx) {                                     // input
-  // Raypath-analysis foundation: whether the per-ray chain id rides along
-  // with the mask on the two explicit hand-offs below. Hoisted: a per-buffer
-  // constant, and the disabled path must not pay a per-ray branch.
-  const bool carry_chain_ids = buffer_data[1].HasChainIds();
-  for (size_t idx = 0; idx < buffer_data[1].size_; idx++) {
-    auto& r = buffer_data[1][idx];
-    const auto& rec = buffer_data[1].RecorderAt(idx);
-    // Explicit reset: guard against stale bool from pool-reused buffer slots.
-    r.is_continue_ = false;
-
-    if (r.w_ < 0) {
-      // 0. Total reflection — rotate to world space.
-      r.crystal_rot_.Apply(r.d_);
-      r.crystal_rot_.Apply(r.p_);
-    } else if (r.to_face_ == kInvalidId) {
-      // 1. Outgoing candidates. Rotate to world space first so filter operates in world coordinates.
-      r.crystal_rot_.Apply(r.d_);
-      r.crystal_rot_.Apply(r.p_);
-
-      // Design 2: gate decision is pure `spec->Check()` (physical filter);
-      // color predicates are a SEPARATE `color_spec->MatchSummandMask()` pass
-      // evaluated only AFTER the physical filter admits the ray. The two
-      // predicates are decoupled — physical filter decides survival, color
-      // spec decides tagging (never touches `w_` / `is_continue_`).
-      bool filter_pass = (spec == nullptr) ? true : spec->Check(r, rec);
-      if (filter_pass) {
-        // Non-destructive color pass: for each symmetry-group color spec,
-        // evaluate its per-summand mask and OR the mapped bits into the ray's
-        // carried mask. Zero-cost when color_groups is null / empty (AC3).
-        if (color_groups != nullptr && !color_groups->empty()) {
-          uint64_t produced = 0;
-          for (const auto& g : *color_groups) {
-            if (g.spec == nullptr || g.bits == nullptr) {
-              continue;
-            }
-            uint64_t summand_mask = 0;
-            (void)g.spec->CheckSummandMask(r, rec, &summand_mask);
-            if (summand_mask == 0) {
-              continue;
-            }
-            const std::vector<uint8_t>& cb = *g.bits;
-            for (size_t k = 0; k < cb.size() && k < 64; k++) {
-              if ((summand_mask & (1ull << k)) != 0) {
-                uint8_t bit = cb[k];
-                if (bit < ComponentTable::kMaxBits) {
-                  produced |= (1ull << bit);
-                }
-              }
-            }
-          }
-          if (produced != 0) {
-            buffer_data[1].SetComponent(idx, buffer_data[1].ComponentAt(idx) | produced);
-          }
-        }
-        if (rng.GetUniform() < ms_info.prob_) {
-          // 1.1 filter-pass + prob-pass → continue to next MS level.
-          r.is_continue_ = true;
-        }
-        // 1.2 filter-pass + prob-fail → emit outgoing (IsOutgoing() = true).
-      } else {
-        // 1.3 filter-fail → ray terminates. Reuse TIR sentinel (w_<0) so the ray
-        // is excluded from IsOutgoing() and IsContinue(). Direction/position are
-        // already in world space from the Apply() above, matching real-TIR layout.
-        r.w_ = -1.0f;
-      }
-    }
-    // 2. Normal rays (to_face_ != kInvalidId && w_ >= 0) stay in crystal-local coordinates.
-
-    // Component hand-off: capture the source mask once. Single-ray EmplaceBack
-    // deliberately does not touch components_ (its signature stays untouched
-    // to avoid ripple-changing every caller); the mask hand-off is explicit
-    // here so T2 has an obvious insertion point for the "OR in this layer's
-    // hit bits" step and so pool-reused destination slots don't leak stale
-    // values from earlier iterations.
-    uint64_t src_component = buffer_data[1].ComponentAt(idx);
-    // The chain id is handed over VERBATIM to the next hit: within a layer it
-    // never changes. For a continuation the child id is interned over the
-    // carried parent at the second site below, through `chain_ctx` (the crystal
-    // and symmetry settings live in the context, not in this function).
-    const uint32_t src_chain_id = carry_chain_ids ? buffer_data[1].ChainIdAt(idx) : 0u;
-    if (r.IsNormal()) {
-      size_t dst_idx = buffer_data[0].size_;  // read before EmplaceBack mutates size_.
-      buffer_data[0].EmplaceBack(r, rec);
-      // EmplaceBack loses one slot when size_+1==capacity_ — replay that guard
-      // so we don't SetComponent past size_. size_ moved iff the ray was
-      // actually appended.
-      if (buffer_data[0].size_ > dst_idx) {
-        buffer_data[0].SetComponent(dst_idx, src_component);
-        if (carry_chain_ids) {
-          buffer_data[0].SetChainId(dst_idx, src_chain_id);
+  auto& children = buffer_data[1];
+  auto& next = buffer_data[0];
+  for (size_t i = 0; i < children.size_; ++i) {
+    auto& ray = children[i];
+    const auto& path = children.RecorderAt(i);
+    ray.is_continue_ = false;
+    if (ray.IsTir() || ray.to_face_ == kInvalidId) {
+      const ExitColumns columns{ children, i, color_groups, chain_ctx };
+      RouteExit(rng, ms_info, spec, ray, path, init_data[1], &columns);
+    } else if (ray.IsNormal()) {
+      const size_t dst = next.size_;
+      next.EmplaceBack(ray, path);
+      if (next.size_ > dst) {
+        next.SetComponent(dst, children.ComponentAt(i));
+        if (children.HasChainIds()) {
+          next.SetChainId(dst, children.ChainIdAt(i));
         }
       }
     }
-    if (r.IsContinue()) {
-      size_t dst_idx = init_data[1].size_;
-      init_data[1].EmplaceBack(r, rec);
-      if (init_data[1].size_ > dst_idx) {
-        init_data[1].SetComponent(dst_idx, src_component);
-        if (carry_chain_ids) {
-          // Raypath-analysis intern point #1 — continuation hand-off. The
-          // continuation pool carries no face sequence, so the ray's chain id
-          // is folded here from the path buffer_data[1] still holds; what
-          // crosses the MS-layer boundary is the child id. Only a ray the pool
-          // actually took is folded, so a ray it had no room for is not
-          // interned and takes no table entry. Without a fold context the
-          // carried id crosses verbatim.
-          init_data[1].SetChainId(
-              dst_idx, chain_ctx != nullptr ? InternRayChainId(*chain_ctx, buffer_data[1], idx) : src_chain_id);
-        }
+  }
+}
+
+void detail::SunWave::Transport(const RaySeg& parent, const RaypathRecorder& path, const float directions[2][3],
+                                const float weights[2]) const {
+  for (size_t branch = 0; branch < 2; ++branch) {
+    if (weights[branch] < 0) {
+      continue;
+    }
+    RaySeg child = parent;
+    child.prev_ray_idx_ = 0;  // Match the unused legacy slot of a materialized child.
+    child.is_continue_ = false;
+    child.from_face_ = parent.to_face_;
+    child.w_ = weights[branch];
+    std::copy_n(directions[branch], 3, child.d_);
+    child.to_face_ = planes.PropagateOne(child.d_, parent.p_, child.from_face_, child.p_);
+    if (child.to_face_ == kInvalidId) {
+      RouteExit(rng, spec.ms, spec.filter, child, path, continuations, nullptr);
+      if (child.IsOutgoing() || child.IsContinue()) {
+        accept(child, path);
+      }
+    } else if (child.IsNormal() && next) {
+      // Both branches can survive. Copy a path only for an admitted
+      // next-hit child. Exits and last-hit survivors need no new path.
+      const size_t dst = next->size_;
+      next->EmplaceBack(child, path, limit);
+      if (next->size_ > dst) {
+        next->RecorderAppend(dst, spec.crystal.GetFn(child.to_face_));
       }
     }
+  }
+}
+
+void TraceOrderedSun(RandomNumberGenerator& rng, const CrystalHitSpec& spec, RayBuffer buffers[2],
+                     RayBuffer& continuations, SegmentHistory history, size_t max_hits, const std::atomic_bool& stop,
+                     const SunEventSink& accept) {
+  assert(!spec.colors && !spec.chain && !buffers[0].HasChainIds());
+  const CrystalPlanes planes(spec.crystal);
+  auto* active = &buffers[0];
+  auto* next = &buffers[1];
+  // The second allocation may be larger after a materialized batch. Never
+  // swap owners or let that change the number of rays admitted on odd hits.
+  const size_t limit = active->capacity_;
+  assert(next->capacity_ >= limit);
+  for (size_t hit = 0; hit < max_hits && !stop && !active->Empty(); ++hit) {
+    if (hit == 0 && spec.compact_entry_misses) {
+      CompactEntryMisses(*active);
+    }
+    history.Count(2 * active->size_);
+    next->size_ = 0;
+    const detail::SunWave wave{ rng, spec, planes, continuations, accept, hit + 1 < max_hits ? next : nullptr, limit };
+    for (size_t i = 0; i < active->size_; ++i) {
+      const auto& parent = (*active)[i];
+      const auto& path = active->RecorderAt(i);
+      float directions[2][3], weights[2];
+      planes.Split(parent.d_, parent.w_, parent.to_face_, spec.refractive_index, directions[0], weights[0],
+                   directions[1], weights[1]);
+      wave.Transport(parent, path, directions, weights);
+    }
+    std::swap(active, next);
   }
 }
 

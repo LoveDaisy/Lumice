@@ -1096,12 +1096,17 @@ void VerifyChainsAgainstTheRaysOwnSegments(const SimData& sd, const RayBuffer& a
       }
       const double entry_d[3] = { entry_seg.d_[0], entry_seg.d_[1], entry_seg.d_[2] };
       const double entry_weight = test_support::ComputeEntryWeight(sd.crystals_[layer].CfGeom(), entry_d);
-      const double crossing_w = entry_weight > 0.0 ? entry_seg.w_ / entry_weight : 0.0;
+      if (!(entry_weight > 0.0)) {
+        ADD_FAILURE() << "ray " << k << " has invalid entry weight " << entry_weight;
+        broken = true;
+        break;
+      }
+      const double crossing_w = entry_seg.w_ / entry_weight;
       const auto& candidates = continuation_by_w[layer - 1];
       const double stored_w = entry_seg.w_;
       const double step =
           static_cast<double>(std::nextafter(entry_seg.w_, std::numeric_limits<float>::infinity())) - stored_w;
-      const double tol = std::max(4.0 * step, kCrossingRelTol * crossing_w);
+      const double tol = std::max(4.0 * step, kCrossingRelTol * stored_w);
       auto it = candidates.lower_bound((stored_w - tol) / entry_weight);
       const auto end = candidates.upper_bound((stored_w + tol) / entry_weight);
       if (it == end) {
