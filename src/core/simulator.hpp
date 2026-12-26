@@ -194,6 +194,10 @@ class Simulator {
   // `seeded_` idempotency contract. Exposed for unit tests only.
   uint32_t GetEffectiveSeed() const { return effective_seed_; }
 
+  // Read after joining Run(). Counts roots dispatched to the ordered hit
+  // loop, including continuation layers and entries compacted away at hit 0.
+  size_t OrderedSunRootsForTest() const { return ordered_sun_roots_; }
+
   // Observation hook for the legacy CPU path's per-batch `all_data` buffer,
   // invoked SYNCHRONOUSLY on the simulator's own thread at the point the batch
   // is sealed, just before the SimData is queued. Exposed for unit tests only:
@@ -411,6 +415,7 @@ class Simulator {
   // See SetContinuationIndex. Exchanged back to 0 at Run() entry.
   std::atomic<uint32_t> continuation_index_{ 0 };
 
+  size_t ordered_sun_roots_ = 0;
   // See SetAllDataObserverForTest. nullptr in every production build path.
   AllDataObserverFn all_data_observer_ = nullptr;
   void* all_data_observer_ctx_ = nullptr;

@@ -86,9 +86,11 @@ Both CPU schedules process one depth at a time, in parent order, reflection
 before transmission. They compact entry misses in the same swap order.
 `CrystalPlanes::Split` owns the optical pair. The two slab walks share the
 source sign test, `SlabFaceT`, strict nearest-face comparison and endpoint
-test. The batch walk scans a contiguous array of children per plane to
-retain vectorization. Ordered Sun skips scans for negative-weight and
-outward children and scans the planes of each remaining child in order.
+test. Both walks skip plane scans for negative-weight and outward
+children. The batch walk packs the remaining children into contiguous
+scratch arrays for vectorization across rays, then scatters intersections
+back to the original sibling slots. Ordered Sun scans the planes of each
+remaining child in order.
 It avoids the strided gather and scatter and the full two-child array.
 The scalar walk trades away vectorization across children. Paired M2 Max
 and Ryzen 9950X runs motivated limiting it to Apple Silicon.
