@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798321562354,
+  "lastUpdate": 1798321564410,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "30d845f7b614ef3029deb181172c528bf131b3e5",
-          "message": "Merge pull request #781 from LoveDaisy/goal/replace-corridor-overlapmargin-with-chebyshev-in\n\nReplace corridor OverlapMargin with Chebyshev inradius margin",
-          "timestamp": "2026-12-12T01:59:13+08:00",
-          "tree_id": "d05c3245d4199b64c8aea2d9189e4b6ad5ad015d",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/30d845f7b614ef3029deb181172c528bf131b3e5"
-        },
-        "date": 1797012164337,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 96.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 92.6,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "a640d994540dff21005acda6f64f2c02b7666830",
           "message": "Merge pull request #782 from LoveDaisy/goal/document-the-analyze-physical-insight-design-pri\n\nDocument the Analyze physical insight design principle",
           "timestamp": "2026-12-12T16:32:52+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.3,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c892dca25dad6d8cb2704478b5f1574951bbd211",
+          "message": "Merge pull request #894 from LoveDaisy/goal/keep-snapshot-pixels-valid-only-for-their-epoch\n\nfix(server): bind snapshot validity to its frozen epoch",
+          "timestamp": "2026-12-27T05:42:46+08:00",
+          "tree_id": "91e170546181708978801a7d05af138b781fb154",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/c892dca25dad6d8cb2704478b5f1574951bbd211"
+        },
+        "date": 1798321564004,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 79.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.9,
             "unit": "%"
           }
         ]
