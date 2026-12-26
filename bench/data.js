@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798312005901,
+  "lastUpdate": 1798312008066,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "90a5992e15abdd9d76d5fee037f275fc6e0d74dc",
-          "message": "Merge pull request #778 from LoveDaisy/goal/block-local-merges-into-main\n\nBlock local merges into main",
-          "timestamp": "2026-12-11T10:46:05+08:00",
-          "tree_id": "1fe8f7cbe8fa43e78a1cc3c32bd101a4bb0cd9aa",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/90a5992e15abdd9d76d5fee037f275fc6e0d74dc"
-        },
-        "date": 1796957363150,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 99.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.6,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.6,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "4ccd013963a7709892a3c6eef0adf9456447f639",
           "message": "Merge pull request #780 from LoveDaisy/goal/integrate-random-3d-radial-analysis-in-presenter\n\nIntegrate Random 3D radial analysis in Presenter and GUI",
           "timestamp": "2026-12-11T21:41:42+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.9,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ca9c818c7d5889a39363ec9e0a58f9e14ca3c001",
+          "message": "Merge pull request #891 from LoveDaisy/goal/dbfea9adf3853ad2\n\nAudit current ImGui usage and deliver the first improvement in Analyze overlay commands. Trace recurring friction across",
+          "timestamp": "2026-12-27T03:00:35+08:00",
+          "tree_id": "9539517b27dcac86c8bf7f0579ebf18d7bbac19a",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/ca9c818c7d5889a39363ec9e0a58f9e14ca3c001"
+        },
+        "date": 1798312007638,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 70.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.5,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95.7,
             "unit": "%"
           }
         ]
