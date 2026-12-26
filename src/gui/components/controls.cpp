@@ -311,6 +311,14 @@ void FieldNote(const FieldBinding& field) {
   }
 }
 
+void AcknowledgeScalarEdit(const char* id, float model_value) {
+  ImGui::PushID(id);
+  auto* storage = ImGui::GetStateStorage();
+  storage->SetBool(ImGui::GetID("seen_value"), true);
+  storage->SetFloat(ImGui::GetID("last_value"), model_value);
+  ImGui::PopID();
+}
+
 std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float value) {
   if (!std::isfinite(spec.min) || !std::isfinite(spec.max) || spec.min > spec.max) {
     FatalAbort("Scalar domain must have ordered finite bounds");

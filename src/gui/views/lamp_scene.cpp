@@ -161,8 +161,10 @@ void Parameters(GuiState& state) {
     const auto start = ImGui::GetCursorScreenPos();
     const float width = ImGui::GetContentRegionAvail().x;
     const auto* field = FindFieldSchema(key);
-    if (auto edit = comp::DrawScalar(key, comp::BindField(key, state), field->ReadFloat(state)))
+    if (auto edit = comp::DrawScalar(key, comp::BindField(key, state), field->ReadFloat(state))) {
       field->EditFloat(state, *edit);
+      comp::AcknowledgeScalarEdit(key, field->ReadFloat(state));
+    }
     if (comp::CanvasHover() && !session.drag.Active())
       session.field_hover = object;
     if (object != ls::Object::kNone && Highlight(object)) {
