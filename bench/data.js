@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798326824872,
+  "lastUpdate": 1798326827653,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "a640d994540dff21005acda6f64f2c02b7666830",
-          "message": "Merge pull request #782 from LoveDaisy/goal/document-the-analyze-physical-insight-design-pri\n\nDocument the Analyze physical insight design principle",
-          "timestamp": "2026-12-12T16:32:52+08:00",
-          "tree_id": "5924bb8b61979ab71dc04ed59e0489a3dee3f2ca",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/a640d994540dff21005acda6f64f2c02b7666830"
-        },
-        "date": 1797064561655,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 88.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.6,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 91.9,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "b2511578da4d9b390971c79532afd09a801995fa",
           "message": "Merge pull request #783 from LoveDaisy/goal/trace-q2-corridor-walls-and-internal-tir-arcs\n\nTrace Q2 corridor walls and internal TIR arcs",
           "timestamp": "2026-12-12T17:38:06+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.9,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3bbb4b6a56168cde3b644e2844cf1a1435fdeb67",
+          "message": "Merge pull request #895 from LoveDaisy/goal/preserve-digits-in-lamp-coordinate-edits\n\nfix(gui): preserve digits in Lamp coordinate edits",
+          "timestamp": "2026-12-27T07:10:25+08:00",
+          "tree_id": "af7c839a2661e3f1f8cccfe4677ab22d2a8b122d",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/3bbb4b6a56168cde3b644e2844cf1a1435fdeb67"
+        },
+        "date": 1798326826986,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 87.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.3,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.7,
             "unit": "%"
           }
         ]
