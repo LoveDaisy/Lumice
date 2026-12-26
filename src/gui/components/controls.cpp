@@ -374,6 +374,12 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
   const bool input_active = g.ActiveId == input_id;
   const bool input_transaction = (input_active || input_was_active || g.ActiveIdPreviousFrame == input_id) &&
                                  g.ActiveId != ImGui::GetID("###scalar_slider");
+  // Another window can take focus and update the model before this control is drawn.
+  // InputFloat must consume its deactivation, but that stale draft cannot undo the update.
+  // A local slider operation is excluded by input_transaction and retains its priority.
+  if (external_change && !input_was_active && !input_active && input_transaction) {
+    edited = false;
+  }
   // InputFloat can return the same parsed draft every frame when model feedback differs.
   // Consume that numeric input once, including its Enter/blur replay, without changing the
   // exact model baseline. Escape must still submit the activation snapshot independently.

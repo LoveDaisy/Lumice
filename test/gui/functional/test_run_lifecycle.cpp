@@ -249,6 +249,58 @@ bool LampKeyboardToSlider(ImGuiTestContext* ctx, const ImGuiWindow* host, const 
   return ok;
 }
 
+// The later-drawn editor must consume its blur replay without undoing another window's edit.
+bool LampCrossWindowSlider(ImGuiTestContext* ctx, const ImGuiWindow* source, const ImGuiWindow* target, const char* key,
+                           bool stacked = false) {
+  gui::g_state.lamp = gui::LampConfig{};
+  ctx->Yield(3);
+  const auto field_id = [&](const ImGuiWindow* host, const char* item) {
+    return ImHashStr(item, 0, ImHashStr(key, 0, host->ID));
+  };
+  const auto input = field_id(source, "###scalar_input");
+  const auto slider = field_id(target, "###scalar_slider");
+  ctx->ItemClick(input);
+  ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_A);
+  ctx->KeyChars("128");
+  const auto* draft = ImGui::GetInputTextState(input);
+  bool ok = ImGui::GetActiveID() == input && draft && std::string(draft->TextA.Data) == "128";
+  const auto track = ctx->ItemInfo(slider).RectFull;
+  const auto source_track = ctx->ItemInfo(field_id(source, "###scalar_slider")).RectFull;
+  const auto source_box = ctx->ItemInfo(input).RectFull;
+  const auto target_box = ctx->ItemInfo(field_id(target, "###scalar_input")).RectFull;
+  const bool source_stacked = source_box.Min.y > source_track.Max.y;
+  const bool target_stacked = target_box.Min.y > track.Max.y;
+  ok &= (source_stacked || target_stacked) == stacked;
+  auto expected = gui::g_state.lamp;
+  gui::EditLampCoordinate(
+      expected, std::string(key) == "lamp.height" ? gui::LampCoordinate::kHeight : gui::LampCoordinate::kGroundDistance,
+      std::string(key) == "lamp.height" ? 10.0f : 50.0f);
+  const auto log_frame = [&](const char* phase) {
+    ctx->LogInfo(
+        "cross-window %s frame=%d %s -> %s field=%s stacked=%d/%d active=%u hovered=%u slider=%u "
+        "distance=%.9g expected=%.9g altitude=%.9g expected=%.9g",
+        phase, ImGui::GetFrameCount(), source->Name, target->Name, key, source_stacked, target_stacked,
+        ImGui::GetActiveID(), GImGui->HoveredId, slider, gui::g_state.lamp.distance, expected.distance,
+        gui::g_state.lamp.altitude, expected.altitude);
+  };
+  ctx->MouseMoveToPos(track.GetCenter());
+  log_frame("hover");
+  ok &= GImGui->HoveredId == slider;
+  ctx->MouseDown(ImGuiMouseButton_Left);
+  log_frame("press");
+  ok &= ImGui::GetActiveID() == slider;
+  ctx->MouseUp(ImGuiMouseButton_Left);
+  log_frame("first-release");
+  ok &= gui::g_state.lamp.distance == expected.distance && gui::g_state.lamp.altitude == expected.altitude;
+  const std::string capture = std::string("cross_window_") + std::to_string(source->ID) + "_" +
+                              std::to_string(target->ID) + "_" + key + (stacked ? "_stacked.png" : "_wide.png");
+  ok &= CaptureLampFrame(ctx, capture.c_str(), true);
+  ctx->Yield(30);
+  log_frame("settled");
+  ok &= gui::g_state.lamp.distance == expected.distance && gui::g_state.lamp.altitude == expected.altitude;
+  return ok;
+}
+
 bool LampCoordinateIdleFrames(ImGuiTestContext* ctx, const ImGuiWindow* host, const char* key, bool blur) {
   gui::g_state.lamp = gui::LampConfig{};
   ctx->Yield(3);
@@ -479,6 +531,51 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->KeyPress(ImGuiKey_Enter);
       ctx->Yield(2);
       IM_CHECK_EQ(unrelated_scalar, pushed);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "coordinate_keyboard_edits_cross_window_registry");
+    t->GuiFunc = DrawRegisteredLampFields;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      gui::g_state.use_lamp = true;
+      registered_lamp_narrow = false;
+      ctx->Yield(3);
+      const auto* main = ImGui::FindWindowByName("##RightPanel");
+      const auto* registry = ImGui::FindWindowByName("Registered Lamp fields");
+      IM_CHECK(main && registry);
+      int passed = 0;
+      for (const bool narrow : { false, true }) {
+        registered_lamp_narrow = narrow;
+        ctx->Yield(3);
+        for (const char* key : { "lamp.ground_distance", "lamp.height" }) {
+          passed += LampCrossWindowSlider(ctx, registry, main, key, narrow);
+          passed += LampCrossWindowSlider(ctx, main, registry, key, narrow);
+        }
+      }
+      IM_CHECK_EQ(passed, 8);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "coordinate_keyboard_edits_cross_window_product");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      ctx->Yield(2);
+      ctx->ItemClick("**/light_source/lamp/###command");
+      ctx->ItemClick("**/Lamp Scene (3D)...");
+      ctx->Yield(3);
+      // Leave the main form exposed while the nonmodal tool owns keyboard focus.
+      ImGui::SetWindowPos("Lamp Scene (3D)###lamp_scene", { 10, 60 });
+      ctx->Yield(3);
+      const auto* main = ImGui::FindWindowByName("##RightPanel");
+      const auto* scene = ctx->ItemInfo("**/lamp.eye_height/###scalar_input").Window;
+      IM_CHECK(main && scene);
+      int passed = 0;
+      for (const char* key : { "lamp.ground_distance", "lamp.height" }) {
+        passed += LampCrossWindowSlider(ctx, scene, main, key);
+        passed += LampCrossWindowSlider(ctx, main, scene, key);
+      }
+      IM_CHECK_EQ(passed, 4);
     };
   }
   {
