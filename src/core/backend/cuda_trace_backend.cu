@@ -590,6 +590,9 @@ __device__ inline void EmitToDeviceXyz(float* __restrict__ d_xyz_buf,
 }
 
 // Placement is the only difference between lamp and solar accumulation.
+// Keep `params` by reference. nvcc 12.9.86 miscompiles this struct passed by
+// value for sm_75, sm_86 and sm_89 (not sm_61 or sm_120): the kernel reads it
+// from an invalid address on the first placement that reaches a pixel.
 template <bool kLamp>
 __device__ inline void EmitPlacedToDeviceXyz(
     float* d_xyz_buf, float* landed_acc, const float exit_world[3],
@@ -597,7 +600,7 @@ __device__ inline void EmitPlacedToDeviceXyz(
     const RendererPlaneDesc* d_renderers, uint32_t num_renderers,
     float* d_class_lane_buf, const ColorGateParams& color_params, unsigned long long this_mask,
     float* d_anchor_buf, const lm_proj::ProjParams& anchor_proj,
-    divergent::PlacementMoments& tally, divergent::DeviceParams params, divergent::Vec3 incident,
+    divergent::PlacementMoments& tally, const divergent::DeviceParams& params, divergent::Vec3 incident,
     lm_pcg::PcgStream& rng, const float* theta, const float* cdf, const float* flip_lut) {
   if constexpr (!kLamp) {
     const float* direction = exit_world;
