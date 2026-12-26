@@ -258,6 +258,7 @@ bool SliderWithInput(const char* label, float* value, float min_val, float max_v
                           sizeof(input_id), label_id, sizeof(label_id), label_placement, avail_override, &stacked);
 
   const float old_value = *value;
+  bool slider_owns_value = false;
   const auto draw_input = [&] {
     // Hover/focus use the exact format BEFORE InputFloat captures its activation text.
     // Resting precision must never become the starting value of a subsequent edit.
@@ -270,13 +271,17 @@ bool SliderWithInput(const char* label, float* value, float min_val, float max_v
     const char* resting_format = compact_format ? compact_format : CompactNumberFormat(*value);
     const char* input_format = compact_exact ? (exact ? "%.9g" : resting_format) : fmt;
     float input_value = *value == 0 ? 0.0f : *value;
-    if (ImGui::InputFloat(input_id, &input_value, 0, 0, input_format))
+    // Still consume input deactivation, but its old draft cannot overwrite this frame's slider.
+    if (ImGui::InputFloat(input_id, &input_value, 0, 0, input_format) && !slider_owns_value)
       *value = input_value;
   };
   const auto draw_slider = [&] {
     const auto bounds = slider_domain.value_or(std::make_pair(min_val, max_val));
     float track_value = std::clamp(*value, bounds.first, bounds.second);
-    if (RenderNonlinearSlider(slider_id, &track_value, bounds.first, bounds.second, compact_exact ? "" : fmt, scale))
+    const bool changed =
+        RenderNonlinearSlider(slider_id, &track_value, bounds.first, bounds.second, compact_exact ? "" : fmt, scale);
+    slider_owns_value = changed || ImGui::IsItemActive() || ImGui::IsItemDeactivatedAfterEdit();
+    if (changed)
       *value = track_value;
   };
 

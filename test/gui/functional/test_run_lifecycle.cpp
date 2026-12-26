@@ -216,6 +216,39 @@ bool TypeLampCoordinate(ImGuiTestContext* ctx, const ImGuiWindow* host, const ch
   return kept;
 }
 
+bool LampKeyboardToSlider(ImGuiTestContext* ctx, const ImGuiWindow* host, const char* key, bool stacked = false) {
+  gui::g_state.lamp = gui::LampConfig{};
+  ctx->Yield(3);
+  const auto scope = ImHashStr(key, 0, host->ID);
+  const auto input = ImHashStr("###scalar_input", 0, scope);
+  const auto slider = ImHashStr("###scalar_slider", 0, scope);
+  ctx->ItemClick(input);
+  ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_A);
+  ctx->KeyChars("128");
+  const auto typed = gui::g_state.lamp;
+  const auto track = ctx->ItemInfo(slider).RectFull;
+  const auto box = ctx->ItemInfo(input).RectFull;
+  ctx->LogInfo("geometry width=%g slider_y=%g..%g input_y=%g..%g", host->Size.x, track.Min.y, track.Max.y, box.Min.y,
+               box.Max.y);
+  bool ok = stacked ? box.Min.y > track.Max.y : box.Min.y == track.Min.y;
+  const float target = std::string(key) == "lamp.height" ? 10.0f : 50.0f;
+  auto expected = typed;
+  gui::EditLampCoordinate(
+      expected, std::string(key) == "lamp.height" ? gui::LampCoordinate::kHeight : gui::LampCoordinate::kGroundDistance,
+      target);
+  ctx->MouseMoveToPos(track.GetCenter());
+  ctx->MouseDown(ImGuiMouseButton_Left);
+  ctx->MouseUp(ImGuiMouseButton_Left);
+  ctx->Yield(3);
+  ctx->LogInfo("%s keyboard-to-slider stacked=%d: model=%.9g distance=%.9g expected=%.9g altitude=%.9g expected=%.9g",
+               key, stacked, gui::FindFieldSchema(key)->ReadFloat(gui::g_state), gui::g_state.lamp.distance,
+               expected.distance, gui::g_state.lamp.altitude, expected.altitude);
+  ok &= gui::g_state.lamp.distance == expected.distance && gui::g_state.lamp.altitude == expected.altitude;
+  ctx->Yield(30);
+  ok &= gui::g_state.lamp.distance == expected.distance && gui::g_state.lamp.altitude == expected.altitude;
+  return ok;
+}
+
 bool LampCoordinateIdleFrames(ImGuiTestContext* ctx, const ImGuiWindow* host, const char* key, bool blur) {
   gui::g_state.lamp = gui::LampConfig{};
   ctx->Yield(3);
@@ -333,10 +366,11 @@ bool LampCoordinateResyncAndCancel(ImGuiTestContext* ctx, const ImGuiWindow* hos
   return ok;
 }
 
+bool registered_lamp_narrow = false;
 float unrelated_scalar = 0.001234567f;
 void DrawRegisteredLampFields(ImGuiTestContext*) {
   ImGui::SetNextWindowPos({ 420, 120 }, ImGuiCond_Always);
-  ImGui::SetNextWindowSize({ 550, 260 }, ImGuiCond_Always);
+  ImGui::SetNextWindowSize({ registered_lamp_narrow ? 100.0f : 550.0f, 400 }, ImGuiCond_Always);
   ImGui::Begin("Registered Lamp fields", nullptr, ImGuiWindowFlags_NoSavedSettings);
   // This is the same adapter Settings uses, over its own edited document and caller-provided IDs.
   for (const char* key : { "lamp.ground_distance", "lamp.height", "lamp.radius" })
@@ -362,6 +396,8 @@ void CheckLampKeyboardEdits(ImGuiTestContext* ctx, bool scene) {
   const auto* host =
       ctx->ItemInfo(scene ? "**/lamp.eye_height/###scalar_input" : "**/lamp.radius/###scalar_input").Window;
   IM_CHECK(host);
+  IM_CHECK(LampKeyboardToSlider(ctx, host, "lamp.ground_distance"));
+  IM_CHECK(LampKeyboardToSlider(ctx, host, "lamp.height"));
   IM_CHECK(LampCoordinateIdleFrames(ctx, host, "lamp.ground_distance", scene));
   IM_CHECK(LampCoordinateIdleFrames(ctx, host, "lamp.height", !scene));
   int kept = 0;
@@ -396,10 +432,19 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       gui::g_state.use_lamp = true;
+      registered_lamp_narrow = false;
       unrelated_scalar = 0.001234567f;
       ctx->Yield(3);
       const auto* host = ImGui::FindWindowByName("Registered Lamp fields");
       IM_CHECK(host);
+      IM_CHECK(LampKeyboardToSlider(ctx, host, "lamp.ground_distance"));
+      IM_CHECK(LampKeyboardToSlider(ctx, host, "lamp.height"));
+      registered_lamp_narrow = true;
+      ctx->Yield(3);
+      IM_CHECK(LampKeyboardToSlider(ctx, host, "lamp.ground_distance", true));
+      IM_CHECK(LampKeyboardToSlider(ctx, host, "lamp.height", true));
+      registered_lamp_narrow = false;
+      ctx->Yield(3);
       IM_CHECK(LampCoordinateIdleFrames(ctx, host, "lamp.ground_distance", false));
       IM_CHECK(LampCoordinateIdleFrames(ctx, host, "lamp.height", true));
       int kept = 0;
