@@ -18,15 +18,23 @@ namespace lumice {
 struct TransmissionPlanes;
 
 struct RayBuffer {
+  // Whether a buffer carries the per-ray face-sequence column.
+  //
+  // A path is written while a ray is traced and read where its fate is
+  // decided — by the filter, the colour pass, the analysis chain fold and the
+  // exit record — all of which happens on the hit-loop buffers. A buffer that
+  // only carries rays onward (a continuation pool, a history sink nobody reads
+  // paths from) asks for kNone and stores no path; copying into it drops the
+  // path. The column follows the last Reset, exactly like the chain-id column.
+  enum class RecorderColumn : uint8_t { kTracked, kNone };
+
   RayBuffer();
   explicit RayBuffer(size_t capacity);
 
-  // Value semantics over the parallel owning arrays plus the overflow arena.
-  // Copy is a deep dup of rays_/recorders_ sized by capacity_ (matches the
-  // legacy SimData::operator= convention so trailing slots are preserved) and
-  // copies overflow_used_*kMaxHits bytes of the arena. Move transfers
-  // ownership and zeroes the source. SimData's four special members delegate
-  // to these.
+  // Value semantics over the parallel owning arrays: every column the source
+  // has is deep-copied through capacity_, trailing slots included, and a move
+  // transfers ownership and zeroes the source. SimData's four special members
+  // delegate to these.
   RayBuffer(const RayBuffer& other);
   RayBuffer(RayBuffer&& other) noexcept;
   RayBuffer& operator=(const RayBuffer& other);
@@ -35,34 +43,18 @@ struct RayBuffer {
 
   RaySeg& operator[](size_t idx) const;
 
-  // Parallel-array access to the per-ray RaypathRecorder (moved out of RaySeg
-  // to keep the hot float/id BufferWrapper cache density high). Named method
-  // rather than a second operator[] overload to avoid `buf[i]` ambiguity
-  // between RaySeg and RaypathRecorder arrays.
+  // ---- Per-ray face sequence ----
+  // The recorder of the ray in slot idx, a parallel array to rays_ (it stays
+  // out of RaySeg to keep the hot float/id BufferWrapper cache density high).
+  // Every accessor here requires HasRecorders(): a buffer without the column
+  // has no path to read or write.
+  bool HasRecorders() const { return recorders_ != nullptr; }
   const RaypathRecorder& RecorderAt(size_t idx) const;
-
-  // Round 2 (#247.4): recorders are POD with an overflow_idx_ that indexes
-  // into overflow_arena_. The buffer-level helpers below own the arena state
-  // machine so the recorders themselves stay trivially copyable.
-
-  // Resolve the active hit buffer for recorders_[idx] — either the inline
-  // data_ or the arena slot. Length is recorders_[idx].size_.
-  uint8_t* RecorderDataPtr(size_t idx);
-  const uint8_t* RecorderDataPtr(size_t idx) const;
-
-  // Append one face id to recorders_[idx], routing into the arena once size
-  // exceeds kInlineCap. No-op once size hits kMaxHits.
+  // Append one face to the recorder of slot idx.
   void RecorderAppend(size_t idx, IdType fn);
-
-  // Clear recorders_[idx] back to inline-empty. Does NOT reclaim the arena
-  // slot (arena is bump-allocated; reset happens via Reset()).
+  // Empty the recorder of slot idx.
   void RecorderClear(size_t idx);
-
-  // Hot fan-out used by simulator.cpp: copy src.recorders_[src_idx] into
-  // recorders_[dst0] and recorders_[dst1]. Inline path = two 18B memcpys;
-  // overflow path also duplicates the source arena slot into this buffer's
-  // arena so dst recorders remain self-contained. Bench (max_hits=8) never
-  // hits the overflow branch.
+  // Copy the recorder of src slot src_idx into slots dst0 and dst1.
   void RecorderFanOut(const RayBuffer& src, size_t src_idx, size_t dst0, size_t dst1);
 
   // ---- Per-ray component mask (raypath-color foundation, task-331.1) ----
@@ -77,22 +69,14 @@ struct RayBuffer {
   // Mirror of RecorderFanOut for the hit-loop child pair in TraceRayBasicInfo.
   void ComponentFanOut(const RayBuffer& src, size_t src_idx, size_t dst0, size_t dst1);
 
-  // Swap the full per-ray hot state of slots i and j: the RaySeg AND its
-  // parallel component mask, so a ray and its OR-accumulated raypath-color mask
-  // stay paired under the continuation-pool decorrelation shuffle
-  // (simulator.cpp + cpu_trace_backend.cpp). Before task-331.3 the shuffle used
-  // `std::swap(buf[i], buf[j])`, which swaps ONLY rays_ (operator[] returns
-  // RaySeg&) and left components_ behind — decorrelating the accumulated mask
-  // from its ray across MS layers (the mask is the only cross-layer-surviving
-  // per-ray state; recorders are RecorderClear'd at the next layer's entry).
-  // recorders_ is DELIBERATELY not swapped here: it is reset at layer entry
-  // before being read, so swapping it would only churn the overflow arena for
-  // no observable effect — keeping the shuffle's recorder behaviour bit-identical
-  // to pre-331.3 (rendering unchanged).
+  // Swap the per-ray state that survives an MS layer — the RaySeg with its
+  // component mask and chain id — between slots i and j, for the
+  // continuation-pool shuffle. The face sequence is not among them: it is
+  // reset at the next layer's entry before anything reads it.
   void SwapRay(size_t i, size_t j);
 
-  // In-layer compaction retains the current path (including arena ownership).
-  // Both slots belong to this buffer, so swapping the recorder POD is enough.
+  // In-layer compaction moves the current path with its ray. Requires
+  // HasRecorders().
   void SwapRayWithRecorder(size_t i, size_t j);
 
   // ---- Per-ray raypath chain id (raypath-analysis foundation) ----
@@ -113,21 +97,13 @@ struct RayBuffer {
   // (same reason as components_: CollectData hands it over explicitly). The
   // hand-off at a layer boundary is where the VALUE changes: the value carried
   // out of layer k is the id interned for (value carried in, layer-k segment),
-  // which is simulator.cpp's job, not this buffer's.
+  // which is CollectData's job (core/trace_ops.cpp), not this buffer's.
   bool HasChainIds() const { return chain_ids_ != nullptr; }
   uint32_t ChainIdAt(size_t idx) const;
   void SetChainId(size_t idx, uint32_t v);
   // Copy src.chain_ids_[src_idx] into chain_ids_[dst0] and chain_ids_[dst1].
   // No-op unless BOTH buffers carry the column.
   void ChainIdFanOut(const RayBuffer& src, size_t src_idx, size_t dst0, size_t dst1);
-
-  // Read-only pointer to the overflow arena base for downstream consumers
-  // (e.g. FilterSpec::Match needs it to resolve recorder data). Returns
-  // nullptr when no overflow slot has been allocated yet.
-  const uint8_t* OverflowArena() const { return overflow_arena_.get(); }
-  // Read-only accessors for arena bookkeeping (tests / diagnostics only).
-  uint16_t OverflowUsed() const { return overflow_used_; }
-  uint16_t OverflowCap() const { return overflow_cap_; }
 
   // `chain_id_enabled` decides whether the chain-id column exists after this
   // call: true allocates it (fresh, zero-filled, sized to the post-grow
@@ -137,21 +113,23 @@ struct RayBuffer {
   // that ran a normal batch and then an analysis batch would otherwise keep a
   // stale nullptr (or, the other way round, a stale allocation) at the same
   // capacity. Default false keeps every existing call site unchanged.
-  void Reset(size_t capacity, bool chain_id_enabled = false);
+  //
+  // `recorders` decides the same question for the face-sequence column, by the
+  // same every-call rule (see RecorderColumn): kNone releases it, kTracked
+  // allocates it on growth or when it is absent. Default kTracked.
+  //
+  // Growth is never undone: a capacity no larger than the current one keeps
+  // the existing arrays and only rewinds size_.
+  void Reset(size_t capacity, bool chain_id_enabled = false, RecorderColumn recorders = RecorderColumn::kTracked);
   bool Empty() const;
   // Single-RaySeg entry point. Asserts RaySeg::IsValidComplete() at entry
   // to gate the N4 construction-time invariants (Debug only; noop in Release).
   // Buffer-to-buffer overload below is internal data movement and skips this
   // gate — its inputs were already validated when first emplaced.
   //
-  // The 2-arg overload accepts ONLY inline recorders (asserts !rec.HasOverflow()).
-  // Overflow-capable recorders MUST use the 3-arg overload below, which carries
-  // the arena source so DupOverflowSlot can clone the slot into *this*. The
-  // unguarded 2-arg call on an overflow recorder used to silently copy
-  // overflow_idx_ pointing into the foreign arena, then null-deref on the next
-  // RecorderFanOut/DupOverflowSlot (root cause of the max_hits>15 crash).
+  // Both store the source's path when this buffer carries the column and drop
+  // it otherwise; a batch source without the column contributes an empty path.
   void EmplaceBack(RaySeg r, const RaypathRecorder& rec);
-  void EmplaceBack(RaySeg r, const RaypathRecorder& rec, const RayBuffer& arena_src);
   void EmplaceBack(const RayBuffer& buffer, size_t start = 0, size_t len = kInfSize);
 
   RaySeg* rays() const;
@@ -161,6 +139,8 @@ struct RayBuffer {
   size_t capacity_;
   size_t size_;
   std::unique_ptr<RaySeg[]> rays_;
+  // Per-ray face sequence; nullptr unless the last Reset asked for it — see
+  // HasRecorders() and RecorderColumn.
   std::unique_ptr<RaypathRecorder[]> recorders_;
   // Per-ray component mask (raypath-color foundation, task-331.1). Zero-initialised
   // on allocation; propagated by ComponentFanOut and buffer-batch EmplaceBack.
@@ -170,30 +150,7 @@ struct RayBuffer {
   std::unique_ptr<uint32_t[]> chain_ids_;
 
  private:
-  // Bump-allocated arena holding overflow hit buffers (each slot is kMaxHits
-  // bytes). Lazily grown — overflow_arena_ stays nullptr until the first
-  // recorder spills past kInlineCap. Reset() rewinds overflow_used_ to 0;
-  // copy/move propagate the populated prefix.
-  std::unique_ptr<uint8_t[]> overflow_arena_;
-  uint16_t overflow_cap_;
-  uint16_t overflow_used_;
-
-  // Allocate (or grow) the arena and return the index of a fresh kMaxHits-byte
-  // slot. Doubles capacity on growth.
-  uint16_t AllocOverflowSlot();
-
-  // Re-routes recorders_[dst_idx].overflow_idx_ to a fresh slot in *this*
-  // buffer's arena and copies the 64B payload from src. No-op when the
-  // recorder is inline.
-  // PRECONDITION: recorders_[dst_idx] must have been trivially memcpy'd from
-  // src immediately before this call (i.e. recorders_[dst_idx].overflow_idx_
-  // currently indexes into src.overflow_arena_). This invariant is maintained
-  // by RecorderFanOut and the batch EmplaceBack overload.
-  // ENFORCED, not merely documented: the implementation gates the precondition
-  // with FatalAbort in Release as well as Debug. This function is the single
-  // owner of that check — all three call paths funnel here, so the gate is NOT
-  // restated at the call sites.
-  void DupOverflowSlot(const RayBuffer& src, size_t dst_idx);
+  void ResetColumns(size_t capacity, bool chain_id_enabled, RecorderColumn recorders);
 };
 
 

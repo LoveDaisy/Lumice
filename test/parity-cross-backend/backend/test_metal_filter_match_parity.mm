@@ -708,10 +708,10 @@ bool HostExpected(const ParityFixture& fx, const ParityRay& r, bool apply_action
   }
   const FilterSpec* spec = fx.host_specs[r.filter_idx].get();
   if (apply_action) {
-    return spec->Check(ray, rec, nullptr);
+    return spec->Check(ray, rec);
   }
   // Match-only: invert action XOR back out
-  bool checked = spec->Check(ray, rec, nullptr);
+  bool checked = spec->Check(ray, rec);
   const auto& cfg = fx.filter_configs[r.filter_idx];
   return cfg.action_ == FilterConfig::kFilterIn ? checked : !checked;
 }

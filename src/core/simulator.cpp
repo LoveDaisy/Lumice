@@ -815,7 +815,11 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
   auto& init_data = workspace.init_data;
   auto& buffer_data = workspace.buffer_data;
   init_data[0].size_ = 0;
-  init_data[1].Reset(ray_num * config.max_hits_, chain_ids_on);
+  // Continuation pools carry no face sequence: a path is read where the ray's
+  // fate is decided (CollectData), and the next layer's entry resets it before
+  // anything else could.
+  const auto kNoPaths = RayBuffer::RecorderColumn::kNone;
+  init_data[1].Reset(ray_num * config.max_hits_, chain_ids_on, kNoPaths);
 
   std::vector<Crystal> all_crystals;
   all_crystals.reserve(16);
@@ -1165,27 +1169,17 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
           if (buffer_data[0].size_ == 0) {
             break;
           }
-          const size_t continue_begin = init_data[1].size_;
+          // Raypath-analysis intern point #1 — continuation hand-off — is
+          // folded inside TraceCrystalHit (CollectData), which still holds the
+          // continuing rays' face sequences when it hands them to the pool.
           TraceCrystalHit(rng_,
                           { curr_crystal, refractive_index, collect_ms, spec.get(),
-                            color_groups.empty() ? nullptr : &color_groups, entry_misses && i == 0 },
+                            color_groups.empty() ? nullptr : &color_groups, entry_misses && i == 0, chain_ctx },
                           buffer_data, init_data, [&](RayBuffer& children) {
                             if (lamp_plan) {
                               SelectLampChildren(children, divergent_incident.literals, divergent_root_base, i);
                             }
                           });
-
-          // 2.3.1 Raypath-analysis intern point #1 — continuation hand-off.
-          // CollectData copied each continuing ray (recorder included) into
-          // init_data[1] carrying the chain id it ENTERED this layer with; fold
-          // this layer's segment into it so what crosses the boundary is the
-          // child id. Done here rather than inside CollectData because the fold
-          // needs the crystal + symmetry settings CollectData does not have.
-          if (chain_ctx != nullptr) {
-            for (size_t j = continue_begin; j < init_data[1].size_; j++) {
-              init_data[1].SetChainId(j, InternRayChainId(*chain_ctx, init_data[1], j));
-            }
-          }
 
           // 2.4 Account for segments and collect outgoing rays (d/w pre-pack).
           all_data.EmplaceBack(buffer_data[1]);
@@ -1194,10 +1188,10 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
             if (r.IsOutgoing()) {
               if (divergent_sampler) {
                 if (transmission_mask && i < 3) {
-                  const auto* path = buffer_data[1].RecorderDataPtr(j);
-                  const auto len = buffer_data[1].RecorderAt(j).size_;
-                  if (transmission_mask &
-                      divergent::LampExitBit(len, path[0], len >= 2 ? path[1] : 0, len == 3 ? path[2] : 0)) {
+                  const auto& path = buffer_data[1].RecorderAt(j);
+                  const auto len = path.size_;
+                  if (transmission_mask & divergent::LampExitBit(len, path.data_[0], len >= 2 ? path.data_[1] : 0,
+                                                                 len == 3 ? path.data_[2] : 0)) {
                     continue;
                   }
                 }
@@ -1229,7 +1223,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
       break;  // Single scattering: never sample, trace or shuffle later layers.
     }
     ray_num = init_data[1].size_;
-    init_data[0].Reset(ray_num * (config.max_hits_ + 1), chain_ids_on);
+    init_data[0].Reset(ray_num * (config.max_hits_ + 1), chain_ids_on, kNoPaths);
     std::swap(init_data[0], init_data[1]);
 
     // Shuffle init_data. SwapRay (not std::swap(buf[i],buf[j])) so each ray's

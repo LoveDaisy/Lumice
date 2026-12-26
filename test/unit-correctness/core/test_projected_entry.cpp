@@ -1391,16 +1391,8 @@ TEST(FullFaceSunEntry, GeneratedCapacitySoundnessAudit) {
             if (path.size() > length)
               continue;
             lumice::RaypathRecorder rec;
-            rec.Clear();
-            uint8_t arena[lumice::kMaxHits]{};
-            if (path.size() <= lumice::RaypathRecorder::kInlineCap) {
-              for (auto label : path)
-                rec << label;
-            } else {
-              rec.size_ = static_cast<uint8_t>(path.size());
-              rec.overflow_idx_ = 0;
-              std::copy(path.begin(), path.end(), arena);
-            }
+            for (auto label : path)
+              rec << label;
             bool device = std::find(literals.begin(), literals.end(), path) != literals.end();
             if (form == 1 || form == 2)
               device &= path.size() >= length;
@@ -1409,7 +1401,7 @@ TEST(FullFaceSunEntry, GeneratedCapacitySoundnessAudit) {
                         ((symmetry & lumice::FilterConfig::kSymB) && path == std::vector<lumice::IdType>{ 2, 2 });
             if (action == lumice::FilterConfig::kFilterOut)
               device = !device;
-            const bool cpu = filter->Check(lumice::RaySeg{}, rec, arena);
+            const bool cpu = filter->Check(lumice::RaySeg{}, rec);
             EXPECT_EQ(cpu, device) << "length=" << length << " record=" << path.size() << " symmetry=" << int(symmetry)
                                    << " form=" << form << " action=" << int(action) << " entry=" << path.front();
             cpu_accepted += cpu;

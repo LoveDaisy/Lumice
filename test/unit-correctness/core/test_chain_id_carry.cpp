@@ -29,8 +29,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -42,6 +45,7 @@
 #include "config/crystal_config.hpp"
 #include "config/filter_config.hpp"
 #include "config/proj_config.hpp"
+#include "config/raypath_color_config.hpp"
 #include "config/sim_data.hpp"
 #include "core/chain_id_table.hpp"
 #include "core/crystal.hpp"
@@ -101,8 +105,8 @@ void AppendRecorder(RayBuffer& buf, size_t idx, const std::vector<IdType>& rp) {
 }
 
 std::vector<IdType> RecorderToVec(const RayBuffer& buf, size_t idx) {
-  const auto* data = buf.RecorderDataPtr(idx);
-  return std::vector<IdType>(data, data + buf.RecorderAt(idx).size_);
+  const RaypathRecorder& rec = buf.RecorderAt(idx);
+  return std::vector<IdType>(rec.data_, rec.data_ + rec.size_);
 }
 
 // The oracle's reduction: derived by hand from the same public pieces a filter
@@ -572,6 +576,76 @@ TEST(ChainIdHandoff, CollectDataHandsChainIdToBothDestinations) {
   EXPECT_FALSE(pid[1].HasChainIds());
 }
 
+// Intern point #1 in the shape production runs it: the continuation pool has
+// chain ids but no face-sequence column, and the fold rule arrives as
+// `chain_ctx`. What the pool receives is the CHILD id, interned from the path
+// CollectData still holds when it hands the ray over; an in-layer ray is not
+// interned at all.
+TEST(ChainIdHandoff, CollectDataFoldsTheContinuationChainIdAtTheHandoff) {
+  ChainIdInterningTable table;
+  Crystal crystal = Crystal::CreatePrism(1.0f);
+  AxisDistribution axis = MakeAxis();
+  // Twenty faces mixing the basal faces and prism faces: a path P, B and D all
+  // have something to do to.
+  const std::vector<IdType> long_path = { 1, 4, 1, 6, 1, 5, 1, 7, 2, 4, 2, 6, 2, 5, 2, 7, 1, 6, 1, 4 };
+  const auto reduced = OracleReduce(crystal, axis, kSymAll, long_path);
+  ASSERT_NE(reduced, long_path) << "test premise: the symmetry setting reduces this path";
+
+  // Stage one normal ray and one continuing ray, both on that path, and run one
+  // hit's hand-off into `pool`. Returns the id the pool gave the continuation.
+  auto hand_off = [&](RayBuffer(&pool)[2], const ChainIdLayerContext* ctx, RandomNumberGenerator& rng) {
+    RayBuffer bd[2];
+    ResetHitLoopBuffers(bd, 8, true);
+    RaySeg normal = MakeRay();
+    normal.to_face_ = 2;
+    bd[1].EmplaceBack(normal, RaypathRecorder{});
+    RaySeg cont = MakeRay();
+    cont.w_ = 0.5f;
+    bd[1].EmplaceBack(cont, RaypathRecorder{});
+    AppendRecorder(bd[1], 0, long_path);
+    AppendRecorder(bd[1], 1, long_path);
+    bd[1].SetChainId(0, 31u);
+    bd[1].SetChainId(1, 32u);
+
+    MsInfo ms;
+    ms.prob_ = 1.0f;  // the outgoing candidate continues
+    CollectData(rng, ms, nullptr, bd, pool, nullptr, ctx);
+
+    EXPECT_EQ(bd[0].ChainIdAt(0), 31u) << "an in-layer ray keeps the id it entered with";
+    return pool[1].size_ == 1u ? pool[1].ChainIdAt(0) : ChainIdInterningTable::kRootChainId;
+  };
+
+  auto ctx = MakeChainIdLayerContext(table, crystal, 5, axis, kSymAll);
+  RayBuffer pool[2];
+  pool[1].Reset(8, true, RayBuffer::RecorderColumn::kNone);
+  ASSERT_FALSE(pool[1].HasRecorders()) << "premise: a production pool stores no path";
+  RandomNumberGenerator rng(1);
+  const uint32_t child = hand_off(pool, &ctx, rng);
+
+  ASSERT_EQ(pool[1].size_, 1u);
+  ASSERT_EQ(table.Size(), 1u) << "only the continuing ray is interned";
+  ASSERT_EQ(child, 1u) << "the pool receives the newly interned child id, not the parent 32";
+  const auto& entry = table.EntryAt(child);
+  EXPECT_EQ(entry.parent_id, 32u);
+  EXPECT_EQ(entry.crystal_id, 5u);
+  EXPECT_EQ(entry.segment, reduced) << "the whole twenty-face path reached the table, reduced";
+  EXPECT_EQ(pool[1].ComponentAt(0), 0u) << "the component mask still crosses";
+
+  // Control 1: no fold rule — the id crosses verbatim and nothing is interned.
+  RayBuffer verbatim[2];
+  verbatim[1].Reset(8, true, RayBuffer::RecorderColumn::kNone);
+  EXPECT_EQ(hand_off(verbatim, nullptr, rng), 32u);
+  EXPECT_EQ(table.Size(), 1u);
+
+  // Control 2: a ray the pool has no room for is not interned. Capacity 1 never
+  // satisfies the single-ray append guard.
+  RayBuffer full[2];
+  full[1].Reset(1, true, RayBuffer::RecorderColumn::kNone);
+  EXPECT_EQ(hand_off(full, &ctx, rng), ChainIdInterningTable::kRootChainId);
+  EXPECT_EQ(full[1].size_, 0u);
+  EXPECT_EQ(table.Size(), 1u) << "a ray that did not leave took no table entry";
+}
+
 TEST(ChainIdFold, LayerContextDerivesSigmaAndDLikeFilterSpecCreate) {
   ChainIdInterningTable table;
   Crystal crystal = Crystal::CreatePrism(1.0f);
@@ -721,6 +795,41 @@ SceneConfig MakeScene(size_t layers) {
   return scene;
 }
 
+// A thin plate with a vertical c-axis under a low sun, traced to the 64-hit
+// cap: most rays walk long chains of total internal reflection, so the paths
+// that outgrew the retired inline/overflow storage are the ordinary case here.
+// Same crystal on every layer; `layers == 1` leaves prob_ at 0.
+SceneConfig MakeLongPathScene(size_t layers) {
+  SceneConfig scene;
+  scene.ray_num_ = 0;
+  scene.max_hits_ = kMaxHits;
+  scene.light_source_.param_ = SunParam{ 5.0f, 0.0f, 0.5f };
+  scene.light_source_.spectrum_ = std::vector<WlParam>{ { 550.0f, 1.0f } };
+  for (size_t layer = 0; layer < layers; layer++) {
+    MsInfo ms;
+    ms.prob_ = (layer + 1 < layers) ? 0.9f : 0.0f;
+    ScatteringSetting s{};
+    s.filter_.id_ = 0;
+    s.filter_.symmetry_ = FilterConfig::kSymNone;
+    s.filter_.action_ = FilterConfig::kFilterIn;
+    s.filter_.param_ = SimpleFilterParam{ NoneFilterParam{} };
+    s.crystal_.id_ = static_cast<IdType>(layer + 1);
+    PrismCrystalParam prism;
+    prism.h_ = Distribution{ DistributionType::kNoRandom, 0.08f, 0.0f };
+    for (auto& d : prism.d_) {
+      d = Distribution{ DistributionType::kNoRandom, 1.0f, 0.0f };
+    }
+    s.crystal_.param_ = prism;
+    s.crystal_.axis_.azimuth_dist = Distribution{ DistributionType::kUniform, 0.0f, 360.0f };
+    s.crystal_.axis_.latitude_dist = Distribution{ DistributionType::kNoRandom, 90.0f, 0.0f };
+    s.crystal_.axis_.roll_dist = Distribution{ DistributionType::kUniform, 0.0f, 360.0f };
+    s.crystal_proportion_ = 1.0f;
+    ms.setting_.push_back(std::move(s));
+    scene.ms_.push_back(std::move(ms));
+  }
+  return scene;
+}
+
 struct RunOutput {
   std::vector<SimData> batches;
   std::vector<RayBuffer> all_data;  // one snapshot per batch, same order
@@ -739,7 +848,7 @@ struct AnalysisSetting {
 // Drive Run() over `batches` batches of `ray_num` rays on ONE Simulator and
 // return everything it produced.
 RunOutput RunScene(const SceneConfig& scene, size_t ray_num, size_t batches, uint32_t seed,
-                   const AnalysisSetting& analysis) {
+                   const AnalysisSetting& analysis, std::shared_ptr<const RaypathColorConfig> color = nullptr) {
   auto config_queue = std::make_shared<Queue<SimBatch>>();
   auto data_queue = std::make_shared<Queue<SimData>>();
   Simulator sim(config_queue, data_queue, seed);
@@ -752,6 +861,7 @@ RunOutput RunScene(const SceneConfig& scene, size_t ray_num, size_t batches, uin
     SimBatch batch;
     batch.ray_num_ = ray_num;
     batch.scene_ = shared_scene;
+    batch.raypath_color_ = color;
     batch.generation_ = 1;
     config_queue->Emplace(std::move(batch));
   }
@@ -886,6 +996,13 @@ TEST(ChainIdEndToEnd, SymmetrySettingFlowsIntoTheSegments) {
 // segment, whose recorder is the layer-(k-1) path and whose own root_ray_idx_
 // leads one layer further back. Walked until the root; a ray whose crossing
 // weight matches two continuations at some layer is skipped rather than guessed.
+//
+// The stored weight is that product rounded to float. Well above the float
+// floor a relative band on the recovered weight covers the round-off. Near the
+// floor the product is a denormal, rounded in fixed steps of 2^-149, and its
+// relative round-off dwarfs any sane band — which is where the weights of long
+// weakly-reflecting chains land. So the band is taken on the PRODUCT: relative
+// where that is the wider term, a few denormal steps where it is not.
 namespace {
 
 void VerifyChainsAgainstTheRaysOwnSegments(const SimData& sd, const RayBuffer& all, size_t layers, uint8_t symmetry) {
@@ -981,8 +1098,12 @@ void VerifyChainsAgainstTheRaysOwnSegments(const SimData& sd, const RayBuffer& a
       const double entry_weight = test_support::ComputeEntryWeight(sd.crystals_[layer].CfGeom(), entry_d);
       const double crossing_w = entry_weight > 0.0 ? entry_seg.w_ / entry_weight : 0.0;
       const auto& candidates = continuation_by_w[layer - 1];
-      auto it = candidates.lower_bound(crossing_w * (1.0 - kCrossingRelTol));
-      const auto end = candidates.upper_bound(crossing_w * (1.0 + kCrossingRelTol));
+      const double stored_w = entry_seg.w_;
+      const double step =
+          static_cast<double>(std::nextafter(entry_seg.w_, std::numeric_limits<float>::infinity())) - stored_w;
+      const double tol = std::max(4.0 * step, kCrossingRelTol * crossing_w);
+      auto it = candidates.lower_bound((stored_w - tol) / entry_weight);
+      const auto end = candidates.upper_bound((stored_w + tol) / entry_weight);
       if (it == end) {
         ADD_FAILURE() << "ray " << k << ": no layer-" << layer << " continuation crossed with w=" << crossing_w;
         broken = true;
@@ -1027,6 +1148,130 @@ TEST(ChainIdEndToEnd, ThreeLayerChainsMatchTheRaysOwnPerLayerSegments) {
   auto out = RunScene(scene, 4096, 1, 3033, AnalysisSetting{ true, kSymAll });
   ASSERT_EQ(out.batches.size(), 1u);
   VerifyChainsAgainstTheRaysOwnSegments(out.batches[0], out.all_data[0], 3, kSymAll);
+}
+
+// Faces per recorded path in a history snapshot, indexed by length.
+std::vector<size_t> PathLengthHistogram(const RayBuffer& all) {
+  std::vector<size_t> hist(kMaxHits + 1, 0);
+  for (size_t i = 0; i < all.size_; i++) {
+    hist[all.RecorderAt(i).size_]++;
+  }
+  return hist;
+}
+
+size_t PathsOfAtLeast(const std::vector<size_t>& hist, size_t length) {
+  size_t n = 0;
+  for (size_t i = length; i < hist.size(); i++) {
+    n += hist[i];
+  }
+  return n;
+}
+
+// Long chains, two MS layers: a ray that left from layer 2 carries a depth-2
+// chain whose second node was folded at the continuation hand-off, from a
+// path of up to 64 faces that the pool it crossed into never stored.
+TEST(ChainIdEndToEnd, LongPathChainsMatchTheRaysOwnPerLayerSegments) {
+  auto scene = MakeLongPathScene(2);
+  // A long-path scene has far more distinct chains than the default table
+  // holds; the bound is raised so every chain is recorded and can be checked.
+  auto out = RunScene(scene, 128, 1, 2024, AnalysisSetting{ true, kSymAll, 1u << 20 });
+  ASSERT_EQ(out.batches.size(), 1u);
+  const auto& sd = out.batches[0];
+  const auto& all = out.all_data[0];
+  ASSERT_EQ(sd.chain_id_overflow_count_, 0u) << "premise: no chain was turned away";
+
+  // Premise: this is a long-path scene, all the way up to the cap.
+  const auto hist = PathLengthHistogram(all);
+  EXPECT_EQ(hist[0], 0u) << "every segment carries at least its entry face";
+  EXPECT_GT(PathsOfAtLeast(hist, 16), 1000u) << "paths past the old 15-face inline boundary are the norm";
+  EXPECT_GT(PathsOfAtLeast(hist, kMaxHits), 1u) << "some paths reach the cap";
+  size_t long_outgoing = 0;
+  for (size_t i = 0; i < all.size_; i++) {
+    if (all[i].IsOutgoing() && all.RecorderAt(i).size_ > 15) {
+      long_outgoing++;
+    }
+  }
+  EXPECT_GT(long_outgoing, 100u) << "rays with more than 15 faces must actually leave the crystal";
+
+  VerifyChainsAgainstTheRaysOwnSegments(sd, all, 2, kSymAll);
+}
+
+// One layer, a colour rule that selects by path LENGTH (16 to 64 faces) and
+// analysis on at the same time. Per delivered ray, two independent readings of
+// the path the hit loop held when it decided the ray's fate:
+//   - the colour bit is set iff the ray's own recorded path has 16..64 faces.
+//     A gate that saw only the first 15 faces of a long path, or a stale short
+//     one, would mis-tag every long ray;
+//   - the chain id names the symmetry-reduced form of that same whole path,
+//     recomputed here from the history record by Crystal::ReduceRaypath.
+TEST(ChainIdEndToEnd, LongPathColourRuleAndChainsReadTheWholePath) {
+  auto scene = MakeLongPathScene(1);
+  auto color = std::make_shared<RaypathColorConfig>();
+  ColorClassConfig rule{};
+  rule.color_[0] = 1.0f;
+  rule.color_[1] = 0.5f;
+  rule.color_[2] = 0.2f;
+  RaypathColorRef ref{};
+  ref.layer_ = 0;
+  ref.crystal_ = 1;
+  EntryExitFilterParam by_length{};
+  by_length.min_len_ = 16;
+  by_length.max_len_ = kMaxHits;
+  ref.predicate_ = SimpleFilterParam{ by_length };
+  ref.symmetry_ = kSymAll;
+  rule.match_.push_back(ref);
+  color->classes_.push_back(std::move(rule));
+  auto out = RunScene(scene, 512, 1, 77, AnalysisSetting{ true, kSymAll, 1u << 20 }, color);
+  ASSERT_EQ(out.batches.size(), 1u);
+  const auto& sd = out.batches[0];
+  const auto& all = out.all_data[0];
+  auto outgoing = OutgoingSegmentIndices(all);
+  ASSERT_EQ(outgoing.size(), sd.outgoing_w_.size()) << "oracle/delivery order premise broken";
+  ASSERT_EQ(sd.outgoing_component_.size(), outgoing.size());
+  ASSERT_EQ(sd.outgoing_chain_id_.size(), outgoing.size());
+  ASSERT_EQ(sd.chain_id_overflow_count_, 0u);
+
+  ChainIdMerger trie;
+  AbsorbOrFail(trie, 0, sd.chain_id_table_delta_);
+  size_t tagged_long = 0, untagged_short = 0, chain_ok = 0;
+  uint64_t any_bit = 0;
+  for (size_t k = 0; k < outgoing.size(); k++) {
+    const size_t si = outgoing[k];
+    const auto& seg = all[si];
+    const size_t faces = all.RecorderAt(si).size_;
+    const uint64_t component = sd.outgoing_component_[k];
+    any_bit |= component;
+    if (faces >= 16) {
+      EXPECT_NE(component, 0u) << "outgoing ray " << k << " has " << faces << " faces but no colour bit";
+      tagged_long += component != 0;
+    } else {
+      EXPECT_EQ(component, 0u) << "outgoing ray " << k << " has " << faces << " faces but carries a colour bit";
+      untagged_short += component == 0;
+    }
+
+    uint32_t id = trie.Resolve(0, sd.outgoing_chain_id_[k]);
+    if (id == ChainIdMerger::kUnresolved) {
+      ADD_FAILURE() << "delivered id " << sd.outgoing_chain_id_[k] << " missing from the delta";
+      continue;
+    }
+    const auto& e = trie.Table().EntryAt(id);
+    const auto raw = RecorderToVec(all, si);
+    if (e.parent_id == ChainIdInterningTable::kRootChainId && e.crystal_id == 1u &&
+        e.segment ==
+            OracleReduce(sd.crystals_[seg.crystal_idx_], sd.crystal_axis_dists_[seg.crystal_idx_], kSymAll, raw)) {
+      chain_ok++;
+    } else {
+      ADD_FAILURE() << "ray " << k << ": chain " << trie.Table().Format(id) << " is not the reduced form of its "
+                    << faces << "-face path";
+    }
+  }
+  // One rule, so one bit; and both sides of the length cut are populated, else
+  // the two expectations above say nothing.
+  EXPECT_NE(any_bit, 0u);
+  EXPECT_EQ(any_bit & (any_bit - 1), 0u) << "a single colour rule must map to a single component bit";
+  EXPECT_GT(tagged_long, 100u) << "test premise: long rays leave the crystal and are tagged";
+  EXPECT_GT(untagged_short, 100u) << "test premise: short rays leave the crystal and stay untagged";
+  EXPECT_EQ(chain_ok, outgoing.size());
 }
 
 TEST(ChainIdEndToEnd, DeltasComposeIncrementallyAcrossBatches) {

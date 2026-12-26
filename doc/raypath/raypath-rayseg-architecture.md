@@ -35,10 +35,11 @@ valid range, and sentinel values.
 | `crystal_config_id_` | `IdType` | `Crystal::config_id_` — ties the segment to its configuration-level crystal identity. | `RaySeg::crystal_config_id_` |
 | `crystal_rot_` | `Rotation` | Crystal-to-world rotation matrix. Sampled per root ray; propagated to all children. | `RaySeg::crystal_rot_` |
 
-The current-crystal face sequence is **not a `RaySeg` field**. `RayBuffer` stores one parallel
-`RaypathRecorder` in `recorders_` for each segment and exposes it through `RecorderAt(idx)`; fan-out,
+The current-crystal face sequence is **not a `RaySeg` field**. A `RayBuffer` that tracks paths stores one
+parallel `RaypathRecorder` in `recorders_` for each segment and exposes it through `RecorderAt(idx)`; fan-out,
 buffer moves, and filter calls must carry the segment and recorder together. This split keeps
-`sizeof(RaySeg) == 96` while allowing recorder overflow storage (§2).
+`sizeof(RaySeg) == 96`. The recorder itself is one self-contained value holding the whole sequence, and a
+buffer carries that column only where a path is read (§2).
 
 ### State Flags
 
@@ -55,10 +56,9 @@ the authoritative post-removal semantics.
 
 ### N4 Construction-Time Invariants
 
-Checked by `RaySeg::IsValidComplete()` in the two single-segment `RayBuffer::EmplaceBack`
-overloads (debug-only via `assert`; definitions in `src/core/raypath.hpp` and
-`src/config/sim_data.cpp`). The buffer-to-buffer batch overload copies previously validated slots
-and does not repeat the assertion.
+Checked by `RaySeg::IsValidComplete()` in the single-segment `RayBuffer::EmplaceBack` overload
+(debug-only via `assert`; definitions in `src/core/raypath.hpp` and `src/config/sim_data.cpp`). The
+buffer-to-buffer batch overload copies previously validated slots and does not repeat the assertion.
 
 | ID | Invariant | Predicate |
 |----|-----------|-----------|
@@ -118,16 +118,45 @@ directly.
 
 ### Parallel Raypath Recorder
 
+A `RaypathRecorder` is one self-contained value: `size_` plus an inline array of `kMaxHits` (64)
+face bytes, 65 bytes in all, trivially copyable. The whole sequence of a ray's current crystal
+travels inside it, so copying a recorder copies its path and there is no second storage whose
+slot numbering, cursor or ownership could run out or be violated. Only the prefix `[0, size_)`
+is significant. `ExitFaceSeq`, the path copy an exit record carries across the device exit seam,
+is the same type: one layout serves both roles.
+
+Which buffers carry the column follows from where a path is read. A path is written while a ray
+is traced and read at the moment its fate is decided — by the filter, the colour pass, the
+analysis chain fold and the exit record — all of which happens on the hit-loop buffers
+(`buffer_data[0]` / `buffer_data[1]`). So:
+
+| Buffer | Face-sequence column | Why |
+|---|---|---|
+| hit-loop pair (`ResetHitLoopBuffers`) | tracked | written here, read here |
+| continuation pools (`init_data[0]` / `init_data[1]`, `CpuTraceBackend`'s `cont_collect`) | none | only carry rays onward; the next layer's entry resets the path before anything reads it |
+| `Simulator`'s history when a test observer is attached | tracked | the observer reads paths back |
+| `AllocateAllData` history sink on the TraceBackend host-init paths | none | nothing reads a path back off it |
+
+The choice is made per `RayBuffer::Reset` through `RecorderColumn` (`kTracked`, the default, or
+`kNone`) by the same every-call rule as the chain-id column, and `HasRecorders()` reports it. A
+copy into a column-less buffer drops the path; a column-less source contributes an empty path to
+a tracked destination.
+
 - `InitRay_other_info` calls `RecorderClear(i)` and appends the entry face with
   `RecorderAppend(i, crystal.GetFn(to_face_))`.
 - `TraceRayBasicInfo` copies each parent recorder to both child slots through
-  `RayBuffer::RecorderFanOut`; overflow slots are duplicated into the destination buffer's arena.
+  `RayBuffer::RecorderFanOut`: two plain value copies, the same for a two-face path and a
+  sixty-four-face one.
 - `FillRayOtherInfo` appends the next face for each child that hit one.
-- `RayBuffer::EmplaceBack` overloads move the segment and its parallel recorder together across
-  hit-loop and MS-layer buffers.
-- Length is capped at `kMaxHits` (64). The first `RaypathRecorder::kInlineCap` (15) face bytes live
-  inline; longer paths use `RayBuffer::overflow_arena_` rather than being silently truncated at the
-  inline capacity. `RecorderDataPtr` / the arena pointer passed to a filter resolves that storage.
+- `RayBuffer::EmplaceBack` moves the segment and its parallel recorder together across hit-loop
+  buffers.
+- Length is capped at `kMaxHits` (64). A full recorder ignores further appends; only the hit
+  loop's last children reach a 65th face, and they never leave the crystal.
+
+Because a continuation pool stores no path, the analysis chain id of a continuing ray is folded at
+the hand-off, inside `CollectData`, from the path `buffer_data[1]` still holds; the pool receives
+the child id. The true exits of the same hit are folded by the caller in the same idx order, so
+the two intern points visit rays in one fixed order.
 
 ---
 
@@ -205,13 +234,13 @@ analysis chain id. This preserves the `sizeof(RaySeg) == 96` hot-loop invariant.
 
 ### FilterSpec::Check Preconditions
 
-`FilterSpec::Check(const RaySeg& ray, const RaypathRecorder& rec, const uint8_t* overflow_arena)`
-is called inside `CollectData` for outgoing candidates. At the call:
+`FilterSpec::Check(const RaySeg& ray, const RaypathRecorder& rec)` is called inside `CollectData`
+for outgoing candidates. At the call:
 
 1. **Coordinate space**: `ray.d_` and `ray.p_` have already been rotated to world space through
    `crystal_rot_.Apply()`.
-2. **Raypath**: `rec` is `buffer_data[1].RecorderAt(idx)` and is fully populated for the current
-   crystal. When `rec.HasOverflow()`, `overflow_arena` points at that buffer's recorder arena.
+2. **Raypath**: `rec` is `buffer_data[1].RecorderAt(idx)`: the ray's whole face sequence for the
+   current crystal, up to `kMaxHits` faces, carried inside the recorder itself.
 3. **Segment kind**: `to_face_ == kInvalidId && w_ >= 0` (outgoing candidate).
 
 The segment and recorder are one logical input even though they occupy separate arrays. Calling a
@@ -223,11 +252,11 @@ passing the wrong `RaySeg` did before the storage split.
 | FilterSpec subclass | Inputs consumed | Source |
 |--------------------|-----------------|--------|
 | `NoneSpec` | None (always matches) | `src/core/filter_spec.cpp` — `NoneSpec::Match` |
-| `RaypathSpec` | `rec` + optional overflow arena (`RaypathOrbit::Contains`) | `src/core/filter_spec.cpp` — `RaypathSpec::Match` |
+| `RaypathSpec` | `rec` (`RaypathOrbit::Contains`) | `src/core/filter_spec.cpp` — `RaypathSpec::Match` |
 | `EntryExitSpec` | recorder length and first/last face bytes | `src/core/filter_spec.cpp` — `EntryExitSpec::Match` |
 | `DirectionSpec` | `ray.d_[3]` (world-space direction) | `src/core/filter_spec.cpp` — `DirectionSpec::Match` |
 | `CrystalSpec` | `ray.crystal_config_id_` | `src/core/filter_spec.cpp` — `CrystalSpec::Match` |
-| `ComplexSpec` | Delegates the same segment/recorder/arena tuple to sub-filters | `src/core/filter_spec.cpp` — `ComplexSpec::Match` |
+| `ComplexSpec` | Delegates the same segment/recorder pair to sub-filters | `src/core/filter_spec.cpp` — `ComplexSpec::Match` |
 
 ### FilterSpec::Create
 

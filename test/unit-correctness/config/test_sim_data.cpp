@@ -14,21 +14,26 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "config/sim_data.hpp"
 #include "core/def.hpp"
 #include "core/exit_seam.hpp"
 #include "core/lamp_transmission.hpp"
 #include "core/raypath.hpp"
+#include "core/trace_ops.hpp"
 
 namespace {
 
 using lumice::kInfSize;
 using lumice::RayBuffer;
+using lumice::RaypathHash;
 using lumice::RaypathRecorder;
 using lumice::RaySeg;
 using lumice::SimData;
@@ -214,296 +219,459 @@ SimData MakePopulatedSimData() {
 }  // namespace
 
 
-// =============== RaypathRecorder POD / RayBuffer overflow Tests ===============
+// =============== RaypathRecorder / RayBuffer face-sequence Tests ===============
 //
-// Round 2 (#247.4) restructured overflow as a per-RayBuffer arena keyed by
-// recorders_[idx].overflow_idx_. RaypathRecorder itself is POD; standalone
-// operator<< only services inline-cap recorders (asserts on overflow). All
-// overflow coverage therefore lives at the RayBuffer level below.
+// A recorder is one self-contained value: the whole face sequence of a ray's
+// current crystal travels inside it. These tests pin that at the three lengths
+// where the retired two-level storage (15 bytes inline, the rest in a
+// per-buffer arena of 16-bit-numbered slots) changed behaviour — the last byte
+// that stayed inline (15), the first that did not (16), the cap (64) — and far
+// past that arena's 65,534-slot limit.
 
-TEST(RaypathRecorderTest, IsTriviallyCopyableAndCompact) {
-  static_assert(std::is_trivially_copyable_v<RaypathRecorder>,
-                "RaypathRecorder must be POD/trivially-copyable so fan-out is memcpy");
-  static_assert(sizeof(RaypathRecorder) == 18,
-                "RaypathRecorder stride must stay at 18B; regressing here means the "
-                "fan-out memcpy footprint grew");
-  // Inline append fills data_ contiguously and never touches the overflow index.
+// A path of `length` side faces (3..8, so no 0xff sentinel), rotated by `offset`.
+RaypathRecorder MakePath(size_t length, uint8_t offset = 0) {
   RaypathRecorder rec;
-  for (uint8_t i = 0; i < RaypathRecorder::kInlineCap; i++) {
-    rec << static_cast<lumice::IdType>(i + 1);
+  for (size_t i = 0; i < length; i++) {
+    rec << static_cast<lumice::IdType>(3 + (offset + i) % 6);
   }
-  EXPECT_EQ(rec.size_, RaypathRecorder::kInlineCap);
-  EXPECT_FALSE(rec.HasOverflow());
-  for (uint8_t i = 0; i < RaypathRecorder::kInlineCap; i++) {
-    EXPECT_EQ(rec.data_[i], static_cast<uint8_t>(i + 1));
+  return rec;
+}
+
+// Path k of slot idx: its own length in [16, 64] and its own face offset, so a
+// slot reading another slot's path, a truncated path or a stale one all fail.
+RaypathRecorder SlotPath(size_t idx) {
+  return MakePath(16 + idx % 49, static_cast<uint8_t>(idx % 6));
+}
+
+void AppendTo(RayBuffer& buf, size_t idx, const RaypathRecorder& path) {
+  buf.RecorderClear(idx);
+  for (auto fn : path) {
+    buf.RecorderAppend(idx, fn);
   }
 }
 
-
-TEST(RayBufferRecorderTest, AppendOverflowMigratesInlineSlot) {
-  // The buffer-level append path is the only way to push past kInlineCap.
-  // First 15 bytes stay inline; the 16th forces arena allocation and
-  // migrates data_[0..14] into the slot before writing the new byte.
-  RayBuffer buf(4);
-  for (uint8_t i = 0; i < RaypathRecorder::kInlineCap; i++) {
-    buf.RecorderAppend(0, static_cast<lumice::IdType>(i + 1));
+// Every byte of a slot against the path it should hold. An AssertionResult so
+// the EXPECT at the call site can add the circumstance and still be counted.
+::testing::AssertionResult PathAtIs(const RayBuffer& buf, size_t idx, const RaypathRecorder& expected) {
+  const RaypathRecorder& rec = buf.RecorderAt(idx);
+  if (rec.size_ != expected.size_) {
+    return ::testing::AssertionFailure() << "slot " << idx << ": size " << unsigned{ rec.size_ }
+                                         << " != " << unsigned{ expected.size_ };
   }
-  ASSERT_EQ(buf.RecorderAt(0).size_, RaypathRecorder::kInlineCap);
-  EXPECT_FALSE(buf.RecorderAt(0).HasOverflow()) << "still inline at exactly kInlineCap hits";
-  EXPECT_EQ(buf.RecorderDataPtr(0), buf.RecorderAt(0).data_);
-
-  // 16th hit triggers the migration.
-  buf.RecorderAppend(0, static_cast<lumice::IdType>(16));
-
-  EXPECT_EQ(buf.RecorderAt(0).size_, static_cast<uint8_t>(RaypathRecorder::kInlineCap + 1));
-  ASSERT_TRUE(buf.RecorderAt(0).HasOverflow());
-  EXPECT_NE(buf.OverflowArena(), nullptr);
-
-  const uint8_t* p = buf.RecorderDataPtr(0);
-  ASSERT_NE(p, buf.RecorderAt(0).data_) << "DataPtr must follow the arena slot once overflow";
-  for (uint8_t i = 0; i < RaypathRecorder::kInlineCap; i++) {
-    EXPECT_EQ(p[i], i + 1) << "migrated inline byte " << static_cast<int>(i) << " corrupted";
+  for (size_t i = 0; i < expected.size_; i++) {
+    if (rec.data_[i] != expected.data_[i]) {
+      return ::testing::AssertionFailure() << "slot " << idx << " byte " << i << ": " << unsigned{ rec.data_[i] }
+                                           << " != " << unsigned{ expected.data_[i] };
+    }
   }
-  EXPECT_EQ(p[RaypathRecorder::kInlineCap], static_cast<uint8_t>(16));
+  return ::testing::AssertionSuccess();
+}
+
+TEST(RaypathRecorderTest, IsOneSelfContainedValue) {
+  static_assert(std::is_trivially_copyable_v<RaypathRecorder>, "a recorder is copied as plain bytes");
+  static_assert(sizeof(RaypathRecorder) == 65, "the exit seam memcpy's this layout out of device buffers");
+  static_assert(RaypathRecorder::kCap == lumice::kMaxHits, "a recorder holds every hit a crystal allows");
+  static_assert(sizeof(lumice::ExitFaceSeq) == sizeof(RaypathRecorder));
+
+  RaypathRecorder rec;
+  EXPECT_EQ(rec.size_, 0u);
+  for (uint8_t i = 1; i <= 64; i++) {
+    SCOPED_TRACE("append " + std::to_string(i));
+    rec << i;
+    // The append lands in the byte it claims: the 15th, the 16th and the 64th alike.
+    EXPECT_EQ(rec.size_, i);
+    EXPECT_EQ(rec.data_[i - 1], i);
+  }
+  ASSERT_EQ(rec.size_, 64u) << "every append up to the cap landed";
+  ASSERT_EQ(rec[14], 15);
+  EXPECT_EQ(rec[63], 64);
+  EXPECT_EQ(rec[64], lumice::kInvalidId) << "past the end";
+  EXPECT_EQ(rec[999], lumice::kInvalidId);
+
+  // A copy is the path: nothing is shared with the original.
+  RaypathRecorder copy = rec;
+  copy.data_[15] = 0xAA;
+  copy.size_ = 63;
+  EXPECT_EQ(rec.data_[15], 16);
+  EXPECT_EQ(rec.size_, 64);
+  EXPECT_NE(copy, rec);
+
+  // Only the prefix is significant for equality, iteration and the hash.
+  RaypathRecorder a = MakePath(40);
+  RaypathRecorder b = a;
+  std::fill(b.data_ + 40, b.data_ + 64, 0xEE);
+  EXPECT_EQ(a, b);
+  EXPECT_EQ(RaypathHash{}(a), RaypathHash{}(b));
+  EXPECT_NE(RaypathHash{}(a), RaypathHash{}(MakePath(40, 1)));
+  std::vector<lumice::IdType> iterated;
+  for (auto fn : a) {
+    iterated.push_back(fn);
+  }
+  ASSERT_EQ(iterated.size(), 40u);
+  for (size_t i = 0; i < 40; i++) {
+    EXPECT_EQ(iterated[i], a.data_[i]);
+  }
+
+  rec.Clear();
+  EXPECT_EQ(rec.size_, 0u);
+  EXPECT_EQ(rec, RaypathRecorder{});
+}
+
+
+TEST(RayBufferRecorderTest, AppendKeepsFacesContiguousAcrossTheOldInlineBoundary) {
+  for (size_t length : { size_t(2), size_t(15), size_t(16), size_t(31), size_t(64) }) {
+    SCOPED_TRACE("length " + std::to_string(length));
+    RayBuffer buf(4);
+    const RaypathRecorder expected = MakePath(length);
+    for (auto fn : expected) {
+      buf.RecorderAppend(0, fn);
+    }
+    EXPECT_EQ(buf.RecorderAt(0).size_, static_cast<uint8_t>(length));
+    // One array from the first face to the last: nothing migrates at 16.
+    EXPECT_TRUE(PathAtIs(buf, 0, expected));
+  }
 }
 
 
 TEST(RayBufferRecorderTest, AppendBeyondMaxHitsIsNoop) {
-  // size_ saturates at kMaxHits; further appends are silently dropped.
+  // size_ saturates at kMaxHits; further appends are ignored.
   RayBuffer buf(4);
-  for (uint8_t i = 0; i < lumice::kMaxHits; i++) {
-    buf.RecorderAppend(0, static_cast<lumice::IdType>(i + 1));
-  }
-  EXPECT_EQ(buf.RecorderAt(0).size_, static_cast<uint8_t>(lumice::kMaxHits));
-  ASSERT_TRUE(buf.RecorderAt(0).HasOverflow());
-
-  // Snapshot the arena slot, push one more, expect no change.
-  uint8_t snapshot[lumice::kMaxHits];
-  std::memcpy(snapshot, buf.RecorderDataPtr(0), lumice::kMaxHits);
+  const RaypathRecorder full = MakePath(64);
+  AppendTo(buf, 0, full);
 
   buf.RecorderAppend(0, static_cast<lumice::IdType>(99));
-  EXPECT_EQ(buf.RecorderAt(0).size_, static_cast<uint8_t>(lumice::kMaxHits));
-  EXPECT_EQ(std::memcmp(buf.RecorderDataPtr(0), snapshot, lumice::kMaxHits), 0)
-      << "saturation must not mutate stored bytes";
+  EXPECT_TRUE(PathAtIs(buf, 0, full)) << "saturation must not mutate stored bytes";
 }
 
 
-TEST(RayBufferRecorderTest, ClearResetsToInlinePath) {
+TEST(RayBufferRecorderTest, ClearEmptiesTheSequence) {
   RayBuffer buf(4);
-  for (uint8_t i = 0; i < RaypathRecorder::kInlineCap + 2; i++) {
-    buf.RecorderAppend(0, static_cast<lumice::IdType>(i + 1));
-  }
-  ASSERT_TRUE(buf.RecorderAt(0).HasOverflow());
-
+  AppendTo(buf, 0, MakePath(64));
   buf.RecorderClear(0);
+  EXPECT_EQ(buf.RecorderAt(0).size_, 0u);
 
-  EXPECT_EQ(buf.RecorderAt(0).size_, static_cast<uint8_t>(0));
-  EXPECT_FALSE(buf.RecorderAt(0).HasOverflow());
-  EXPECT_EQ(buf.RecorderDataPtr(0), buf.RecorderAt(0).data_);
-
-  // Small follow-up push stays inline; the arena slot is NOT reclaimed (bump
-  // allocator semantics — Reset() rewinds overflow_used_), but that slot is
-  // unobservable from this recorder.
-  buf.RecorderAppend(0, static_cast<lumice::IdType>(42));
-  EXPECT_EQ(buf.RecorderAt(0).size_, static_cast<uint8_t>(1));
-  EXPECT_FALSE(buf.RecorderAt(0).HasOverflow());
-  EXPECT_EQ(buf.RecorderDataPtr(0)[0], static_cast<uint8_t>(42));
+  // The next path starts from nothing: a short one after a long one leaves no
+  // residue inside the significant prefix.
+  AppendTo(buf, 0, MakePath(2));
+  EXPECT_TRUE(PathAtIs(buf, 0, MakePath(2)));
 }
 
 
-TEST(RayBufferRecorderTest, FanOutDuplicatesOverflowSlotIntoDstArena) {
-  RayBuffer src(4);
-  RayBuffer dst(8);
+// Each child gets the parent's whole path, long or short, and the three copies
+// are independent: appending to one changes neither of the others.
+TEST(RayBufferRecorderTest, FanOutCopiesTheFullPathToBothChildren) {
+  for (size_t length : { size_t(2), size_t(15), size_t(16), size_t(20), size_t(64) }) {
+    RayBuffer src(4);
+    RayBuffer dst(8);
+    AppendTo(src, 1, MakePath(length));
+    src.size_ = 2;
 
-  // Populate src[1] with an overflow recorder of 20 bytes (inline 15 +
-  // overflow 5).
-  for (uint8_t i = 0; i < 20; i++) {
-    src.RecorderAppend(1, static_cast<lumice::IdType>(i + 1));
-  }
-  ASSERT_TRUE(src.RecorderAt(1).HasOverflow());
+    dst.RecorderFanOut(src, /*src_idx=*/1, /*dst0=*/2, /*dst1=*/3);
 
-  // Pretend src has size 2 so FanOut bookkeeping is consistent; in production
-  // the caller (simulator.cpp) sets buffer_data[0].size_ before fan-out.
-  src.size_ = 2;
-  dst.size_ = 0;
+    const RaypathRecorder expected = MakePath(length);
+    EXPECT_TRUE(PathAtIs(dst, 2, expected));
+    EXPECT_TRUE(PathAtIs(dst, 3, expected));
+    EXPECT_TRUE(PathAtIs(src, 1, expected));
 
-  dst.RecorderFanOut(src, /*src_idx=*/1, /*dst0=*/2, /*dst1=*/3);
-
-  // Both dst slots must reflect the same 20 bytes as src[1].
-  ASSERT_TRUE(dst.RecorderAt(2).HasOverflow());
-  ASSERT_TRUE(dst.RecorderAt(3).HasOverflow());
-  EXPECT_EQ(dst.RecorderAt(2).size_, static_cast<uint8_t>(20));
-  EXPECT_EQ(dst.RecorderAt(3).size_, static_cast<uint8_t>(20));
-
-  const uint8_t* a = dst.RecorderDataPtr(2);
-  const uint8_t* b = dst.RecorderDataPtr(3);
-  const uint8_t* s = src.RecorderDataPtr(1);
-  ASSERT_NE(a, s) << "dst arena must be independent of src arena";
-  ASSERT_NE(b, s);
-  ASSERT_NE(a, b) << "dst0 and dst1 must occupy distinct arena slots";
-  for (uint8_t i = 0; i < 20; i++) {
-    EXPECT_EQ(a[i], static_cast<uint8_t>(i + 1)) << "dst0 byte " << static_cast<int>(i);
-    EXPECT_EQ(b[i], static_cast<uint8_t>(i + 1)) << "dst1 byte " << static_cast<int>(i);
-  }
-
-  // Mutating dst0 must NOT bleed into src or dst1.
-  uint8_t snapshot_src[lumice::kMaxHits];
-  uint8_t snapshot_b[lumice::kMaxHits];
-  std::memcpy(snapshot_src, s, lumice::kMaxHits);
-  std::memcpy(snapshot_b, b, lumice::kMaxHits);
-  uint8_t* a_mut = dst.RecorderDataPtr(2);
-  a_mut[0] = 0xAA;
-  EXPECT_EQ(std::memcmp(s, snapshot_src, lumice::kMaxHits), 0) << "src arena leaked";
-  EXPECT_EQ(std::memcmp(b, snapshot_b, lumice::kMaxHits), 0) << "dst1 arena aliased dst0";
-}
-
-
-// task-284 regression: single-ray EmplaceBack(r, rec, arena_src) must clone
-// the overflow slot into *this* buffer's arena. Pre-fix CollectData used the
-// 2-arg EmplaceBack on overflow recorders, leaving overflow_idx_ pointing into
-// the source buffer's arena; the next RecorderFanOut/DupOverflowSlot then
-// dereferenced this->overflow_arena_ (null) → SIGSEGV on max_hits>kInlineCap.
-TEST(RayBufferRecorderTest, EmplaceBackSingleRayWithOverflowDupsArena) {
-  RayBuffer src(4);
-  // Populate src[1] with an overflow recorder of 20 bytes.
-  for (uint8_t i = 0; i < 20; i++) {
-    src.RecorderAppend(1, static_cast<lumice::IdType>(i + 1));
-  }
-  ASSERT_TRUE(src.RecorderAt(1).HasOverflow());
-  src.size_ = 2;  // mirror production caller bookkeeping
-
-  RayBuffer dst(8);
-  dst.EmplaceBack(MakeRay(7), src.RecorderAt(1), src);
-
-  EXPECT_EQ(dst.size_, 1u);
-  EXPECT_FLOAT_EQ(dst[0].w_, 7.0f);
-  ASSERT_TRUE(dst.RecorderAt(0).HasOverflow());
-  EXPECT_EQ(dst.RecorderAt(0).size_, static_cast<uint8_t>(20));
-
-  // dst arena must be independent of src arena.
-  ASSERT_NE(dst.OverflowArena(), nullptr) << "dst arena must be lazily allocated by DupOverflowSlot";
-  const uint8_t* dst_slot = dst.RecorderDataPtr(0);
-  const uint8_t* src_slot = src.RecorderDataPtr(1);
-  ASSERT_NE(dst_slot, src_slot);
-  for (uint8_t i = 0; i < 20; i++) {
-    EXPECT_EQ(dst_slot[i], static_cast<uint8_t>(i + 1)) << "dst byte " << static_cast<int>(i);
-  }
-
-  // Mutating src arena must not bleed into dst.
-  uint8_t snapshot_dst[lumice::kMaxHits];
-  std::memcpy(snapshot_dst, dst_slot, lumice::kMaxHits);
-  src.RecorderDataPtr(1)[0] = 0xAA;
-  EXPECT_EQ(std::memcmp(dst_slot, snapshot_dst, lumice::kMaxHits), 0) << "dst arena aliased src arena";
-}
-
-
-// task-284 no-truncation contract: the exit-seam record (ExitFaceSeq) must
-// carry the FULL recorded path up to kMaxHits, NOT silently cap it at the old
-// kInlineCap=15. This mirrors the cpu_trace_backend.cpp exit-record build
-// (seq_len = min(recorder.size_, ExitFaceSeq::kCap); memcpy(path.data_, ...))
-// against a >15-hit overflow recorder, asserting bytes past index 15 survive.
-// Owner-added per code-review Suggestion (direct structural assertion is
-// stronger than the PSNR-noise-floor proxy used in AC2).
-TEST(RayBufferRecorderTest, ExitFaceSeqCarriesFullPathNoTruncationPast15) {
-  // ExitFaceSeq must be able to hold the full path; the whole point of the
-  // task-284 fix is decoupling kCap from kInlineCap.
-  static_assert(lumice::ExitFaceSeq::kCap == static_cast<uint8_t>(lumice::kMaxHits),
-                "ExitFaceSeq::kCap must equal kMaxHits so exit paths are never truncated");
-  ASSERT_GT(lumice::ExitFaceSeq::kCap, lumice::RaypathRecorder::kInlineCap);
-
-  RayBuffer buf(4);
-  constexpr uint8_t kPathLen = 20;  // > kInlineCap (15), exercises the arena
-  for (uint8_t i = 0; i < kPathLen; i++) {
-    buf.RecorderAppend(0, static_cast<lumice::IdType>(i + 1));
-  }
-  const RaypathRecorder& rp = buf.RecorderAt(0);
-  ASSERT_TRUE(rp.HasOverflow());
-  ASSERT_EQ(rp.size_, kPathLen);
-
-  // Replicate the exit-record builder's copy (cpu_trace_backend.cpp).
-  lumice::ExitFaceSeq seq{};
-  const uint8_t* src = buf.RecorderDataPtr(0);
-  auto seq_len = static_cast<uint8_t>(std::min<size_t>(rp.size_, lumice::ExitFaceSeq::kCap));
-  seq.size_ = seq_len;
-  std::memcpy(seq.data_, src, seq_len);
-
-  // The 20-byte path must survive intact — no cap at 15.
-  EXPECT_EQ(seq.size_, kPathLen) << "exit-seam path truncated; kCap regression";
-  for (uint8_t i = 0; i < kPathLen; i++) {
-    EXPECT_EQ(seq.data_[i], static_cast<uint8_t>(i + 1)) << "byte " << static_cast<int>(i);
-  }
-  // Specifically assert the bytes that the OLD kCap=15 design would have dropped.
-  EXPECT_EQ(seq.data_[15], static_cast<uint8_t>(16));
-  EXPECT_EQ(seq.data_[19], static_cast<uint8_t>(20));
-}
-
-
-// task-284 inline-recorder path must remain a trivial copy via the 3-arg
-// overload (no arena allocation, identical observable behaviour to the 2-arg
-// overload).
-TEST(RayBufferRecorderTest, EmplaceBackSingleRayInlineSkipsArena) {
-  RayBuffer src(4);
-  src.RecorderAppend(1, static_cast<lumice::IdType>(42));
-  ASSERT_FALSE(src.RecorderAt(1).HasOverflow());
-  src.size_ = 2;
-
-  RayBuffer dst(8);
-  dst.EmplaceBack(MakeRay(3), src.RecorderAt(1), src);
-
-  EXPECT_EQ(dst.size_, 1u);
-  EXPECT_FALSE(dst.RecorderAt(0).HasOverflow());
-  EXPECT_EQ(dst.RecorderAt(0).size_, static_cast<uint8_t>(1));
-  EXPECT_EQ(dst.RecorderAt(0).data_[0], static_cast<uint8_t>(42));
-  EXPECT_EQ(dst.OverflowArena(), nullptr) << "inline path must keep dst arena unallocated";
-}
-
-
-TEST(RayBufferRecorderTest, FanOutInlineRecorderTakesTrivialPath) {
-  // Inline recorders must not allocate an arena slot during fan-out (this is
-  // the hot path under bench(max_hits=8)).
-  RayBuffer src(4);
-  RayBuffer dst(8);
-  for (uint8_t i = 0; i < 5; i++) {
-    src.RecorderAppend(1, static_cast<lumice::IdType>(i + 1));
-  }
-  ASSERT_FALSE(src.RecorderAt(1).HasOverflow());
-  src.size_ = 2;
-
-  dst.RecorderFanOut(src, 1, 2, 3);
-
-  EXPECT_FALSE(dst.RecorderAt(2).HasOverflow()) << "inline fan-out must not touch the arena";
-  EXPECT_FALSE(dst.RecorderAt(3).HasOverflow());
-  EXPECT_EQ(dst.OverflowArena(), nullptr) << "dst arena allocation must stay lazy";
-  for (uint8_t i = 0; i < 5; i++) {
-    EXPECT_EQ(dst.RecorderAt(2).data_[i], static_cast<uint8_t>(i + 1));
-    EXPECT_EQ(dst.RecorderAt(3).data_[i], static_cast<uint8_t>(i + 1));
-  }
-}
-
-
-TEST(RayBufferRecorderTest, ResetRewindsArena) {
-  RayBuffer buf(4);
-  // Fill three overflow recorders.
-  for (size_t slot : { 0u, 1u, 2u }) {
-    for (uint8_t i = 0; i < 20; i++) {
-      buf.RecorderAppend(slot, static_cast<lumice::IdType>(i + 1));
+    if (length < 64) {
+      dst.RecorderAppend(2, static_cast<lumice::IdType>(9));
+      EXPECT_TRUE(PathAtIs(dst, 3, expected)) << "child 1 must not follow child 0";
+      EXPECT_TRUE(PathAtIs(src, 1, expected)) << "the parent must not follow its child";
     }
   }
-  ASSERT_GT(buf.OverflowUsed(), 0u);
-  uint16_t cap_before = buf.OverflowCap();
+}
+
+
+TEST(RayBufferRecorderTest, EmplaceBackSingleRayCopiesTheWholePath) {
+  for (size_t length : { size_t(16), size_t(64) }) {
+    SCOPED_TRACE("length " + std::to_string(length));
+    RayBuffer src(4);
+    AppendTo(src, 1, MakePath(length));
+    src.size_ = 2;
+
+    RayBuffer dst(8);
+    dst.EmplaceBack(MakeRay(7), src.RecorderAt(1));
+
+    EXPECT_EQ(dst.size_, 1u);
+    EXPECT_FLOAT_EQ(dst[0].w_, 7.0f);
+    const RaypathRecorder expected = MakePath(length);
+    EXPECT_TRUE(PathAtIs(dst, 0, expected));
+
+    // A later hit on the source's slot is not the copy's hit.
+    src.RecorderAppend(1, static_cast<lumice::IdType>(9));
+    EXPECT_TRUE(PathAtIs(dst, 0, expected));
+  }
+}
+
+
+// No-truncation contract for the exit seam: the record built the way
+// CpuTraceBackend builds it carries the FULL recorded path up to kMaxHits.
+TEST(RayBufferRecorderTest, ExitFaceSeqCarriesTheFullPathUpToTheCap) {
+  static_assert(lumice::ExitFaceSeq::kCap == static_cast<uint8_t>(lumice::kMaxHits), "an exit path is never truncated");
+  for (size_t length : { size_t(16), size_t(64) }) {
+    SCOPED_TRACE("length " + std::to_string(length));
+    RayBuffer buf(4);
+    AppendTo(buf, 0, MakePath(length));
+    const RaypathRecorder& rp = buf.RecorderAt(0);
+    EXPECT_EQ(rp.size_, static_cast<uint8_t>(length)) << "the stored path is as long as asked";
+
+    // Replicate the exit-record builder's copy (cpu_trace_backend.cpp).
+    lumice::ExitFaceSeq seq{};
+    auto seq_len = static_cast<uint8_t>(std::min<size_t>(rp.size_, lumice::ExitFaceSeq::kCap));
+    seq.size_ = seq_len;
+    std::memcpy(seq.data_, rp.data_, seq_len);
+
+    EXPECT_EQ(seq.size_, length) << "exit-seam path truncated; kCap regression";
+    // Every byte, including the ones the retired 15-byte inline array would have dropped.
+    EXPECT_EQ(seq, rp);
+  }
+}
+
+
+// Reset keeps the recorder slots it already has — the contract every other
+// per-ray column of this class follows — and the layer entry's clear + append
+// is what defines the next path. A recycled slot never leaks its old path.
+TEST(RayBufferRecorderTest, ResetReusesSlotsAndTheNextPathStartsClean) {
+  RayBuffer buf(4);
+  const RaypathRecorder old = MakePath(64);
+  for (size_t slot : { 0u, 1u, 2u }) {
+    AppendTo(buf, slot, old);
+  }
 
   buf.Reset(buf.capacity_);
 
-  EXPECT_EQ(buf.OverflowUsed(), 0u) << "Reset must rewind the bump cursor";
-  EXPECT_EQ(buf.OverflowCap(), cap_before) << "Reset retains arena capacity";
-
-  // Reset() rewinds the arena cursor but does NOT zero recorders_ in place —
-  // that mirrors production where InitRay_other_info calls RecorderClear per
-  // ray index at the start of the next MS layer. Emulate that contract:
+  EXPECT_TRUE(PathAtIs(buf, 0, old)) << "Reset does not zero recorders in place";
   buf.RecorderClear(0);
-  buf.RecorderAppend(0, static_cast<lumice::IdType>(42));
-  EXPECT_FALSE(buf.RecorderAt(0).HasOverflow()) << "small follow-up stays inline";
-  EXPECT_EQ(buf.RecorderAt(0).size_, static_cast<uint8_t>(1));
+  EXPECT_EQ(buf.RecorderAt(0).size_, 0u);
+  AppendTo(buf, 0, MakePath(3));
+  EXPECT_TRUE(PathAtIs(buf, 0, MakePath(3)));
+
+  // Growth reallocates: the new slots are empty.
+  buf.Reset(64);
+  EXPECT_EQ(buf.RecorderAt(63).size_, 0u);
+  AppendTo(buf, 63, MakePath(16));
+  EXPECT_TRUE(PathAtIs(buf, 63, MakePath(16)));
+}
+
+
+// The capacity claim: a buffer holds as many long paths as it has slots. One
+// buffer with more long-path slots than the retired arena ever had (65,534),
+// every one copied out twice by fan-out and once more by the batch append, and
+// every copy read back byte for byte. Then the same buffers are reused for a
+// fresh round, so the second round proves no slot is a stale first-round path.
+TEST(RayBufferRecorderTest, HoldsLongPathsFarBeyondTheOldSlotLimit) {
+  constexpr size_t kSlots = 70000;  // > 65,534, and odd so the fan-out pairing is exercised
+  RayBuffer src(kSlots);
+  RayBuffer fan(2 * kSlots);
+  RayBuffer appended(kSlots);
+  ASSERT_TRUE(src.HasRecorders());
+
+  auto round = [&](uint8_t round_id) {
+    for (size_t i = 0; i < kSlots; i++) {
+      src[i] = MakeRay(static_cast<int>(i % 1000));
+      src.SetComponent(i, i + round_id);
+      AppendTo(src, i, SlotPath(i + round_id * 7));
+    }
+    src.size_ = kSlots;
+    fan.Reset(fan.capacity_);
+    appended.Reset(appended.capacity_);
+    for (size_t i = 0; i < kSlots; i++) {
+      fan.RecorderFanOut(src, i, i * 2, i * 2 + 1);
+    }
+    appended.EmplaceBack(src);
+    if (appended.size_ != kSlots) {
+      ADD_FAILURE() << "round " << unsigned{ round_id } << ": the batch append stopped at " << appended.size_ << " of "
+                    << kSlots << " slots";
+      return;
+    }
+
+    // Count the slots that disagree rather than stopping at the first: a failure
+    // reports how many of the 70,000 are wrong and names the first one.
+    size_t wrong = 0;
+    size_t first_wrong = kSlots;
+    for (size_t i = 0; i < kSlots; i++) {
+      const RaypathRecorder expected = SlotPath(i + round_id * 7);
+      if (src.RecorderAt(i) != expected || fan.RecorderAt(i * 2) != expected || fan.RecorderAt(i * 2 + 1) != expected ||
+          appended.RecorderAt(i) != expected || appended[i].w_ != static_cast<float>(i % 1000) ||
+          appended.ComponentAt(i) != i + round_id) {
+        if (wrong == 0) {
+          first_wrong = i;
+        }
+        wrong++;
+      }
+    }
+    EXPECT_EQ(wrong, 0u) << "round " << unsigned{ round_id } << ": first wrong slot is " << first_wrong
+                         << " (source, both fan-out children and the appended copy are compared)";
+  };
+  round(0);
+  round(1);
+}
+
+
+// =============== RayBuffer face-sequence column ==============================
+//
+// The column exists only where a path is read. These tests pin the every-call
+// rule, the two copy directions across a column-less buffer, and that the
+// column choice survives copy and move.
+
+TEST(RayBufferRecorderColumnTest, TrackedUnlessAskedOtherwise) {
+  RayBuffer fresh;
+  EXPECT_FALSE(fresh.HasRecorders()) << "a default-constructed buffer has no storage at all";
+  fresh.Reset(8);
+  EXPECT_TRUE(fresh.HasRecorders()) << "default Reset tracks paths";
+
+  RayBuffer sized(8);
+  EXPECT_TRUE(sized.HasRecorders()) << "the capacity constructor tracks paths";
+
+  // The hit-loop pair is where every path is read: both halves carry the column.
+  RayBuffer pair[2];
+  ResetHitLoopBuffers(pair, 8);
+  EXPECT_TRUE(pair[0].HasRecorders());
+  EXPECT_TRUE(pair[1].HasRecorders());
+}
+
+// The edge growth never meets: a recycled buffer whose capacity does NOT grow
+// must still gain or lose the column when the request changes between Resets.
+TEST(RayBufferRecorderColumnTest, ColumnFollowsEveryResetEvenWithoutGrowth) {
+  using Column = RayBuffer::RecorderColumn;
+  RayBuffer buf;
+  buf.Reset(16, false, Column::kNone);
+  ASSERT_FALSE(buf.HasRecorders());
+
+  buf.Reset(16, false, Column::kTracked);  // same capacity: nothing grows
+  ASSERT_TRUE(buf.HasRecorders()) << "kTracked at equal capacity must allocate";
+  AppendTo(buf, 15, MakePath(16));
+  EXPECT_TRUE(PathAtIs(buf, 15, MakePath(16)));
+
+  buf.Reset(16, false, Column::kTracked);  // stays: the allocation is kept
+  ASSERT_TRUE(buf.HasRecorders());
+  EXPECT_TRUE(PathAtIs(buf, 15, MakePath(16))) << "a kept column keeps its slots, like every other column";
+
+  buf.Reset(64, false, Column::kTracked);  // growth: a fresh column at the new capacity
+  ASSERT_TRUE(buf.HasRecorders());
+  EXPECT_EQ(buf.RecorderAt(63).size_, 0u);
+
+  buf.Reset(64, false, Column::kNone);  // kNone at equal capacity: released
+  EXPECT_FALSE(buf.HasRecorders()) << "kNone must release, or a path-less buffer would keep paying";
+  EXPECT_EQ(buf.capacity_, 64u) << "releasing the column leaves the rays alone";
+
+  buf.Reset(128, true, Column::kNone);  // growth without the column
+  ASSERT_FALSE(buf.HasRecorders());
+  ASSERT_TRUE(buf.HasChainIds()) << "the chain-id column follows its own flag";
+
+  buf.Reset(128, false, Column::kTracked);  // the other two columns are untouched by the request
+  ASSERT_TRUE(buf.HasRecorders());
+  EXPECT_FALSE(buf.HasChainIds()) << "a default flag releases the chain-id column";
+  AppendTo(buf, 127, MakePath(2));
+  EXPECT_TRUE(PathAtIs(buf, 127, MakePath(2)));
+}
+
+
+// A buffer without the column takes the ray and drops the path; a buffer with
+// the column that receives a path-less source records an empty path rather
+// than whatever the recycled slot held.
+TEST(RayBufferRecorderColumnTest, CopiesAcrossAColumnlessBufferDropThePath) {
+  using Column = RayBuffer::RecorderColumn;
+  RayBuffer tracked(8);
+  RayBuffer plain;
+  plain.Reset(8, false, Column::kNone);
+  ASSERT_FALSE(plain.HasRecorders());
+
+  AppendTo(tracked, 0, MakePath(64));
+  tracked.EmplaceBack(MakeRay(5), tracked.RecorderAt(0));
+  tracked.SetComponent(0, 77u);
+
+  // Tracked -> column-less: single-ray and batch both carry ray and component, no path.
+  plain.EmplaceBack(tracked[0], tracked.RecorderAt(0));
+  plain.EmplaceBack(tracked, 0, 1);
+  ASSERT_EQ(plain.size_, 2u);
+  EXPECT_FLOAT_EQ(plain[0].w_, 5.0f);
+  EXPECT_FLOAT_EQ(plain[1].w_, 5.0f);
+  EXPECT_EQ(plain.ComponentAt(1), 77u);
+  EXPECT_FALSE(plain.HasRecorders());
+
+  // Column-less -> tracked: the destination slot held a long path; it must not keep it.
+  AppendTo(tracked, 3, MakePath(64));
+  const size_t before = tracked.size_;
+  tracked.EmplaceBack(plain, 0, 2);
+  ASSERT_EQ(tracked.size_, before + 2);
+  for (size_t i = before; i < tracked.size_; i++) {
+    EXPECT_EQ(tracked.RecorderAt(i).size_, 0u) << "slot " << i << " kept a stale path";
+    EXPECT_FLOAT_EQ(tracked[i].w_, 5.0f);
+  }
+  tracked.EmplaceBack(plain[0], RaypathRecorder{});
+  EXPECT_EQ(tracked.RecorderAt(tracked.size_ - 1).size_, 0u);
+
+  // The paths `plain` dropped are not sitting in it: a later request for the
+  // column gets a fresh, empty one.
+  plain.Reset(plain.capacity_, false, Column::kTracked);
+  ASSERT_TRUE(plain.HasRecorders());
+  for (size_t i = 0; i < plain.capacity_; i++) {
+    EXPECT_EQ(plain.RecorderAt(i).size_, 0u) << "slot " << i;
+  }
+}
+
+
+TEST(RayBufferRecorderColumnTest, CopyAndMoveCarryTheColumnChoice) {
+  using Column = RayBuffer::RecorderColumn;
+  RayBuffer tracked(8);
+  AppendTo(tracked, 2, MakePath(64));
+
+  RayBuffer plain;
+  plain.Reset(8, false, Column::kNone);
+  plain.EmplaceBack(MakeRay(1), RaypathRecorder{});
+
+  RayBuffer tracked_copy(tracked);
+  ASSERT_TRUE(tracked_copy.HasRecorders());
+  EXPECT_TRUE(PathAtIs(tracked_copy, 2, MakePath(64)));
+  RayBuffer plain_copy(plain);
+  ASSERT_FALSE(plain_copy.HasRecorders());
+  ASSERT_EQ(plain_copy.size_, 1u);
+
+  RayBuffer assigned(2);
+  assigned = plain;
+  EXPECT_FALSE(assigned.HasRecorders()) << "copy-assign must take the source's column choice";
+  ASSERT_EQ(assigned.capacity_, 8u);
+  assigned = tracked;
+  ASSERT_TRUE(assigned.HasRecorders());
+  EXPECT_TRUE(PathAtIs(assigned, 2, MakePath(64)));
+
+  RayBuffer moved(std::move(plain));
+  EXPECT_FALSE(moved.HasRecorders());
+  ASSERT_EQ(moved.size_, 1u);
+  EXPECT_FALSE(plain.HasRecorders());
+
+  RayBuffer move_assigned(4);
+  move_assigned = std::move(tracked_copy);
+  ASSERT_TRUE(move_assigned.HasRecorders());
+  EXPECT_TRUE(PathAtIs(move_assigned, 2, MakePath(64)));
+  EXPECT_FALSE(tracked_copy.HasRecorders())
+      << "moved-from must not keep the column";  // NOLINT(bugprone-use-after-move)
+}
+
+
+TEST(RayBufferRecorderColumnTest, SwapRayWithRecorderMovesThePathWithItsRay) {
+  RayBuffer buf(4);
+  AppendTo(buf, 0, MakePath(64));
+  AppendTo(buf, 1, MakePath(2));
+  buf[0] = MakeRay(10);
+  buf[1] = MakeRay(11);
+
+  buf.SwapRayWithRecorder(0, 1);
+
+  EXPECT_FLOAT_EQ(buf[0].w_, 11.0f);
+  EXPECT_TRUE(PathAtIs(buf, 0, MakePath(2)));
+  EXPECT_TRUE(PathAtIs(buf, 1, MakePath(64)));
+
+  // In-layer compaction on a column-less buffer is not a supported operation;
+  // the layer shuffle is, and leaves the column alone.
+  RayBuffer pool;
+  pool.Reset(4, false, RayBuffer::RecorderColumn::kNone);
+  pool[0] = MakeRay(20);
+  pool[1] = MakeRay(21);
+  pool.SwapRay(0, 1);
+  EXPECT_FLOAT_EQ(pool[0].w_, 21.0f);
+  EXPECT_FALSE(pool.HasRecorders());
 }
 
 
@@ -783,27 +951,22 @@ TEST(RayBufferTest, CopyAssignDeepCopy) {
 }
 
 
-TEST(RayBufferTest, CopyAssignSelfAssignWithOverflow) {
-  // Regression guard: copy-assign self with overflow arena must leave data intact.
+TEST(RayBufferTest, CopyAssignSelfAssignKeepsLongPath) {
+  // Regression guard: copy-assign self must leave ray and long path intact.
   RayBuffer buf(4);
-  RaypathRecorder empty_rec;
-  empty_rec.Clear();
-  buf.EmplaceBack(MakeRay(1), empty_rec);
+  buf.EmplaceBack(MakeRay(1), RaypathRecorder{});
   for (uint8_t i = 0; i < 20; i++) {
     buf.RecorderAppend(0, static_cast<lumice::IdType>(i + 1));
   }
-  ASSERT_TRUE(buf.RecorderAt(0).HasOverflow());
-  const uint16_t kUsedBefore = buf.OverflowUsed();
-  const uint8_t kSizeBefore = buf.RecorderAt(0).size_;
-  const std::vector<uint8_t> kDataBefore(buf.RecorderDataPtr(0), buf.RecorderDataPtr(0) + kSizeBefore);
+  const RaypathRecorder before = buf.RecorderAt(0);
+  ASSERT_EQ(before.size_, 20u);
 
   RayBuffer& self_alias = buf;
   self_alias = buf;
 
-  EXPECT_EQ(buf.OverflowUsed(), kUsedBefore) << "self-assign must not alter overflow_used_";
-  EXPECT_EQ(buf.RecorderAt(0).size_, kSizeBefore) << "self-assign must preserve recorder size_";
-  EXPECT_EQ(std::vector<uint8_t>(buf.RecorderDataPtr(0), buf.RecorderDataPtr(0) + kSizeBefore), kDataBefore)
-      << "self-assign must preserve overflow arena data";
+  EXPECT_EQ(buf.size_, 1u);
+  EXPECT_FLOAT_EQ(buf[0].w_, 1.0f);
+  EXPECT_EQ(buf.RecorderAt(0), before) << "self-assign must preserve the path";
 }
 
 TEST(RayBufferTest, MoveConstructTransfersOwnership) {
@@ -856,29 +1019,25 @@ TEST(RayBufferTest, MoveAssignTransfersOwnership) {
 }
 
 
-TEST(RayBufferTest, EmplaceBackOverflowDeepCopy) {
-  // Build src: add one ray with an inline recorder, then overflow it via RecorderAppend.
+TEST(RayBufferTest, EmplaceBackBatchCopiesLongPathVerbatim) {
+  // Build src: add one ray, then grow its recorder to 20 faces.
   RayBuffer src(4);
-  RaypathRecorder empty_rec;
-  empty_rec.Clear();
-  src.EmplaceBack(MakeRay(7), empty_rec);
+  src.EmplaceBack(MakeRay(7), RaypathRecorder{});
   for (uint8_t i = 0; i < 20; i++) {
     src.RecorderAppend(0, static_cast<lumice::IdType>(i + 1));
   }
   ASSERT_EQ(src.size_, 1u);
-  ASSERT_TRUE(src.RecorderAt(0).HasOverflow()) << "precondition: src recorder must overflow";
+  ASSERT_EQ(src.RecorderAt(0).size_, 20u) << "precondition: a path past the old inline boundary";
 
   // EmplaceBack via the buffer-to-buffer overload copies slot 0 into dst.
   RayBuffer dst(4);
   dst.EmplaceBack(src, 0, 1);
 
   ASSERT_EQ(dst.size_, 1u);
-  const RaypathRecorder& dst_rec = dst.RecorderAt(0);
-  const RaypathRecorder& src_rec = src.RecorderAt(0);
-  EXPECT_EQ(dst_rec.size_, src_rec.size_) << "size must match after EmplaceBack";
-  EXPECT_NE(dst.RecorderDataPtr(0), src.RecorderDataPtr(0)) << "dst arena must be independent of src";
-  EXPECT_EQ(std::memcmp(dst.RecorderDataPtr(0), src.RecorderDataPtr(0), src_rec.size_), 0)
-      << "overflow data must be faithfully copied";
+  ASSERT_NE(&dst.RecorderAt(0), &src.RecorderAt(0)) << "dst must be independent of src";
+  EXPECT_EQ(dst.RecorderAt(0), src.RecorderAt(0)) << "the long path must be faithfully copied";
+  src.RecorderAppend(0, static_cast<lumice::IdType>(99));
+  EXPECT_EQ(dst.RecorderAt(0).size_, 20u) << "a later hit on src is not dst's";
 }
 
 // =============== RayBuffer Component Mask Tests (task-331.1) ===============
@@ -999,11 +1158,11 @@ TEST(RayBufferComponentTest, ResetGrowNewCapacityUsableNotGuaranteedZero) {
   buf.SetComponent(1, 0x2222222222222222ull);
 
   // Same-capacity Reset(): components_ is NOT reallocated, so old values
-  // survive untouched. This mirrors the recorders_/arena contract already
-  // pinned by RayBufferRecorderTest.ResetRewindsArena above — Reset() only
-  // rewinds size_ (and the arena bump cursor); it makes no promise about
-  // zeroing per-ray payload arrays. The mask reset for MS-layer entry is
-  // InitRayFirstMs's explicit job (simulator.cpp step 1.4), not Reset()'s.
+  // survive untouched. This mirrors the recorder contract already pinned by
+  // RayBufferRecorderTest.ResetReusesSlotsAndTheNextPathStartsClean above —
+  // Reset() only rewinds size_; it makes no promise about zeroing per-ray
+  // payload arrays. The mask reset for MS-layer entry is InitRayFirstMs's
+  // explicit job (simulator.cpp step 1.4), not Reset()'s.
   buf.Reset(3);
   EXPECT_EQ(buf.ComponentAt(0), 0x1111111111111111ull)
       << "Reset(same capacity) does not guarantee zeroing — this is expected, not a bug";

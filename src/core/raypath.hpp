@@ -13,87 +13,44 @@
 
 namespace lumice {
 
-// Round 2 layout (#247.4): pure POD, trivially copyable. Overflow data lives in
-// RayBuffer::overflow_arena_; this struct only stores an arena slot index, so
-// fan-out (simulator.cpp hot path) reduces to a trivial 18B memcpy.
+// The face sequence a ray has visited inside its current crystal: one face
+// number per hit, crystal-local, at most kMaxHits long. It is a self-contained
+// value — the whole sequence travels inside the recorder, so copying a
+// recorder copies its path and no shared storage exists whose slot numbering,
+// cursor or ownership could run out or be violated. Only the prefix
+// [0, size_) is significant.
 //
-//   offset 0:  uint8_t  size_                   (1B, ≤ kMaxHits)
-//   offset 1:  uint8_t  data_[kInlineCap=15]    (15B inline hits)
-//   offset 16: uint16_t overflow_idx_           (2B, kNoOverflow → inline-only)
-//   sizeof == 18, align == 2.
-//
-// Read path: use RayBuffer::RecorderDataPtr(idx) which inspects overflow_idx_
-// and returns either data_ or overflow_arena_ + overflow_idx_*kMaxHits.
-// Append path: use RayBuffer::RecorderAppend(idx, fn) — operator<< on a bare
-// recorder is inline-only (asserts size_ < kInlineCap) and is reserved for
-// short inline-only scratch/test recorders (filter_spec canonical_ uses
-// 65B ExitFaceSeq instead).
+// ExitFaceSeq names the same value in its second role: the path copy an exit
+// record carries across the device exit seam, memcpy'd out of device buffers.
+// One layout serves both by design.
 struct RaypathRecorder {
-  static constexpr uint8_t kInlineCap = 15;
-  static constexpr uint16_t kNoOverflow = 0xFFFFu;
+  static_assert(kMaxHits <= 0xffu, "the sequence length is stored in a byte");
+  static constexpr uint8_t kCap = static_cast<uint8_t>(kMaxHits);
 
-  // Inline-only append. PRECONDITION: size_ < kInlineCap. Hot recorders living
-  // in RayBuffer::recorders_ MUST go through RayBuffer::RecorderAppend instead
-  // so overflow into the arena is handled correctly.
-  RaypathRecorder& operator<<(IdType fn);
-  IdType operator[](size_t idx) const;
-
-  void Clear() {
-    size_ = 0;
-    overflow_idx_ = kNoOverflow;
-    std::fill(data_, data_ + kInlineCap, static_cast<uint8_t>(0));
-  }
-
-  bool HasOverflow() const { return overflow_idx_ != kNoOverflow; }
-
-  // Inline-only iteration (size_ <= kInlineCap). For overflow-capable recorders
-  // iterate the arena buffer directly via RayBuffer::RecorderDataPtr.
-  const uint8_t* begin() const { return data_; }
-  const uint8_t* end() const { return data_ + std::min<size_t>(size_, kInlineCap); }
-
-  // Inline-only equality (size_ <= kInlineCap). Used in unit tests and
-  // non-filter comparison paths. Overflow recorders are not supported; assert
-  // guards the contract in debug builds, consistent with RaypathHash::operator().
-  bool operator==(const RaypathRecorder& other) const {
-    assert(!HasOverflow() && !other.HasOverflow());
-    if (size_ != other.size_) {
-      return false;
+  // Append one face. A full sequence ignores further appends; only the hit
+  // loop's last children reach kCap + 1, and they never leave the crystal.
+  RaypathRecorder& operator<<(IdType fn) {
+    if (size_ < kCap) {
+      data_[size_++] = static_cast<uint8_t>(fn & 0xff);
     }
-    return std::memcmp(data_, other.data_, std::min<size_t>(size_, kInlineCap)) == 0;
+    return *this;
+  }
+  // Face at idx, or kInvalidId past the end.
+  IdType operator[](size_t idx) const;
+  void Clear() { size_ = 0; }
+  const uint8_t* begin() const { return data_; }
+  const uint8_t* end() const { return data_ + size_; }
+
+  bool operator==(const RaypathRecorder& other) const {
+    return size_ == other.size_ && std::memcmp(data_, other.data_, size_) == 0;
   }
   bool operator!=(const RaypathRecorder& other) const { return !(*this == other); }
 
   uint8_t size_ = 0;
-  uint8_t data_[kInlineCap]{};
-  uint16_t overflow_idx_ = kNoOverflow;
-};
-
-// Round 2 hard guards: regression here means the fan-out hot path lost trivial
-// memcpy (#247.4 Round 1 root cause: unique_ptr made the struct non-trivially
-// copyable, +31% instructions). Both asserts must hold.
-static_assert(std::is_trivially_copyable_v<RaypathRecorder>,
-              "RaypathRecorder must stay trivially copyable so fan-out is memcpy "
-              "(see #247.4 Round 1 perf regression)");
-static_assert(sizeof(RaypathRecorder) == 18,
-              "RaypathRecorder layout changed — re-check #247.4 SBO invariants and SimData size");
-
-
-// Face-sequence for the exit seam (scrum-258.2). Mirrors RaypathRecorder's
-// hit buffer but drops overflow_idx_: the exit record is the terminal copy of
-// an outgoing ray's path, so the arena indirection is collapsed into an inline
-// kMaxHits-byte array carrying the full path. task-284 bumped kCap from 15 →
-// kMaxHits=64 so paths longer than kInlineCap are no longer silently capped at
-// the exit seam. The device-side kernel populates this directly into
-// shared-memory buffers (no device-side dynamic allocation), and the host-side
-// {dir, weight, path, crystal_id, ms_layer_idx} record stays trivially copyable
-// + defined-layout.
-struct ExitFaceSeq {
-  static constexpr uint8_t kCap =
-      static_cast<uint8_t>(kMaxHits);  // 64; decoupled from RaypathRecorder::kInlineCap (task-284)
-  static_assert(kMaxHits <= 0xFFu, "ExitFaceSeq::kCap (uint8_t) requires kMaxHits fits in uint8_t");
-  uint8_t size_ = 0;
   uint8_t data_[kCap]{};
 };
+
+using ExitFaceSeq = RaypathRecorder;
 static_assert(sizeof(ExitFaceSeq) == 65u, "ExitFaceSeq layout changed — re-check exit-seam wire format");
 static_assert(std::is_trivially_copyable_v<ExitFaceSeq>,
               "ExitFaceSeq must stay trivially copyable for memcpy out of device buffers");
@@ -101,8 +58,6 @@ static_assert(std::is_trivially_copyable_v<ExitFaceSeq>,
 
 struct RaypathHash {
   size_t operator()(const std::vector<IdType>& rp);
-  // Precondition: !rp.HasOverflow(). Inline-only hash; callers must guard
-  // externally.
   size_t operator()(const RaypathRecorder& rp);
 };
 

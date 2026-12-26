@@ -33,10 +33,7 @@ struct RaypathOrbit {
 
   // Raw face-number byte buffer overload (size <= kMaxHits).
   bool Contains(const uint8_t* src, size_t size) const;
-  // overflow_arena resolves recorders whose hit data lives in their owning
-  // RayBuffer's arena (Round 2 / #247.4). Pass nullptr for inline-only
-  // recorders (e.g. unit-test fixtures).
-  bool Contains(const RaypathRecorder& rp_input, const uint8_t* overflow_arena = nullptr) const;
+  bool Contains(const RaypathRecorder& rp) const;
 };
 
 class FilterSpec {
@@ -48,10 +45,12 @@ class FilterSpec {
   FilterSpec& operator=(FilterSpec&&) = default;
   virtual ~FilterSpec() = default;
 
-  virtual bool Match(const RaySeg& ray, const RaypathRecorder& rec, const uint8_t* overflow_arena = nullptr) const = 0;
+  // `rec` is the ray's complete face sequence for its current crystal: the
+  // recorder carries the whole path, whatever its length.
+  virtual bool Match(const RaySeg& ray, const RaypathRecorder& rec) const = 0;
 
-  bool Check(const RaySeg& ray, const RaypathRecorder& rec, const uint8_t* overflow_arena = nullptr) const {
-    bool m = Match(ray, rec, overflow_arena);
+  bool Check(const RaySeg& ray, const RaypathRecorder& rec) const {
+    bool m = Match(ray, rec);
     return action_ == FilterConfig::kFilterIn ? m : !m;
   }
 
@@ -67,9 +66,8 @@ class FilterSpec {
   // Callers that produce component bits at the emit gate MUST use this (via
   // CheckSummandMask) instead of Match()+Check() so the predicates are
   // evaluated once, not twice.
-  virtual uint64_t MatchSummandMask(const RaySeg& ray, const RaypathRecorder& rec, const uint8_t* overflow_arena,
-                                    bool* out_matched) const {
-    bool m = Match(ray, rec, overflow_arena);
+  virtual uint64_t MatchSummandMask(const RaySeg& ray, const RaypathRecorder& rec, bool* out_matched) const {
+    bool m = Match(ray, rec);
     if (out_matched != nullptr) {
       *out_matched = m;
     }
@@ -80,10 +78,9 @@ class FilterSpec {
   // Equivalent to Check() for the returned boolean, but also surfaces the
   // pre-action per-summand mask so the caller can map matched summands onto
   // component bits without a second predicate evaluation.
-  bool CheckSummandMask(const RaySeg& ray, const RaypathRecorder& rec, const uint8_t* overflow_arena,
-                        uint64_t* out_summand_mask) const {
+  bool CheckSummandMask(const RaySeg& ray, const RaypathRecorder& rec, uint64_t* out_summand_mask) const {
     bool matched = false;
-    uint64_t mask = MatchSummandMask(ray, rec, overflow_arena, &matched);
+    uint64_t mask = MatchSummandMask(ray, rec, &matched);
     if (out_summand_mask != nullptr) {
       *out_summand_mask = mask;
     }
@@ -165,8 +162,8 @@ namespace detail {
 // `geom` — the same arguments, with the same meaning, as ReduceRaypathByPeriod (the P strides are
 // p_retained.GeneratorStep(), not geom.p_step).
 // Mirrors Crystal::ReduceRaypath (the byte-buffer form of the same rule, kept separate for the
-// per-ray hot path). Operates on a raw uint8_t buffer so it works uniformly on inline data_ and on
-// copies of arena slots. A no-op under kSymNone or fn_period < 0.
+// per-ray hot path). Operates on a raw face-number buffer: a ray's whole sequence, or the
+// entry/exit pair a filter reduces on its own. A no-op under kSymNone or fn_period < 0.
 void ReduceBuffer(uint8_t* data, size_t size, uint8_t symmetry, int sigma_a, bool d_applicable, PRotationSet p_retained,
                   bool b_applicable, int fn_period, const GeometricSymmetry& geom);
 }  // namespace detail

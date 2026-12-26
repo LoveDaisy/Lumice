@@ -5485,26 +5485,15 @@ size_t CudaTraceBackend::DrainExits(std::vector<ExitRayRecord>& out) {
     r.crystal_config_id_ = final_crystal.config_id_;
 
     // GetFn remap: raw kernel path[] carries poly-face indices; FilterSpec
-    // expects post-GetFn ids (mirrors Metal ReadbackExitRays:2539-2545). For
-    // paths longer than RaypathRecorder::kInlineCap a stack arena holds the
-    // overflow tail so FilterSpec::Check can read past data_ safely
-    // (task-284 fix).
+    // expects post-GetFn ids (mirrors Metal ReadbackExitRays:2539-2545). The
+    // recorder holds the whole sequence, up to kMaxHits, in one value.
     RaypathRecorder rec{};
-    rec.Clear();
-    uint8_t seq_len = static_cast<uint8_t>(std::min<size_t>(src.path.size_, kMaxHits));
+    const uint8_t seq_len = static_cast<uint8_t>(std::min<size_t>(src.path.size_, kMaxHits));
     rec.size_ = seq_len;
-    uint8_t local_arena[kMaxHits]{};
-    const bool has_overflow = (seq_len > RaypathRecorder::kInlineCap);
-    rec.overflow_idx_ = has_overflow ? 0u : RaypathRecorder::kNoOverflow;
     for (uint8_t k = 0; k < seq_len; ++k) {
-      const uint8_t v = static_cast<uint8_t>(final_crystal.GetFn(static_cast<IdType>(src.path.data_[k])));
-      if (k < RaypathRecorder::kInlineCap) {
-        rec.data_[k] = v;
-      }
-      local_arena[k] = v;
+      rec.data_[k] = static_cast<uint8_t>(final_crystal.GetFn(static_cast<IdType>(src.path.data_[k])));
     }
-    const uint8_t* arena_for_check = has_overflow ? local_arena : nullptr;
-    if (spec_per_ci[cid] && !spec_per_ci[cid]->Check(r, rec, arena_for_check)) {
+    if (spec_per_ci[cid] && !spec_per_ci[cid]->Check(r, rec)) {
       continue;  // filter-fail → drop (Design A termination on final layer)
     }
     // Legacy mirror: rng<prob means "would have continued"; since there is no
@@ -5520,8 +5509,7 @@ size_t CudaTraceBackend::DrainExits(std::vector<ExitRayRecord>& out) {
     // the legacy + Metal paths produce. Mirrors Metal `path_src` selection
     // (ReadbackExitRays:2570-2573).
     emitted.path.size_ = seq_len;
-    const uint8_t* path_src = has_overflow ? local_arena : rec.data_;
-    std::memcpy(emitted.path.data_, path_src, seq_len);
+    std::memcpy(emitted.path.data_, rec.data_, seq_len);
     out.push_back(emitted);
   }
 

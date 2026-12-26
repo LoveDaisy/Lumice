@@ -231,6 +231,11 @@ offset 16: uint16_t overflow_idx_        (2B, 超 15 跳指向 arena)
 ```
 一条富出射记录 ≈ `{dir(fp16×3=6B) + weight(4B) + crystal_id(2B) + 路径(18B)} ≈ 30B/出射光线`。10⁶ 光线 ≈ 30MB，与一次 2048×1024 整幅图同量级、按大 batch 摊薄 → **GUI 可接受，富出射不必然是带宽瓶颈**。
 
+> **现状（2026-12-26）**：上面「代码读出」的 18B 布局（15 字节内联 + 2 字节 arena 槽号）已退役。
+> `RaypathRecorder` 现在是单个自包含的 65B 值（`size_` + 64 面字节数组），与出射记录携带的
+> `ExitFaceSeq` 是同一类型，CPU 侧不再有 overflow arena；今天实际出射记录 `ExitRayRecord` 的大小
+> 是 96B。下文「arena 在 GPU 上是噩梦、应砍掉」的论证由此成为既成事实，以下保留为当时的推理记录。
+
 #### 让富出射在 GPU 上可行的关键一刀
 
 `RaypathRecorder` 的 **overflow arena**(>15 跳动态分配)在 GPU 上是噩梦。但所有真实配置 `max_hits` 7-8 < kInlineCap=15 → **overflow 永不触发**。所以 GPU 导出路径：

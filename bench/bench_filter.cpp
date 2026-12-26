@@ -31,10 +31,8 @@ AxisDistribution MakeAzUniformRoll0() {
   return d;
 }
 
-// A ray plus its raypath recorder. #247.4 moved RaypathRecorder out of RaySeg into
-// RayBuffer's parallel recorders_ array, so the matcher now takes the two separately.
-// These recorders stay inline-only (2 hits << RaypathRecorder::kInlineCap), hence
-// bare operator<< and a null overflow arena at the Match call sites.
+// A ray plus its raypath recorder. The recorder lives beside RaySeg in
+// RayBuffer's parallel recorders_ array, so the matcher takes the two separately.
 struct BenchRay {
   RaySeg seg;
   RaypathRecorder rec;

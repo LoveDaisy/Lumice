@@ -373,7 +373,7 @@ bool HostCheck(const Fixture& fx, const Ray& r) {
     rec.data_[k] = r.face_number[k];
   }
   const FilterSpec* spec = fx.host_specs[r.filter_idx].get();
-  return spec->Check(ray, rec, nullptr);
+  return spec->Check(ray, rec);
 }
 
 bool DeviceCheck(const Fixture& fx, const Ray& r) {
@@ -521,20 +521,8 @@ TEST(DeviceFilterCheckHost, LongLiteralRaypath16To64ParityWithFilterSpec) {
   auto check_case = [&](const FilterSpec& spec, const DeviceFilterDesc& desc, const std::vector<IdType>& faces,
                         bool expected_match, const char* kind, size_t len, uint8_t sym, bool is_in) {
     RaypathRecorder rec{};
-    rec.Clear();
-    uint8_t arena[kMaxHits]{};
-    const uint8_t* arena_ptr = nullptr;
-    if (faces.size() <= RaypathRecorder::kInlineCap) {
-      for (auto fn : faces) {
-        rec << fn;
-      }
-    } else {
-      rec.size_ = static_cast<uint8_t>(faces.size());
-      rec.overflow_idx_ = 0;
-      for (size_t i = 0; i < faces.size(); ++i) {
-        arena[i] = static_cast<uint8_t>(faces[i]);
-      }
-      arena_ptr = arena;
+    for (auto fn : faces) {
+      rec << fn;
     }
     std::vector<uint8_t> raw_poly(faces.size());
     for (size_t i = 0; i < faces.size(); ++i) {
@@ -542,7 +530,7 @@ TEST(DeviceFilterCheckHost, LongLiteralRaypath16To64ParityWithFilterSpec) {
     }
     RaySeg ray{};
     ray.d_[2] = 1.0f;
-    const bool host = spec.Check(ray, rec, arena_ptr);
+    const bool host = spec.Check(ray, rec);
     const bool dev = lm_filter::DeviceFilterCheck(desc, nullptr, nullptr, raw_poly.data(),
                                                   static_cast<uint32_t>(raw_poly.size()), getfn.data(), 0u, dir, 0u);
     EXPECT_EQ(host, dev) << kind << " len=" << len << " rec=" << faces.size() << " sym=" << int(sym) << " in=" << is_in;

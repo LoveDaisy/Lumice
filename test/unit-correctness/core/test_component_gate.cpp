@@ -102,6 +102,15 @@ std::unique_ptr<FilterSpec> MakeComplexFromSummands(const Crystal& crystal,
   return FilterSpec::Create(cfg, crystal, MakeAxis());
 }
 
+// CollectData takes the colour rules as groups; a test that holds exactly one
+// spec and its bit map reaches it through this.
+void CollectDataOneColor(RandomNumberGenerator& rng, const MsInfo& ms_info, const FilterSpec* spec,
+                         RayBuffer* buffer_data, RayBuffer* init_data, const FilterSpec* color,
+                         const std::vector<uint8_t>* bits) {
+  std::vector<ColorSpecGroup> groups{ { color, bits } };
+  CollectData(rng, ms_info, spec, buffer_data, init_data, color == nullptr ? nullptr : &groups);
+}
+
 SimpleFilterParam Raypath(const std::vector<IdType>& rp) {
   RaypathFilterParam p{};
   p.raypath_ = rp;
@@ -118,7 +127,7 @@ SimpleFilterParam EntryExit(std::optional<IdType> entry, std::optional<IdType> e
 
 uint64_t SummandMask(const FilterSpec* spec, const std::vector<IdType>& rp, bool* matched = nullptr) {
   bool m = false;
-  uint64_t mask = spec->MatchSummandMask(MakeRay(), ToRecorder(rp), nullptr, &m);
+  uint64_t mask = spec->MatchSummandMask(MakeRay(), ToRecorder(rp), &m);
   if (matched != nullptr) {
     *matched = m;
   }
@@ -202,12 +211,12 @@ TEST(ComponentGateMatchSummand, CheckSummandMaskAppliesActionButMaskIsPreAction)
 
   uint64_t mask = 0xdead;
   // {3,5} matches summand 0 -> pre-action mask = 0b01; action=Out -> gate FAILS.
-  bool pass = spec->CheckSummandMask(MakeRay(), ToRecorder({ 3, 5 }), nullptr, &mask);
+  bool pass = spec->CheckSummandMask(MakeRay(), ToRecorder({ 3, 5 }), &mask);
   EXPECT_FALSE(pass) << "filter-out: a matching path fails the gate";
   EXPECT_EQ(mask, 0b01ull) << "mask reflects raw pre-action per-summand match";
 
   // {4,6} matches nothing -> pre-action mask = 0; action=Out -> gate PASSES.
-  bool pass2 = spec->CheckSummandMask(MakeRay(), ToRecorder({ 4, 6 }), nullptr, &mask);
+  bool pass2 = spec->CheckSummandMask(MakeRay(), ToRecorder({ 4, 6 }), &mask);
   EXPECT_TRUE(pass2);
   EXPECT_EQ(mask, 0ull);
 }
@@ -314,7 +323,7 @@ TEST(ComponentGateCollectData, EmitRayGetsMappedBitForMatchedColorSummand) {
   GateFixture fx;
   fx.buffer_data[1].EmplaceBack(MakeOutgoingCandidate(), ToRecorder({ 3, 5 }));
 
-  CollectData(rng, ms_info, phys.get(), fx.buffer_data, fx.init_data, color.get(), &color_bits);
+  CollectDataOneColor(rng, ms_info, phys.get(), fx.buffer_data, fx.init_data, color.get(), &color_bits);
 
   ASSERT_EQ(fx.buffer_data[1].size_, 1u);
   EXPECT_TRUE(fx.buffer_data[1].rays_[0].IsOutgoing());
@@ -334,7 +343,7 @@ TEST(ComponentGateCollectData, ContinueRayCarriesMappedBitIntoNextLayerInit) {
   GateFixture fx;
   fx.buffer_data[1].EmplaceBack(MakeOutgoingCandidate(), ToRecorder({ 5, 7 }));
 
-  CollectData(rng, ms_info, phys.get(), fx.buffer_data, fx.init_data, color.get(), &color_bits);
+  CollectDataOneColor(rng, ms_info, phys.get(), fx.buffer_data, fx.init_data, color.get(), &color_bits);
 
   ASSERT_TRUE(fx.buffer_data[1].rays_[0].IsContinue());
   ASSERT_EQ(fx.init_data[1].size_, 1u);
@@ -358,7 +367,7 @@ TEST(ComponentGateCollectData, ProducedBitsOrIntoCarriedMask) {
   constexpr uint64_t kPrior = (1ull << 20);
   fx.buffer_data[1].SetComponent(0, kPrior);
 
-  CollectData(rng, ms_info, phys.get(), fx.buffer_data, fx.init_data, color.get(), &color_bits);
+  CollectDataOneColor(rng, ms_info, phys.get(), fx.buffer_data, fx.init_data, color.get(), &color_bits);
 
   EXPECT_EQ(fx.buffer_data[1].ComponentAt(0), kPrior | (1ull << 7)) << "new bit OR-accumulates onto carried mask";
 }
@@ -381,7 +390,7 @@ TEST(ComponentGateCollectData, PhysicalFailTerminatesRayAndProducesNoBits) {
   // {4,6} fails the physical filter (raypath not in set) — ray terminates.
   fx.buffer_data[1].EmplaceBack(MakeOutgoingCandidate(), ToRecorder({ 4, 6 }));
 
-  CollectData(rng, ms_info, phys.get(), fx.buffer_data, fx.init_data, color.get(), &color_bits);
+  CollectDataOneColor(rng, ms_info, phys.get(), fx.buffer_data, fx.init_data, color.get(), &color_bits);
 
   EXPECT_LT(fx.buffer_data[1].rays_[0].w_, 0.0f) << "physical-fail terminates the ray";
   EXPECT_EQ(fx.buffer_data[1].ComponentAt(0), 0ull) << "physical-fail short-circuits the color pass";
@@ -405,7 +414,7 @@ TEST(ComponentGateCollectData, ColorMissDoesNotAffectPhysicalSurvival) {
   // (None) accepts everything → ray must still emit, without a color bit.
   fx.buffer_data[1].EmplaceBack(MakeOutgoingCandidate(), ToRecorder({ 4, 6 }));
 
-  CollectData(rng, ms_info, phys.get(), fx.buffer_data, fx.init_data, color.get(), &color_bits);
+  CollectDataOneColor(rng, ms_info, phys.get(), fx.buffer_data, fx.init_data, color.get(), &color_bits);
 
   EXPECT_TRUE(fx.buffer_data[1].rays_[0].IsOutgoing()) << "physical accepts → ray emits regardless of color match";
   EXPECT_EQ(fx.buffer_data[1].ComponentAt(0), 0ull) << "color miss leaves the mask clean";
@@ -427,7 +436,7 @@ TEST(ComponentGateCollectData, MatchAllColorSpecTagsEveryRayRegardlessOfPath) {
   fx.buffer_data[1].EmplaceBack(MakeOutgoingCandidate(), ToRecorder({ 4, 6, 8 }));
   fx.buffer_data[1].EmplaceBack(MakeOutgoingCandidate(), ToRecorder({}));
 
-  CollectData(rng, ms_info, phys.get(), fx.buffer_data, fx.init_data, color.get(), &color_bits);
+  CollectDataOneColor(rng, ms_info, phys.get(), fx.buffer_data, fx.init_data, color.get(), &color_bits);
 
   ASSERT_EQ(fx.buffer_data[1].size_, 3u);
   for (size_t i = 0; i < 3; i++) {
@@ -451,8 +460,7 @@ TEST(ComponentGateCollectData, NullColorSpecLeavesMaskUntouched) {
   fx.buffer_data[1].SetComponent(0, kPrior);
 
   // Design 2 zero-cost path: no color spec → mask untouched, ray still emits.
-  CollectData(rng, ms_info, phys.get(), fx.buffer_data, fx.init_data, /*color_spec=*/nullptr,
-              /*color_bits=*/nullptr);
+  CollectData(rng, ms_info, phys.get(), fx.buffer_data, fx.init_data);
 
   EXPECT_TRUE(fx.buffer_data[1].rays_[0].IsOutgoing());
   EXPECT_EQ(fx.buffer_data[1].ComponentAt(0), kPrior) << "nullptr color spec: no production, mask carried verbatim";

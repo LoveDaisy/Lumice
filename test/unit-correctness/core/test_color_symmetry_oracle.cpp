@@ -170,11 +170,11 @@ Crystal MakePyramid() {
   {
     auto rec = ToRecorder(tc.seed);
     RaySeg r = MakeRay();
-    if (!phys->Check(r, rec, nullptr)) {
+    if (!phys->Check(r, rec)) {
       return ::testing::AssertionFailure() << tc.label << ": phys does NOT match its own seed (empty predicate?)";
     }
     uint64_t mask = 0;
-    (void)color_group.spec->CheckSummandMask(r, rec, nullptr, &mask);
+    (void)color_group.spec->CheckSummandMask(r, rec, &mask);
     if (mask == 0) {
       return ::testing::AssertionFailure() << tc.label << ": color group does NOT match its own seed";
     }
@@ -189,9 +189,9 @@ Crystal MakePyramid() {
   for (const auto& member : orbit) {
     auto rec = ToRecorder(member);
     RaySeg r = MakeRay();
-    bool phys_hit = phys->Check(r, rec, nullptr);
+    bool phys_hit = phys->Check(r, rec);
     uint64_t mask = 0;
-    (void)color_group.spec->CheckSummandMask(r, rec, nullptr, &mask);
+    (void)color_group.spec->CheckSummandMask(r, rec, &mask);
     bool color_hit = (mask != 0);
     if (phys_hit != color_hit) {
       std::string mem_s = "{";
@@ -218,9 +218,9 @@ Crystal MakePyramid() {
     std::vector<IdType> outsider = { 100, 200 };  // unreachable face ids -> can't match
     auto rec = ToRecorder(outsider);
     RaySeg r = MakeRay();
-    bool phys_hit = phys->Check(r, rec, nullptr);
+    bool phys_hit = phys->Check(r, rec);
     uint64_t mask = 0;
-    (void)color_group.spec->CheckSummandMask(r, rec, nullptr, &mask);
+    (void)color_group.spec->CheckSummandMask(r, rec, &mask);
     bool color_hit = (mask != 0);
     if (phys_hit != color_hit) {
       return ::testing::AssertionFailure()

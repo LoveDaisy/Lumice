@@ -5,9 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <type_traits>
-
-#include "util/fatal.hpp"
+#include <utility>
 
 namespace lumice {
 
@@ -72,158 +70,46 @@ namespace lumice {
 // Shared single-view transmission projection (16B): 528 → 544.
 static_assert(sizeof(SimData) == 544, "SimData size changed — update copy/move ctors and operators");
 
-namespace {
+RayBuffer::RayBuffer() : capacity_(0), size_(0) {}
 
-// Initial slot count for the overflow arena. Bench (max_hits=8) never spills;
-// the arena only matters for #231 long-path rays which are rare.
-constexpr uint16_t kInitialOverflowCap = 256;
-
-// Sanity: recorders_ array must memcpy-able for the fan-out hot path. Mirror
-// the static_assert in raypath.hpp at the buffer boundary too — if anyone
-// resurrects a non-trivial member on RaypathRecorder this fires here as well.
-static_assert(std::is_trivially_copyable_v<RaypathRecorder>,
-              "RayBuffer fan-out memcpy invariant: RaypathRecorder must stay POD");
-
-}  // namespace
-
-RayBuffer::RayBuffer() : capacity_(0), size_(0), overflow_cap_(0), overflow_used_(0) {}
-
-RayBuffer::RayBuffer(size_t capacity)
-    : capacity_(capacity), size_(0), rays_(std::make_unique<RaySeg[]>(capacity)),
-      recorders_(std::make_unique<RaypathRecorder[]>(capacity)),
-      // task-331.1: value-initialised uint64 array (all zeros); mirrors rays_/recorders_
-      // allocation gating so capacity==0 leaves components_ as nullptr.
-      components_(std::make_unique<uint64_t[]>(capacity)), overflow_cap_(0), overflow_used_(0) {}
+RayBuffer::RayBuffer(size_t capacity) : RayBuffer() {
+  Reset(capacity);
+}
 
 RaySeg& RayBuffer::operator[](size_t idx) const {
   return rays_[idx];
 }
 
 const RaypathRecorder& RayBuffer::RecorderAt(size_t idx) const {
-  assert(idx < capacity_);
+  assert(HasRecorders() && idx < capacity_);
   return recorders_[idx];
 }
 
-uint8_t* RayBuffer::RecorderDataPtr(size_t idx) {
-  assert(idx < capacity_);
-  auto& rec = recorders_[idx];
-  if (rec.HasOverflow()) {
-    return overflow_arena_.get() + static_cast<size_t>(rec.overflow_idx_) * kMaxHits;
-  }
-  return rec.data_;
-}
-
-const uint8_t* RayBuffer::RecorderDataPtr(size_t idx) const {
-  assert(idx < capacity_);
-  const auto& rec = recorders_[idx];
-  if (rec.HasOverflow()) {
-    return overflow_arena_.get() + static_cast<size_t>(rec.overflow_idx_) * kMaxHits;
-  }
-  return rec.data_;
-}
-
-uint16_t RayBuffer::AllocOverflowSlot() {
-  // Guard against silently overwriting slot 0xFFFE+ since kNoOverflow=0xFFFF
-  // would clash with a valid index. In practice overflow is rare and 0xFFFE
-  // distinct rays per buffer is far beyond bench / production scenarios.
-  assert(overflow_used_ < 0xFFFEu);
-  if (overflow_used_ >= overflow_cap_) {
-    uint16_t new_cap = overflow_cap_ == 0 ? kInitialOverflowCap : static_cast<uint16_t>(overflow_cap_ * 2);
-    if (new_cap <= overflow_cap_) {
-      new_cap = 0xFFFEu;  // saturation if doubling overflows uint16_t
-    }
-    auto new_arena = std::make_unique<uint8_t[]>(static_cast<size_t>(new_cap) * kMaxHits);
-    if (overflow_arena_ && overflow_used_ > 0) {
-      std::memcpy(new_arena.get(), overflow_arena_.get(), static_cast<size_t>(overflow_used_) * kMaxHits);
-    }
-    overflow_arena_ = std::move(new_arena);
-    overflow_cap_ = new_cap;
-  }
-  return overflow_used_++;
-}
-
 void RayBuffer::RecorderAppend(size_t idx, IdType fn) {
-  assert(idx < capacity_);
-  auto& rec = recorders_[idx];
-  if (rec.size_ >= kMaxHits) {
-    return;
-  }
-  auto byte = static_cast<uint8_t>(fn & 0xff);
-  if (rec.size_ < RaypathRecorder::kInlineCap) {
-    rec.data_[rec.size_++] = byte;
-    return;
-  }
-  // size_ == kInlineCap: first time we need overflow storage for this recorder.
-  // size_ > kInlineCap: arena slot already allocated, just write into it.
-  if (!rec.HasOverflow()) {
-    uint16_t slot = AllocOverflowSlot();
-    uint8_t* slot_ptr = overflow_arena_.get() + static_cast<size_t>(slot) * kMaxHits;
-    std::memcpy(slot_ptr, rec.data_, RaypathRecorder::kInlineCap);
-    rec.overflow_idx_ = slot;
-  }
-  uint8_t* slot_ptr = overflow_arena_.get() + static_cast<size_t>(rec.overflow_idx_) * kMaxHits;
-  slot_ptr[rec.size_++] = byte;
+  assert(HasRecorders() && idx < capacity_);
+  recorders_[idx] << fn;
 }
 
 void RayBuffer::RecorderClear(size_t idx) {
-  assert(idx < capacity_);
-  auto& rec = recorders_[idx];
-  rec.size_ = 0;
-  rec.overflow_idx_ = RaypathRecorder::kNoOverflow;
-}
-
-void RayBuffer::DupOverflowSlot(const RayBuffer& src, size_t dst_idx) {
-  auto& rec = recorders_[dst_idx];
-  if (!rec.HasOverflow()) {
-    return;
-  }
-  // rec.overflow_idx_ currently still points into src's arena (just memcpy'd in).
-  uint16_t src_slot = rec.overflow_idx_;
-  // Release-judgable ownership gate. This function is the single consumer of the
-  // "the recorder just copied in indexes into `src`'s arena" precondition (all
-  // three call paths — RecorderFanOut and the two EmplaceBack overloads — funnel
-  // here), so the check lives here rather than being restated at each call site.
-  // Before this gate the precondition was a comment only, and a violation read a
-  // wild pointer: `nullptr + slot * kMaxHits` when src never allocated an arena,
-  // or past the arena's populated prefix when the index is stale/garbage. Both
-  // are silent in Release and surface far from their cause — the second time this
-  // exact shape produced a crash (the first was the max_hits>kInlineCap
-  // null-deref this function's header comment records). Trapping here turns the
-  // whole class into a named abort at the moment of violation.
-  if (src.overflow_arena_ == nullptr || src_slot >= src.overflow_used_) {
-    FatalAbort(
-        "RayBuffer::DupOverflowSlot: recorder %zu claims overflow slot %u that src does not own "
-        "(src.overflow_arena_=%s, src.overflow_used_=%u, src.overflow_cap_=%u, dst capacity_=%zu, dst size_=%zu). "
-        "The recorder was not memcpy'd from src, or src's recorders_ were corrupted by an out-of-bounds write.",
-        dst_idx, static_cast<unsigned>(src_slot), src.overflow_arena_ == nullptr ? "null" : "non-null",
-        static_cast<unsigned>(src.overflow_used_), static_cast<unsigned>(src.overflow_cap_), capacity_, size_);
-  }
-  uint16_t new_slot = AllocOverflowSlot();
-  std::memcpy(overflow_arena_.get() + static_cast<size_t>(new_slot) * kMaxHits,
-              src.overflow_arena_.get() + static_cast<size_t>(src_slot) * kMaxHits, kMaxHits);
-  rec.overflow_idx_ = new_slot;
+  assert(HasRecorders() && idx < capacity_);
+  recorders_[idx].Clear();
 }
 
 void RayBuffer::RecorderFanOut(const RayBuffer& src, size_t src_idx, size_t dst0, size_t dst1) {
   assert(&src != this);  // src and dst must be different buffers
+  assert(HasRecorders());
   assert(dst0 != dst1);
   assert(src_idx < src.capacity_);
   assert(dst0 < capacity_);
   assert(dst1 < capacity_);
-  // Trivial POD memcpy on the hot path (each assignment compiles to ~18B
-  // memcpy). The HasOverflow() branch is cold for bench (max_hits=8) but is
-  // needed for #231 long-path rays.
-  recorders_[dst0] = src.recorders_[src_idx];
-  recorders_[dst1] = src.recorders_[src_idx];
-  if (recorders_[dst0].HasOverflow()) {
-    DupOverflowSlot(src, dst0);
-    DupOverflowSlot(src, dst1);
-  }
+  // Two plain value copies: from here on each child owns its path outright.
+  recorders_[dst0] = src.RecorderAt(src_idx);
+  recorders_[dst1] = src.RecorderAt(src_idx);
 }
 
-// task-331.1: per-ray component mask parallel-array accessors + fan-out.
-// Kept adjacent to the RaypathRecorder helpers so future contributors treat
-// components_ as the same style of hot-loop parallel column.
+// Per-ray component mask parallel-array accessors + fan-out. Kept adjacent to
+// the face-sequence helpers so future contributors treat components_ as the
+// same style of hot-loop parallel column.
 uint64_t RayBuffer::ComponentAt(size_t idx) const {
   assert(idx < capacity_);
   return components_[idx];
@@ -313,28 +199,37 @@ void RayBuffer::SwapRay(size_t i, size_t j) {
 }
 
 void RayBuffer::SwapRayWithRecorder(size_t i, size_t j) {
+  assert(HasRecorders());
   SwapRay(i, j);
   std::swap(recorders_[i], recorders_[j]);
 }
 
-void RayBuffer::Reset(size_t capacity, bool chain_id_enabled) {
-  bool grew = false;
-  if (capacity > capacity_) {
+void RayBuffer::Reset(size_t capacity, bool chain_id_enabled, RecorderColumn recorders) {
+  ResetColumns(capacity, chain_id_enabled, recorders);
+  size_ = 0;
+}
+
+void RayBuffer::ResetColumns(size_t capacity, bool chain_id_enabled, RecorderColumn recorders) {
+  const bool grew = capacity > capacity_;
+  if (grew) {
     rays_ = std::make_unique<RaySeg[]>(capacity);
-    recorders_ = std::make_unique<RaypathRecorder[]>(capacity);
-    // task-331.1: grow the components_ parallel array in lockstep with rays_.
-    // Grow-never-shrink mirrors rays_/recorders_ so pool reuse across MS
-    // layers pays no re-allocation cost. Reset does NOT zero existing slots
-    // (only newly-allocated capacity is value-initialised); the mask reset for
-    // MS-layer entry is done explicitly in InitRayFirstMs — see
-    // doc/raypath/raypath-rayseg-architecture.md §3 "Reset Points Summary".
+    // The component mask column grows in lockstep with rays_. Grow-never-shrink
+    // mirrors rays_ so pool reuse across MS layers pays no re-allocation cost.
+    // Reset does NOT zero existing slots (only newly-allocated capacity is
+    // value-initialised); the mask reset for MS-layer entry is done explicitly
+    // in InitRayFirstMs — see doc/raypath/raypath-rayseg-architecture.md §3
+    // "Reset Points Summary".
     components_ = std::make_unique<uint64_t[]>(capacity);
     capacity_ = capacity;
-    grew = true;
   }
-  // The chain-id column follows the flag, not the growth: see the header. It
-  // is sized to capacity_ (the post-grow value) so it stays parallel to the
-  // other three arrays whether or not this call grew them.
+  // The two on-demand columns follow their flags, not the growth: see the
+  // header. Each is sized to capacity_ (the post-grow value) so it stays
+  // parallel to the other arrays whether or not this call grew them.
+  if (recorders == RecorderColumn::kNone) {
+    recorders_.reset();
+  } else if (grew || !HasRecorders()) {
+    recorders_ = std::make_unique<RaypathRecorder[]>(capacity_);
+  }
   if (chain_id_enabled) {
     if (grew || chain_ids_ == nullptr) {
       chain_ids_ = std::make_unique<uint32_t[]>(capacity_);
@@ -342,10 +237,6 @@ void RayBuffer::Reset(size_t capacity, bool chain_id_enabled) {
   } else {
     chain_ids_.reset();
   }
-  size_ = 0;
-  // Bump-allocator semantics: hand all arena slots back at once. The buffer
-  // itself is retained so we don't pay for re-allocation across MS layers.
-  overflow_used_ = 0;
 }
 
 bool RayBuffer::Empty() const {
@@ -355,29 +246,12 @@ bool RayBuffer::Empty() const {
 void RayBuffer::EmplaceBack(RaySeg r, const RaypathRecorder& rec) {
   // N4 construction-time invariant gate. Debug only; noop in Release (NDEBUG).
   assert(r.IsValidComplete());
-  // Single-rec EmplaceBack callers only feed inline recorders (test fixtures
-  // and ray initialisation paths). Overflow recorders would need an arena
-  // source to copy from; route through the buffer-to-buffer overload instead.
-  assert(!rec.HasOverflow());
   if (size_ + 1 < capacity_) {
     rays_[size_] = r;
-    recorders_[size_] = rec;
-    size_++;
-  }
-}
-
-void RayBuffer::EmplaceBack(RaySeg r, const RaypathRecorder& rec, const RayBuffer& arena_src) {
-  // N4 invariant gate (Debug only).
-  assert(r.IsValidComplete());
-  // PRECONDITION: when rec.HasOverflow(), rec.overflow_idx_ must index into
-  // arena_src.overflow_arena_. DupOverflowSlot will then clone that slot into
-  // *this*'s arena and re-route the dst recorder's overflow_idx_. For inline
-  // recorders the arena_src parameter is ignored (DupOverflowSlot no-ops).
-  if (size_ + 1 < capacity_) {
-    rays_[size_] = r;
-    recorders_[size_] = rec;
-    DupOverflowSlot(arena_src, size_);
-    size_++;
+    if (HasRecorders()) {
+      recorders_[size_] = rec;
+    }
+    ++size_;
   }
 }
 
@@ -386,25 +260,33 @@ void RayBuffer::EmplaceBack(const RayBuffer& buffer, size_t start, size_t len) {
   // single-ray version uses `size_ + 1 < capacity_` (always leaves one empty).
   // The asymmetry is intentional (contract-locked by test_sim_data tests).
   size_t src_end = std::min(start + len, buffer.size_);
-  // Hoisted out of the loop: the column's presence is a per-buffer constant
-  // for the whole call, and the disabled path must not pay a per-ray branch.
+  // Hoisted out of the loop: each column's presence is a per-buffer constant
+  // for the whole call, and a disabled path must not pay a per-ray branch.
   const bool carry_chain_ids = chain_ids_ != nullptr;
+  const bool carry_recorders = HasRecorders();
+  const bool source_has_recorders = buffer.HasRecorders();
   for (size_t i = start; i < src_end && size_ < capacity_; i++) {
     rays_[size_] = buffer.rays_[i];
-    recorders_[size_] = buffer.recorders_[i];
-    // task-331.1: carry the per-ray component mask alongside the ray+recorder
-    // pair so MS-layer batch moves (InitRayOtherMs → EmplaceBack(init_data[0])
-    // and the hit-loop all_data.EmplaceBack(buffer_data[1])) don't drop the
-    // mask. Single-ray EmplaceBack overloads deliberately do NOT touch
-    // components_ — their callers (CollectData) SetComponent explicitly to
-    // avoid changing the two-arg / three-arg signatures.
+    if (carry_recorders) {
+      // A source without the column contributes an empty path rather than
+      // leaving whatever the recycled destination slot held.
+      if (source_has_recorders) {
+        recorders_[size_] = buffer.recorders_[i];
+      } else {
+        recorders_[size_].Clear();
+      }
+    }
+    // Carry the per-ray component mask alongside the ray+recorder pair so
+    // MS-layer batch moves (InitRayOtherMs → EmplaceBack(init_data[0]) and the
+    // hit-loop all_data.EmplaceBack(buffer_data[1])) don't drop the mask. The
+    // single-ray EmplaceBack deliberately does NOT touch components_ — its
+    // caller (CollectData) sets the component explicitly.
     components_[size_] = buffer.components_[i];
     if (carry_chain_ids) {
       // A source without the column contributes the root id rather than
       // leaving whatever the recycled destination slot held.
       chain_ids_[size_] = buffer.chain_ids_ != nullptr ? buffer.chain_ids_[i] : 0u;
     }
-    DupOverflowSlot(buffer, size_);
     size_++;
   }
 }
@@ -421,107 +303,48 @@ RaySeg* RayBuffer::end() const {
   return rays_.get() + size_;
 }
 
-// Copy/move semantics over the parallel owning arrays plus the overflow
-// arena. Copy uses capacity_ (not size_) as the recorder/rays copy extent —
-// matches the SimData::operator= legacy and MakePopulatedSimData test
-// contract that size_ < capacity_ trailing slots are preserved. The arena is
-// copied by overflow_used_ * kMaxHits bytes (only the populated prefix);
-// recorder overflow_idx_ values stay valid because slot indices are preserved.
-RayBuffer::RayBuffer(const RayBuffer& other)
-    : capacity_(other.capacity_), size_(other.size_),
-      rays_(other.capacity_ > 0 ? std::make_unique<RaySeg[]>(other.capacity_) : nullptr),
-      recorders_(other.capacity_ > 0 ? std::make_unique<RaypathRecorder[]>(other.capacity_) : nullptr),
-      components_(other.capacity_ > 0 ? std::make_unique<uint64_t[]>(other.capacity_) : nullptr),
-      chain_ids_(other.chain_ids_ != nullptr && other.capacity_ > 0 ? std::make_unique<uint32_t[]>(other.capacity_) :
-                                                                      nullptr),
-      overflow_cap_(other.overflow_cap_), overflow_used_(other.overflow_used_) {
-  if (other.capacity_ > 0) {
-    std::memcpy(rays_.get(), other.rays_.get(), sizeof(RaySeg) * other.capacity_);
-    // Round 2: RaypathRecorder is POD again — trivial memcpy across the
-    // full capacity_ array (no per-element deep copy needed).
-    std::memcpy(recorders_.get(), other.recorders_.get(), sizeof(RaypathRecorder) * other.capacity_);
-    // task-331.1: components_ is a POD uint64 parallel array — memcpy the full
-    // capacity_ slice to mirror the rays_/recorders_ deep-copy semantics
-    // (SimData::operator= convention: trailing slots preserved).
-    std::memcpy(components_.get(), other.components_.get(), sizeof(uint64_t) * other.capacity_);
-    if (chain_ids_ != nullptr) {
-      std::memcpy(chain_ids_.get(), other.chain_ids_.get(), sizeof(uint32_t) * other.capacity_);
-    }
+// Copy/move semantics over the parallel owning arrays. A copy reproduces every
+// column the source has — rays, components, and the recorder and chain-id
+// columns when present — through capacity_ (not size_), which preserves
+// trailing slots exactly as SimData's copy convention always has. A move
+// transfers each column's ownership and leaves the source empty.
+RayBuffer::RayBuffer(const RayBuffer& other) : RayBuffer() {
+  if (other.capacity_ == 0) {
+    return;
   }
-  if (other.overflow_cap_ > 0) {
-    overflow_arena_ = std::make_unique<uint8_t[]>(static_cast<size_t>(other.overflow_cap_) * kMaxHits);
-    if (other.overflow_used_ > 0) {
-      std::memcpy(overflow_arena_.get(), other.overflow_arena_.get(),
-                  static_cast<size_t>(other.overflow_used_) * kMaxHits);
-    }
+  ResetColumns(other.capacity_, other.HasChainIds(),
+               other.HasRecorders() ? RecorderColumn::kTracked : RecorderColumn::kNone);
+  size_ = other.size_;
+  std::memcpy(rays_.get(), other.rays_.get(), sizeof(RaySeg) * capacity_);
+  std::memcpy(components_.get(), other.components_.get(), sizeof(uint64_t) * capacity_);
+  if (HasRecorders()) {
+    std::memcpy(recorders_.get(), other.recorders_.get(), sizeof(RaypathRecorder) * capacity_);
+  }
+  if (HasChainIds()) {
+    std::memcpy(chain_ids_.get(), other.chain_ids_.get(), sizeof(uint32_t) * capacity_);
   }
 }
 
-RayBuffer::RayBuffer(RayBuffer&& other) noexcept
-    : capacity_(other.capacity_), size_(other.size_), rays_(std::move(other.rays_)),
-      recorders_(std::move(other.recorders_)), components_(std::move(other.components_)),
-      chain_ids_(std::move(other.chain_ids_)), overflow_arena_(std::move(other.overflow_arena_)),
-      overflow_cap_(other.overflow_cap_), overflow_used_(other.overflow_used_) {
-  other.capacity_ = 0;
-  other.size_ = 0;
-  other.overflow_cap_ = 0;
-  other.overflow_used_ = 0;
+RayBuffer::RayBuffer(RayBuffer&& other) noexcept : RayBuffer() {
+  *this = std::move(other);
 }
 
 RayBuffer& RayBuffer::operator=(const RayBuffer& other) {
-  if (&other == this) {
-    return *this;
-  }
-  capacity_ = other.capacity_;
-  size_ = other.size_;
-  rays_ = other.capacity_ > 0 ? std::make_unique<RaySeg[]>(other.capacity_) : nullptr;
-  recorders_ = other.capacity_ > 0 ? std::make_unique<RaypathRecorder[]>(other.capacity_) : nullptr;
-  components_ = other.capacity_ > 0 ? std::make_unique<uint64_t[]>(other.capacity_) : nullptr;
-  chain_ids_ =
-      other.chain_ids_ != nullptr && other.capacity_ > 0 ? std::make_unique<uint32_t[]>(other.capacity_) : nullptr;
-  if (other.capacity_ > 0) {
-    std::memcpy(rays_.get(), other.rays_.get(), sizeof(RaySeg) * other.capacity_);
-    std::memcpy(recorders_.get(), other.recorders_.get(), sizeof(RaypathRecorder) * other.capacity_);
-    // task-331.1: mirror rays_/recorders_ deep-copy semantics for components_.
-    std::memcpy(components_.get(), other.components_.get(), sizeof(uint64_t) * other.capacity_);
-    if (chain_ids_ != nullptr) {
-      std::memcpy(chain_ids_.get(), other.chain_ids_.get(), sizeof(uint32_t) * other.capacity_);
-    }
-  }
-  overflow_cap_ = other.overflow_cap_;
-  overflow_used_ = other.overflow_used_;
-  if (other.overflow_cap_ > 0) {
-    overflow_arena_ = std::make_unique<uint8_t[]>(static_cast<size_t>(other.overflow_cap_) * kMaxHits);
-    if (other.overflow_used_ > 0) {
-      std::memcpy(overflow_arena_.get(), other.overflow_arena_.get(),
-                  static_cast<size_t>(other.overflow_used_) * kMaxHits);
-    }
-  } else {
-    overflow_arena_.reset();
+  if (this != &other) {
+    *this = RayBuffer(other);
   }
   return *this;
 }
 
 RayBuffer& RayBuffer::operator=(RayBuffer&& other) noexcept {
-  if (&other == this) {
-    return *this;
+  if (this != &other) {
+    capacity_ = std::exchange(other.capacity_, 0);
+    size_ = std::exchange(other.size_, 0);
+    rays_ = std::move(other.rays_);
+    recorders_ = std::move(other.recorders_);
+    components_ = std::move(other.components_);
+    chain_ids_ = std::move(other.chain_ids_);
   }
-  capacity_ = other.capacity_;
-  size_ = other.size_;
-  rays_ = std::move(other.rays_);
-  recorders_ = std::move(other.recorders_);
-  // task-331.1: transfer components_ ownership alongside rays_/recorders_.
-  // Omitting this on move-assign would leak the mask exactly like the
-  // scrum-268.8 outgoing_wl_ move-assign miss — see the note below on SimData.
-  components_ = std::move(other.components_);
-  chain_ids_ = std::move(other.chain_ids_);
-  overflow_arena_ = std::move(other.overflow_arena_);
-  overflow_cap_ = other.overflow_cap_;
-  overflow_used_ = other.overflow_used_;
-  other.capacity_ = 0;
-  other.size_ = 0;
-  other.overflow_cap_ = 0;
-  other.overflow_used_ = 0;
   return *this;
 }
 

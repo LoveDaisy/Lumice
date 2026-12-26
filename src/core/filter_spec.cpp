@@ -138,15 +138,8 @@ bool RaypathOrbit::Contains(const uint8_t* src, size_t size) const {
   return std::memcmp(scratch, canonical_.data_, size) == 0;
 }
 
-bool RaypathOrbit::Contains(const RaypathRecorder& rp_input, const uint8_t* overflow_arena) const {
-  assert(!rp_input.HasOverflow() || overflow_arena != nullptr);
-  // Resolve the raw hit buffer: arena slot for overflow recorders, otherwise
-  // inline data_. Inline-only callers (unit tests) pass overflow_arena=nullptr;
-  // if they ever feed an overflow recorder we crash loudly here rather than
-  // silently misread inline bytes.
-  const uint8_t* src =
-      rp_input.HasOverflow() ? overflow_arena + static_cast<size_t>(rp_input.overflow_idx_) * kMaxHits : rp_input.data_;
-  return Contains(src, rp_input.size_);
+bool RaypathOrbit::Contains(const RaypathRecorder& rp) const {
+  return Contains(rp.data_, rp.size_);
 }
 
 namespace {
@@ -186,9 +179,7 @@ class NoneSpec : public FilterSpec {
     return { { wildcard }, { wildcard } };
   }
 
-  bool Match(const RaySeg& /*ray*/, const RaypathRecorder& /*rec*/, const uint8_t* /*arena*/) const override {
-    return true;
-  }
+  bool Match(const RaySeg& /*ray*/, const RaypathRecorder& /*rec*/) const override { return true; }
 };
 
 std::vector<std::vector<IdType>> OrbitPaths(const RaypathOrbit& orbit) {
@@ -259,9 +250,7 @@ class RaypathSpec : public FilterSpec {
               PRotationSet p_retained, bool b_applicable, const GeometricSymmetry& geom)
       : orbit_(BuildOrbit(crystal, rp, symmetry, sigma_a, d_applicable, p_retained, b_applicable, geom)) {}
 
-  bool Match(const RaySeg& /*ray*/, const RaypathRecorder& rec, const uint8_t* arena) const override {
-    return orbit_.Contains(rec, arena);
-  }
+  bool Match(const RaySeg& /*ray*/, const RaypathRecorder& rec) const override { return orbit_.Contains(rec); }
 
  public:
   EntryDomain DescribeEntryLength(size_t length) const override {
@@ -285,7 +274,7 @@ class EntryExitSpec : public FilterSpec {
         has_orbit_(has_entry_ || has_exit_), orbit_(BuildOrbitFromEnds(crystal, entry, exit, symmetry, sigma_a,
                                                                        d_applicable, p_retained, b_applicable, geom)) {}
 
-  bool Match(const RaySeg& /*ray*/, const RaypathRecorder& rec, const uint8_t* arena) const override {
+  bool Match(const RaySeg& /*ray*/, const RaypathRecorder& rec) const override {
     size_t size = rec.size_;
     if (size == 0) {
       return false;
@@ -299,9 +288,7 @@ class EntryExitSpec : public FilterSpec {
     if (!has_orbit_) {
       return true;  // both wildcard: length-only match
     }
-    // Resolve first/last byte; they may live in the arena for overflow recorders.
-    assert(!rec.HasOverflow() || arena != nullptr);
-    const uint8_t* data = rec.HasOverflow() ? arena + static_cast<size_t>(rec.overflow_idx_) * kMaxHits : rec.data_;
+    const uint8_t* data = rec.data_;
     uint8_t ee[2]{};
     size_t ee_size = 0;
     if (has_entry_) {
@@ -374,9 +361,7 @@ class DirectionSpec : public FilterSpec {
             std::sin(lat_deg * math::kDegreeToRad) },
         radii_c_(std::cos(radii_deg * math::kDegreeToRad)) {}
 
-  bool Match(const RaySeg& ray, const RaypathRecorder& /*rec*/, const uint8_t* /*arena*/) const override {
-    return Dot3(d_, ray.d_) > radii_c_;
-  }
+  bool Match(const RaySeg& ray, const RaypathRecorder& /*rec*/) const override { return Dot3(d_, ray.d_) > radii_c_; }
 
  private:
   float d_[3];
@@ -386,7 +371,7 @@ class DirectionSpec : public FilterSpec {
 class CrystalSpec : public FilterSpec {
  public:
   explicit CrystalSpec(IdType crystal_id) : crystal_id_(crystal_id) {}
-  bool Match(const RaySeg& ray, const RaypathRecorder& /*rec*/, const uint8_t* /*arena*/) const override {
+  bool Match(const RaySeg& ray, const RaypathRecorder& /*rec*/) const override {
     return ray.crystal_config_id_ == crystal_id_;
   }
 
@@ -400,11 +385,11 @@ class ComplexSpec : public FilterSpec {
               uint8_t symmetry, int sigma_a, bool d_applicable, PRotationSet p_retained, bool b_applicable,
               const GeometricSymmetry& geom);
 
-  bool Match(const RaySeg& ray, const RaypathRecorder& rec, const uint8_t* arena) const override {
+  bool Match(const RaySeg& ray, const RaypathRecorder& rec) const override {
     for (const auto& or_clause : filters_) {
       bool and_check = true;
       for (const auto& and_f : or_clause) {
-        if (!and_f->Match(ray, rec, arena)) {
+        if (!and_f->Match(ray, rec)) {
           and_check = false;
           break;
         }
@@ -423,13 +408,12 @@ class ComplexSpec : public FilterSpec {
   // index k here matches BuildComponentTable's summand_idx_ (both walk filters_
   // in order). Bits at k >= 64 cannot be represented and are dropped (a single
   // filter with > 64 OR-summands already exceeds the uint64 component budget).
-  uint64_t MatchSummandMask(const RaySeg& ray, const RaypathRecorder& rec, const uint8_t* arena,
-                            bool* out_matched) const override {
+  uint64_t MatchSummandMask(const RaySeg& ray, const RaypathRecorder& rec, bool* out_matched) const override {
     uint64_t mask = 0;
     for (size_t k = 0; k < filters_.size() && k < 64; k++) {
       bool and_check = true;
       for (const auto& and_f : filters_[k]) {
-        if (!and_f->Match(ray, rec, arena)) {
+        if (!and_f->Match(ray, rec)) {
           and_check = false;
           break;
         }

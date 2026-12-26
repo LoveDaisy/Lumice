@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "config/filter_config.hpp"
+#include "config/sim_data.hpp"
 #include "core/crystal.hpp"
 #include "core/def.hpp"
 #include "core/filter_spec.hpp"
@@ -53,8 +54,8 @@ std::string FormatRecorder(const RaypathRecorder& rp) {
     if (i > 0) {
       s += ",";
     }
-    // Tests build recorders via ToRecorder which feeds operator<< (inline-only),
-    // so reading data_ directly is safe — sizes here are < kInlineCap.
+    // Tests build recorders via ToRecorder, which appends face by face, so
+    // data_[0, size_) is exactly the recorded sequence.
     s += std::to_string(static_cast<int>(rp.data_[i]));
   }
   s += "}";
@@ -67,8 +68,8 @@ std::string FormatRecorder(const RaypathRecorder& rp) {
   auto oracle_rec = ToRecorder(oracle_vec);
 
   auto actual = ToRecorder(rp_seed);
-  // ToRecorder yields inline-only recorders (rp_seed ≤ 5 elements), so it is
-  // safe to canonicalise data_ in-place via the buffer-level ReduceBuffer.
+  // ToRecorder yields plain values (rp_seed ≤ 5 elements), so it is safe to
+  // canonicalise data_ in-place via the buffer-level ReduceBuffer.
   detail::ReduceBuffer(actual.data_, actual.size_, symmetry, sigma_a, d_applicable, PRotationSet::Full(), true,
                        crystal.FnPeriod(), crystal.GeomSymmetry());
 
@@ -1009,6 +1010,83 @@ TEST(FilterSpec_ManyOrClauses, MatchOnlyMatchingClause) {
   std::vector<IdType> non_member = { 3, 5, 7 };
   EXPECT_FALSE(SpecMatch(spec.get(), non_member))
       << "ComplexSpec spuriously matched a raypath outside all " << seeds.size() << " OR clauses";
+}
+
+// A filter consumes the path exactly as the hit loop stores it: the path is
+// written into a RayBuffer slot, fanned out to two children the way one hit
+// does, and the children's own recorders are handed to the spec. The lengths
+// are the ones where the retired inline/overflow storage changed behaviour.
+TEST(FilterSpecStoredPath, MatchesTheWholeStoredPathAtEveryLength) {
+  Crystal crystal = Crystal::CreatePrism(1.0f);
+  for (size_t length : { size_t(15), size_t(16), size_t(31), size_t(64) }) {
+    // Two alternating side faces: the literal for kSymNone, and one P rotation
+    // step away on every face for the symmetric spec.
+    std::vector<IdType> literal(length, 3);
+    for (size_t i = 1; i < length; i += 2) {
+      literal[i] = 5;
+    }
+    auto flip = [](IdType fn) { return static_cast<IdType>(fn == 3 ? 5 : 3); };
+    auto last_flipped = literal;
+    last_flipped.back() = flip(last_flipped.back());
+    auto shortened = literal;
+    shortened.pop_back();
+    auto sixteenth_flipped = literal;
+    if (length >= 16) {
+      sixteenth_flipped[15] = flip(sixteenth_flipped[15]);
+    }
+    auto rotated = literal;
+    for (auto& fn : rotated) {
+      fn = static_cast<IdType>(3 + (fn - 3 + 1) % 6);
+    }
+
+    auto make_spec = [&](uint8_t symmetry) {
+      FilterConfig fc{};
+      fc.id_ = 1;
+      fc.symmetry_ = symmetry;
+      fc.action_ = FilterConfig::kFilterIn;
+      RaypathFilterParam rp{};
+      rp.raypath_ = literal;
+      fc.param_ = SimpleFilterParam{ rp };
+      return FilterSpec::Create(fc, crystal, MakeAxis(0.0f));
+    };
+    const auto plain = make_spec(FilterConfig::kSymNone);
+    const auto symmetric = make_spec(FilterConfig::kSymP | FilterConfig::kSymB | FilterConfig::kSymD);
+    if (plain == nullptr || symmetric == nullptr) {
+      ADD_FAILURE() << "length " << length << ": FilterSpec::Create returned no spec";
+      continue;
+    }
+
+    // Store, then fan out as TraceRayBasicInfo does; hand back the children.
+    auto stored = [&](const std::vector<IdType>& path) {
+      RayBuffer parent(4);
+      RayBuffer children(8);
+      for (auto fn : path) {
+        parent.RecorderAppend(1, fn);
+      }
+      children.RecorderFanOut(parent, /*src_idx=*/1, /*dst0=*/2, /*dst1=*/3);
+      EXPECT_EQ(children.RecorderAt(3), children.RecorderAt(2)) << "length " << length;
+      return std::make_pair(children.RecorderAt(2), children.RecorderAt(3));
+    };
+    SCOPED_TRACE("length " + std::to_string(length));
+
+    const auto hit = stored(literal);
+    EXPECT_EQ(hit.first.size_, length);
+    EXPECT_TRUE(plain->Check(MakeRay(), hit.first));
+    EXPECT_TRUE(plain->Check(MakeRay(), hit.second));
+    // Under symmetry the filter matches its own literal and its rotation...
+    EXPECT_TRUE(symmetric->Check(MakeRay(), hit.first));
+    EXPECT_TRUE(symmetric->Check(MakeRay(), stored(rotated).first));
+
+    // ...and nothing that differs from the literal by one face — at the end or
+    // at the sixteenth face — nor a path one face shorter.
+    EXPECT_FALSE(plain->Check(MakeRay(), stored(last_flipped).first));
+    EXPECT_FALSE(plain->Check(MakeRay(), stored(shortened).first));
+    if (length >= 16) {
+      EXPECT_FALSE(plain->Check(MakeRay(), stored(sixteenth_flipped).first));
+    }
+    EXPECT_FALSE(symmetric->Check(MakeRay(), stored(last_flipped).first));
+    EXPECT_FALSE(symmetric->Check(MakeRay(), stored(shortened).first));
+  }
 }
 
 }  // namespace
