@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798268846916,
+  "lastUpdate": 1798268851361,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "9de5e23ce62068a8bfc52dc2f74be03d1a05603f",
-          "message": "Merge pull request #776 from LoveDaisy/goal/amend-changelog-rules-found-by-the-5-0-1-cut\n\nAmend CHANGELOG rules found by the 5.0.1 cut",
-          "timestamp": "2026-12-11T09:49:19+08:00",
-          "tree_id": "8fa9a82cf6f877ef72c103e7e636a6c053a1eb6b",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/9de5e23ce62068a8bfc52dc2f74be03d1a05603f"
-        },
-        "date": 1796953994971,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 942886.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1073900.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-V3\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1024552.7,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 609504.7,
-            "unit": "rays/sec",
-            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "58c06ee807c05f31f223d42194834e09480b761f",
           "message": "Merge pull request #777 from LoveDaisy/goal/reframe-the-5-0-1-lamp-entry\n\nReframe the 5.0.1 lamp entry",
           "timestamp": "2026-12-11T10:29:32+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 761910.1,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "316d88ecdb440ca4137b456047d1d5fd4ff4afe8",
+          "message": "Merge pull request #889 from LoveDaisy/goal/accelerate-apple-silicon-sun-tracing-while-prese\n\nAccelerate Apple Silicon Sun tracing while preserving event order",
+          "timestamp": "2026-12-26T15:04:38+08:00",
+          "tree_id": "f40fb6cec9c566d5689403d5c757446ee45d9fd9",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/316d88ecdb440ca4137b456047d1d5fd4ff4afe8"
+        },
+        "date": 1798268850950,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1617605.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1081568.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 830720.6,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 898949.5,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
           }
         ]
       }
