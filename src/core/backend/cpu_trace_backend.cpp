@@ -187,10 +187,9 @@ void TraceCrystalBatch(RandomNumberGenerator& rng, const CrystalTraceSpec& cryst
           // when no summand matched.
           rec.component_mask = workspace[1].ComponentAt(j);
           const RaypathRecorder& rp = workspace[1].RecorderAt(j);
-          const uint8_t* seq = workspace[1].RecorderDataPtr(j);
           uint8_t seq_len = static_cast<uint8_t>(std::min<size_t>(rp.size_, ExitFaceSeq::kCap));
           rec.path.size_ = seq_len;
-          std::memcpy(rec.path.data_, seq, seq_len);
+          std::memcpy(rec.path.data_, rp.data_, seq_len);
           buffers.outgoing.push_back(rec);
         }
       }
@@ -327,9 +326,12 @@ LayerHandlePtr CpuTraceBackend::TraceLayer(const RootRaySource& roots) {
     prev_init[0] = std::move(continuation_buf_);
   }
 
-  // Per-layer continuation collection buffer (shared across all ci).
+  // Per-layer continuation collection buffer (shared across all ci). It only
+  // carries rays to the next layer, whose entry resets the path, so it stores
+  // no face-sequence column.
   RayBuffer cont_collect;
-  cont_collect.Reset(total_ray_num * spec_.scene->max_hits_);
+  cont_collect.Reset(total_ray_num * spec_.scene->max_hits_, /*chain_id_enabled=*/false,
+                     RayBuffer::RecorderColumn::kNone);
 
   std::vector<ExitRayRecord> outgoing_records;
   outgoing_records.reserve(total_ray_num * spec_.scene->max_hits_);

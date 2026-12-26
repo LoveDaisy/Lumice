@@ -97,14 +97,19 @@ void RayBuffer::RecorderClear(size_t idx) {
 
 void RayBuffer::RecorderFanOut(const RayBuffer& src, size_t src_idx, size_t dst0, size_t dst1) {
   assert(&src != this);  // src and dst must be different buffers
+  assert(HasRecorders());
   assert(dst0 != dst1);
   assert(src_idx < src.capacity_);
   assert(dst0 < capacity_);
   assert(dst1 < capacity_);
+  // Two plain value copies: from here on each child owns its path outright.
   recorders_[dst0] = src.RecorderAt(src_idx);
   recorders_[dst1] = src.RecorderAt(src_idx);
 }
 
+// Per-ray component mask parallel-array accessors + fan-out. Kept adjacent to
+// the face-sequence helpers so future contributors treat components_ as the
+// same style of hot-loop parallel column.
 uint64_t RayBuffer::ComponentAt(size_t idx) const {
   assert(idx < capacity_);
   return components_[idx];
@@ -194,26 +199,33 @@ void RayBuffer::SwapRay(size_t i, size_t j) {
 }
 
 void RayBuffer::SwapRayWithRecorder(size_t i, size_t j) {
+  assert(HasRecorders());
   SwapRay(i, j);
   std::swap(recorders_[i], recorders_[j]);
 }
 
-void RayBuffer::Reset(size_t capacity, bool chain_id_enabled) {
-  ResetColumns(capacity, chain_id_enabled, true);
+void RayBuffer::Reset(size_t capacity, bool chain_id_enabled, RecorderColumn recorders) {
+  ResetColumns(capacity, chain_id_enabled, recorders);
+  size_ = 0;
 }
 
-void RayBuffer::ResetForContinuation(size_t capacity, bool chain_id_enabled) {
-  ResetColumns(capacity, chain_id_enabled, false);
-}
-
-void RayBuffer::ResetColumns(size_t capacity, bool chain_id_enabled, bool with_recorders) {
+void RayBuffer::ResetColumns(size_t capacity, bool chain_id_enabled, RecorderColumn recorders) {
   const bool grew = capacity > capacity_;
   if (grew) {
     rays_ = std::make_unique<RaySeg[]>(capacity);
+    // The component mask column grows in lockstep with rays_. Grow-never-shrink
+    // mirrors rays_ so pool reuse across MS layers pays no re-allocation cost.
+    // Reset does NOT zero existing slots (only newly-allocated capacity is
+    // value-initialised); the mask reset for MS-layer entry is done explicitly
+    // in InitRayFirstMs — see doc/raypath/raypath-rayseg-architecture.md §3
+    // "Reset Points Summary".
     components_ = std::make_unique<uint64_t[]>(capacity);
     capacity_ = capacity;
   }
-  if (!with_recorders) {
+  // The two on-demand columns follow their flags, not the growth: see the
+  // header. Each is sized to capacity_ (the post-grow value) so it stays
+  // parallel to the other arrays whether or not this call grew them.
+  if (recorders == RecorderColumn::kNone) {
     recorders_.reset();
   } else if (grew || !HasRecorders()) {
     recorders_ = std::make_unique<RaypathRecorder[]>(capacity_);
@@ -225,7 +237,6 @@ void RayBuffer::ResetColumns(size_t capacity, bool chain_id_enabled, bool with_r
   } else {
     chain_ids_.reset();
   }
-  size_ = 0;
 }
 
 bool RayBuffer::Empty() const {
@@ -249,18 +260,27 @@ void RayBuffer::EmplaceBack(const RayBuffer& buffer, size_t start, size_t len) {
   // single-ray version uses `size_ + 1 < capacity_` (always leaves one empty).
   // The asymmetry is intentional (contract-locked by test_sim_data tests).
   size_t src_end = std::min(start + len, buffer.size_);
-  // Hoisted out of the loop: the column's presence is a per-buffer constant
-  // for the whole call, and the disabled path must not pay a per-ray branch.
+  // Hoisted out of the loop: each column's presence is a per-buffer constant
+  // for the whole call, and a disabled path must not pay a per-ray branch.
   const bool carry_chain_ids = chain_ids_ != nullptr;
+  const bool carry_recorders = HasRecorders();
+  const bool source_has_recorders = buffer.HasRecorders();
   for (size_t i = start; i < src_end && size_ < capacity_; i++) {
     rays_[size_] = buffer.rays_[i];
-    if (HasRecorders()) {
-      if (buffer.HasRecorders()) {
+    if (carry_recorders) {
+      // A source without the column contributes an empty path rather than
+      // leaving whatever the recycled destination slot held.
+      if (source_has_recorders) {
         recorders_[size_] = buffer.recorders_[i];
       } else {
         recorders_[size_].Clear();
       }
     }
+    // Carry the per-ray component mask alongside the ray+recorder pair so
+    // MS-layer batch moves (InitRayOtherMs → EmplaceBack(init_data[0]) and the
+    // hit-loop all_data.EmplaceBack(buffer_data[1])) don't drop the mask. The
+    // single-ray EmplaceBack deliberately does NOT touch components_ — its
+    // caller (CollectData) sets the component explicitly.
     components_[size_] = buffer.components_[i];
     if (carry_chain_ids) {
       // A source without the column contributes the root id rather than
@@ -283,19 +303,25 @@ RaySeg* RayBuffer::end() const {
   return rays_.get() + size_;
 }
 
+// Copy/move semantics over the parallel owning arrays. A copy reproduces every
+// column the source has — rays, components, and the recorder and chain-id
+// columns when present — through capacity_ (not size_), which preserves
+// trailing slots exactly as SimData's copy convention always has. A move
+// transfers each column's ownership and leaves the source empty.
 RayBuffer::RayBuffer(const RayBuffer& other) : RayBuffer() {
   if (other.capacity_ == 0) {
     return;
   }
-  ResetColumns(other.capacity_, other.HasChainIds(), other.HasRecorders());
+  ResetColumns(other.capacity_, other.HasChainIds(),
+               other.HasRecorders() ? RecorderColumn::kTracked : RecorderColumn::kNone);
   size_ = other.size_;
   std::memcpy(rays_.get(), other.rays_.get(), sizeof(RaySeg) * capacity_);
-  std::copy_n(other.components_.get(), capacity_, components_.get());
+  std::memcpy(components_.get(), other.components_.get(), sizeof(uint64_t) * capacity_);
   if (HasRecorders()) {
-    std::copy_n(other.recorders_.get(), capacity_, recorders_.get());
+    std::memcpy(recorders_.get(), other.recorders_.get(), sizeof(RaypathRecorder) * capacity_);
   }
   if (HasChainIds()) {
-    std::copy_n(other.chain_ids_.get(), capacity_, chain_ids_.get());
+    std::memcpy(chain_ids_.get(), other.chain_ids_.get(), sizeof(uint32_t) * capacity_);
   }
 }
 

@@ -1524,6 +1524,13 @@ Today the user-facing exposure is zero (the default is 128 and nothing ships a s
 any proposal to lower the batch is blocked by it, and a sweep that walks below 40 will die rather
 than report a number.
 
+*Update (2026-12-26): this floor no longer exists.* The fault was a zero-margin sizing of the
+hit-loop buffer pair, since closed by `ResetHitLoopBuffers` (guarded by
+`test/regression-sentinel/test_raybuffer_overflow_slot_crash.py`). The function named above,
+`RayBuffer::DupOverflowSlot`, has since been retired together with the recorder's overflow arena —
+a recorder is now a single self-contained value — so the named site no longer exists. The
+paragraph is kept as the record of that sweep.
+
 #### CPU worker handoff grain (`kCpuHandoffBatches`=16): one queue handoff per 16 physics batches
 
 The "handoff-rate ceiling" the section above found is a queue-synchronisation wall, and it is now

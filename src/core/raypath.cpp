@@ -1,7 +1,5 @@
 #include "core/raypath.hpp"
 
-#include <cassert>
-
 namespace lumice {
 
 IdType RaypathRecorder::operator[](size_t idx) const {

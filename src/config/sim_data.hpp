@@ -18,10 +18,23 @@ namespace lumice {
 struct TransmissionPlanes;
 
 struct RayBuffer {
+  // Whether a buffer carries the per-ray face-sequence column.
+  //
+  // A path is written while a ray is traced and read where its fate is
+  // decided — by the filter, the colour pass, the analysis chain fold and the
+  // exit record — all of which happens on the hit-loop buffers. A buffer that
+  // only carries rays onward (a continuation pool, a history sink nobody reads
+  // paths from) asks for kNone and stores no path; copying into it drops the
+  // path. The column follows the last Reset, exactly like the chain-id column.
+  enum class RecorderColumn : uint8_t { kTracked, kNone };
+
   RayBuffer();
   explicit RayBuffer(size_t capacity);
 
-  // Copy every allocated column through capacity_, including trailing slots.
+  // Value semantics over the parallel owning arrays: every column the source
+  // has is deep-copied through capacity_, trailing slots included, and a move
+  // transfers ownership and zeroes the source. SimData's four special members
+  // delegate to these.
   RayBuffer(const RayBuffer& other);
   RayBuffer(RayBuffer&& other) noexcept;
   RayBuffer& operator=(const RayBuffer& other);
@@ -30,12 +43,18 @@ struct RayBuffer {
 
   RaySeg& operator[](size_t idx) const;
 
-  // Only live hits and observed history carry crystal-local paths.
+  // ---- Per-ray face sequence ----
+  // The recorder of the ray in slot idx, a parallel array to rays_ (it stays
+  // out of RaySeg to keep the hot float/id BufferWrapper cache density high).
+  // Every accessor here requires HasRecorders(): a buffer without the column
+  // has no path to read or write.
   bool HasRecorders() const { return recorders_ != nullptr; }
   const RaypathRecorder& RecorderAt(size_t idx) const;
-  const uint8_t* RecorderDataPtr(size_t idx) const { return RecorderAt(idx).data_; }
+  // Append one face to the recorder of slot idx.
   void RecorderAppend(size_t idx, IdType fn);
+  // Empty the recorder of slot idx.
   void RecorderClear(size_t idx);
+  // Copy the recorder of src slot src_idx into slots dst0 and dst1.
   void RecorderFanOut(const RayBuffer& src, size_t src_idx, size_t dst0, size_t dst1);
 
   // ---- Per-ray component mask (raypath-color foundation, task-331.1) ----
@@ -50,10 +69,14 @@ struct RayBuffer {
   // Mirror of RecorderFanOut for the hit-loop child pair in TraceRayBasicInfo.
   void ComponentFanOut(const RayBuffer& src, size_t src_idx, size_t dst0, size_t dst1);
 
-  // Shuffle cross-layer state together. Compaction within a crystal also
-  // moves the current face sequence via SwapRayWithRecorder.
+  // Swap the per-ray state that survives an MS layer — the RaySeg with its
+  // component mask and chain id — between slots i and j, for the
+  // continuation-pool shuffle. The face sequence is not among them: it is
+  // reset at the next layer's entry before anything reads it.
   void SwapRay(size_t i, size_t j);
 
+  // In-layer compaction moves the current path with its ray. Requires
+  // HasRecorders().
   void SwapRayWithRecorder(size_t i, size_t j);
 
   // ---- Per-ray raypath chain id (raypath-analysis foundation) ----
@@ -74,7 +97,7 @@ struct RayBuffer {
   // (same reason as components_: CollectData hands it over explicitly). The
   // hand-off at a layer boundary is where the VALUE changes: the value carried
   // out of layer k is the id interned for (value carried in, layer-k segment),
-  // which is simulator.cpp's job, not this buffer's.
+  // which is CollectData's job (core/trace_ops.cpp), not this buffer's.
   bool HasChainIds() const { return chain_ids_ != nullptr; }
   uint32_t ChainIdAt(size_t idx) const;
   void SetChainId(size_t idx, uint32_t v);
@@ -90,14 +113,22 @@ struct RayBuffer {
   // that ran a normal batch and then an analysis batch would otherwise keep a
   // stale nullptr (or, the other way round, a stale allocation) at the same
   // capacity. Default false keeps every existing call site unchanged.
-  void Reset(size_t capacity, bool chain_id_enabled = false);
-  // Continuations carry the already folded chain ID and component mask.
-  void ResetForContinuation(size_t capacity, bool chain_id_enabled = false);
+  //
+  // `recorders` decides the same question for the face-sequence column, by the
+  // same every-call rule (see RecorderColumn): kNone releases it, kTracked
+  // allocates it on growth or when it is absent. Default kTracked.
+  //
+  // Growth is never undone: a capacity no larger than the current one keeps
+  // the existing arrays and only rewinds size_.
+  void Reset(size_t capacity, bool chain_id_enabled = false, RecorderColumn recorders = RecorderColumn::kTracked);
   bool Empty() const;
   // Single-RaySeg entry point. Asserts RaySeg::IsValidComplete() at entry
   // to gate the N4 construction-time invariants (Debug only; noop in Release).
   // Buffer-to-buffer overload below is internal data movement and skips this
   // gate — its inputs were already validated when first emplaced.
+  //
+  // Both store the source's path when this buffer carries the column and drop
+  // it otherwise; a batch source without the column contributes an empty path.
   void EmplaceBack(RaySeg r, const RaypathRecorder& rec);
   void EmplaceBack(const RayBuffer& buffer, size_t start = 0, size_t len = kInfSize);
 
@@ -108,6 +139,8 @@ struct RayBuffer {
   size_t capacity_;
   size_t size_;
   std::unique_ptr<RaySeg[]> rays_;
+  // Per-ray face sequence; nullptr unless the last Reset asked for it — see
+  // HasRecorders() and RecorderColumn.
   std::unique_ptr<RaypathRecorder[]> recorders_;
   // Per-ray component mask (raypath-color foundation, task-331.1). Zero-initialised
   // on allocation; propagated by ComponentFanOut and buffer-batch EmplaceBack.
@@ -117,7 +150,7 @@ struct RayBuffer {
   std::unique_ptr<uint32_t[]> chain_ids_;
 
  private:
-  void ResetColumns(size_t capacity, bool chain_id_enabled, bool with_recorders);
+  void ResetColumns(size_t capacity, bool chain_id_enabled, RecorderColumn recorders);
 };
 
 

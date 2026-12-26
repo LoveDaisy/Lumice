@@ -830,6 +830,11 @@ arm64/macOS 上 16 与 32 档 SIGSEGV、8 档 abort，同样 ≥ 40 正常。重
 也没有任何产物发更小的值），但任何「下调批大小」的方案都被它挡住，而一次走到 40 以下的扫描会直接
 崩掉而不是给出一个数。
 
+*更新（2026-12-26）：这块地板已不存在。* 当时的失效是 hit-loop 缓冲对的零余量定尺，已由
+`ResetHitLoopBuffers` 关闭（由 `test/regression-sentinel/test_raybuffer_overflow_slot_crash.py` 把守）。
+上文点名的 `RayBuffer::DupOverflowSlot` 此后连同 recorder 的 overflow arena 一起退役——recorder 现在
+是单个自包含的值——该位置已不存在。这段文字保留为那次扫描的记录。
+
 #### CPU worker 交接粒度（`kCpuHandoffBatches`=16）：每 16 个物理 batch 才交接一次队列
 
 上一节扫出来的「交接率天花板」是一堵队列同步墙，现在它被从物理 batch 上拆开，而不是拿批大小去换。

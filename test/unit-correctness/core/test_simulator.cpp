@@ -448,16 +448,12 @@ TEST(PartitionCrystalRayNum, ZeroRayNumPreservesCarry) {
 
 class AlwaysRejectSpec : public FilterSpec {
  public:
-  bool Match(const RaySeg& /*ray*/, const RaypathRecorder& /*rec*/, const uint8_t* /*arena*/) const override {
-    return false;
-  }
+  bool Match(const RaySeg& /*ray*/, const RaypathRecorder& /*rec*/) const override { return false; }
 };
 
 class AlwaysAcceptSpec : public FilterSpec {
  public:
-  bool Match(const RaySeg& /*ray*/, const RaypathRecorder& /*rec*/, const uint8_t* /*arena*/) const override {
-    return true;
-  }
+  bool Match(const RaySeg& /*ray*/, const RaypathRecorder& /*rec*/) const override { return true; }
 };
 
 namespace {
@@ -2909,7 +2905,7 @@ TEST(SegmentHistory, SaturationIncludesFinalSlotAndDoesNotReadRecords) {
       EXPECT_EQ(records.ChainIdAt(i), i % 33 + 20);
       EXPECT_EQ(records.RecorderAt(i).size_, 40u);
       for (size_t j = 0; j < 40; ++j) {
-        EXPECT_EQ(records.RecorderDataPtr(i)[j], j);
+        EXPECT_EQ(records.RecorderAt(i).data_[j], j);
       }
     }
   }

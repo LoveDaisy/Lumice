@@ -39,10 +39,11 @@ filter definitions, light source and one scattering layer (prob 0, max_hits=8)
 are carried over verbatim. Only two knobs were retuned, neither of which touches
 the trace loop the defect lives in: the ray budget (4e6 -> 4e5) and the render
 resolution (1920x1080 -> 320x180, which only shrinks the JPEG encode). Note
-max_hits=8 is BELOW `RaypathRecorder::kInlineCap == 15`, so this scene
-legitimately never needs an overflow slot at all — every `HasOverflow()` seen
-here is corrupted state, which is what separates this defect from the
-max_hits>15 one guarded by test_max_hits_crash.py.
+max_hits=8 is below the recorder's old 15-face inline capacity, so when this
+was diagnosed the scene never legitimately held an overflow slot: every one it
+was seen holding was corrupted state, which is what separated this defect from
+the max_hits>15 one guarded by test_max_hits_crash.py. (The inline/overflow
+split has since been retired; the scene stays exactly as it was measured.)
 
 Honest boundary — this guard is probabilistic, not deterministic. The trigger is
 one ray behaving anomalously somewhere in the batch, and the binary exposes no
@@ -130,12 +131,11 @@ def test_small_dispatch_ray_num_no_crash(dispatch_ray_num: int) -> None:
         f"(non-zero here means the hit-loop buffer-pair capacity contract regressed and the "
         f"process died by signal)\nstderr:\n{result.stderr}"
     )
-    # The FatalAbort gates added with the fix (Simulator's TraceRayBasicInfo
-    # fan-out gate and RayBuffer::DupOverflowSlot's ownership gate) are the
-    # Release-judgable replacements for what used to be comment-only
-    # preconditions. A clean exit code already implies neither fired, but assert
-    # on the text too so a future change that downgrades either gate to a
-    # non-fatal warning still fails here.
+    # The FatalAbort gate added with the fix (Simulator's TraceRayBasicInfo
+    # fan-out gate) is the Release-judgable replacement for what used to be a
+    # comment-only precondition. A clean exit code already implies it did not
+    # fire, but assert on the text too so a future change that downgrades the
+    # gate to a non-fatal warning still fails here.
     assert "FATAL:" not in result.stderr, (
         f"A fatal invariant gate fired for LUMICE_DISPATCH_RAY_NUM={dispatch_ray_num}"
         f"\nstderr:\n{result.stderr}"

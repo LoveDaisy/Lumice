@@ -138,8 +138,8 @@ ChainIdLayerContext MakeChainIdLayerContext(ChainIdInterningTable& table, const 
 // carried out of it", used at both intern points (continuation hand-off and
 // true exit): intern (buf.ChainIdAt(idx), ctx.crystal_id, reduce(recorder of
 // idx)) and return the child id. Reads only; the caller stores the result
-// where it belongs (back into the slot for a continuation, into the outgoing
-// list for an exit). Requires buf.HasChainIds().
+// where it belongs (into the continuation pool for a continuation, into the
+// outgoing list for an exit). Requires buf.HasChainIds() and buf.HasRecorders().
 uint32_t InternRayChainId(const ChainIdLayerContext& ctx, const RayBuffer& buf, size_t idx);
 
 // Expected total-ray capacity of the all_data buffer for a session. Pure
@@ -148,9 +148,11 @@ uint32_t InternRayChainId(const ChainIdLayerContext& ctx, const RayBuffer& buf, 
 // for the capacity without being handed a freshly allocated one.
 size_t ComputeAllDataCapacity(const SceneConfig& config, size_t ray_num);
 
-// Allocate the all_data buffer with expected total-ray capacity for a session.
-// Thin wrapper over ComputeAllDataCapacity for the call sites that genuinely
-// want a fresh buffer (the TraceBackend seam paths).
+// Allocate a history sink with the expected total-ray capacity for a session,
+// for the TraceBackend seam paths that only need somewhere for the init
+// functions to append segments. It carries no face-sequence column: nothing
+// reads paths back off it. A consumer that does — the Simulator's observed
+// history — owns and sizes that buffer itself.
 RayBuffer AllocateAllData(const SceneConfig& config, size_t ray_num);
 
 
@@ -209,45 +211,39 @@ void ResetHitLoopBuffers(RayBuffer buffer_data[2], size_t ray_num, bool chain_id
 // Design 2 (2026-07-08, doc/gui/gui-custom-spectrum-and-raypath-color.md §4.0):
 // the emit gate has two decoupled predicates, evaluated on the same ray:
 //   - `spec` (physical filter) — decides whether the ray survives.
-//   - `color_spec` (color predicate, non-destructive pass) — decides which
+//   - `color_groups` (color predicates, non-destructive pass) — decide which
 //     color component bits get OR'd into the ray's carried mask.
-// Both come from `FilterSpec::Create` with `action_=kFilterIn`; the ONLY
-// difference is which JSON they were built from (physical `filter` vs the
-// synthetic ComplexFilterParam we assemble from `raypath_color[].match[]`).
-// A null `color_spec` (default) leaves the mask untouched — zero cost when
-// no `raypath_color` is configured (AC3/AC4 anchors). `color_bits[k]` is the
-// global component bit for OR-summand k of the color spec (or
+// Both kinds of spec come from `FilterSpec::Create` with `action_=kFilterIn`
+// for the color ones; the difference is which JSON they were built from
+// (physical `filter` vs the synthetic ComplexFilterParam that
+// `BuildColorSpecGroups` assembles from `raypath_color[].match[]`).
+// A null `color_groups` (default) leaves the mask untouched — zero cost when
+// no `raypath_color` is configured (AC3/AC4 anchors). A group's `bits[k]` is
+// the global component bit for OR-summand k of its color spec (or
 // ComponentTable::kNoBit for budget-overflowed predicates).
-void CollectData(RandomNumberGenerator& rng, const MsInfo& ms_info, const FilterSpec* spec,  // input
-                 RayBuffer* buffer_data, RayBuffer* init_data,                               // output
-                 const FilterSpec* color_spec = nullptr,                                     // input
-                 const std::vector<uint8_t>* color_bits = nullptr);                          // input
-
-// Non-owning view of one per-symmetry color spec group produced by
-// `BuildColorSpecGroups`. Referenced by the multi-group `CollectData` overload
-// so the CPU emit gate can evaluate several symmetry-scoped color passes on
-// each surviving ray, with physical-filter check + prob roll still done once.
+//
+// The physical filter check (`spec->Check`) and the MS `prob_` roll
+// (`rng.GetUniform() < ms_info.prob_`) execute exactly once per ray — they
+// must not depend on `color_groups`, otherwise the RNG stream (and hence
+// continue/emit routing) would drift with the color config.
+//
+// `chain_ctx` is the analysis-mode fold rule for this (layer, crystal), or
+// nullptr outside analysis. A continuing ray leaves for a continuation pool
+// that carries no face-sequence column, so its chain id is folded HERE, at the
+// hand-off, from the path still held by buffer_data[1]; the pool then receives
+// the child id. The true exits of the same hit are folded by the caller, after
+// this returns, in the same idx order — so the two intern points visit rays in
+// the same order they always did and the ids they assign do not move. Without a
+// context the carried id crosses verbatim.
 struct ColorSpecGroup {
   const FilterSpec* spec;
   const std::vector<uint8_t>* bits;
 };
 
-// Multi-group overload of `CollectData` — same contract as the two-parameter
-// overload above, except the non-destructive color pass runs `color_groups`
-// (one per symmetry value produced by `BuildColorSpecGroups`) instead of a
-// single `color_spec`/`color_bits` pair. Each group contributes its matched
-// summand bits into the ray's carried component mask via OR.
-//
-// The physical filter check (`spec->Check`) and the MS `prob_` roll
-// (`rng.GetUniform() < ms_info.prob_`) still execute exactly once per ray —
-// they must not depend on `color_groups`, otherwise the RNG stream (and hence
-// continue/emit routing) would drift with the color config.
-//
-// A null `color_groups` behaves identically to a null `color_spec` in the
-// two-parameter overload (AC3 zero-cost path when no color predicates apply).
 void CollectData(RandomNumberGenerator& rng, const MsInfo& ms_info, const FilterSpec* spec,  // input
                  RayBuffer* buffer_data, RayBuffer* init_data,                               // output
-                 const std::vector<ColorSpecGroup>* color_groups);                           // input
+                 const std::vector<ColorSpecGroup>* color_groups = nullptr,                  // input
+                 const ChainIdLayerContext* chain_ctx = nullptr);                            // input
 
 // Build the local-to-world rotation matrix for a crystal sample.
 // Implements the chain  R = Rz(az - pi) * Ry(-zenith) * Rz(roll),
@@ -300,6 +296,9 @@ struct CrystalHitSpec {
   const FilterSpec* filter;
   const std::vector<ColorSpecGroup>* colors;
   bool compact_entry_misses = false;
+  // Analysis-mode chain fold for continuing rays; see CollectData. nullptr
+  // outside analysis, where no chain id is folded at the hand-off.
+  const ChainIdLayerContext* chain = nullptr;
 };
 
 template <class SelectChildren>
@@ -321,7 +320,7 @@ void TraceCrystalHit(RandomNumberGenerator& rng, const CrystalHitSpec& spec, Ray
   TraceRayBasicInfo(spec.crystal, spec.refractive_index, buffers[0].size_, buffers);
   select_children(buffers[1]);
   FillRayOtherInfo(spec.crystal, buffers);
-  CollectData(rng, spec.ms, spec.filter, buffers, init_data, spec.colors);
+  CollectData(rng, spec.ms, spec.filter, buffers, init_data, spec.colors, spec.chain);
 }
 
 }  // namespace lumice

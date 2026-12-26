@@ -1,17 +1,21 @@
-"""Regression guard: max_hits > kInlineCap must not crash.
+"""Regression guard: a CPU path longer than 15 faces must not crash.
 
 Fix commits: task-284 (single-ray EmplaceBack arena dup + ExitFaceSeq::kCap
 extension to kMaxHits=64).
 
-Root cause: CollectData routed continuation rays through the 2-arg
-RayBuffer::EmplaceBack(RaySeg, RaypathRecorder), which copies overflow_idx_ but
-never calls DupOverflowSlot — so the dst buffer's overflow_arena_ stayed null
-while overflow_idx_ pointed into the src arena. The next
-TraceRayBasicInfo → RecorderFanOut → DupOverflowSlot then dereferenced
+Root cause, in the code as it was then: CollectData routed continuation rays
+through the 2-arg RayBuffer::EmplaceBack(RaySeg, RaypathRecorder), which copied
+overflow_idx_ but never called DupOverflowSlot — so the dst buffer's
+overflow_arena_ stayed null while overflow_idx_ pointed into the src arena. The
+next TraceRayBasicInfo → RecorderFanOut → DupOverflowSlot then dereferenced
 src.overflow_arena_(null) + slot*64 (with slot=0 landing at 0x0) → SIGSEGV.
+That two-level storage (15 inline faces plus a per-buffer arena) has since been
+retired for one self-contained recorder value; the names above describe the
+defect's origin, and the length boundaries it broke on are what this sentinel
+still walks.
 
 Trigger conditions:
-- max_hits > RaypathRecorder::kInlineCap (= 15)
+- max_hits > 15, the recorder's inline capacity at the time
 - Any config with ray_num large enough to populate the continuation path.
 
 This test runs a small ray budget at max_hits=32 — the exact reproduction used
@@ -85,7 +89,7 @@ def _run_with_max_hits(max_hits: int, backend_env: str | None = None) -> subproc
 
 @pytest.mark.parametrize("max_hits", [16, 24, 32, 64])
 def test_max_hits_overflow_cpu_no_crash(max_hits: int) -> None:
-    """CPU path: max_hits > kInlineCap must not SIGSEGV (exit 139)."""
+    """CPU path: a path longer than 15 faces must not SIGSEGV (exit 139)."""
     result = _run_with_max_hits(max_hits)
     assert result.returncode == 0, (
         f"Lumice exited {result.returncode} (signal death indicates SIGSEGV "
@@ -95,8 +99,8 @@ def test_max_hits_overflow_cpu_no_crash(max_hits: int) -> None:
 
 @pytest.mark.parametrize("max_hits", [16, 24, 32, 64])
 def test_max_hits_overflow_metal_no_crash(max_hits: int) -> None:
-    """Native Metal path: max_hits > kInlineCap must run cleanly through the
-    device trace + exit-seq readback (ExitFaceSeq::kCap == kMaxHits, no
+    """Native Metal path: a path longer than 15 faces must run cleanly through
+    the device trace + exit-seq readback (ExitFaceSeq::kCap == kMaxHits, no
     truncation). Uses a dual-fisheye fov=180 renderer so the backend does NOT
     fall back to legacy CPU — otherwise this test would silently re-run the CPU
     path and have zero device coverage."""
@@ -114,27 +118,3 @@ def test_max_hits_overflow_metal_no_crash(max_hits: int) -> None:
         f"test no longer exercises the native Metal path.\nstderr:\n{result.stderr}"
     )
 
-
-@pytest.mark.parametrize("clock", [32, 2048])
-def test_cpu_long_paths_within_one_dispatch(tmp_path: Path, clock: int) -> None:
-    """Exhaust the former 16-bit slot counter across hits, with and without sub-batches."""
-    cfg = _build_config(64, ray_num=2048)
-    cfg["crystal"][0].update(
-        shape={"height": 0.08},
-        axis={
-            "azimuth": {"type": "uniform", "mean": 0, "std": 360},
-            "zenith": {"type": "no_random", "mean": 0},
-            "roll": {"type": "uniform", "mean": 0, "std": 360},
-        },
-    )
-    cfg["scene"]["light_source"].update(altitude=5.0, spectrum=[{"wavelength": 550, "weight": 1.0}])
-    config = tmp_path / "plate.json"
-    config.write_text(json.dumps(cfg), encoding="utf-8")
-    env = dict(os.environ, LUMICE_TRACE_BACKEND="cpu", LUMICE_DISPATCH_RAY_NUM="2048", LUMICE_GEOM_CLOCK=str(clock))
-    result = subprocess.run(
-        [str(find_lumice_binary()), "-f", str(config), "--seed", "42", "--format", "npy"],
-        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120,
-    )
-    assert result.returncode == 0, result.stderr
-    meta = json.loads((tmp_path / "img_01.json").read_text(encoding="utf-8"))
-    assert meta["sim_ray_num"] == 2048

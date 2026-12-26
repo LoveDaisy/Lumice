@@ -13,18 +13,29 @@
 
 namespace lumice {
 
-// One self-contained crystal-local sequence. Only the prefix [0, size_) is
-// significant. The same layout crosses the device exit seam.
+// The face sequence a ray has visited inside its current crystal: one face
+// number per hit, crystal-local, at most kMaxHits long. It is a self-contained
+// value — the whole sequence travels inside the recorder, so copying a
+// recorder copies its path and no shared storage exists whose slot numbering,
+// cursor or ownership could run out or be violated. Only the prefix
+// [0, size_) is significant.
+//
+// ExitFaceSeq names the same value in its second role: the path copy an exit
+// record carries across the device exit seam, memcpy'd out of device buffers.
+// One layout serves both by design.
 struct RaypathRecorder {
-  static_assert(kMaxHits <= 0xffu);
+  static_assert(kMaxHits <= 0xffu, "the sequence length is stored in a byte");
   static constexpr uint8_t kCap = static_cast<uint8_t>(kMaxHits);
 
+  // Append one face. A full sequence ignores further appends; only the hit
+  // loop's last children reach kCap + 1, and they never leave the crystal.
   RaypathRecorder& operator<<(IdType fn) {
     if (size_ < kCap) {
-      data_[size_++] = static_cast<uint8_t>(fn);
+      data_[size_++] = static_cast<uint8_t>(fn & 0xff);
     }
     return *this;
   }
+  // Face at idx, or kInvalidId past the end.
   IdType operator[](size_t idx) const;
   void Clear() { size_ = 0; }
   const uint8_t* begin() const { return data_; }

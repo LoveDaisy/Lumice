@@ -539,7 +539,11 @@ size_t ComputeAllDataCapacity(const SceneConfig& config, size_t ray_num) {
 
 
 RayBuffer AllocateAllData(const SceneConfig& config, size_t ray_num) {
-  return RayBuffer(ComputeAllDataCapacity(config, ray_num));
+  // A history sink for the init functions to append into: no consumer reads a
+  // path back off it, so it carries no face-sequence column.
+  RayBuffer buffer;
+  buffer.Reset(ComputeAllDataCapacity(config, ray_num), /*chain_id_enabled=*/false, RayBuffer::RecorderColumn::kNone);
+  return buffer;
 }
 
 
@@ -562,9 +566,9 @@ RayBuffer AllocateAllData(const SceneConfig& config, size_t ray_num) {
 // wrote 2 slots past the end of buffer_data[1]'s rays_/recorders_/components_
 // arrays. Measured: LUMICE_DISPATCH_RAY_NUM=32 on an ms-1 scene reached
 // batch=33 with both capacities at 64, corrupting the adjacent heap and
-// surfacing much later as a wild RaypathRecorder::overflow_idx_ in
-// DupOverflowSlot. The crash was dispatch-size-dependent for exactly this
-// reason: curr_ray_num = min(geom_clock_, ...) = min(32, ray_num), so only
+// surfacing much later as a wild slot index in the recorder overflow storage
+// the buffer pair then owned. The crash was dispatch-size-dependent for exactly
+// this reason: curr_ray_num = min(geom_clock_, ...) = min(32, ray_num), so only
 // ray_num <= 32 hit the zero-margin regime; larger batches got
 // 2 * ray_num - 64 slots of accidental slack and survived.
 //
@@ -573,6 +577,9 @@ RayBuffer AllocateAllData(const SceneConfig& config, size_t ray_num) {
 // 2 * capacity_ - 2 slots, which twice buffer_data[0]'s capacity covers with two
 // slots to spare. The relationship holds regardless of how many extra normal
 // children a hit produces, and no ray is dropped to achieve it.
+//
+// Both halves track face sequences: the hit loop writes them here and the
+// filter, colour pass and chain fold read them from here.
 //
 // Both the default CPU workers and CpuTraceBackend call this helper, so their
 // workspace pairs share the same capacity bound.
@@ -633,9 +640,8 @@ void TraceRayBasicInfo(const Crystal& curr_crystal, float refractive_index, size
   }
 
   for (size_t i = 0; i < curr_ray_num; i++) {
-    // Fan-out hot path (#247.4 Round 2): RecorderFanOut routes the trivial-POD
-    // copy in-place (recorders_ memcpy ×2) and only takes the arena dup branch
-    // for overflow rays — cold under bench(max_hits=8).
+    // Fan-out hot path: RecorderFanOut is two plain 65-byte value copies, the
+    // same for a two-hit path and a sixty-four-hit one.
     buffer_data[1].RecorderFanOut(buffer_data[0], i, i * 2 + 0, i * 2 + 1);
     // Component hand-off: mirror the recorder fan-out for the per-ray component mask.
     // Both child segments inherit the parent's mask verbatim (T2/T3 OR-produce
@@ -687,7 +693,8 @@ void FillRayOtherInfo(const Crystal& curr_crystal, RayBuffer buffer_data[2]) {
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
 void CollectData(RandomNumberGenerator& rng, const MsInfo& ms_info, const FilterSpec* spec,  // input
                  RayBuffer* buffer_data, RayBuffer* init_data,                               // output
-                 const std::vector<ColorSpecGroup>* color_groups) {                          // input
+                 const std::vector<ColorSpecGroup>* color_groups,                            // input
+                 const ChainIdLayerContext* chain_ctx) {                                     // input
   // Raypath-analysis foundation: whether the per-ray chain id rides along
   // with the mask on the two explicit hand-offs below. Hoisted: a per-buffer
   // constant, and the disabled path must not pay a per-ray branch.
@@ -712,8 +719,7 @@ void CollectData(RandomNumberGenerator& rng, const MsInfo& ms_info, const Filter
       // evaluated only AFTER the physical filter admits the ray. The two
       // predicates are decoupled — physical filter decides survival, color
       // spec decides tagging (never touches `w_` / `is_continue_`).
-      const uint8_t* arena = buffer_data[1].OverflowArena();
-      bool filter_pass = (spec == nullptr) ? true : spec->Check(r, rec, arena);
+      bool filter_pass = (spec == nullptr) ? true : spec->Check(r, rec);
       if (filter_pass) {
         // Non-destructive color pass: for each symmetry-group color spec,
         // evaluate its per-summand mask and OR the mapped bits into the ray's
@@ -725,7 +731,7 @@ void CollectData(RandomNumberGenerator& rng, const MsInfo& ms_info, const Filter
               continue;
             }
             uint64_t summand_mask = 0;
-            (void)g.spec->CheckSummandMask(r, rec, arena, &summand_mask);
+            (void)g.spec->CheckSummandMask(r, rec, &summand_mask);
             if (summand_mask == 0) {
               continue;
             }
@@ -764,18 +770,14 @@ void CollectData(RandomNumberGenerator& rng, const MsInfo& ms_info, const Filter
     // hit bits" step and so pool-reused destination slots don't leak stale
     // values from earlier iterations.
     uint64_t src_component = buffer_data[1].ComponentAt(idx);
-    // The chain id is handed over VERBATIM at both sites: within a layer it
-    // never changes, and for a continuation the caller interns the child id
-    // over the carried parent right after this pass (it needs the crystal and
-    // the symmetry settings, which this function has no business knowing).
+    // The chain id is handed over VERBATIM to the next hit: within a layer it
+    // never changes. For a continuation the child id is interned over the
+    // carried parent at the second site below, through `chain_ctx` (the crystal
+    // and symmetry settings live in the context, not in this function).
     const uint32_t src_chain_id = carry_chain_ids ? buffer_data[1].ChainIdAt(idx) : 0u;
     if (r.IsNormal()) {
-      // rec comes from buffer_data[1]; pass it as arena_src so overflow slots
-      // get duped into buffer_data[0]'s own arena (fix for max_hits>kInlineCap
-      // null-deref: the 2-arg overload would copy overflow_idx_ pointing at the
-      // wrong arena and crash the next RecorderFanOut).
       size_t dst_idx = buffer_data[0].size_;  // read before EmplaceBack mutates size_.
-      buffer_data[0].EmplaceBack(r, rec, buffer_data[1]);
+      buffer_data[0].EmplaceBack(r, rec);
       // EmplaceBack loses one slot when size_+1==capacity_ — replay that guard
       // so we don't SetComponent past size_. size_ moved iff the ray was
       // actually appended.
@@ -788,11 +790,19 @@ void CollectData(RandomNumberGenerator& rng, const MsInfo& ms_info, const Filter
     }
     if (r.IsContinue()) {
       size_t dst_idx = init_data[1].size_;
-      init_data[1].EmplaceBack(r, rec, buffer_data[1]);
+      init_data[1].EmplaceBack(r, rec);
       if (init_data[1].size_ > dst_idx) {
         init_data[1].SetComponent(dst_idx, src_component);
         if (carry_chain_ids) {
-          init_data[1].SetChainId(dst_idx, src_chain_id);
+          // Raypath-analysis intern point #1 — continuation hand-off. The
+          // continuation pool carries no face sequence, so the ray's chain id
+          // is folded here from the path buffer_data[1] still holds; what
+          // crosses the MS-layer boundary is the child id. Only a ray the pool
+          // actually took is folded, so a ray it had no room for is not
+          // interned and takes no table entry. Without a fold context the
+          // carried id crosses verbatim.
+          init_data[1].SetChainId(
+              dst_idx, chain_ctx != nullptr ? InternRayChainId(*chain_ctx, buffer_data[1], idx) : src_chain_id);
         }
       }
     }
@@ -825,30 +835,12 @@ ChainIdLayerContext MakeChainIdLayerContext(ChainIdInterningTable& table, const 
 uint32_t InternRayChainId(const ChainIdLayerContext& ctx, const RayBuffer& buf, size_t idx) {
   assert(ctx.table != nullptr && ctx.crystal != nullptr);
   const auto& rec = buf.RecorderAt(idx);
-  const uint8_t* data = buf.RecorderDataPtr(idx);  // inline or arena, either way
-  std::vector<IdType> segment(data, data + rec.size_);
+  std::vector<IdType> segment(rec.data_, rec.data_ + rec.size_);
   // Crystal::ReduceRaypath reduces under the crystal's real shape (the kPhysical regime; a filter
   // on this crystal reduces under the kLabel regime instead — see MakeChainIdLayerContext).
   segment = ctx.crystal->ReduceRaypath(segment, ctx.symmetry, ctx.sigma_a, ctx.d_applicable, ctx.p_retained,
                                        ctx.b_applicable);
   return ctx.table->Intern(buf.ChainIdAt(idx), ctx.crystal_id, std::move(segment));
 }
-
-// Two-parameter overload preserved so existing single-spec / single-bits-vector
-// call sites (unit tests + any consumer that has not migrated to the multi-group
-// path) keep compiling. Forwards to the multi-group implementation by wrapping
-// the pair into a single-element ColorSpecGroup, or by passing null when the
-// caller signalled "no color pass".
-void CollectData(RandomNumberGenerator& rng, const MsInfo& ms_info, const FilterSpec* spec,  // input
-                 RayBuffer* buffer_data, RayBuffer* init_data,                               // output
-                 const FilterSpec* color_spec, const std::vector<uint8_t>* color_bits) {     // input
-  if (color_spec == nullptr || color_bits == nullptr) {
-    CollectData(rng, ms_info, spec, buffer_data, init_data, static_cast<const std::vector<ColorSpecGroup>*>(nullptr));
-    return;
-  }
-  std::vector<ColorSpecGroup> groups{ { color_spec, color_bits } };
-  CollectData(rng, ms_info, spec, buffer_data, init_data, &groups);
-}
-
 
 }  // namespace lumice
