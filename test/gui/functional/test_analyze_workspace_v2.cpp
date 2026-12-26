@@ -564,6 +564,26 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
       const WorkspaceCleanup cleanup{ ctx };
+      const auto inactive_revision = gui::WorkspaceInspector().Revision();
+      const bool inactive_bounds = gui::WorkspaceInspector().Display().optical_bounds;
+      ctx->ItemClick(kLayers);
+      ctx->SetRef("//$FOCUSED");
+      const char* path_keys[]{ "density",     "arcs",     "blur",           "dispersion",
+                               "tir_markers", "tir_arcs", "corridor_walls", "optical_bounds" };
+      const bool path_commands_disabled = std::all_of(std::begin(path_keys), std::end(path_keys), [&](const char* key) {
+        return (ctx->ItemInfo((std::string("**/###") + key).c_str()).ItemFlags & ImGuiItemFlags_Disabled) != 0;
+      });
+      IM_CHECK(path_commands_disabled);
+      IM_CHECK((ctx->ItemInfo("**/###mc").ItemFlags & ImGuiItemFlags_Disabled) == 0);
+      const auto disabled_bounds = ctx->ItemInfo("**/###optical_bounds").RectFull;
+      ctx->MouseMoveToPos(disabled_bounds.GetCenter());
+      ctx->MouseClick(0);
+      ctx->Yield(2);
+      IM_CHECK_EQ(gui::WorkspaceInspector().Revision(), inactive_revision);
+      IM_CHECK(gui::WorkspaceInspector().Display().optical_bounds == inactive_bounds);
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      IM_CHECK(CaptureWorkspace(ctx, "shared_overlays_inactive_path.png"));
+      ClosePopup(ctx);
       SeedMappedScene();
       auto& crystal = gui::g_state.crystals[1];
       crystal.height = 1;
@@ -657,6 +677,44 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick(kInspect);
       ctx->Yield(3);
       ctx->SetRef("//Path Inspector");
+      const auto explicit_cursor = *runtime.Model().Selection().arc;
+      const auto revision = runtime.Revision();
+      const auto source = runtime.Model().Curves().members.front().source;
+      IM_CHECK(CaptureWorkspace(ctx, "shared_overlays_before_cycle.png"));
+      // Drive both product surfaces. Each popup must reflect the other surface's edit.
+      auto cross_view_cycle = [&](const char* key, bool before) {
+        ToggleCanvasLayer(ctx, key);
+        if (ctx->IsError() || !WaitForWorker(ctx, [&] { return !runtime.Busy(); })) {
+          return false;
+        }
+        ctx->SetRef("//Path Inspector");
+        ctx->ItemClick("**/###profile_overlays");
+        ctx->SetRef("//$FOCUSED");
+        const auto item = ctx->ItemInfo((std::string("###") + key).c_str());
+        const bool reflected = ((item.StatusFlags & ImGuiItemStatusFlags_Checked) != 0) == !before;
+        ctx->ItemClick((std::string("###") + key).c_str());
+        ClosePopup(ctx);
+        if (ctx->IsError() || !WaitForWorker(ctx, [&] { return !runtime.Busy(); })) {
+          return false;
+        }
+        ctx->ItemClick(kLayers);
+        ctx->SetRef("//$FOCUSED");
+        const auto main_item = ctx->ItemInfo((std::string("**/###") + key).c_str());
+        const bool restored = ((main_item.StatusFlags & ImGuiItemStatusFlags_Checked) != 0) == before;
+        ClosePopup(ctx);
+        ctx->SetRef("//Path Inspector");
+        return reflected && restored && !ctx->IsError();
+      };
+      IM_CHECK(cross_view_cycle("tir_markers", runtime.Display().tir_markers));
+      IM_CHECK(cross_view_cycle("tir_arcs", runtime.Model().LayerVisible(pres::CurveLayer::kTir)));
+      IM_CHECK(cross_view_cycle("corridor_walls", runtime.Display().corridor_walls));
+      IM_CHECK_EQ(runtime.Model().Selection().arc->curve, explicit_cursor.curve);
+      IM_CHECK_EQ(runtime.Model().Selection().arc->node, explicit_cursor.node);
+      IM_CHECK_EQ(runtime.Revision(), revision);
+      IM_CHECK(runtime.Model().Curves().members.front().source == source);
+      IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_mc);
+      IM_CHECK(gui::AnalyzeMainCanvasLayers().show_path_density);
+      IM_CHECK(CaptureWorkspace(ctx, "shared_overlays_cross_view.png"));
       const auto plot = ctx->ItemInfo("**/profile_scrub").RectFull;
       ctx->MouseMoveToPos(ImVec2(plot.Min.x + .3f * plot.GetWidth(), plot.GetCenter().y));
       ctx->MouseDown(0);
@@ -1196,6 +1254,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       StartWorkspace(ctx);
       const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
+      g_probe.upload_picture = true;
+      gui::g_state.renderer.lens_type = gui::kLensTypeDualFisheyeEqualArea;
       gui::g_state.crystals[1] = gui::CrystalConfig{};
       const auto& crystal = gui::g_state.crystals[1];
       IM_CHECK(crystal.axis_preset == gui::AxisPreset::kRandom);
@@ -1215,6 +1275,49 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(runtime.Input().law.latitude.spread, 360);
       IM_CHECK(RenderedText(ctx).find("Radial I(delta)") != std::string::npos);
       IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      const bool before = runtime.Display().optical_bounds;
+      const auto revision = runtime.Revision();
+      const auto radial = runtime.Snapshot().radial;
+      const auto delta = runtime.Snapshot().radial_delta_rad;
+      ToggleCanvasLayer(ctx, "optical_bounds");
+      IM_CHECK(runtime.Display().optical_bounds == !before);
+      IM_CHECK(CaptureWorkspace(ctx, "shared_optical_bounds_main_toggle.png"));
+      ctx->SetRef("//Path Inspector");
+      ctx->ItemClick("**/###profile_overlays");
+      ctx->SetRef("//$FOCUSED");
+      IM_CHECK(!ctx->ItemExists("###tir_markers"));
+      IM_CHECK(!ctx->ItemExists("###tir_arcs"));
+      const auto optical = ctx->ItemInfo("###optical_bounds");
+      IM_CHECK(((optical.StatusFlags & ImGuiItemStatusFlags_Checked) != 0) == !before);
+      ctx->ItemClick("###optical_bounds");
+      ClosePopup(ctx);
+      IM_CHECK(runtime.Display().optical_bounds == before);
+      IM_CHECK_EQ(runtime.Revision(), revision);
+      IM_CHECK(runtime.Snapshot().radial == radial);
+      IM_CHECK_EQ(runtime.Snapshot().radial_delta_rad, delta);
+      ctx->SetRef("//Path Inspector");
+      ctx->ItemClick("**/bottom_view/sphere/###command");
+      ctx->Yield(2);
+      const auto sphere = ctx->ItemInfo("**/sphere_orbit");
+      const bool sphere_tir = runtime.Display().sphere_tir;
+      const bool sky_tir = runtime.Model().LayerVisible(pres::CurveLayer::kTir);
+      ctx->ItemClick(ImHashStr("Overlays", 0, sphere.Window->ID));
+      ctx->SetRef("//$FOCUSED");
+      IM_CHECK(!ctx->ItemExists("###tir_arcs"));
+      ctx->ItemClick("###tir");
+      IM_CHECK(runtime.Display().sphere_tir == !sphere_tir);
+      IM_CHECK(runtime.Model().LayerVisible(pres::CurveLayer::kTir) == sky_tir);
+      ctx->ItemClick("###tir");
+      ClosePopup(ctx);
+      IM_CHECK(runtime.Display().sphere_tir == sphere_tir);
+      IM_CHECK(runtime.Display().optical_bounds == before);
+      ctx->SetRef("//Path Inspector");
+      ctx->ItemClick("**/bottom_view/sky/###command");
+      ctx->Yield(2);
+      IM_CHECK(runtime.Display().sky_map);
+      IM_CHECK(runtime.Display().optical_bounds == before);
+      IM_CHECK_EQ(runtime.Snapshot().radial_delta_rad, delta);
+      IM_CHECK(CaptureWorkspace(ctx, "shared_optical_bounds_radial_mode.png"));
     };
   }
   {

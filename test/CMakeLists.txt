@@ -513,6 +513,7 @@ if(BUILD_GUI)
     "${PROJ_TEST_DIR}/unit-correctness/gui/gui_unit_test_env.cpp"
     ${LUMICE_DOCUMENT_UNIT_TESTS}
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_entry_editor_presenter.cpp"
+    "${PROJ_TEST_DIR}/unit-correctness/gui/test_inspector_overlay_commands.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_defaults_diff.cpp"
     # The Summary window's settings walk: which serialized root keys reach the page, decided by
     # the tier registry — the generativity claim as a permanent coverage assertion.

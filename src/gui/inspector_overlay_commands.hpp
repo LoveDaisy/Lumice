@@ -1,0 +1,69 @@
+#pragma once
+
+#include <string_view>
+
+#include "gui/analyze_runtime.hpp"
+#include "gui/components/controls.hpp"
+#include "util/fatal.hpp"
+
+namespace lumice::gui::inspector_overlays {
+
+// Shared action identity and state projection, not a second preference store.
+struct Definition {
+  InspectorEdit::Kind kind;
+  const char* key;
+  const char* caption;
+  bool InspectorDisplay::*value;
+};
+inline constexpr Definition kDefinitions[]{
+  { InspectorEdit::Kind::kBlur, "blur", "Blur Band", &InspectorDisplay::blur },
+  { InspectorEdit::Kind::kChromatic, "dispersion", "Dispersion", &InspectorDisplay::chromatic },
+  { InspectorEdit::Kind::kTirMarkers, "tir_markers", "TIR Markers", &InspectorDisplay::tir_markers },
+  { InspectorEdit::Kind::kLayer, "tir_arcs", "TIR Arcs", nullptr },
+  { InspectorEdit::Kind::kCorridorWalls, "corridor_walls", "Corridor Walls", &InspectorDisplay::corridor_walls },
+  { InspectorEdit::Kind::kOpticalBounds, "optical_bounds", "Optical Bounds", &InspectorDisplay::optical_bounds },
+  { InspectorEdit::Kind::kSphereContours, "contours", "Contours", &InspectorDisplay::sphere_contours },
+  { InspectorEdit::Kind::kSphereTir, "tir", "TIR", &InspectorDisplay::sphere_tir },
+  { InspectorEdit::Kind::kSphereTrajectory, "trajectory", "Trajectory", &InspectorDisplay::sphere_trajectory },
+  { InspectorEdit::Kind::kCrystalFaceLabels, "faces", "Face labels", &InspectorDisplay::crystal_face_labels },
+  { InspectorEdit::Kind::kCrystalEnergy, "energy", "Energy %", &InspectorDisplay::crystal_energy },
+};
+
+// Hosts retain contextual eligibility and explanations; the presenter still owns TIR visibility.
+inline components::Command Describe(InspectorEdit::Kind kind, const InspectorDisplay& display,
+                                    const presenter::AnalyzeViewModel& model, const char* notice = nullptr,
+                                    bool available = true, const char* reason = nullptr) {
+  for (const auto& definition : kDefinitions) {
+    if (definition.kind == kind) {
+      const bool selected =
+          definition.value ? display.*definition.value : model.LayerVisible(presenter::CurveLayer::kTir);
+      return { definition.key, definition.caption,
+               nullptr,        available,
+               reason,         components::Command::Role::kToggle,
+               selected,       notice };
+    }
+  }
+  FatalAbort("Unknown Inspector overlay kind");
+}
+
+// Resolve only an action actually offered by this surface. Unknown, absent and disabled
+// commands have no edit; neither a row offset nor a default action can reinterpret them.
+inline std::optional<InspectorEdit> Edit(std::string_view key, components::Rows<components::Command> offered) {
+  for (const auto& command : offered) {
+    if (key != command.key || !command.available) {
+      continue;
+    }
+    for (const auto& definition : kDefinitions) {
+      if (key == definition.key) {
+        InspectorEdit edit;
+        edit.kind = definition.kind;
+        edit.index = definition.value ? 0 : static_cast<int>(presenter::CurveLayer::kTir);
+        edit.enabled = !command.selected;
+        return edit;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+}  // namespace lumice::gui::inspector_overlays

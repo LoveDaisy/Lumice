@@ -1172,8 +1172,8 @@ void DrawPopupMenu(const char* id, const char* caption, const std::function<void
   }
 }
 
-std::optional<int> DrawOverlayMenu(const char* id, Rows<Command> layers, const char* caption) {
-  std::optional<int> edit;
+std::optional<std::string> DrawOverlayMenu(const char* id, Rows<Command> layers, const char* caption) {
+  std::optional<std::string> edit;
   DrawPopupMenu(id, caption, [&] {
     for (int i = 0; i < static_cast<int>(layers.size); ++i) {
       const auto& layer = layers.data[i];
@@ -1181,7 +1181,7 @@ std::optional<int> DrawOverlayMenu(const char* id, Rows<Command> layers, const c
       const std::string label = std::string(layer.caption) + "###" + layer.key;
       ImGui::BeginDisabled(!layer.available);
       if (Checkbox(label.c_str(), &selected)) {
-        edit = i;
+        edit = layer.key;
       }
       ImGui::EndDisabled();
       if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
