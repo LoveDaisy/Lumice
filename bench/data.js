@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798321558632,
+  "lastUpdate": 1798321562354,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "30d845f7b614ef3029deb181172c528bf131b3e5",
-          "message": "Merge pull request #781 from LoveDaisy/goal/replace-corridor-overlapmargin-with-chebyshev-in\n\nReplace corridor OverlapMargin with Chebyshev inradius margin",
-          "timestamp": "2026-12-12T01:59:13+08:00",
-          "tree_id": "d05c3245d4199b64c8aea2d9189e4b6ad5ad015d",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/30d845f7b614ef3029deb181172c528bf131b3e5"
-        },
-        "date": 1797012162027,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 825116.9,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1002028.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 723941,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 680268.7,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "a640d994540dff21005acda6f64f2c02b7666830",
           "message": "Merge pull request #782 from LoveDaisy/goal/document-the-analyze-physical-insight-design-pri\n\nDocument the Analyze physical insight design principle",
           "timestamp": "2026-12-12T16:32:52+08:00",
@@ -9588,6 +9540,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 791674.6,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c892dca25dad6d8cb2704478b5f1574951bbd211",
+          "message": "Merge pull request #894 from LoveDaisy/goal/keep-snapshot-pixels-valid-only-for-their-epoch\n\nfix(server): bind snapshot validity to its frozen epoch",
+          "timestamp": "2026-12-27T05:42:46+08:00",
+          "tree_id": "91e170546181708978801a7d05af138b781fb154",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/c892dca25dad6d8cb2704478b5f1574951bbd211"
+        },
+        "date": 1798321562028,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1936653.9,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1470558.1,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1306391.1,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6973P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 792628.9,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
