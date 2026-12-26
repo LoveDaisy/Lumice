@@ -18,6 +18,7 @@
 #include "analytic/entry_measure.hpp"
 #include "config/proj_config.hpp"
 #include "core/anchor_buffer.hpp"
+#include "core/backend/lamp_sampling.hpp"
 #include "core/backend/wl_pool.hpp"
 #include "core/camera_rotation.hpp"
 #include "core/filter_spec.hpp"
@@ -65,9 +66,15 @@ TEST(LampTransmission, DirectedOwnershipUsesTheWholeFilter) {
   s.filter.symmetry_ = sym::kSymNone;
   EXPECT_EQ(TransmissionMask(s.crystal, s.Descriptor()), 4u);
   s.filter.action_ = FilterConfig::kFilterOut;
-  EXPECT_EQ(TransmissionMask(s.crystal, s.Descriptor()), 0u);
+  EXPECT_EQ(TransmissionMask(s.crystal, s.Descriptor()), 251u);
   s.filter.action_ = FilterConfig::kFilterIn;
   s.filter.param_ = SimpleFilterParam{ EntryExitFilterParam{ 3, 6, 2, 8 } };
+  EXPECT_EQ(TransmissionMask(s.crystal, s.Descriptor()), 4u);
+  s.filter.param_ = SimpleFilterParam{ EntryExitFilterParam{ 3, 6, 3, 8 } };
+  EXPECT_EQ(TransmissionMask(s.crystal, s.Descriptor()), 0u);
+  s.filter.param_ = SimpleFilterParam{ DirectionFilterParam{ 0, 0, 5 } };
+  EXPECT_EQ(TransmissionMask(s.crystal, s.Descriptor()), 0u);
+  s.filter.param_ = SimpleFilterParam{ CrystalFilterParam{ 1 } };
   EXPECT_EQ(TransmissionMask(s.crystal, s.Descriptor()), 0u);
   s.filter.param_ = SimpleFilterParam{ NoneFilterParam{} };
   const auto all = TransmissionMask(s.crystal, s.Descriptor());
@@ -82,6 +89,37 @@ TEST(LampTransmission, DirectedOwnershipUsesTheWholeFilter) {
   EXPECT_EQ(TransmissionMask(bases.crystal, bases.Descriptor()), 3u);
   EXPECT_TRUE(dv::OwnsTransmission(2, 2, 2, 1));
   EXPECT_FALSE(dv::OwnsTransmission(2, 2, 1, 2));
+}
+
+TEST(LampTransmission, CompoundOwnershipEvaluatesEveryClause) {
+  Scene s({ 3, 6 });
+  s.filter.symmetry_ = sym::kSymNone;
+  const std::pair<IdType, SimpleFilterParam> straight{ 1, RaypathFilterParam{ { 3, 6 } } };
+  const std::pair<IdType, SimpleFilterParam> bent{ 2, RaypathFilterParam{ { 3, 5 } } };
+  const std::pair<IdType, SimpleFilterParam> bases{ 3, RaypathFilterParam{ { 1, 2 } } };
+  const std::pair<IdType, SimpleFilterParam> ends{ 4, EntryExitFilterParam{ 3, 6, 2, 8 } };
+  const std::pair<IdType, SimpleFilterParam> heading{ 5, DirectionFilterParam{ 0, 0, 5 } };
+  const auto mask = [&](std::vector<std::vector<std::pair<IdType, SimpleFilterParam>>> clauses) {
+    const ComplexFilterParam compound{ std::move(clauses) };
+    s.filter.param_ = compound;
+    // The descriptor alone does not hold the clauses.
+    EXPECT_EQ(TransmissionMask(s.crystal, s.Descriptor()), 0u);
+    return TransmissionMask(s.crystal, s.Descriptor(), 255u, &compound);
+  };
+  EXPECT_EQ(mask({ { straight }, { bent } }), 4u);
+  EXPECT_EQ(mask({ { straight }, { bases } }), 5u);
+  EXPECT_EQ(mask({ { straight }, { straight, ends }, { ends } }), 4u);
+  EXPECT_EQ(mask({}), 0u);
+  EXPECT_EQ(mask({ {} }), 255u);
+  EXPECT_EQ(mask({ { straight, ends } }), 4u);
+  EXPECT_EQ(mask({ { straight, bases } }), 0u);
+  EXPECT_EQ(mask({ { bent } }), 0u);
+  EXPECT_EQ(mask({ { straight }, { heading } }), 0u);
+  s.filter.action_ = FilterConfig::kFilterOut;
+  EXPECT_EQ(mask({ { straight }, { bent } }), 251u);
+  s.filter.action_ = FilterConfig::kFilterIn;
+  s.filter.symmetry_ = kPbd;
+  EXPECT_EQ(mask({ { straight }, { bent } }), 252u);
 }
 
 TEST(LampTransmission, EquatorialExitPartition) {
@@ -102,6 +140,8 @@ TEST(LampTransmission, EquatorialExitPartition) {
     return PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, 65).mask;
   };
   EXPECT_EQ(mask(2), 0u);
+  EXPECT_EQ(mask(9), 0xfff000u);
+  EXPECT_EQ(mask(64), 0xfff000u);
   EXPECT_EQ(mask(3), 0xfff000u);
   s.filter.symmetry_ = sym::kSymP | sym::kSymD;
   EXPECT_EQ(mask(), 0x555000u);
@@ -129,12 +169,15 @@ TEST(LampTransmission, EquatorialExitPartition) {
   EXPECT_EQ(dv::LampExitBit(4, 3, 1, 2), 0u);
   EXPECT_EQ(dv::LampExitBit(4, 3, 6, 3), 0u);
   s.filter.param_ = SimpleFilterParam{ EntryExitFilterParam{ 3, 6, 2, 4 } };
-  EXPECT_EQ(mask(), 0u);
+  EXPECT_EQ(mask(), 4u | 0x3000u);
   s.filter.param_ = SimpleFilterParam{ NoneFilterParam{} };
+  EXPECT_EQ(mask(0), 0u);
   EXPECT_EQ(mask(1), 0x300u);
   EXPECT_EQ(mask(2), 0x3ffu);
+  EXPECT_EQ(mask(8), 0xffffffu);
+  EXPECT_EQ(mask(9), 0xffffffu);
+  EXPECT_EQ(mask(64), 0xffffffu);
   EXPECT_EQ(mask(), 0xffffffu);
-  EXPECT_EQ(mask(9), 0xffff00u);
   lamp.altitude_ = 1e-8f;
   EXPECT_EQ(mask(), 255u);
   lamp.altitude_ = 0;
@@ -272,6 +315,58 @@ TEST(LampTransmission, OnlyDirectedIncidenceRequiresModerateHeight) {
     EXPECT_EQ(selected.mask, valid ? 252u : 0u);
     EXPECT_EQ(selected.attempts, valid ? 9u : 0u);
     EXPECT_EQ(selected.equator_attempts, 0u);
+  }
+}
+
+TEST(LampTransmission, HighBudgetDoesNotBroadenEligibility) {
+  Scene s({ 3, 6 });
+  s.prism.h_ = { DistributionType::kNoRandom, 1, 0 };
+  SceneConfig base{};
+  base.max_hits_ = 64;
+  base.light_source_.lamp_.emplace().distance_ = 20;
+  auto& setting = base.ms_.emplace_back().setting_.emplace_back();
+  setting.crystal_proportion_ = 1;
+  setting.crystal_.param_ = s.prism;
+  setting.crystal_.axis_ = s.axis;
+  const auto mask = [&](const SceneConfig& scene) {
+    return PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, 65).mask;
+  };
+  EXPECT_EQ(mask(base), 252u);
+  for (int constraint = 0; constraint < 7; ++constraint) {
+    SCOPED_TRACE(constraint);
+    auto scene = base;
+    auto& crystal = scene.ms_[0].setting_[0].crystal_;
+    switch (constraint) {
+      case 0:
+        scene.light_source_.lamp_->beam_.emplace();
+        break;
+      case 1:
+        scene.light_source_.lamp_->radius_ = 2.1f;
+        break;
+      case 2:
+        crystal.axis_.roll_dist.spread = 180;
+        break;
+      case 3:
+        crystal.axis_.latitude_dist.type = DistributionType::kUniform;
+        break;
+      case 4:
+        scene.ms_[0].setting_.emplace_back();
+        break;
+      case 5:
+        scene.ms_.emplace_back();
+        break;
+      case 6:
+        std::get<PrismCrystalParam>(crystal.param_).d_[0].center = 1.1f;
+        break;
+    }
+    EXPECT_EQ(mask(scene), 0u);
+  }
+  base.light_source_.spectrum_ = IlluminantType::kD65;
+  base.ms_[0].setting_[0].filter_.param_ = SimpleFilterParam{ NoneFilterParam{} };
+  for (size_t hits : { 8u, 9u, 32u, 64u }) {
+    base.max_hits_ = hits;
+    EXPECT_EQ(SupportsSingleExit(base, false, dv::Sampler::kPose), hits <= 8);
+    EXPECT_EQ(SupportsCpuSingleExit(base, false, dv::Sampler::kPose), hits <= 8);
   }
 }
 

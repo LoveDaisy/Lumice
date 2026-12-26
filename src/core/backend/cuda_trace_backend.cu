@@ -4975,7 +4975,9 @@ TransmissionPlan CudaTraceBackend::Impl::LaunchCrystalTrace(const LayerExecution
   if (layer.lamp && layer.first_ms && !capture_ray_mask_ && planes_.size() == 1 && !color_params.has_color_groups &&
       !color_params.color_class_count && !color_params.assignment.enabled) {
     const auto& shape = crystal.ci_crystal_fb ? *crystal.ci_crystal_fb : pool_crystals_.front();
-    transmission = PlanTransmission(*scene_, shape, first_filter_, wl_pool_host_, crystal.ci_n);
+    const auto& filter = scene_->ms_.front().setting_.front().filter_;
+    transmission = PlanTransmission(*scene_, shape, first_filter_, wl_pool_host_, crystal.ci_n,
+                                    std::get_if<ComplexFilterParam>(&filter.param_));
     divergent_params.transmission_mask = transmission.mask;
     if (divergent_params.transmission_mask) {
       Logger& log = logger != nullptr ? *logger : GetGlobalLogger();

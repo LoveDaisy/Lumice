@@ -567,4 +567,151 @@ def test_equatorial_column_residual(backend, tmp_path):
     doc["scene"]["scattering"][0]["entries"][0]["filter"] = 1
     mixed = _run(doc, tmp_path / "mixed.json", backend, 73531)
     assert mixed.emitted_energy == n
-    assert not any("lamp transmission mask=" in line for line in mixed.log_lines)
+    assert any("lamp transmission mask=12292" in line for line in mixed.log_lines)
+
+
+def _parallel_side_y(altitude=15, height=.35, steps=32768):
+    """FP64 midpoint quadrature of six physical entrance rectangles at 555 nm.
+
+    Snell's tangential components translate the opposite rectangle back onto
+    the entrance plane. Integrate its intersection, projected incidence and
+    the two reciprocal Fresnel transmissions over a full free rotation. The
+    intercepted-ray law divides by half the complete prism surface area.
+    The point source is at 20 m; its entire segment has extinction .001/m.
+    No production aperture, mask, planner, random draws or backend is used.
+    """
+    phi = (np.arange(steps) + .5) * (2 * np.pi / steps)
+    el = np.deg2rad(altitude)
+    mu = np.cos(el) * np.cos(phi)
+    visible = mu > 0
+    mu = mu[visible]
+    # Ice Sellmeier equation, wavelength in micrometres.
+    l2 = .555**2
+    n = np.sqrt(1 + .701777 / (1 - .008844 / l2) + 1.091144 / (1 - 79.695 / l2))
+    tangent = np.cos(el) * np.sin(phi[visible]) / n
+    axial = np.sin(el) / n
+    normal = np.sqrt(1 - tangent**2 - axial**2)
+    travel = (np.sqrt(3) / 2) / normal
+    overlap = np.maximum(0, .5 - abs(tangent) * travel) * np.maximum(0, height - abs(axial) * travel)
+    rs = ((mu - n * normal) / (mu + n * normal))**2
+    rp = ((n * mu - normal) / (n * mu + normal))**2
+    transmission = (1 - (rs + rp) / 2)**2
+    surface = 3 * height + 3 * np.sqrt(3) / 4
+    return 2 * 6 / surface * np.sum(overlap * mu * transmission) / steps * np.exp(-.001 * 20) / 20
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_filtered_parallel_energy_oracle(backend, tmp_path):
+    n = 32771  # Short tail must not add independent attempts to the root denominator.
+    doc = _horizontal_plate(n)
+    doc["scene"]["light_source"]["radius"] = 0
+    expected = _parallel_side_y()
+    assert expected == pytest.approx(_parallel_side_y(steps=65536), rel=1e-7)
+    assert expected * 2e6 == pytest.approx(4529.063, rel=1e-5)
+
+    def measure(filters, hits=4, selected=1, seed=1847):
+        doc["filter"] = filters
+        doc["scene"]["max_hits"] = hits
+        doc["scene"]["scattering"][0]["entries"][0]["filter"] = selected
+        result = _run(doc, tmp_path / "filter.json", backend, seed)
+        assert result.emitted_energy == n
+        y = result.flt_buf[:, :, 1].sum(dtype=float)
+        assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=2e-4, abs=1e-30)
+        print(f"energy backend={backend} hits={hits} filters={filters} Y/root={y/n:.12g} expected={expected:.12g}")
+        return result, y / n
+
+    straight = dict(id=1, type="raypath", raypath=[3, 6], symmetry="PD")
+    bent = dict(id=2, type="raypath", raypath=[3, 5], symmetry="PD")
+    compound = dict(id=3, type="complex", composition=[[1], [2]], symmetry="PD")
+    for hits in (1, 2, 8, 9, 32, 64):
+        result, y = measure([straight], hits)
+        assert y == pytest.approx(expected if hits >= 2 else 0, rel=.006, abs=1e-30)
+        assert result.anchor_l99_sky == pytest.approx(y * n * 2048, rel=2e-4, abs=1e-30)
+        if hits > 8:
+            assert not any("lamp single exit" in line for line in result.log_lines)
+
+    # Disjoint ordinary and direct terms: independent quantitative direct Y,
+    # plus a distributional identity for the ordinary term. Same-seed results
+    # can be correlated; equality here is not an independent MC replicate.
+    residuals, unions = [], []
+    for seed in _SEEDS:
+        _, bent_y = measure([bent], selected=2, seed=seed)
+        mixed, mixed_y = measure([straight, bent, compound], selected=3, seed=seed)
+        assert bent_y > 0
+        assert mixed.flt_buf[150, 360, 1] / n >= .994 * expected
+        residuals.append(bent_y)
+        unions.append(mixed_y)
+    # The proposals differ, but same-seed pairs may still correlate. Estimate
+    # uncertainty from the paired discrepancy across independent seed replicas.
+    discrepancy = np.asarray(unions) - np.asarray(residuals) - expected
+    uncertainty = discrepancy.std(ddof=1) / np.sqrt(len(_SEEDS))
+    assert abs(discrepancy.mean()) <= 5 * uncertainty + .005 * expected
+
+    # Overlap is a Boolean union, including repeated OR clauses and an AND.
+    ends = dict(id=4, type="entry_exit", entry=3, exit=6, min_len=2, max_len=2, symmetry="PD")
+    compound["composition"] = [[1], [1, 4], [4]]
+    _, overlap_y = measure([straight, ends, compound], selected=3)
+    assert overlap_y == pytest.approx(expected, rel=.006)
+    for symmetry, fraction in (("", 1/6), ("P", 1), ("PBD", 1)):
+        ends["symmetry"] = symmetry
+        result, y = measure([ends], 64, 4)
+        assert y == pytest.approx(expected * fraction, rel=.006)
+    ends["symmetry"] = "PD"
+    ends["min_len"] = ends["max_len"] = 3
+    _, y = measure([ends], hits=2, selected=4)
+    assert y == 0  # the requested length exceeds the tracing budget
+    # Exclude the bent family: the direct pixel still owns the same integral.
+    bent["action"] = "filter_out"
+    excluded, _ = measure([bent], 9, 2)
+    assert excluded.flt_buf[150, 360, 1] / n >= .994 * expected
+    straight["action"] = "filter_out"
+    excluded, _ = measure([straight], 9)
+    assert excluded.flt_buf[:, :, 1].sum() > 0  # ordinary residuals survive
+    # An impossible complete path is a true dark control.
+    _, y = measure([dict(straight, action="filter_in", raypath=[3, 3])], 64)
+    assert y == 0
+    # Geometric dark control, with an otherwise valid compound selection.
+    doc["scene"]["light_source"]["altitude"] = 30
+    compound["composition"] = [[1], [4]]
+    straight.pop("action")
+    ends["min_len"] = ends["max_len"] = 2
+    dark, y = measure([straight, ends, compound], 64, 3)
+    assert y == 0 and dark.anchor_l99_sky == 0
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("level", [False, True])
+def test_lamp_long_residual_conservation(backend, level, tmp_path):
+    """A length partition conserves full energy, including the high-budget tail."""
+    n = 16387
+    doc = _level_column(n) if level else _horizontal_plate(n)
+    doc["scene"]["max_hits"] = 64
+    doc["scene"]["light_source"]["radius"] = 0
+    partitions = [[], [dict(id=1, type="entry_exit", min_len=1, max_len=3)],
+                  [dict(id=1, type="entry_exit", min_len=4, max_len=64)]]
+    samples = [[], [], []]
+    for seed in _SEEDS:
+        for i, filters in enumerate(partitions):
+            doc["filter"] = filters
+            entry = doc["scene"]["scattering"][0]["entries"][0]
+            if filters:
+                entry["filter"] = 1
+            else:
+                entry.pop("filter", None)
+            result = _run(doc, tmp_path / "residual.json", backend, seed)
+            assert result.emitted_energy == n
+            y = result.flt_buf[:, :, 1].sum(dtype=float)
+            assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=.002)
+            assert result.anchor_l99_sky > 0
+            assert not any("lamp single exit" in line for line in result.log_lines)
+            samples[i].append(y / n)
+            print(f"residual backend={backend} level={level} seed={seed} partition={i} Y/root={y/n:.12g}")
+    samples = np.asarray(samples)
+    assert samples[2].min() > 0  # paths beyond the integral's three-hit ownership survive
+    # Correlated draws are not independent trials. Bound the paired partition
+    # discrepancy using replicas, rather than adding their correlated variances.
+    discrepancy = samples[0] - samples[1] - samples[2]
+    se = discrepancy.std(ddof=1) / np.sqrt(len(_SEEDS))
+    assert abs(discrepancy.mean()) <= 5 * se + .005 * samples[0].mean()

@@ -685,14 +685,18 @@ Use one layer and one fixed regular hexagonal prism with six unit face
 distances and no synchronized scalars. Any finite nonzero absolute height
 that produces eight faces qualifies. All sampled refractive indices must
 lie strictly between 1.2 and 1.4. Use free azimuth and roll, fixed,
-`gauss` or `gauss_legacy` zenith, 2–8 hits and
+`gauss` or `gauss_legacy` zenith, 2–64 hits and
 one view. Use an omnidirectional point or ball with radius at most 10%
 of the distance. The limit is inclusive. It compares the shortest decimal
 representations that round back to the stored single-precision values,
 so a radius of 0.33 at a distance of 3.3 qualifies.
-Leave the filter empty or include a complete two-face
-`raypath`. Symmetry selects distinct directed paths among 12, 21, 36,
-47, 58, 63, 74 and 85. The integral is independent of side-entry sampling
+The complete face-only filter decides which integrated paths contribute:
+`raypath`, `entry_exit` (including its length bounds), Boolean OR/AND clauses
+and top-level exclusions are supported. Overlapping clauses count each exit
+once. Symmetry selects distinct directed paths among 12, 21, 36,
+47, 58, 63, 74 and 85. A two-hit exit remains eligible at every legal budget
+from 2 through 64; this does not broaden single-exit sampling eligibility.
+The integral is independent of side-entry sampling
 and joins the image and exposure anchor once per batch. Other exits,
 including later internal reflections, keep their own contributions.
 For columns taller than one circumdiameter, transmission between the
@@ -707,9 +711,13 @@ precision across batches and GPU readbacks before writing the float
 planes. A batch still contributes to the image and exposure anchor
 when none of its roots generate a traced ray segment.
 
-Grouping, capture, analysis, exclusions, compound filters, `entry_exit`
-and other unsupported combinations retain the previous estimator, which
-can miss parallel transmission or produce large weights.
+Grouping, capture, analysis, direction/crystal predicates (including those in
+compound filters), multiple entries, other crystal families, beams and other
+unsupported combinations retain the previous estimator, which can miss
+parallel transmission or produce large weights. These restrictions apply to
+CPU, CUDA and Metal alike. A missing integration mask alone does not prove an
+energy loss; quantitative linear XYZ is needed. Corrected transmission can
+also change the exposure anchor, so compare energy before tone mapping.
 
 **Level point lamps and horizontal columns.** These reflections apply at
 any finite, nonzero height that yields a regular prism with eight faces.
@@ -720,16 +728,18 @@ and radius to zero, zenith to exactly 90° with no spread, and both azimuth
 and roll to uniform full turns. The three backends integrate external
 basal reflections 1 and 2 from the first hit. With at least three hits,
 they also integrate 121, 212 and all twelve directed paths from a side
-via either base to the opposite side (e.g. 316). A complete positive
-`raypath` selects only the requested symmetry members. With no filter,
+via either base to the opposite side (e.g. 316). The same complete face-only
+filter selects the requested directed members,
+including exclusions and length bounds. A budget below two adds no straight
+pair, and below three adds no three-hit reflection. With no filter,
 these exits and eligible straight pairs contribute once alongside the
 remaining ordinary exits.
 
 These reflections preserve the world vertical component. Both legs
 must therefore be horizontal. Their full length determines extinction,
 and the eye leg determines range clipping. A positive lamp radius,
-nonzero altitude or tilt spread, fixed roll, or a mixed predicate such
-as `entry_exit` keeps the ordinary treatment of these reflections.
+nonzero altitude or tilt spread, or fixed roll keeps the ordinary treatment
+of these reflections.
 Higher orders such as 3126 and 3636 still use the original estimator
 and may be missing or noisy.
 
