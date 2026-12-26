@@ -113,3 +113,28 @@ def test_max_hits_overflow_metal_no_crash(max_hits: int) -> None:
         f"Metal backend fell back to legacy CPU for max_hits={max_hits}; this "
         f"test no longer exercises the native Metal path.\nstderr:\n{result.stderr}"
     )
+
+
+@pytest.mark.parametrize("clock", [32, 2048])
+def test_cpu_long_paths_within_one_dispatch(tmp_path: Path, clock: int) -> None:
+    """Exhaust the former 16-bit slot counter across hits, with and without sub-batches."""
+    cfg = _build_config(64, ray_num=2048)
+    cfg["crystal"][0].update(
+        shape={"height": 0.08},
+        axis={
+            "azimuth": {"type": "uniform", "mean": 0, "std": 360},
+            "zenith": {"type": "no_random", "mean": 0},
+            "roll": {"type": "uniform", "mean": 0, "std": 360},
+        },
+    )
+    cfg["scene"]["light_source"].update(altitude=5.0, spectrum=[{"wavelength": 550, "weight": 1.0}])
+    config = tmp_path / "plate.json"
+    config.write_text(json.dumps(cfg), encoding="utf-8")
+    env = dict(os.environ, LUMICE_TRACE_BACKEND="cpu", LUMICE_DISPATCH_RAY_NUM="2048", LUMICE_GEOM_CLOCK=str(clock))
+    result = subprocess.run(
+        [str(find_lumice_binary()), "-f", str(config), "--seed", "42", "--format", "npy"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    meta = json.loads((tmp_path / "img_01.json").read_text(encoding="utf-8"))
+    assert meta["sim_ray_num"] == 2048

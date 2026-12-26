@@ -4,20 +4,8 @@
 
 namespace lumice {
 
-RaypathRecorder& RaypathRecorder::operator<<(IdType fn) {
-  // Inline-only append. Recorders in RayBuffer must go through
-  // RayBuffer::RecorderAppend so overflow is routed to the arena.
-  assert(size_ < kInlineCap);
-  if (size_ < kInlineCap) {
-    data_[size_++] = static_cast<uint8_t>(fn & 0xff);
-  }
-  return *this;
-}
-
 IdType RaypathRecorder::operator[](size_t idx) const {
-  // Inline-only access (for overflow-free production recorders). For
-  // overflow-capable reads, use RayBuffer::RecorderDataPtr(idx)[idx].
-  if (idx >= size_ || idx >= kInlineCap || data_[idx] == 0xff) {
+  if (idx >= size_ || data_[idx] == 0xff) {
     return kInvalidId;
   }
   return static_cast<IdType>(data_[idx]);
@@ -50,9 +38,6 @@ size_t RaypathHash::operator()(const std::vector<IdType>& rp) {
 }
 
 size_t RaypathHash::operator()(const RaypathRecorder& rp) {
-  // Hash only inline data; overflow recorders are not expected here
-  // (callers must guarantee !rp.HasOverflow()).
-  assert(!rp.HasOverflow());
   RaypathHashHelper h;
   for (auto x : rp) {
     h << x;
