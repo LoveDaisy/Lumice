@@ -991,6 +991,7 @@ void RenderSunControls(GuiState& state) {
       const auto* schema = FindFieldSchema(key);
       if (auto edit = components::DrawScalar(key, components::BindField(key, state), schema->ReadFloat(state))) {
         schema->EditFloat(state, *edit);
+        components::AcknowledgeScalarEdit(key, schema->ReadFloat(state));
       }
     };
     views::DrawLampPositionChoice(views::LampEditor::kMainPanel);

@@ -44,6 +44,9 @@ Render 与 Analyze 继续共用 ImGui。11 月 25 日的反馈揭示了两个根
 
 `DrawDomainScalar` 另支持窄 Spread 格子的纯输入形态与显式键盘焦点请求，不另造数值控件。外部文档值变化时才重载活跃数值编辑事务。`DrawValidatedText` 尊重已排队的保留光标重载（Filter Enter 交接拥有该策略），不会用 select-all 覆盖它。
 
+
+标量编辑经存储投影或量化的宿主，在同帧同步处理返回的编辑后，立即于绘制时相同的窗口与 ID scope 调用 `AcknowledgeScalarEdit(id, ReadFloat(document))`。它记录实际模型反馈，包含量化后的无变化；活动文本与激活快照仍由 `SliderWithInput`/ImGui 持有。Lamp 主表单、Lamp Scene 与注册编辑器使用这项交接。共享事务另记本次活动输入已消费的数值，抑制空闲帧及 Enter/失焦时对同一草稿的重复提交，避免投影累积漂移；外部变化、新激活、Escape 及滑块交互清除这项记录。后续模型变化仍精确比较并重载全选，包含键入下一帧的一 ULP 外部变化；不按显示精度设重同步容差。Enter/失焦与 Escape 延续既有 ImGui 行为。滑块与输入框两种布局均由本帧滑块操作优先于输入框失焦回传；键入后的首击直接应用滑块值一次。跨窗口操作若在本控件绘制前接管焦点并改变模型，已失焦输入仍消费失焦状态，但丢弃旧文本回放；仍活跃的输入保持外部重载和 Escape 语义。直接存储返回 float 的宿主无需确认反馈。
+
 **2.13 命令换行。** `CommandLayout::columns` 每 N 项起新行，`wrap_width` 在下一项超过设计宽度前起新行；零关闭该限制，两者合用时先到者生效。稳定 ID、已选单选项无操作及原来的 command 样式保持。换行锚定命令组实际放置的 x（包括偏移的卡片动作栏），不退回所在窗口左边界。已有 toolbar 的 `slot_width` 仍为已缩放窗口坐标。`equal_width` 按活字体最长标题给全部槽等宽，只在实际内容宽度不够时换行；Lamp 光束预设复用此入口。
 
 **2.14 浮窗与决策宿主。** `components/window_shell` 的 `DrawFloatingWindow` 统一稳定 ID 与可变标题、Begin/End 配对、`PrepareFloatingWindow`、NoDocking 和缩放后的默认/最小尺寸。工具和真模态共用 `SetNextOwnedToolViewport`：即使拖回主窗矩形也保留独立原生视口，避免已合入主视口的工具无法前置于独立 sibling。Inspector 保留专用外壳，显式消费同一策略。`viewport_ownership` 在首次显示前落实 ImGui 父链，销毁/重建时更新平台归属与激活关系；macOS 仅保留逻辑父链，不用 AppKit child，以支持各屏独立 Spaces 的跨屏拖动。菜单自然归属实际宿主，不逐控件补 TopMost。共用的 GLFW focus 回调保留后端回调链，只在真实激活事件重排 sibling；有真模态时保持其高于无关工具，并保留自身 popup 子链。原生重排不主动激活或夺焦点，销毁视口前恢复回调。安装在 GLFW backend 初始化后，恢复在 backend/context 清理前；隐藏用例和标志检查不构成跨应用证据。窗口盘点、平台边界与试用步骤见[视觉规范 §9.8](gui-visual-language.md#98-窗口层级与应用激活)。

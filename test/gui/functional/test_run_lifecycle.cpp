@@ -7,10 +7,12 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <string>
 
 #include "IconsFontAwesome6.h"
+#include "gui/components/controls.hpp"
 #include "gui/defaults_panel.hpp"
 #include "gui/field_editor_registry.hpp"
 #include "gui/file_io.hpp"
@@ -177,9 +179,413 @@ bool CaptureLampFrame(ImGuiTestContext* ctx, const char* filename, bool keep_hov
                                g_fullframe_capture.height, 3);
 }
 
+
+// Keep keystrokes on separate frames: whole-value paste cannot expose a model-feedback reload.
+bool TypeLampCoordinate(ImGuiTestContext* ctx, const ImGuiWindow* host, const char* key, const char* text, bool blur) {
+  const auto input = ImHashStr("###scalar_input", 0, ImHashStr(key, 0, host->ID));
+  ctx->ItemClick(input);
+  ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_A);
+  std::string prefix;
+  bool kept = true;
+  for (const char* c = text; *c; ++c) {
+    prefix += *c;
+    const char one[]{ *c, 0 };
+    ctx->KeyChars(one);
+    ctx->Yield(3);
+    const auto* draft = ImGui::GetInputTextState(input);
+    const std::string shown = draft ? draft->TextA.Data : "<inactive>";
+    const float model = gui::FindFieldSchema(key)->ReadFloat(gui::g_state);
+    ctx->LogInfo("frame=%d field=%s typed='%s' draft='%s' model=%.9g", ImGui::GetFrameCount(), key, prefix.c_str(),
+                 shown.c_str(), model);
+    kept &= shown == prefix;
+    kept &= lumice::test::DrawnAscii(*host->DrawList, ctx->ItemInfo(input).RectFull) == prefix;
+  }
+  const float submitted = std::strtof(text, nullptr);
+  const auto* field = gui::FindFieldSchema(key);
+  kept &= std::abs(field->ReadFloat(gui::g_state) - submitted) < 1e-4f;
+  const std::string capture =
+      std::string("keyboard_") + std::to_string(host->ID) + (blur ? "_blur_" : "_enter_") + key + "_" + text + ".png";
+  kept &= CaptureLampFrame(ctx, capture.c_str());
+  if (blur)
+    ctx->ItemClick(ImHashStr("###scalar_input", 0, ImHashStr("lamp.radius", 0, host->ID)));
+  else
+    ctx->KeyPress(ImGuiKey_Enter);
+  ctx->Yield(2);
+  kept &= std::abs(field->ReadFloat(gui::g_state) - submitted) < 1e-4f;
+  ctx->KeyPress(ImGuiKey_Escape);
+  return kept;
+}
+
+bool LampKeyboardToSlider(ImGuiTestContext* ctx, const ImGuiWindow* host, const char* key, bool stacked = false) {
+  gui::g_state.lamp = gui::LampConfig{};
+  ctx->Yield(3);
+  const auto scope = ImHashStr(key, 0, host->ID);
+  const auto input = ImHashStr("###scalar_input", 0, scope);
+  const auto slider = ImHashStr("###scalar_slider", 0, scope);
+  ctx->ItemClick(input);
+  ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_A);
+  ctx->KeyChars("128");
+  const auto typed = gui::g_state.lamp;
+  const auto track = ctx->ItemInfo(slider).RectFull;
+  const auto box = ctx->ItemInfo(input).RectFull;
+  ctx->LogInfo("geometry width=%g slider_y=%g..%g input_y=%g..%g", host->Size.x, track.Min.y, track.Max.y, box.Min.y,
+               box.Max.y);
+  bool ok = stacked ? box.Min.y > track.Max.y : box.Min.y == track.Min.y;
+  const float target = std::string(key) == "lamp.height" ? 10.0f : 50.0f;
+  auto expected = typed;
+  gui::EditLampCoordinate(
+      expected, std::string(key) == "lamp.height" ? gui::LampCoordinate::kHeight : gui::LampCoordinate::kGroundDistance,
+      target);
+  ctx->MouseMoveToPos(track.GetCenter());
+  ctx->MouseDown(ImGuiMouseButton_Left);
+  ctx->MouseUp(ImGuiMouseButton_Left);
+  ctx->Yield(3);
+  ctx->LogInfo("%s keyboard-to-slider stacked=%d: model=%.9g distance=%.9g expected=%.9g altitude=%.9g expected=%.9g",
+               key, stacked, gui::FindFieldSchema(key)->ReadFloat(gui::g_state), gui::g_state.lamp.distance,
+               expected.distance, gui::g_state.lamp.altitude, expected.altitude);
+  ok &= gui::g_state.lamp.distance == expected.distance && gui::g_state.lamp.altitude == expected.altitude;
+  ctx->Yield(30);
+  ok &= gui::g_state.lamp.distance == expected.distance && gui::g_state.lamp.altitude == expected.altitude;
+  return ok;
+}
+
+// The later-drawn editor must consume its blur replay without undoing another window's edit.
+bool LampCrossWindowSlider(ImGuiTestContext* ctx, const ImGuiWindow* source, const ImGuiWindow* target, const char* key,
+                           bool stacked = false) {
+  gui::g_state.lamp = gui::LampConfig{};
+  ctx->Yield(3);
+  const auto field_id = [&](const ImGuiWindow* host, const char* item) {
+    return ImHashStr(item, 0, ImHashStr(key, 0, host->ID));
+  };
+  const auto input = field_id(source, "###scalar_input");
+  const auto slider = field_id(target, "###scalar_slider");
+  ctx->ItemClick(input);
+  ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_A);
+  ctx->KeyChars("128");
+  const auto* draft = ImGui::GetInputTextState(input);
+  bool ok = ImGui::GetActiveID() == input && draft && std::string(draft->TextA.Data) == "128";
+  const auto track = ctx->ItemInfo(slider).RectFull;
+  const auto source_track = ctx->ItemInfo(field_id(source, "###scalar_slider")).RectFull;
+  const auto source_box = ctx->ItemInfo(input).RectFull;
+  const auto target_box = ctx->ItemInfo(field_id(target, "###scalar_input")).RectFull;
+  const bool source_stacked = source_box.Min.y > source_track.Max.y;
+  const bool target_stacked = target_box.Min.y > track.Max.y;
+  ok &= (source_stacked || target_stacked) == stacked;
+  auto expected = gui::g_state.lamp;
+  gui::EditLampCoordinate(
+      expected, std::string(key) == "lamp.height" ? gui::LampCoordinate::kHeight : gui::LampCoordinate::kGroundDistance,
+      std::string(key) == "lamp.height" ? 10.0f : 50.0f);
+  const auto log_frame = [&](const char* phase) {
+    ctx->LogInfo(
+        "cross-window %s frame=%d %s -> %s field=%s stacked=%d/%d active=%u hovered=%u slider=%u "
+        "distance=%.9g expected=%.9g altitude=%.9g expected=%.9g",
+        phase, ImGui::GetFrameCount(), source->Name, target->Name, key, source_stacked, target_stacked,
+        ImGui::GetActiveID(), GImGui->HoveredId, slider, gui::g_state.lamp.distance, expected.distance,
+        gui::g_state.lamp.altitude, expected.altitude);
+  };
+  ctx->MouseMoveToPos(track.GetCenter());
+  log_frame("hover");
+  ok &= GImGui->HoveredId == slider;
+  ctx->MouseDown(ImGuiMouseButton_Left);
+  log_frame("press");
+  ok &= ImGui::GetActiveID() == slider;
+  ctx->MouseUp(ImGuiMouseButton_Left);
+  log_frame("first-release");
+  ok &= gui::g_state.lamp.distance == expected.distance && gui::g_state.lamp.altitude == expected.altitude;
+  const std::string capture = std::string("cross_window_") + std::to_string(source->ID) + "_" +
+                              std::to_string(target->ID) + "_" + key + (stacked ? "_stacked.png" : "_wide.png");
+  ok &= CaptureLampFrame(ctx, capture.c_str(), true);
+  ctx->Yield(30);
+  log_frame("settled");
+  ok &= gui::g_state.lamp.distance == expected.distance && gui::g_state.lamp.altitude == expected.altitude;
+  return ok;
+}
+
+bool LampCoordinateIdleFrames(ImGuiTestContext* ctx, const ImGuiWindow* host, const char* key, bool blur) {
+  gui::g_state.lamp = gui::LampConfig{};
+  ctx->Yield(3);
+  const auto input = ImHashStr("###scalar_input", 0, ImHashStr(key, 0, host->ID));
+  ctx->ItemClick(input);
+  ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_A);
+  ctx->KeyChars("128");
+  const auto first = gui::g_state.lamp;
+  const auto stable = [&] {
+    return gui::g_state.lamp.distance == first.distance && gui::g_state.lamp.altitude == first.altitude;
+  };
+  bool ok = true;
+  for (int frame = 0; frame < 60; ++frame) {
+    ctx->Yield();
+    ok &= stable();
+  }
+  const auto* draft = ImGui::GetInputTextState(input);
+  ok &= draft && std::string(draft->TextA.Data) == "128";
+  ok &= lumice::test::DrawnAscii(*host->DrawList, ctx->ItemInfo(input).RectFull) == "128";
+  ctx->LogInfo("%s idle 128: distance %.9g -> %.9g, altitude %.9g -> %.9g", key, first.distance,
+               gui::g_state.lamp.distance, first.altitude, gui::g_state.lamp.altitude);
+  const std::string capture = std::string("idle_") + std::to_string(host->ID) + "_" + key + ".png";
+  ok &= CaptureLampFrame(ctx, capture.c_str());
+  if (blur)
+    ctx->ItemClick(ImHashStr("###scalar_input", 0, ImHashStr("lamp.radius", 0, host->ID)));
+  else
+    ctx->KeyPress(ImGuiKey_Enter);
+  ctx->Yield(3);
+  ok &= stable();
+  ctx->KeyPress(ImGuiKey_Escape);
+  // A new activation without typing must not resurrect the previously acknowledged draft.
+  ctx->ItemClick(input);
+  ctx->Yield(3);
+  ok &= stable();
+
+  // An exact external change must invalidate the consumed draft even after a long idle.
+  const auto* field = gui::FindFieldSchema(key);
+  const float local = field->ReadFloat(gui::g_state);
+  for (int i = 0; i < 32 && field->ReadFloat(gui::g_state) == local; ++i)
+    gui::g_state.lamp.distance = std::nextafter(gui::g_state.lamp.distance, std::numeric_limits<float>::infinity());
+  const auto external = gui::g_state.lamp;
+  const float projected = field->ReadFloat(gui::g_state);
+  ok &= projected != local && std::abs(projected - local) < 1e-3f;
+  ctx->Yield(60);
+  ok &= gui::g_state.lamp.distance == external.distance && gui::g_state.lamp.altitude == external.altitude;
+  char exact[32];
+  std::snprintf(exact, sizeof(exact), "%.9g", projected);
+  draft = ImGui::GetInputTextState(input);
+  ok &= draft && std::string(draft->TextA.Data) == exact;
+  ctx->KeyPress(ImGuiKey_Enter);
+  ctx->Yield(3);
+  ok &= gui::g_state.lamp.distance == external.distance && gui::g_state.lamp.altitude == external.altitude;
+  ctx->ItemClick(input);
+  ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_A);
+  ctx->KeyChars("128");
+  const auto retyped = gui::g_state.lamp;
+  ok &= retyped.distance != external.distance || retyped.altitude != external.altitude;
+  ctx->Yield(60);
+  ok &= gui::g_state.lamp.distance == retyped.distance && gui::g_state.lamp.altitude == retyped.altitude;
+  ctx->KeyPress(ImGuiKey_Enter);
+  ctx->Yield(3);
+  ok &= gui::g_state.lamp.distance == retyped.distance && gui::g_state.lamp.altitude == retyped.altitude;
+  return ok;
+}
+
+bool LampCoordinateResyncAndCancel(ImGuiTestContext* ctx, const ImGuiWindow* host, const char* key) {
+  const auto input = ImHashStr("###scalar_input", 0, ImHashStr(key, 0, host->ID));
+  const auto* field = gui::FindFieldSchema(key);
+  const float initial = field->ReadFloat(gui::g_state);
+  const auto draft = [&] {
+    const auto* editing = ImGui::GetInputTextState(input);
+    return editing && ImGui::GetActiveID() == input ? std::string(editing->TextA.Data) : "<inactive>";
+  };
+  const auto exact = [](float value) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.9g", value);
+    return std::string(text);
+  };
+  ctx->ItemClick(input);
+  ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_A);
+  ctx->KeyChars("2");
+  ctx->Yield(3);
+  bool ok = draft() == "2";
+  ctx->KeyPress(ImGuiKey_Escape);
+  ctx->Yield(2);
+  ok &= ImGui::GetActiveID() != input && std::abs(field->ReadFloat(gui::g_state) - initial) < 1e-4f;
+
+  ctx->ItemClick(input);
+  ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_A);
+  ctx->KeyChars("1");
+  // Push an independent one-ULP storage change immediately after the local keystroke. A
+  // just-edited tolerance would swallow this; the acknowledgement must already be exact.
+  const float local = field->ReadFloat(gui::g_state);
+  for (int i = 0; i < 32 && field->ReadFloat(gui::g_state) == local; ++i)
+    gui::g_state.lamp.distance = std::nextafter(gui::g_state.lamp.distance, std::numeric_limits<float>::infinity());
+  const float external = field->ReadFloat(gui::g_state);
+  const float storage = gui::g_state.lamp.distance;
+  ok &= external != local && std::abs(external - local) < 1e-3f;
+  ctx->Yield(3);
+  ctx->LogInfo("%s immediate external local=%.9g pushed=%.9g model=%.9g draft='%s'", key, local, external,
+               field->ReadFloat(gui::g_state), draft().c_str());
+  ok &= gui::g_state.lamp.distance == storage && draft() == exact(external);
+
+  field->EditFloat(gui::g_state, 42.5f);
+  const float pushed = field->ReadFloat(gui::g_state);
+  ctx->Yield(3);
+  ok &= field->ReadFloat(gui::g_state) == pushed && draft() == exact(pushed);
+  ctx->KeyChars("7");  // An external reload keeps the established select-all replacement behavior.
+  ctx->Yield(3);
+  ok &= draft() == "7" && std::abs(field->ReadFloat(gui::g_state) - 7) < 1e-4f;
+  ctx->KeyPress(ImGuiKey_Escape);
+  ctx->Yield(2);
+  // Reload does not replace ImGui's activation snapshot: Escape still restores that transaction.
+  ok &= ImGui::GetActiveID() != input && std::abs(field->ReadFloat(gui::g_state) - initial) < 1e-4f;
+  return ok;
+}
+
+bool registered_lamp_narrow = false;
+float unrelated_scalar = 0.001234567f;
+void DrawRegisteredLampFields(ImGuiTestContext*) {
+  ImGui::SetNextWindowPos({ 420, 120 }, ImGuiCond_Always);
+  ImGui::SetNextWindowSize({ registered_lamp_narrow ? 100.0f : 550.0f, 400 }, ImGuiCond_Always);
+  ImGui::Begin("Registered Lamp fields", nullptr, ImGuiWindowFlags_NoSavedSettings);
+  // This is the same adapter Settings uses, over its own edited document and caller-provided IDs.
+  for (const char* key : { "lamp.ground_distance", "lamp.height", "lamp.radius" })
+    gui::FindFieldEditor(key)->Render(gui::g_state, key);
+  const float maximum = std::numeric_limits<float>::max();
+  if (auto edit = gui::components::DrawDomainScalar(
+          "precise",
+          { "Precise", -maximum, maximum, "%.9g", gui::SliderScale::kLinear, true, nullptr, nullptr, {}, true },
+          unrelated_scalar))
+    unrelated_scalar = *edit;
+  ImGui::End();
+}
+
+void CheckLampKeyboardEdits(ImGuiTestContext* ctx, bool scene) {
+  ResetTestState();
+  ctx->Yield(2);
+  ctx->ItemClick("**/light_source/lamp/###command");
+  ctx->Yield(2);
+  if (scene) {
+    ctx->ItemClick("**/Lamp Scene (3D)...");
+    ctx->Yield(3);
+  }
+  const auto* host =
+      ctx->ItemInfo(scene ? "**/lamp.eye_height/###scalar_input" : "**/lamp.radius/###scalar_input").Window;
+  IM_CHECK(host);
+  IM_CHECK(LampKeyboardToSlider(ctx, host, "lamp.ground_distance"));
+  IM_CHECK(LampKeyboardToSlider(ctx, host, "lamp.height"));
+  IM_CHECK(LampCoordinateIdleFrames(ctx, host, "lamp.ground_distance", scene));
+  IM_CHECK(LampCoordinateIdleFrames(ctx, host, "lamp.height", !scene));
+  int kept = 0;
+  for (const char* key : { "lamp.ground_distance", "lamp.height" }) {
+    for (const char* text : { "15", "137.5", "9.25" }) {
+      kept += TypeLampCoordinate(ctx, host, key, text, scene);
+    }
+  }
+  IM_CHECK_EQ(kept, 6);
+  IM_CHECK(LampCoordinateResyncAndCancel(ctx, host, "lamp.ground_distance"));
+  IM_CHECK(LampCoordinateResyncAndCancel(ctx, host, "lamp.height"));
+  const auto before = gui::SerializeGuiStateJson(gui::g_state);
+  ctx->ItemClick(scene ? "**/scene_position/eye/###command" : "**/main_position/eye/###command");
+  ctx->Yield(2);
+  const auto distance_input = ImHashStr("###scalar_input", 0, ImHashStr("lamp.distance", 0, host->ID));
+  ctx->ItemClick(distance_input);
+  ctx->Yield(2);
+  ctx->KeyPress(ImGuiKey_Enter);
+  ctx->ItemClick(scene ? "**/scene_position/ground/###command" : "**/main_position/ground/###command");
+  ctx->Yield(2);
+  IM_CHECK_EQ(gui::SerializeGuiStateJson(gui::g_state), before);
+  IM_CHECK(TypeLampCoordinate(ctx, host, "lamp.ground_distance", "15", !scene));
+  IM_CHECK(TypeLampCoordinate(ctx, host, "lamp.height", "9.25", !scene));
+}
+
 }  // namespace
 
 void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
+  {
+    auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "coordinate_keyboard_edits_keep_drafts_registry");
+    t->GuiFunc = DrawRegisteredLampFields;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      gui::g_state.use_lamp = true;
+      registered_lamp_narrow = false;
+      unrelated_scalar = 0.001234567f;
+      ctx->Yield(3);
+      const auto* host = ImGui::FindWindowByName("Registered Lamp fields");
+      IM_CHECK(host);
+      IM_CHECK(LampKeyboardToSlider(ctx, host, "lamp.ground_distance"));
+      IM_CHECK(LampKeyboardToSlider(ctx, host, "lamp.height"));
+      registered_lamp_narrow = true;
+      ctx->Yield(3);
+      IM_CHECK(LampKeyboardToSlider(ctx, host, "lamp.ground_distance", true));
+      IM_CHECK(LampKeyboardToSlider(ctx, host, "lamp.height", true));
+      registered_lamp_narrow = false;
+      ctx->Yield(3);
+      IM_CHECK(LampCoordinateIdleFrames(ctx, host, "lamp.ground_distance", false));
+      IM_CHECK(LampCoordinateIdleFrames(ctx, host, "lamp.height", true));
+      int kept = 0;
+      for (const char* key : { "lamp.ground_distance", "lamp.height" }) {
+        for (const char* text : { "15", "137.5", "9.25" })
+          kept += TypeLampCoordinate(ctx, host, key, text, true);
+      }
+      IM_CHECK_EQ(kept, 6);
+      IM_CHECK(LampCoordinateResyncAndCancel(ctx, host, "lamp.ground_distance"));
+      IM_CHECK(LampCoordinateResyncAndCancel(ctx, host, "lamp.height"));
+      const auto input = ImHashStr("###scalar_input", 0, ImHashStr("precise", 0, host->ID));
+      ctx->ItemClick(input);
+      ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_A);
+      for (const char c : std::string("0.123456789")) {
+        const char one[]{ c, 0 };
+        ctx->KeyChars(one);
+        ctx->Yield(2);
+      }
+      IM_CHECK_EQ(unrelated_scalar, 0.123456789f);
+      const auto* editing = ImGui::GetInputTextState(input);
+      IM_CHECK(editing);
+      IM_CHECK_EQ(std::string(editing->TextA.Data), "0.123456789");
+      unrelated_scalar = std::nextafter(unrelated_scalar, 1.0f);
+      const float pushed = unrelated_scalar;
+      ctx->Yield(3);
+      IM_CHECK_EQ(unrelated_scalar, pushed);
+      char exact[32];
+      std::snprintf(exact, sizeof(exact), "%.9g", pushed);
+      editing = ImGui::GetInputTextState(input);
+      IM_CHECK(editing);
+      IM_CHECK_EQ(std::string(editing->TextA.Data), exact);
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(2);
+      IM_CHECK_EQ(unrelated_scalar, pushed);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "coordinate_keyboard_edits_cross_window_registry");
+    t->GuiFunc = DrawRegisteredLampFields;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      gui::g_state.use_lamp = true;
+      registered_lamp_narrow = false;
+      ctx->Yield(3);
+      const auto* main = ImGui::FindWindowByName("##RightPanel");
+      const auto* registry = ImGui::FindWindowByName("Registered Lamp fields");
+      IM_CHECK(main && registry);
+      int passed = 0;
+      for (const bool narrow : { false, true }) {
+        registered_lamp_narrow = narrow;
+        ctx->Yield(3);
+        for (const char* key : { "lamp.ground_distance", "lamp.height" }) {
+          passed += LampCrossWindowSlider(ctx, registry, main, key, narrow);
+          passed += LampCrossWindowSlider(ctx, main, registry, key, narrow);
+        }
+      }
+      IM_CHECK_EQ(passed, 8);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "coordinate_keyboard_edits_cross_window_product");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      ctx->Yield(2);
+      ctx->ItemClick("**/light_source/lamp/###command");
+      ctx->ItemClick("**/Lamp Scene (3D)...");
+      ctx->Yield(3);
+      // Leave the main form exposed while the nonmodal tool owns keyboard focus.
+      ImGui::SetWindowPos("Lamp Scene (3D)###lamp_scene", { 10, 60 });
+      ctx->Yield(3);
+      const auto* main = ImGui::FindWindowByName("##RightPanel");
+      const auto* scene = ctx->ItemInfo("**/lamp.eye_height/###scalar_input").Window;
+      IM_CHECK(main && scene);
+      int passed = 0;
+      for (const char* key : { "lamp.ground_distance", "lamp.height" }) {
+        passed += LampCrossWindowSlider(ctx, scene, main, key);
+        passed += LampCrossWindowSlider(ctx, main, scene, key);
+      }
+      IM_CHECK_EQ(passed, 4);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "coordinate_keyboard_edits_keep_drafts_main");
+    t->TestFunc = [](ImGuiTestContext* ctx) { CheckLampKeyboardEdits(ctx, false); };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "coordinate_keyboard_edits_keep_drafts_scene");
+    t->TestFunc = [](ImGuiTestContext* ctx) { CheckLampKeyboardEdits(ctx, true); };
+  }
   {
     auto* t =
         IM_REGISTER_TEST(engine, "lamp_scene", "observer_feet_use_world_ground_and_simplify_with_projected_height");
