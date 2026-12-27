@@ -29,6 +29,7 @@ add_executable(gui_test
     functional/test_bg_color_picker_mode.cpp
     functional/test_entry_management.cpp
     functional/test_scene_controls.cpp
+    functional/test_registered_view.cpp
     functional/test_shell_chrome.cpp
     functional/test_log_panel.cpp
     functional/test_theme_coverage.cpp

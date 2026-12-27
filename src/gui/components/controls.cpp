@@ -311,7 +311,15 @@ void FieldNote(const FieldBinding& field) {
   }
 }
 
-void AcknowledgeScalarEdit(const char* id, float model_value) {
+void AcknowledgeScalarEdit(const char* id, float model_value, FieldLayout layout) {
+  if (layout.slider_id_suffix) {
+    const auto label = PanelLabel(id, layout.slider_id_suffix);
+    const auto input_id = ImGui::GetID(SliderInputLabel(label.c_str()).c_str());
+    auto* storage = ImGui::GetStateStorage();
+    storage->SetBool(ImHashStr("seen_value", 0, input_id), true);
+    storage->SetFloat(ImHashStr("last_value", 0, input_id), model_value);
+    return;
+  }
   ImGui::PushID(id);
   auto* storage = ImGui::GetStateStorage();
   storage->SetBool(ImGui::GetID("seen_value"), true);
@@ -323,17 +331,23 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
   if (!std::isfinite(spec.min) || !std::isfinite(spec.max) || spec.min > spec.max) {
     FatalAbort("Scalar domain must have ordered finite bounds");
   }
-  ImGui::PushID(id);
+  const bool label_identity = spec.layout.slider_id_suffix != nullptr;
+  if (!label_identity)
+    ImGui::PushID(id);
   ImGui::BeginDisabled(!spec.enabled);
   ImGui::BeginGroup();
   float shown = std::isfinite(value) ? std::clamp(value, spec.min, spec.max) : spec.min;
-  const std::string label = std::string(spec.label) + "###scalar";
+  const std::string label =
+      label_identity ? PanelLabel(id, spec.layout.slider_id_suffix) : std::string(spec.label) + "###scalar";
   auto* storage = ImGui::GetStateStorage();
-  const auto value_id = ImGui::GetID("last_value");
-  const auto seen_id = ImGui::GetID("seen_value");
-  const auto submitted_id = ImGui::GetID("submitted_value");
-  const auto has_submission_id = ImGui::GetID("has_submission");
-  const auto input_id = ImGui::GetID("###scalar_input");
+  const auto input_id = ImGui::GetID(spec.input_only ? "###scalar_input" : SliderInputLabel(label.c_str()).c_str());
+  const auto state_id = [&](const char* name) {
+    return label_identity ? ImHashStr(name, 0, input_id) : ImGui::GetID(name);
+  };
+  const auto value_id = state_id("last_value");
+  const auto seen_id = state_id("seen_value");
+  const auto submitted_id = state_id("submitted_value");
+  const auto has_submission_id = state_id("has_submission");
   const bool input_was_active = ImGui::GetActiveID() == input_id;
   const bool external_change = storage->GetBool(seen_id) && storage->GetFloat(value_id) != value;
   if (external_change) {
@@ -373,7 +387,7 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
   const auto& g = *ImGui::GetCurrentContext();
   const bool input_active = g.ActiveId == input_id;
   const bool input_transaction = (input_active || input_was_active || g.ActiveIdPreviousFrame == input_id) &&
-                                 g.ActiveId != ImGui::GetID("###scalar_slider");
+                                 g.ActiveId != ImGui::GetID(SliderTrackLabel(label.c_str()).c_str());
   // Another window can take focus and update the model before this control is drawn.
   // InputFloat must consume its deactivation, but that stale draft cannot undo the update.
   // A local slider operation is excluded by input_transaction and retains its priority.
@@ -406,7 +420,8 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
   if (note) {
     ItemTooltip(note);
   }
-  ImGui::PopID();
+  if (!label_identity)
+    ImGui::PopID();
   return publish ? std::optional<float>(shown) : std::nullopt;
 }
 

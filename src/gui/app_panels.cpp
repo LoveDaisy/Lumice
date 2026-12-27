@@ -1282,16 +1282,15 @@ void RenderViewControlsGroup(GuiState& state) {
         }
       }
     }
-    // Domain, format and disabled-when all come from the field editor registry rather than being
-    // written here — same for every slider below whose field is a registered document leaf. The
-    // bound is the lens' own MaxFov (the registry calls LUMICE_MaxFov), and `enabled` is the
-    // full-sky gate that used to be spelled `BeginDisabled(full_sky)` at this line.
-    const FieldEditorConstraint fov_c = ConstraintFor("renderer.fov", state);
-    {
-      const components::DisabledControls disabled{ !fov_c.enabled };
-      SliderWithInput(PanelLabel("renderer.fov", "view").c_str(), &r.fov, static_cast<float>(fov_c.min_value),
-                      static_cast<float>(fov_c.max_value), fov_c.fmt, fov_c.scale);
-    }
+    const auto scalar = [&](const char* key, const char* suffix) {
+      const auto* field = FindFieldSchema(key);
+      const components::FieldLayout layout{ LabelPlacement::kTrailing, suffix };
+      if (auto edit = components::DrawScalar(key, components::BindField(key, state), field->ReadFloat(state), layout)) {
+        EditRegisteredFloat(key, state, *edit);
+        components::AcknowledgeScalarEdit(key, field->ReadFloat(state), layout);
+      }
+    };
+    scalar("renderer.fov", "view");
     bool is_globe = (r.lens_type == kLensTypeGlobe);
     components::DrawSectionHeading("Visibility");
     // Same registry query as the FOV slider above, for the same reason. What used to stand here was
@@ -1336,22 +1335,7 @@ void RenderViewControlsGroup(GuiState& state) {
     // ten that do not; the registry note (GlobeBackFadeNote) still states the rule for the panel
     // and the Summary.
     if (is_globe) {
-      const FieldEditorConstraint fade_c = ConstraintFor("renderer.globe_back_fade", state);
-      {
-        const components::DisabledControls disabled{ !fade_c.enabled };
-        SliderWithInput(PanelLabel("renderer.globe_back_fade", "visible").c_str(), &r.globe_back_fade,
-                        static_cast<float>(fade_c.min_value), static_cast<float>(fade_c.max_value), fade_c.fmt,
-                        fade_c.scale);
-        // Hover tooltip, not an info icon — the right panel's rows are width-exact: no per-control
-        // icon fits without breaking the column budget.
-        if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
-          SetWrappedTooltip(
-              "Let the far side of the sphere, its light and its grid lines, show\n"
-              "through, fading like fog with distance from the camera.\n"
-              "The value is the fog length: larger fades more slowly.\n"
-              "0 shows the near side only; 0.3-0.6 is a light haze.");
-        }
-      }
+      scalar("renderer.globe_back_fade", "visible");
     }
     components::DrawSectionHeading("Pose");
     if (is_globe) {
@@ -1361,38 +1345,11 @@ void RenderViewControlsGroup(GuiState& state) {
                    "around the sphere, not the camera's own attitude.\n"
                    "Roll is locked to 0 in this mode (slider is greyed out).");
     }
-    // The elevation limit backs off one degree from the pole under Globe; that, like the full-sky
-    // gate the two share, is the registry's to state. Both entries carry the SAME gate
-    // (NotUnderFullSky), so which of the two `enabled` values wraps the pair cannot matter.
-    const FieldEditorConstraint el_c = ConstraintFor("renderer.elevation", state);
-    const FieldEditorConstraint az_c = ConstraintFor("renderer.azimuth", state);
-    {
-      const components::DisabledControls disabled{ !el_c.enabled };
-      bool elevation_committed = false;
-      bool elevation_active = false;
-      const bool elevation_changed =
-          SliderWithInput(PanelLabel("renderer.elevation", "view").c_str(), &r.elevation,
-                          static_cast<float>(el_c.min_value), static_cast<float>(el_c.max_value), el_c.fmt, el_c.scale,
-                          LabelPlacement::kTrailing, &elevation_committed, &elevation_active);
-      bool azimuth_committed = false;
-      bool azimuth_active = false;
-      const bool azimuth_changed =
-          SliderWithInput(PanelLabel("renderer.azimuth", "view").c_str(), &r.azimuth,
-                          static_cast<float>(az_c.min_value), static_cast<float>(az_c.max_value), az_c.fmt, az_c.scale,
-                          LabelPlacement::kTrailing, &azimuth_committed, &azimuth_active);
-      if ((elevation_changed && (elevation_active || elevation_committed)) ||
-          (azimuth_changed && (azimuth_active || azimuth_committed))) {
-        UnlockLookAt(state);
-      }
-    }
-    // roll's gate is the wider one (full-sky OR globe) — again read, not restated.
-    const FieldEditorConstraint roll_c = ConstraintFor("renderer.roll", state);
-    {
-      const components::DisabledControls disabled{ !roll_c.enabled };
-      SliderWithInput(PanelLabel("renderer.roll", "view").c_str(), &r.roll, static_cast<float>(roll_c.min_value),
-                      static_cast<float>(roll_c.max_value), roll_c.fmt, roll_c.scale);
-    }
+    scalar("renderer.elevation", "view");
+    scalar("renderer.azimuth", "view");
+    scalar("renderer.roll", "view");
 
+    const auto el_c = ConstraintFor("renderer.elevation", state);  // Look At shares the pose applicability.
     ImGui::Separator();
     // One row, three pieces: [Reset][combo][Lock], all full-frame-height widgets so the row reads
     // as one line rather than a short button between two tall ones. Laid out by hand instead of
@@ -2346,18 +2303,19 @@ void AssemblePreviewPictureParams(GuiState& state, PreviewParams& pp, std::vecto
 
 void ApplyCameraWheelZoom(GuiState& state, float wheel) {
   auto& rc = state.renderer;
-  if (wheel == 0.0f || LensIsFullSky(rc.lens_type)) {
+  if (wheel == 0.0f) {
     return;
   }
-  rc.fov = std::clamp(rc.fov - wheel * 5.0f, 1.0f, LUMICE_MaxFov(static_cast<LUMICE_LensType>(rc.lens_type)));
+  EditRegisteredFloat("renderer.fov", state, rc.fov - wheel * 5.0f);
 }
 
 void ApplyCameraOrbitDrag(GuiState& state, const ImVec2& delta, int vp_w_px, int vp_h_px) {
-  if (delta.x == 0.0f && delta.y == 0.0f) {
+  if ((delta.x == 0.0f && delta.y == 0.0f) || !ConstraintFor("renderer.azimuth", state).enabled) {
     return;
   }
-  auto& rc = state.renderer;
+  // A manual orbit ends follow intent even when the pose stays at a domain boundary.
   UnlockLookAt(state);
+  auto& rc = state.renderer;
   // Sensitivity is the lens's angular resolution at the frame center, so one pixel of
   // drag moves the content one pixel whatever the FOV and viewport are. A fixed deg/px
   // was ~180x too fast at fov=1° and ~70x too slow at fov=179°. vp_w/vp_h are
@@ -2368,24 +2326,24 @@ void ApplyCameraOrbitDrag(GuiState& state, const ImVec2& delta, int vp_w_px, int
   // position, so +az/+el move the camera and the sphere drifts in the
   // opposite direction. Flip both signs so a right/down drag moves the
   // sphere right/down, matching the inside-out lenses' feel.
+  float azimuth = rc.azimuth;
+  float elevation = rc.elevation;
   if (rc.lens_type == kLensTypeGlobe) {
-    rc.azimuth += delta.x * gain;
-    rc.elevation -= delta.y * gain;
+    azimuth += delta.x * gain;
+    elevation -= delta.y * gain;
   } else {
-    rc.azimuth -= delta.x * gain;
-    rc.elevation += delta.y * gain;
+    azimuth -= delta.x * gain;
+    elevation += delta.y * gain;
   }
   // Wrap azimuth into [-180, 180] so dragging past the slider's clamp
   // boundary continues seamlessly instead of getting pinned at ±180.
-  if (rc.azimuth > 180.0f) {
-    rc.azimuth -= 360.0f;
-  } else if (rc.azimuth < -180.0f) {
-    rc.azimuth += 360.0f;
+  if (azimuth > 180.0f) {
+    azimuth -= 360.0f;
+  } else if (azimuth < -180.0f) {
+    azimuth += 360.0f;
   }
-  // Globe lens needs a tighter clamp to avoid view-matrix degeneracy at
-  // ±90°; inside-out lenses keep the existing ±90° range.
-  const float el_lim = (rc.lens_type == kLensTypeGlobe) ? 89.0f : 90.0f;
-  rc.elevation = std::max(-el_lim, std::min(el_lim, rc.elevation));
+  EditRegisteredFloat("renderer.azimuth", state, azimuth);
+  EditRegisteredFloat("renderer.elevation", state, elevation);
 }
 
 void ApplyAngularDistPickGesture(GuiState& state, PreviewParams& pp, const ImVec2& cursor_rel_pt, float dpi_scale_x,
@@ -2790,15 +2748,16 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
               } else if (delta < -180.0f) {
                 delta += 360.0f;
               }
-              rc.roll += delta;
+              float roll = rc.roll + delta;
               // Wrap into the slider's [-180, 180] domain rather than clamping at the seam —
               // the azimuth drag's law. One gesture may sweep past 180 repeatedly; each frame's
               // step is at most a half-circle, so one subtraction always settles it.
-              if (rc.roll > 180.0f) {
-                rc.roll -= 360.0f;
-              } else if (rc.roll < -180.0f) {
-                rc.roll += 360.0f;
+              if (roll > 180.0f) {
+                roll -= 360.0f;
+              } else if (roll < -180.0f) {
+                roll += 360.0f;
               }
+              EditRegisteredFloat("renderer.roll", g_state, roll);
             }
             g_roll_drag.ref_x = dx;
             g_roll_drag.ref_y = dy;

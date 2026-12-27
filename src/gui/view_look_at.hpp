@@ -82,16 +82,8 @@ bool ResolveLookAtAzEl(LookAtId id, float sun_altitude_deg, float* out_az_deg, f
 // constraints it already read for those sliders, so the interval is not a second copy of them and
 // cannot drift; what this function owns is only the decision that a preset is subject to it.
 //
-// WHY THIS IS A FUNCTION AND NOT TWO std::clamp CALLS AT THE CALL SITE. The panel redraws the two
-// sliders every frame, and SliderWithInput clamps its value unconditionally (panels.cpp), so an
-// out-of-range write is repaired one frame later whatever the preset did. That makes the clamp
-// invisible to any test that reads the state through the panel: the observed value is the same
-// either way. Naming the step gives the proposition somewhere to be judged — and the proposition is
-// real, because the frame in which the preset writes is a frame the preview, the overlay cache and
-// the export path all read, and under Globe the value they would read is the pole its view matrix
-// is documented to degenerate at.
-//
-// Returns false and writes nothing when ResolveLookAtAzEl does.
+// Presets apply the registered edit domain explicitly. The panel's bounded drawing is display-only
+// and must not repair an out-of-range preset on a later frame.
 bool ResolveLookAtPose(LookAtId id, float sun_altitude_deg, const FieldEditorConstraint& el_c,
                        const FieldEditorConstraint& az_c, float* out_az_deg, float* out_el_deg);
 

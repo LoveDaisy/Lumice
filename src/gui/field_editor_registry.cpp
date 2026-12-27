@@ -1,6 +1,8 @@
 #include "gui/field_editor_registry.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <unordered_map>
 
@@ -97,7 +99,7 @@ bool DrawBoundField(const std::string& key, const FieldSchemaEntry& schema, GuiS
   switch (schema.kind) {
     case FieldEditorKind::kFloatSlider:
       if (auto edit = components::DrawScalar(id, binding(), schema.ReadFloat(state), layout)) {
-        changed = schema.EditFloat(state, *edit);
+        changed = EditRegisteredFloat(key.c_str(), state, *edit);
         components::AcknowledgeScalarEdit(id, schema.ReadFloat(state));
       }
       break;
@@ -132,12 +134,21 @@ bool DrawBoundField(const std::string& key, const FieldSchemaEntry& schema, GuiS
     case FieldEditorKind::kListEditor:
       break;
   }
-  if (changed && schema.unlock_look_at) {
-    UnlockLookAt(state);
-  }
   return changed;
 }
 }  // namespace
+
+bool EditRegisteredFloat(const char* key, GuiState& state, float value) {
+  const auto constraint = ConstraintFor(key, state);
+  if (!constraint.enabled || !std::isfinite(value))
+    return false;
+  const auto* schema = FindFieldSchema(key);
+  value = std::clamp(value, static_cast<float>(constraint.min_value), static_cast<float>(constraint.max_value));
+  const bool changed = schema->EditFloat(state, value);
+  if (changed && schema->unlock_look_at)
+    UnlockLookAt(state);
+  return changed;
+}
 
 FieldEditorConstraint ConstraintFor(const std::string& key, const GuiState& state) {
   return SchemaConstraintFor(key, state, g_preview.HasBackground());

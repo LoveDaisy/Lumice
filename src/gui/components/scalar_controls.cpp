@@ -99,7 +99,7 @@ void PushLabelColumnItemWidth() {
 // owner of that rule: PrepareSliderLayout builds the widget's id from it, and
 // ReloadSliderInputIfActive (input_text_reload.hpp) asks it which widget to reload.
 static void FormatSliderInputId(const char* label, char* input_id, size_t input_id_size) {
-  snprintf(input_id, input_id_size, "##%s_input", label);
+  snprintf(input_id, input_id_size, "%s", SliderInputLabel(label).c_str());
 }
 
 // Under LabelPlacement::kNone the text label is omitted (table-cell mode): the width no longer
@@ -122,7 +122,7 @@ static float PrepareSliderLayout(const char* label, char* display_label_out, siz
     snprintf(display_label_out, display_buf_size, "%s", label);
   }
 
-  snprintf(slider_id, slider_id_size, "##%s_slider", label);
+  snprintf(slider_id, slider_id_size, "%s", SliderTrackLabel(label).c_str());
   FormatSliderInputId(label, input_id, input_id_size);
   snprintf(label_id, label_id_size, "##%s_label", label);
 
@@ -242,6 +242,14 @@ static void BeginLeadingLabelLayout(const char* display_label, const char* label
 static void FinishSliderLayout(const char* display_label, const char* label_id) {
   ImGui::SameLine(0.0f, LabelColumnGapX());  // paired with PrepareSliderLayout
   TextWithLabelProbe(display_label, label_id);
+}
+
+std::string SliderInputLabel(const char* label) {
+  return std::string("##") + label + "_input";
+}
+
+std::string SliderTrackLabel(const char* label) {
+  return std::string("##") + label + "_slider";
 }
 
 bool SliderWithInput(const char* label, float* value, float min_val, float max_val, const char* fmt, SliderScale scale,

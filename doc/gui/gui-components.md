@@ -57,6 +57,16 @@ none stores a cursor, pane ratio, factor state or query.
 
 **2.12 Render field kit.** `FieldLayout` uses the existing `LabelPlacement` owner from `components/scalar_controls.hpp`: trailing is the Render default, leading is for redesigned windows, and table cells may omit the label. `BindField` now accepts each primitive registry kind; `DrawScalar`, `DrawIntField`, `DrawBoolField`, `DrawChoiceField` and `DrawColorField` check that kind and use the edited input's applicability, disabled reason and inactive note. They borrow a value and return an optional edit; redraw and display clamping never publish. The choice host supplies its existing value/name domain (`Rows<Choice>`), including any serialization mapping. It must pass an effective display value where stored and effective differ. Color edits borrow RGB triples. Continuous edits are returned in the same frame; staging, commit-on-release and effects belong to the host.
 
+Registered View rows set `FieldLayout::slider_id_suffix` to retain their existing label-derived
+slider/input IDs in the host's current scope. Transaction state is keyed by the input ID; the default
+key-scoped scalar identity remains unchanged. Pass the same layout to `AcknowledgeScalarEdit`.
+The field registry's `EditRegisteredFloat` applies applicability and bounds, then the Presenter's
+edit and declared LookAt unlock intent. View rows, registered alternative editors and camera
+wheel/orbit/roll routes share that application step; gesture gains and angle wrapping stay with
+their existing hosts. An admitted nonzero orbit also ends LookAt follow intent when the pose
+stays at a bound; a no-op scalar edit preserves the lock. Drawing a bounded field never
+publishes a display-only clamp.
+
 `DrawDomainScalar(id, ScalarSpec, value)` is for indexed collection fields with no static document key (axis, shape, proportion and layer probability). The domain owner supplies bounds, format, scale and applicability, rather than inventing indexed keys in the registry. It reuses `SliderWithInput`, including both label placements, and suppresses display-only clamps. `DrawValidatedText` borrows a null-terminated host buffer and a current validation error. Invalid input receives semantic error fill plus a persistent hint; Enter submits only valid text via `TextEdit::submitted`, while `entered` separately reports the raw Enter event even for invalid drafts so hosts can navigate without accepting them; Esc restores ImGui's activation text and returns cancel, and Tab returns navigation without stealing framework focus traversal. A trailing-action slot reserves design width on the same input row. The component neither validates a domain nor stores another text copy.
 
 `DrawDomainInt` provides input-only leading-label integer fields for worker counts and Miller indices,

@@ -544,6 +544,11 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
                 Labelled(FloatField([](SceneDocument& s) { return &s.renderer.globe_back_fade; },
                                     FixedDomain(0.0f, 2.0f), "%.2f", SliderScale::kLinear, GlobeBackFadeNote),
                          "Back fade"));
+    map.at("renderer.globe_back_fade").help =
+        "Let the far side of the sphere, its light and its grid lines, show\n"
+        "through, fading like fog with distance from the camera.\n"
+        "The value is the fog length: larger fades more slowly.\n"
+        "0 shows the near side only; 0.3-0.6 is a light haze.";
     // `background` now HAS a main-UI control (Display > Rendering, beside EV), so this row is its
     // second editor — the one the defaults panel needs in order to edit a personal default without
     // a document open.
