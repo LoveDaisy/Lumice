@@ -83,13 +83,32 @@ class RayAllocationOnline {
 //    neither truncates. The deficit branch bounds its partial_sort by the
 //    entry count (no state can form an out-of-bounds iterator) and the
 //    surplus branch reclaims up to each entry's own allocation.
-//  - Per-entry carry stays within (−2, 2) in every reachable state: floor
-//    remainders are [0, 1), deficit grants take −1 per ray, surplus reclaims
-//    add what was taken back.
-//  - Over any batch count the telescoped identity
+//  - carry[ci] IS the entry's cumulative deviation quota_i − cum_i (quota_i =
+//    share_i · total_roots over the run), so the telescoped identity
 //      cum_i = share_i · total_roots − carry_i(final)
-//    holds exactly, so per-entry cumulative counts track their share to
-//    within one ray (the durable tests in test_simulator.cpp assert it).
+//    holds exactly. A deal without surplus keeps every entry within one ray
+//    of its quota: floor remainders are [0, 1), deficit grants land in
+//    (−1, 0), clamped negative dues stay in (−1, 0).
+//  - The surplus branch fires only when entries ahead of their quota were
+//    clamped to zero and their mass exceeds the batch's fractional mass; it
+//    must then hand back a ray some entry had just floored, and since every
+//    candidate received at most its due, the target always lands one ray past
+//    the bound. It ranks candidates by ascending carry / (share · ray_num) —
+//    negative carry is cumulatively over quota and gives back first; the
+//    share scale keeps rare entries out of the line of fire — and takes at
+//    most one ray per candidate while candidates remain (multi-ray takes only
+//    if the surplus outlasts them). A reclaim target sits at carry ∈ [1, 2)
+//    for exactly one deal: carry > 1 raises the next deal's
+//    floor(carry + share·ray_num) to ≥ 1, so the floor pass repays the debt
+//    structurally. Per-entry carry therefore stays in (−1, 2) outside the
+//    multi-ray fallback, and cumulative counts track their quota to within
+//    one ray at every prefix except a reclaim target in its one-deal
+//    repayment window — the tightest contract that holds, since Σ_i(quota_i −
+//    cum_i) = 0 makes strictly keeping every entry inside one ray at every
+//    prefix impossible under exact batch totals with non-negative deals (the
+//    durable tests in test_simulator.cpp assert it, including the case where
+//    reclaiming by within-batch fractional part pushed a rare entry 1.005
+//    rays past its quota).
 std::unique_ptr<size_t[]> PartitionCrystalRayNum(const std::vector<float>& proportions, size_t ray_num,
                                                  std::vector<double>& carry);
 

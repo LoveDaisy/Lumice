@@ -83,15 +83,70 @@ std::unique_ptr<size_t[]> PartitionCrystalRayNum(const std::vector<float>& propo
         deficit -= grant;
       }
     } else {
-      // Surplus: reclaim rays from crystals with smallest carry (closest to
-      // rounding down), taking up to each crystal's own allocation before
-      // moving on, until the batch total is exactly ray_num. Reclaiming more
-      // than one ray from a crystal is what keeps this branch exact when the
-      // surplus exceeds the number of non-empty crystals; capping the take at
-      // each c_num keeps every count non-negative.
+      // Surplus: the floor pass over-issued because entries whose due was
+      // negative (they are ahead of their cumulative quota) were clamped to
+      // zero, while ray_num must still be met exactly. Someone dealt this
+      // batch gives rays back, and every candidate received at most its due
+      // (base = floor(due)), so a reclaim always pushes its target one ray
+      // past the one-ray cumulative bound — the branch's only real freedom is
+      // who pays. Rank candidates by ascending carry_before / (share ·
+      // ray_num): negative carry means the entry is cumulatively over its
+      // quota and gives back first, and the share scale keeps rare entries
+      // out of the line of fire — a reclaimed ray is a many-batch burden for
+      // an entry dealt a fraction of a ray per batch, roughly one batch for
+      // an entry dealt most of the batch. Ranking by the within-batch
+      // fractional part instead (the pre-2026-12 behavior) handed the ray to
+      // a rare entry that had just floored up to its quota and left it more
+      // than one ray behind. Each candidate surrenders at most one ray while
+      // candidates remain; only if the surplus outlasts them does the walk
+      // take several rays from one entry in the same order, because the
+      // batch-total exactness is absolute. A single-take target lands at
+      // carry in [1, 2) and is repaid structurally: carry > 1 raises the next
+      // deal's floor(carry + share*ray_num) to >= 1, so the floor pass itself
+      // returns the ray with no grant luck involved.
       size_t surplus = assigned - ray_num;
-      std::sort(idx.begin(), idx.end(),
-                [&carry](size_t a, size_t b) { return carry[a] != carry[b] ? carry[a] < carry[b] : a < b; });
+      // Rank by ascending pre-deal carry / (share · ray_num). The pre-deal
+      // carry (the cumulative-deviation ledger, quota − dealt) is recovered
+      // from the post-floor state by carry + alloc − share·ray_num — exact up
+      // to one double rounding for every reclaim candidate (alloc > 0), and
+      // recomputed here so the hot path allocates nothing extra. Negative
+      // carry means the entry is cumulatively over its quota and gives back
+      // first; the share scale keeps rare entries out of the line of fire — a
+      // reclaimed ray is a many-batch burden for an entry dealt a fraction of
+      // a ray per batch, roughly one batch for an entry dealt most of the
+      // batch. Ranking by the within-batch fractional part instead (the
+      // pre-2026-12 behavior) handed the ray to a rare entry that had just
+      // floored up to its quota and left it more than one ray behind. Each
+      // candidate surrenders at most one ray while candidates remain; only if
+      // the surplus outlasts them does the walk take several rays from one
+      // entry in the same order, because the batch-total exactness is
+      // absolute. A single-take target lands at carry in [1, 2) and is repaid
+      // structurally: carry > 1 raises the next deal's
+      // floor(carry + share*ray_num) to >= 1, so the floor pass itself returns
+      // the ray with no grant luck involved.
+      const auto burden_rank = [&](size_t a, size_t b) {
+        const auto burden = [&](size_t ci) {
+          const double weight = static_cast<double>(std::max(0.0f, proportions[ci]));
+          if (weight <= 0.0) {
+            return 0.0;
+          }
+          const double batch_quota = weight / total_prop * static_cast<double>(ray_num);
+          return (carry[ci] + static_cast<double>(c_num[ci]) - batch_quota) / batch_quota;
+        };
+        const double burden_a = burden(a);
+        const double burden_b = burden(b);
+        return burden_a != burden_b ? burden_a < burden_b : a < b;
+      };
+      std::sort(idx.begin(), idx.end(), burden_rank);
+      for (size_t i = 0; i < crystal_cnt && surplus > 0; i++) {
+        const size_t take = std::min(surplus, std::min(c_num[idx[i]], size_t{ 1 }));
+        if (take == 0) {
+          continue;
+        }
+        c_num[idx[i]] -= take;
+        carry[idx[i]] += static_cast<double>(take);
+        surplus -= take;
+      }
       for (size_t i = 0; i < crystal_cnt && surplus > 0; i++) {
         const size_t take = std::min(surplus, c_num[idx[i]]);
         c_num[idx[i]] -= take;
@@ -114,6 +169,7 @@ std::unique_ptr<size_t[]> PartitionCrystalRayNum(const std::vector<float>& propo
     assert(total == ray_num && "PartitionCrystalRayNum must deal exactly ray_num rays");
     for (size_t ci = 0; ci < crystal_cnt; ci++) {
       assert(carry[ci] >= -(static_cast<double>(crystal_cnt) + 2.0) && "carry debt escaped the bounded range");
+      assert(carry[ci] < static_cast<double>(crystal_cnt) + 2.0 && "carry credit escaped the bounded range");
     }
   }
 #endif

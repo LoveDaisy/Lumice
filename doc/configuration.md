@@ -700,9 +700,15 @@ share this state within a scene generation, with independent remainders per
 discrete line index. GPU fallback reuses the reserved counts and corrections.
 A new run or scene generation starts with fresh remainders. Remainder mass is
 normalized and conserved in double precision, so it never accumulates into a
-whole-ray drift: every batch's dealt total is exact and each entry's cumulative
-count tracks its share to within one ray, whatever the run length or the weight
-ratio between entries.
+whole-ray drift: every batch's dealt total is exact, and each entry's
+cumulative count tracks its share to within one ray at every point of a run —
+except for the rare deal whose floor pass overshoots the batch because entries
+ahead of their quota were clamped to zero for it. That deal hands the surplus
+ray back to the entry it burdens least relative to the entry's own share (never
+a rare entry while a large-share entry can pay), and the entry's remainder
+books the returned ray, so the next batch's floor pass repays it before the
+run can drift on. The weight ratio between entries therefore never turns into
+a lost contribution, whatever the run length.
 The exit-sampling optimizations below retain their single-entry restrictions.
 
 Adaptive logs count roots dealt and tally each actual placement or

@@ -2969,7 +2969,8 @@ TEST(LampRayAllocation, PendingDealKeepsItsAdaptiveSnapshotAndCharge) {
 // every batch's exact total and the telescoped identity
 //   cum_i = share_i · total − carry_i(final),
 // which bounds the cumulative deviation of every entry by one ray over any
-// batch count.
+// batch count, except a surplus-reclaim target in its one-deal repayment
+// window (see PartitionCrystalRayNum.SurplusReclaimRanksByCumulativeBurden).
 
 namespace {
 
@@ -2992,9 +2993,10 @@ std::vector<unsigned long long> DealLongSequence(lumice::LampRayAllocation& allo
   return cumulative;
 }
 
-// The telescoped identity above holds for any batch count, with |carry| < 1
-// in every reachable state: the cumulative count must track the normalized
-// share to within one ray.
+// The telescoped identity above holds for any batch count; on a scene whose
+// deals never fire the surplus branch (every two-entry scene, and every scene
+// these tests drive — see the burden-rank regression for one that does), the
+// cumulative count must track the normalized share to within one ray.
 void ExpectTracksShare(const std::vector<unsigned long long>& cumulative, const std::vector<float>& proportions,
                        unsigned long long total_roots) {
   double sum = 0.0;
@@ -3083,6 +3085,170 @@ TEST(PartitionCrystalRayNum, DarkSiblingNeverDealtWhileShareEntryCarriesTheBatch
     EXPECT_EQ(counts[0] + counts[1], 100u);
   }
   EXPECT_DOUBLE_EQ(carry[1], 0.0);
+}
+
+namespace {
+
+// Drives `batches` deals of `ray_num` rays on line 0, asserting each batch's
+// exact total and the cumulative-quota contract at every prefix: no entry may
+// fall more than one ray behind its running quota unless a surplus reclaim
+// moved it (at most one ray further, so the bound is two), none may run more
+// than one ray ahead, and any episode at or past one ray must be back inside
+// it within two further deals — structurally, because carry > 1 raises the
+// next deal's floor to >= 1. `cumulative` and `quota` carry across calls so a
+// continuation sees the run's real deviations.
+void DealAndTrackQuotaContract(lumice::LampRayAllocation& allocation, const lumice::MsInfo& layer,
+                               const std::vector<float>& dealt_weights, size_t ray_num, size_t batches,
+                               std::vector<unsigned long long>& cumulative, std::vector<double>& quota) {
+  const size_t k = dealt_weights.size();
+  double sum = 0.0;
+  for (float w : dealt_weights) {
+    sum += static_cast<double>(std::max(0.0f, w));
+  }
+  ASSERT_GT(sum, 0.0);
+  std::vector<bool> in_episode(k, false);
+  std::vector<size_t> episode_budget(k, 0);
+  for (size_t ci = 0; ci < k; ++ci) {
+    if (std::abs(quota[ci] - static_cast<double>(cumulative[ci])) >= 1.0) {
+      in_episode[ci] = true;
+      episode_budget[ci] = 2;
+    }
+  }
+  for (size_t batch = 0; batch < batches; ++batch) {
+    const auto deal =
+        allocation.Deal(lumice::SceneConfig::RayAllocationMode::kProportional, layer, nullptr, ray_num, 0);
+    size_t total = 0;
+    for (size_t ci = 0; ci < k; ++ci) {
+      total += deal.counts[ci];
+      cumulative[ci] += deal.counts[ci];
+      quota[ci] += static_cast<double>(std::max(0.0f, dealt_weights[ci])) / sum * static_cast<double>(ray_num);
+    }
+    EXPECT_EQ(total, ray_num) << "batch " << batch << " dealt " << total << " of " << ray_num;
+    for (size_t ci = 0; ci < k; ++ci) {
+      const double deviation = quota[ci] - static_cast<double>(cumulative[ci]);
+      EXPECT_GE(deviation, -1.0 - 1e-9) << "entry " << ci << " ahead of quota at batch " << batch;
+      EXPECT_LT(deviation, 2.0 + 1e-9) << "entry " << ci << " behind quota at batch " << batch;
+      if (std::abs(deviation) >= 1.0) {
+        if (in_episode[ci]) {
+          EXPECT_GT(episode_budget[ci], size_t{ 0 })
+              << "entry " << ci << " episode exceeded its heal window at batch " << batch;
+          if (episode_budget[ci] > 0) {
+            episode_budget[ci]--;
+          }
+        } else {
+          in_episode[ci] = true;
+          episode_budget[ci] = 2;
+        }
+      } else {
+        in_episode[ci] = false;
+        episode_budget[ci] = 0;
+      }
+    }
+  }
+}
+
+}  // namespace
+
+TEST(PartitionCrystalRayNum, SurplusReclaimRanksByCumulativeBurdenNotBatchFraction) {
+  // Review round 4: seven entries, one dominant, 128 rays x 29 batches. At
+  // batch 29 the rare entries' clamped ahead-mass exceeds the batch's
+  // fractional mass and the deal goes one ray surplus. Ranking the reclaim by
+  // within-batch fractional part handed that ray back to entry 0 — which had
+  // just floored up to its quota of 3.005 rays — leaving it 1.005 rays behind,
+  // past the contract bound, and making the mixture's filtered energy depend
+  // on which same-weight entry holds the pass filter (a [2, 3710] vs
+  // [3, 3709] deal difference). The cumulative-burden ranking gives the ray
+  // back to the dominant entry (relative burden ~0.03%, and its own quota is
+  // repaid by the next floor pass) and pins the whole deal outcome.
+  lumice::MsInfo layer;
+  layer.setting_.resize(7);
+  const std::vector<float> proportions = { 20.f, 20.f, 4.f, 4.f, 1.f, 4.f, 24651.f };
+  for (size_t ci = 0; ci < proportions.size(); ++ci) {
+    layer.setting_[ci].crystal_proportion_ = proportions[ci];
+  }
+  lumice::LampRayAllocation allocation;
+  std::vector<unsigned long long> cumulative(proportions.size(), 0ULL);
+  std::vector<double> quota(proportions.size(), 0.0);
+  DealAndTrackQuotaContract(allocation, layer, proportions, 128, 29, cumulative, quota);
+  // Entry 0 keeps the ray it floored at batch 29; the surplus lands on the
+  // dominant entry, whose one-ray debt is repaid by the next deals.
+  const std::vector<unsigned long long> expected = { 3, 3, 1, 1, 0, 1, 3703 };
+  EXPECT_EQ(cumulative, expected);
+  // A rare entry is never the reclaim target here: at every prefix its
+  // cumulative count stayed within one ray of its quota (the dominant entry is
+  // the only one past the bound, and only in its one-deal repayment window).
+  double sum = 0.0;
+  for (float p : proportions) {
+    sum += static_cast<double>(p);
+  }
+  for (size_t ci = 0; ci + 1 < proportions.size(); ++ci) {
+    const double rare_quota = static_cast<double>(proportions[ci]) / sum * 3712.0;
+    EXPECT_LT(std::abs(rare_quota - static_cast<double>(cumulative[ci])), 1.0 + 1e-9) << "rare entry " << ci;
+  }
+  // The repayment window closes: after three more deals every entry is back
+  // inside one ray of its quota.
+  DealAndTrackQuotaContract(allocation, layer, proportions, 128, 3, cumulative, quota);
+  for (size_t ci = 0; ci < proportions.size(); ++ci) {
+    const double final_quota = static_cast<double>(proportions[ci]) / sum * 4096.0;
+    EXPECT_LT(std::abs(final_quota - static_cast<double>(cumulative[ci])), 1.0 + 1e-9)
+        << "entry " << ci << " not healed after the reclaim";
+  }
+}
+
+TEST(LampRayAllocation, AdaptiveShareChangesKeepTheQuotaContract) {
+  // Adaptive scenes re-derive the partition weights from the running tally, so
+  // the shares a deal sees change batch to batch; the cumulative-deviation
+  // contract must survive that too. The weights below swing between a
+  // rare-entry-boosting q and the energy shares — the same structural shape an
+  // adaptive snapshot produces — and the prefix contract is checked against
+  // the weights actually dealt each batch.
+  lumice::MsInfo layer;
+  layer.setting_.resize(4);
+  const std::vector<float> p = { 2.f, 1.f, 1.f, 8.f };
+  for (size_t ci = 0; ci < p.size(); ++ci) {
+    layer.setting_[ci].crystal_proportion_ = p[ci];
+  }
+  const std::vector<float> q_boost = { 30.f, 20.f, 10.f, 40.f };
+  lumice::LampRayAllocation allocation;
+  std::vector<unsigned long long> cumulative(p.size(), 0ULL);
+  std::vector<double> quota(p.size(), 0.0);
+  std::vector<bool> in_episode(p.size(), false);
+  std::vector<size_t> episode_budget(p.size(), 0);
+  for (size_t batch = 0; batch < 220; ++batch) {
+    const std::vector<float>& dealt = (batch / 7) % 2 == 0 ? q_boost : p;
+    double sum = 0.0;
+    for (float w : dealt) {
+      sum += static_cast<double>(w);
+    }
+    const auto deal = allocation.Deal(lumice::SceneConfig::RayAllocationMode::kAdaptive, layer, &dealt, 96, 0);
+    size_t total = 0;
+    for (size_t ci = 0; ci < p.size(); ++ci) {
+      total += deal.counts[ci];
+      cumulative[ci] += deal.counts[ci];
+      quota[ci] += static_cast<double>(dealt[ci]) / sum * 96.0;
+    }
+    EXPECT_EQ(total, 96u) << "batch " << batch;
+    for (size_t ci = 0; ci < p.size(); ++ci) {
+      const double deviation = quota[ci] - static_cast<double>(cumulative[ci]);
+      EXPECT_GE(deviation, -1.0 - 1e-9) << "entry " << ci << " ahead at batch " << batch;
+      EXPECT_LT(deviation, 2.0 + 1e-9) << "entry " << ci << " behind at batch " << batch;
+      if (std::abs(deviation) >= 1.0) {
+        if (in_episode[ci]) {
+          EXPECT_GT(episode_budget[ci], size_t{ 0 })
+              << "entry " << ci << " episode exceeded its heal window at batch " << batch;
+          if (episode_budget[ci] > 0) {
+            episode_budget[ci]--;
+          }
+        } else {
+          in_episode[ci] = true;
+          episode_budget[ci] = 2;
+        }
+      } else {
+        in_episode[ci] = false;
+        episode_budget[ci] = 0;
+      }
+    }
+  }
 }
 
 namespace {
