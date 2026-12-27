@@ -274,11 +274,25 @@ void SelectedLampCollector::RequireActiveBatch() const {
     throw std::logic_error("selected Lamp batch is absent");
   }
 }
-void SelectedLampCollector::CheckScope(const SceneConfig& scene, uint64_t generation, uint32_t session_seed) const {
+void SelectedLampCollector::CheckScope(const SceneConfig& scene, uint64_t generation, uint32_t session_seed,
+                                       size_t roots) const {
   RequireWritable();
   if (!run_active_ || !(scene == result_->scene_) || generation != result_->request_.discovery_generation ||
       session_seed != pending_.seed) {
     throw std::invalid_argument("selected Lamp batch does not match the frozen scene and generation");
+  }
+  // Validate the actual wavelength chunk before the Simulator allocates its
+  // ray-sized workspace or traces. Commit only publishes this admitted batch.
+  const auto& r = *result_;
+  const auto* lines = std::get_if<std::vector<WlParam>>(&r.scene_.light_source_.spectrum_);
+  const size_t wavelengths = lines ? lines->size() : 1;
+  const size_t within_replication =
+      r.batch_count_ - pending_.replication * (r.batch_capacity_ / r.request_.replications);
+  const size_t chunk = within_replication / wavelengths;
+  const size_t expected_roots =
+      std::min(r.request_.batch_roots, r.request_.roots_per_replication - chunk * r.request_.batch_roots);
+  if (within_replication >= r.batch_capacity_ / r.request_.replications || roots != expected_roots) {
+    throw std::invalid_argument("selected Lamp batch root budget does not match the frozen request");
   }
 }
 bool SelectedLampCollector::BeginReplication(size_t replication, uint32_t seed) {
@@ -431,16 +445,6 @@ void SelectedLampCollector::CommitBatch(size_t roots, float wavelength, float em
     }
     AbortBatch();
     return;
-  }
-  const auto* lines = std::get_if<std::vector<WlParam>>(&r.scene_.light_source_.spectrum_);
-  const size_t wavelengths = lines ? lines->size() : 1;
-  const size_t within_replication =
-      r.batch_count_ - pending_.replication * (r.batch_capacity_ / r.request_.replications);
-  const size_t chunk = within_replication / wavelengths;
-  const size_t expected_roots =
-      std::min(r.request_.batch_roots, r.request_.roots_per_replication - chunk * r.request_.batch_roots);
-  if (!run_active_ || within_replication >= r.batch_capacity_ / r.request_.replications || roots != expected_roots) {
-    throw std::invalid_argument("selected Lamp batch root budget does not match the frozen request");
   }
   pending_.roots = roots;
   pending_.wavelength = wavelength;

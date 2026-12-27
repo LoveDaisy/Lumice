@@ -196,6 +196,10 @@ The standalone runner destroys the ordinary full-sky `SimData` after each
 wavelength; tracing workspace and outgoing arrays therefore cover one wavelength,
 regardless of discrete spectrum length. Attaching a collector to a Simulator
 preserves its ordinary output handoff by default for same-run observation.
+Each attached wavelength must match the frozen root-chunk schedule, including
+the final remainder for every spectral line. A mismatch throws `invalid_argument`
+before ray-sized workspace allocation or tracing and invalidates the replication;
+only earlier complete wavelength blocks remain as diagnostic evidence.
 A budget too small even for the fixed result envelope returns `kMemoryLimit`
 with no sampling arrays; the small failure envelope itself cannot fit a one-byte
 budget. A scene rejected before admission is not retained in that failure result.

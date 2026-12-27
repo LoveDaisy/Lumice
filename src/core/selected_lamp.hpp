@@ -188,7 +188,7 @@ class SelectedLampCollector {
 
  private:
   friend class Simulator;
-  void CheckScope(const SceneConfig& scene, uint64_t generation, uint32_t session_seed) const;
+  void CheckScope(const SceneConfig& scene, uint64_t generation, uint32_t session_seed, size_t roots) const;
   void Entry(size_t entry, size_t attempts, size_t initialized, float correction, bool directed);
   bool Matches(IdType crystal, const RaypathRecorder& word) const;
   bool MakePlan(const CrystalConfig& config, const Crystal& crystal, float index, float weight, size_t populations,
