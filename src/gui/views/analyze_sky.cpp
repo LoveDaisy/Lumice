@@ -33,6 +33,99 @@ struct SkyProjection {
   }
 };
 
+struct GrazingStyle {
+  int kind;
+  const char* label;
+  ImU32 ink;
+  bool InspectorDisplay::*visible;
+};
+constexpr GrazingStyle kGrazingStyles[]{
+  { LUMICE_ANALYZE_ENTRY_GRAZING, "Entry Grazing", viz::kEntryGrazing, &InspectorDisplay::entry_grazing },
+  { LUMICE_ANALYZE_EXIT_GRAZING, "Exit Grazing", viz::kExitGrazing, &InspectorDisplay::exit_grazing }
+};
+
+// No hit candidates or edits: reference ink shares the sky projection, never its selection route.
+void DrawGrazing(const InspectorFrame& frame, const SkyProjection& project, comp::PickRequest pick,
+                 comp::CanvasTooltip& hover) {
+  auto* ink = ImGui::GetWindowDrawList();
+  for (const auto& trace : frame.data.grazing->reports) {
+    for (const auto& piece : trace.pieces) {
+      const auto style = std::find_if(std::begin(kGrazingStyles), std::end(kGrazingStyles),
+                                      [&](const auto& value) { return value.kind == piece->arc.kind; });
+      if (style == std::end(kGrazingStyles) || !(frame.display.*style->visible)) {
+        continue;
+      }
+      std::string label = std::string(style->label) + " / read-only optical limit; finite aperture ignored";
+      if (trace.member_index >= 0 && trace.member_index < static_cast<int>(frame.model.Curves().members.size())) {
+        label += " / ";
+        for (int face : frame.model.Curves().members[trace.member_index].faces) {
+          label += std::to_string(face) + "-";
+        }
+        label.pop_back();
+      }
+      label += " / literal step " + std::to_string(piece->arc.step + 1) + " / no picking, flux or Profile";
+      float distance = 0;
+      std::optional<ImVec2> first;
+      bool collapsed = !piece->nodes.empty();
+      for (size_t n = 0; n < piece->nodes.size(); ++n) {
+        const auto b = project(piece->nodes[n].geometry.sky);
+        if (!Finite(b)) {
+          collapsed = false;
+          continue;
+        }
+        if (!first) {
+          first = b;
+        }
+        collapsed &= std::hypot(b.x - first->x, b.y - first->y) < UiPx(.1f);
+        if (n == 0) {
+          continue;
+        }
+        const auto a = project(piece->nodes[n - 1].geometry.sky);
+        if (!project.Connected(a, b)) {
+          distance = 0;
+          continue;
+        }
+        if (pick.hovered) {
+          hover.Consider(pick.position, a, b, label, 0, UiPx(5));
+        }
+        const float length = std::hypot(b.x - a.x, b.y - a.y);
+        if (length <= .001f) {
+          continue;
+        }
+        if (style->kind == LUMICE_ANALYZE_ENTRY_GRAZING) {
+          ink->AddLine(a, b, style->ink, UiPx(1.6));
+        } else {
+          // Continue the dash-dot phase across native nodes, including short segments.
+          const float period = UiPx(16);
+          for (float start = 0; start < length;) {
+            const float phase = std::fmod(distance + start, period);
+            const float edge = phase < UiPx(8)  ? UiPx(8) :
+                               phase < UiPx(11) ? UiPx(11) :
+                               phase < UiPx(13) ? UiPx(13) :
+                                                  period;
+            const float end = std::min(length, start + std::max(.01f, edge - phase));
+            if (phase < UiPx(8) || (phase >= UiPx(11) && phase < UiPx(13))) {
+              ink->AddLine({ a.x + (b.x - a.x) * start / length, a.y + (b.y - a.y) * start / length },
+                           { a.x + (b.x - a.x) * end / length, a.y + (b.y - a.y) * end / length }, style->ink,
+                           UiPx(1.6));
+            }
+            start = end;
+          }
+        }
+        distance += length;
+      }
+      if (collapsed && first) {
+        if (style->kind == LUMICE_ANALYZE_ENTRY_GRAZING) {
+          ink->AddCircle(*first, UiPx(3), style->ink, 0, UiPx(1.5));
+        } else {
+          ink->AddRect({ first->x - UiPx(4), first->y - UiPx(4) }, { first->x + UiPx(4), first->y + UiPx(4) },
+                       style->ink, 0, 0, UiPx(1.5));
+        }
+      }
+    }
+  }
+}
+
 void BoundarySide(const presenter::BoundaryPiece& piece, int node, const SkyProjection& project, comp::PickRequest pick,
                   comp::CanvasTooltip& hover) {
   if (node < 0 || node >= static_cast<int>(piece.nodes.size())) {
@@ -328,12 +421,21 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
   std::optional<comp::NodeHit> hit;
   comp::CanvasTooltip hover;
   comp::CurvePickState candidates;
-  if (show_arc_curves && !frame.model.Curves().boundaries.empty()) {
+  const bool grazing = frame.display.ShowGrazing() && !presenter::InspectorGrazingUnavailable(frame.input, frame.model);
+  if (grazing && frame.data.grazing) {
+    DrawGrazing(frame, project, pick, hover);
+  }
+  if ((show_arc_curves && !frame.model.Curves().boundaries.empty()) || grazing) {
     ImVec2 position(rect.min.x + UiPx(8), rect.min.y + UiPx(8));
     const auto text_color = ImGui::GetColorU32(ImGuiCol_Text);
     const auto legend = [&](const char* label, ImU32 color, int pattern) {
       const float y = position.y + ImGui::GetTextLineHeight() / 2;
-      if (pattern == 2) {
+      if (pattern == 3) {
+        ink->AddLine({ position.x, y }, { position.x + UiPx(18), y }, color, UiPx(1.6));
+      } else if (pattern == 4) {
+        ink->AddLine({ position.x, y }, { position.x + UiPx(8), y }, color, UiPx(1.6));
+        ink->AddLine({ position.x + UiPx(11), y }, { position.x + UiPx(13), y }, color, UiPx(1.6));
+      } else if (pattern == 2) {
         ink->AddQuad({ position.x + UiPx(8), y - UiPx(3) }, { position.x + UiPx(11), y },
                      { position.x + UiPx(8), y + UiPx(3) }, { position.x + UiPx(5), y }, color);
       } else {
@@ -349,14 +451,23 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
       ink->AddText({ position.x + UiPx(24), position.y }, text_color, label);
       position.y += ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
     };
-    if (frame.model.LayerVisible(presenter::CurveLayer::kTir)) {
+    if (show_arc_curves && frame.model.LayerVisible(presenter::CurveLayer::kTir)) {
       legend("TIR Arcs", viz::kTirArc, 0);
     }
-    if (frame.display.corridor_walls) {
+    if (show_arc_curves && frame.display.corridor_walls) {
       legend("Corridor Walls (geometry)", viz::kCorridorWall, 1);
     }
-    if (frame.display.tir_markers) {
+    if (show_arc_curves && frame.display.tir_markers) {
       legend("TIR Markers (onsets)", viz::kArc, 2);
+    }
+    if (grazing) {
+      for (const auto& style : kGrazingStyles) {
+        if (frame.display.*style.visible) {
+          const auto label = std::string(style.label) + " (" +
+                             presenter::InspectorGrazingStatus(frame.data.grazing.get(), style.kind, frame.busy) + ")";
+          legend(label.c_str(), style.ink, style.kind == LUMICE_ANALYZE_ENTRY_GRAZING ? 3 : 4);
+        }
+      }
     }
   }
   // Walls have no source hits, list entries, step/face labels or independent cursor.

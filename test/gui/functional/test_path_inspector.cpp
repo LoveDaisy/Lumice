@@ -22,6 +22,8 @@ struct InspectorProbe {
   bool synthetic_profile = false, synthetic_crystal = false, capture_text = false;
   bool deterministic_waits = false, waiting_for_worker = false;
   int status_mode = 0, profile_kind = 0, reach_status = -1, pole_mode = 0;
+  bool crossing_ink = false;
+  views::InspectorEdits crossing_edits;
   bool clip_profile = false, other_member_fiber = true, radial_sky = false;
   ImRect footer;
   std::string text;
@@ -212,6 +214,66 @@ void DrawInspectorProbe(ImGuiTestContext*) {
   }
   ImGui::End();
 }
+// A controlled coincidence probe: identical ordinary geometry with reference ink above it.
+// Only the drawing input is synthetic; routing, projection and pick resolution are product code.
+void DrawGrazingCrossingProbe(ImGuiTestContext*) {
+  if (!g_inspector.runtime)
+    return;
+  auto& runtime = *g_inspector.runtime;
+  runtime.Poll();
+  ImGui::SetNextWindowPos(ImVec2(24, 80), ImGuiCond_Always);
+  ImGui::SetNextWindowSize(ImVec2(1460, 800), ImGuiCond_Always);
+  ImGui::Begin("Inspector crossing", nullptr, ImGuiWindowFlags_NoSavedSettings);
+  auto model = runtime.Model();
+  model.ChooseSkeleton(lumice::presenter::Skeleton::kLowitz);
+  model.Adopt(runtime.Model().Curves());
+  const auto selection = runtime.Model().Selection().arc;
+  if (selection)
+    model.SelectArcNode(selection->curve, selection->node);
+  auto data = runtime.Snapshot();
+  auto overlay = std::make_shared<lumice::presenter::GrazingOverlay>();
+  auto& report = overlay->reports.emplace_back();
+  for (const auto& curve : model.Curves().curves) {
+    if (curve.tir)
+      continue;
+    for (int kind : { LUMICE_ANALYZE_ENTRY_GRAZING, LUMICE_ANALYZE_EXIT_GRAZING }) {
+      auto piece = std::make_shared<lumice::presenter::BoundaryPiece>();
+      piece->arc.kind = kind;
+      piece->arc.step = kind == LUMICE_ANALYZE_ENTRY_GRAZING ? 0 : 1;
+      for (const auto& node : curve.nodes) {
+        LUMICE_AnalyzeBoundaryNode value{};
+        value.geometry = node;
+        piece->nodes.push_back(value);
+      }
+      report.pieces.push_back(std::move(piece));
+    }
+  }
+  data.grazing = overlay;
+  auto display = runtime.Display();
+  display.entry_grazing = display.exit_grazing = g_inspector.crossing_ink;
+  const views::InspectorFrame frame{ model, runtime.Input(), data, display, runtime.Status(), false };
+  const auto rect = views::Canvas("Controlled coincident optical ink / ordinary selection");
+  views::CanvasBackground(rect);
+  const gui::components::InputRoute route{ "pick", rect };
+  const auto event = gui::components::RouteCanvasInput("crossing_pick", rect, { { &route, 1 } }, runtime.sphere_press);
+  const auto hover = gui::components::CanvasHover();
+  LUMICE_AnnotationView view{};
+  view.width = static_cast<int>(views::Width(rect));
+  view.height = static_cast<int>(views::Height(rect));
+  view.lens_type = LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA;
+  view.lens_fov = 360;
+  view.visible = LUMICE_VISIBLE_FULL;
+  gui::components::PickRequest pick;
+  pick.position = hover ? *hover : event.position;
+  pick.hovered = hover.has_value();
+  pick.admitted = event.stationary_release;
+  views::InspectorEdits edits;
+  views::DrawAnalyzeSky(frame, view, rect, 1, 1, pick, edits);
+  if (pick.admitted)
+    g_inspector.crossing_edits = std::move(edits);
+  ImGui::End();
+}
+
 using lumice::test::DrawnAscii;
 // One submitted frame publishes layout/draw data; input helpers already submit their own events.
 void InspectorFrame(ImGuiTestContext* ctx, int legacy_frames = 2) {
@@ -1008,6 +1070,80 @@ bool StepProfileInk(ImGuiTestContext* ctx, int step, ImU32 color) {
 }
 
 void RegisterInspectorTests(ImGuiTestEngine* engine) {
+  {
+    auto* test =
+        IM_REGISTER_TEST(engine, "sun_grazing", "coincident_readonly_ink_preserves_arc_and_point_pick_commands");
+    test->GuiFunc = DrawGrazingCrossingProbe;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      g_inspector = {};
+      g_inspector.runtime = std::make_unique<gui::AnalyzeRuntime>();
+      g_inspector.runtime->SetInspectorOpen(false);
+      auto input = fixture::InspectorPrism();
+      input.wavelength_indices.resize(1);
+      g_inspector.runtime->Open(input);
+      ctx->Yield(2);
+      struct Cleanup {
+        ~Cleanup() { g_inspector = {}; }
+      } cleanup;
+      IM_CHECK(WaitInspector(ctx));
+      auto& runtime = *g_inspector.runtime;
+      const auto selection = *runtime.Model().Selection().arc;
+      const auto& curve = runtime.Model().Curves().curves[selection.curve];
+      ctx->SetRef("Inspector crossing");
+      const auto canvas = ctx->ItemInfo("crossing_pick").RectFull;
+      LUMICE_AnnotationView view{};
+      view.width = static_cast<int>(canvas.GetWidth());
+      view.height = static_cast<int>(canvas.GetHeight());
+      view.lens_type = LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA;
+      view.lens_fov = 360;
+      view.visible = LUMICE_VISIBLE_FULL;
+      std::optional<ImVec2> target;
+      for (const auto& node : curve.nodes) {
+        const float direction[]{ -static_cast<float>(node.sky[0]), -static_cast<float>(node.sky[1]),
+                                 -static_cast<float>(node.sky[2]) };
+        float x = 0, y = 0;
+        int valid = 0;
+        LUMICE_ProjectDirection(&view, direction, &x, &y, &valid);
+        const ImVec2 point{ canvas.Min.x + x, canvas.Min.y + y };
+        if (valid && canvas.Contains(point) && point.y > canvas.Min.y + 120 && point.y < canvas.Max.y - 20) {
+          target = point;
+          break;
+        }
+      }
+      IM_CHECK(target);
+      ctx->MouseMoveToPos(*target);
+      ctx->MouseClick(0);
+      IM_CHECK_EQ(g_inspector.crossing_edits.size(), 1u);
+      const auto ordinary = g_inspector.crossing_edits.front();
+      IM_CHECK(ordinary.kind == Kind::kArcNode);
+      g_inspector.crossing_ink = true;
+      ctx->Yield(3);
+      ctx->MouseMoveToPos(*target);
+      ctx->MouseClick(0);
+      IM_CHECK_EQ(g_inspector.crossing_edits.size(), 1u);
+      IM_CHECK(g_inspector.crossing_edits.front().kind == ordinary.kind);
+      IM_CHECK_EQ(g_inspector.crossing_edits.front().index, ordinary.index);
+      IM_CHECK_EQ(g_inspector.crossing_edits.front().node, ordinary.node);
+      IM_CHECK(CaptureInspector(ctx, "grazing_coincident_arc_pick.png"));
+      const ImVec2 blank{ canvas.Min.x + canvas.GetWidth() * .3f, canvas.Min.y + canvas.GetHeight() * .25f };
+      g_inspector.crossing_ink = false;
+      ctx->MouseMoveToPos(blank);
+      ctx->MouseClick(0);
+      IM_CHECK_EQ(g_inspector.crossing_edits.size(), 1u);
+      const auto point = g_inspector.crossing_edits.front();
+      IM_CHECK(point.kind == Kind::kSkyPoint);
+      g_inspector.crossing_ink = true;
+      ctx->Yield(3);
+      ctx->MouseClick(0);
+      IM_CHECK_EQ(g_inspector.crossing_edits.size(), 1u);
+      IM_CHECK(g_inspector.crossing_edits.front().kind == Kind::kSkyPoint);
+      IM_CHECK(g_inspector.crossing_edits.front().vector == point.vector);
+      IM_CHECK_EQ(runtime.Model().Selection().arc->curve, selection.curve);
+      IM_CHECK_EQ(runtime.Model().Selection().arc->node, selection.node);
+    };
+  }
+
   {
     auto* tir = IM_REGISTER_TEST(engine, "path_inspector", "tir_piece_step_pin_contact_and_native_scrub");
     tir->GuiFunc = DrawInspectorProbe;

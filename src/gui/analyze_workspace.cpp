@@ -62,6 +62,13 @@ bool LampAnalysis(const GuiState& state) {
   return state.analysis.capture && state.analysis.capture->document.use_lamp;
 }
 
+void CloseInvalidInspector(GuiState& state) {
+  state.analysis.inspector_open = false;
+  g_captured_inspector_requested = g_inspector_focus = false;
+  g_inspector.Cancel();
+  g_inspector.SetInspectorOpen(false);
+}
+
 void SyncPathPreview(GuiState& state) {
   // Both source identities matter: a cached Sun inspector is invalid while the
   // editor shows Lamp, and frozen Lamp rows never become Sun rows after a switch.
@@ -107,7 +114,8 @@ void SyncPathPreview(GuiState& state) {
       g_picture_press.suppressed |= !g_picture_press.action.empty();
       g_picture_press.action.clear();
     }
-    if (g_captured_inspector_requested && state.analysis.inspector_open) {
+    // A live Inspector kept open across invalidation also follows the captured selection.
+    if (state.analysis.inspector_open) {
       const auto key = state.analysis.list.Selection().value_or("");
       const int symmetry = state.analysis.list.Parameters().symmetry;
       if (key != g_path_key || symmetry != g_path_symmetry) {
@@ -118,7 +126,7 @@ void SyncPathPreview(GuiState& state) {
           g_inspector.Open(*input, g_analysis_generation);
           g_inspector.SetBandSumEnabled(false);
         } else {
-          g_inspector.Cancel();
+          CloseInvalidInspector(state);
         }
       }
     }
@@ -144,7 +152,7 @@ void SyncPathPreview(GuiState& state) {
   } else {
     g_canvas_layers = {};
     g_preview.ClearPathRaster();
-    g_inspector.Cancel();
+    CloseInvalidInspector(state);
   }
 }
 
@@ -201,6 +209,8 @@ void DrawPathControls(bool quick_toggles) {
     ImGui::SameLine();
   }
   const auto& display = g_inspector.Display();
+  const auto grazing =
+      inspector_overlays::Grazing(display, g_inspector.Model(), g_inspector.Input(), g_path_active, reason);
   const components::Command layers[]{
     { "mc", "MC Image", nullptr, true, nullptr, components::Command::Role::kToggle, g_canvas_layers.show_mc,
       "Show or hide the Monte Carlo image." },
@@ -218,6 +228,8 @@ void DrawPathControls(bool quick_toggles) {
                                  "Dashed critical-angle curves, by literal step and piece.", g_path_active, reason),
     inspector_overlays::Describe(InspectorEdit::Kind::kCorridorWalls, display, g_inspector.Model(),
                                  "Dotted geometric references only; never intercept a pick.", g_path_active, reason),
+    grazing[0],
+    grazing[1],
     inspector_overlays::Describe(InspectorEdit::Kind::kOpticalBounds, display, g_inspector.Model(),
                                  "Show optical bounds and closed radial critical rings.", g_path_active, reason),
   };
@@ -1087,13 +1099,14 @@ static std::optional<presenter::InspectorInput> AnalysisPathInput(const GuiState
     input.shape.upper_wedge_deg = wire.upper_wedge_angle;
     input.shape.lower_wedge_deg = wire.lower_wedge_angle;
   }
-  const auto convert = [](const LUMICE_Distribution& distribution) {
-    return LUMICE_AnalyzeDistribution{ distribution.type, distribution.center, distribution.spread };
-  };
-  input.law = { convert(wire.azimuth), convert(wire.zenith), convert(wire.roll) };
-  // Scene wire angles are zenith; the analytic capability explicitly consumes latitude.
-  input.law.latitude.center = 90.0f - wire.zenith.center;
-  if (!LampAnalysis(state)) {
+  if (LampAnalysis(state)) {
+    const auto convert = [](const LUMICE_Distribution& distribution) {
+      return LUMICE_AnalyzeDistribution{ distribution.type, distribution.center, distribution.spread };
+    };
+    input.law = { convert(wire.azimuth), convert(wire.zenith), convert(wire.roll) };
+    input.law.latitude.center = 90.0f - wire.zenith.center;
+  } else {
+    input.law = presenter::AxisLawFromScene(wire);
     double sun[3];
     AltAzToDir(static_cast<double>(state.analysis.capture->document.sun.altitude), 0.0, sun);
     // Analytic source/sky vectors point at the sky; the engine helper returns propagation.
@@ -1232,6 +1245,7 @@ bool ExcludeAnalysisSelection(GuiState& state) {
 void RenderAnalyzeInspectorWindow(GuiState& state) {
   SyncPathPreview(state);
   g_inspector.SetInspectorOpen(state.analysis.inspector_open);
+  g_inspector.SetMainSkyOpen(g_path_active && state.workspace.mode == GuiState::WorkspaceMode::kAnalyze);
   g_inspector.Poll();
   if (!state.analysis.inspector_open) {
     g_inspector.Apply({ InspectorEdit::Kind::kHoveredEvent, -1 });
@@ -1251,6 +1265,7 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
 
 void RenderAnalyzeWorkspace(GLFWwindow* window, float width, float height) {
   SyncPathPreview(g_state);
+  g_inspector.SetMainSkyOpen(g_path_active);
   g_inspector.Poll();
   // Store only the user's preferred design width; the shell owns all collapse geometry.
   static float list_width = 330;

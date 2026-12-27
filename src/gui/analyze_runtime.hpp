@@ -20,6 +20,8 @@ struct InspectorDisplay {
   bool info = true, full_range = false, rgb_transmission = false;
   bool collapsed_density = false, sky_map = true;
   bool tir_markers = false, optical_bounds = false, corridor_walls = false;
+  bool entry_grazing = false, exit_grazing = false;
+  bool ShowGrazing() const { return entry_grazing || exit_grazing; }
   int active_event = -1, hovered_event = -1;  // Transient indices in the selected curve's spectral snapshot.
   int pinned_step = -1, preview_step = -1;    // Literal interface indices; not cached with query results.
   unsigned factors = 31;
@@ -42,6 +44,7 @@ struct InspectorRaster {
   bool requested = false;
 };
 struct InspectorSnapshot {
+  std::shared_ptr<const presenter::GrazingOverlay> grazing;
   std::map<int, presenter::CurveDetails> profiles;
   presenter::PointPayload point;
   std::shared_ptr<const presenter::CollapsedSection> collapsed;
@@ -96,6 +99,8 @@ struct InspectorEdit {
     kRgb,
     kTirMarkers,
     kCorridorWalls,
+    kEntryGrazing,
+    kExitGrazing,
     kActiveEvent,
     kHoveredEvent,
     kPinStep,
@@ -132,6 +137,7 @@ class AnalyzeRuntime {
   void Open(presenter::InspectorInput input, std::uint64_t generation = 0);
   void SetBandSumEnabled(bool enabled);
   void SetInspectorOpen(bool open);
+  void SetMainSkyOpen(bool open);
   bool MainViewBusy() const;
   std::string BandSumStatus() const;
   void Reset();
@@ -154,6 +160,7 @@ class AnalyzeRuntime {
   enum class Work {
     kTrace,
     kBoundaries,
+    kGrazing,
     kSelection,
     kFiber,
     kDensityProfile,
@@ -175,6 +182,9 @@ class AnalyzeRuntime {
   };
   bool BandSumEnabled() const { return band_sum_enabled_ || (inspector_sky_requested_ && display_.sky_map); }
   bool SpectralEnabled() const { return display_.rgb_transmission || display_.tir_markers; }
+  bool IndependentWork() const;
+  bool GrazingWanted() const;
+  void WithdrawGrazing();
   void SaveCache();
   void ResetPointDerivedSnapshot();
   void Activate();
@@ -198,6 +208,7 @@ class AnalyzeRuntime {
   std::vector<int> worker_faces_;
   std::uint64_t revision_ = 0, generation_ = 0, epoch_ = 0, worker_epoch_ = 0;
   bool opened_ = false, cancelled_ = false, ready_ = false;
+  bool main_sky_open_ = false;
   bool inspector_open_ = true;  // Standalone runtimes prefetch sphere data; workspace supplies its window state.
   bool inspector_sky_requested_ = false;  // A display preference alone is not a visible raster consumer.
   bool band_sum_enabled_ = false, band_complete_ = false, terrain_complete_ = false;

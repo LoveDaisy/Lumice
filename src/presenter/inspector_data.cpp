@@ -1340,6 +1340,84 @@ const char* BoundaryEndName(int end) {
   }
 }
 
+const char* InspectorGrazingUnavailable(const InspectorInput& input, const AnalyzeViewModel& model) {
+  if (input.faces.size() < 2) {
+    return "Grazing limits require entry and exit faces (at least two faces).";
+  }
+  LUMICE_AnalyzeManifold manifold{};
+  if (model.Manifold(manifold) != LUMICE_OK ||
+      std::count_if(std::begin(manifold.axes), std::end(manifold.axes),
+                    [](const auto& axis) { return axis.free_axis != 0; }) != 2) {
+    return "Grazing limits require a Q^2 reference with exactly two free axes (Column or Lowitz).";
+  }
+  return nullptr;
+}
+
+namespace {
+BoundaryTrace ReadInspectorBoundary(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold,
+                                    const std::vector<int>& faces, int member, QueryTicket* ticket,
+                                    decltype(&LUMICE_AnalyzeTraceCorridorBoundariesControlled) query) {
+  BoundaryTrace trace;
+  trace.member_index = member;
+  trace.info.status = LUMICE_ANALYZE_BOUNDARY_INVALID;
+  Path path;
+  trace.error = MakePath(input, faces, input.refractive_index, path);
+  LUMICE_AnalyzeResult* raw = nullptr;
+  if (trace.error == LUMICE_OK) {
+    trace.error = query(path.get(), input.sun.data(), &manifold, nullptr, ticket ? ticket->Control() : nullptr, &raw);
+  }
+  const auto source = TakeResult(raw);
+  if (trace.error == LUMICE_OK) {
+    trace.error = LUMICE_AnalyzeGetBoundaryTrace(source.get(), &trace.info);
+  }
+  for (int p = 0; trace.error == LUMICE_OK && p < trace.info.piece_count; ++p) {
+    auto piece = std::make_shared<BoundaryPiece>();
+    piece->source = source;
+    piece->member_index = member;
+    trace.error = LUMICE_AnalyzeGetBoundaryArc(source.get(), p, &piece->arc);
+    if (trace.error != LUMICE_OK) {
+      break;
+    }
+    piece->nodes = Copy(piece->arc.nodes, piece->arc.node_count);
+    piece->arc.nodes = nullptr;
+    trace.pieces.push_back(std::move(piece));
+  }
+  return trace;
+}
+}  // namespace
+
+GrazingOverlay QueryInspectorGrazing(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold,
+                                     const CurveSet& curves, QueryTicket* ticket) {
+  GrazingOverlay out;
+  for (int m = 0; m < static_cast<int>(curves.members.size()); ++m) {
+    if (curves.members[m].fiber_info) {
+      continue;
+    }
+    auto trace = ReadInspectorBoundary(input, manifold, curves.members[m].faces, m, ticket,
+                                       LUMICE_AnalyzeTraceGrazingBoundariesControlled);
+    out.incomplete |= trace.error != LUMICE_OK || trace.info.status != LUMICE_ANALYZE_BOUNDARY_SAMPLED;
+    out.reports.push_back(std::move(trace));
+  }
+  return out;
+}
+
+std::string InspectorGrazingStatus(const GrazingOverlay* overlay, int kind, bool busy) {
+  if (!overlay) {
+    return busy ? "pending" : "unsearched / stopped";
+  }
+  if (overlay->incomplete) {
+    return "incomplete / refused; inspect Diagnostics";
+  }
+  for (const auto& trace : overlay->reports) {
+    for (const auto& piece : trace.pieces) {
+      if (piece->arc.kind == kind && !piece->nodes.empty()) {
+        return "sampled; finite aperture ignored";
+      }
+    }
+  }
+  return "none sampled (not proof of absence)";
+}
+
 void QueryInspectorBoundaries(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold, CurveSet& curves,
                               QueryTicket* ticket) {
   curves.boundaries_attempted = true;
@@ -1353,31 +1431,9 @@ void QueryInspectorBoundaries(const InspectorInput& input, const LUMICE_AnalyzeM
     }
     // Forward even a pre-stopped ticket: the controlled API owns cancelled
     // coverage, rather than treating an unsearched member as an empty sample.
-    BoundaryTrace trace;
-    trace.member_index = m;
-    trace.info.status = LUMICE_ANALYZE_BOUNDARY_INVALID;
-    Path path;
-    trace.error = MakePath(input, curves.members[m].faces, input.refractive_index, path);
-    LUMICE_AnalyzeResult* raw = nullptr;
-    if (trace.error == LUMICE_OK) {
-      trace.error = LUMICE_AnalyzeTraceCorridorBoundariesControlled(path.get(), input.sun.data(), &manifold, nullptr,
-                                                                    ticket ? ticket->Control() : nullptr, &raw);
-    }
-    auto source = TakeResult(raw);
-    if (trace.error == LUMICE_OK) {
-      trace.error = LUMICE_AnalyzeGetBoundaryTrace(source.get(), &trace.info);
-    }
-    for (int p = 0; trace.error == LUMICE_OK && p < trace.info.piece_count; ++p) {
-      auto piece = std::make_shared<BoundaryPiece>();
-      piece->source = source;
-      piece->member_index = m;
-      trace.error = LUMICE_AnalyzeGetBoundaryArc(source.get(), p, &piece->arc);
-      if (trace.error != LUMICE_OK) {
-        break;
-      }
-      piece->nodes = Copy(piece->arc.nodes, piece->arc.node_count);
-      piece->arc.nodes = nullptr;
-      trace.pieces.push_back(piece);
+    auto trace = ReadInspectorBoundary(input, manifold, curves.members[m].faces, m, ticket,
+                                       LUMICE_AnalyzeTraceCorridorBoundariesControlled);
+    for (const auto& piece : trace.pieces) {
       if (piece->arc.kind != LUMICE_ANALYZE_INTERNAL_TIR || piece->nodes.empty()) {
         continue;  // Walls are geometry-only, never a selectable curve or Profile input.
       }

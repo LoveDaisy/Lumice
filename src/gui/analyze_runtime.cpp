@@ -211,9 +211,7 @@ void AnalyzeRuntime::Reset() {
   status_ = "No path. Open a literal path to inspect it.";
 }
 void AnalyzeRuntime::SaveCache() {
-  if (!ready_ || pending_ ||
-      (worker_.valid() && worker_epoch_ == epoch_ && active_work_ != Work::kBandSum && active_work_ != Work::kTerrain &&
-       active_work_ != Work::kSphere && active_work_ != Work::kBoundaries)) {
+  if (!ready_ || pending_ || (worker_.valid() && worker_epoch_ == epoch_ && !IndependentWork())) {
     return;
   }
   const auto skeleton = model_.EffectiveSkeleton();
@@ -283,13 +281,32 @@ void AnalyzeRuntime::SetInspectorOpen(bool open) {
   if (!open) {
     display_.preview_step = -1;
   }
+  WithdrawGrazing();
   // Closing defers new sphere/density work unless another visible surface needs it.
   SetBandSumEnabled(band_sum_enabled_);
+}
+void AnalyzeRuntime::SetMainSkyOpen(bool open) {
+  main_sky_open_ = open;
+  WithdrawGrazing();
+  Start();
+}
+bool AnalyzeRuntime::IndependentWork() const {
+  return active_work_ == Work::kBandSum || active_work_ == Work::kTerrain || active_work_ == Work::kSphere ||
+         active_work_ == Work::kBoundaries || active_work_ == Work::kGrazing;
+}
+bool AnalyzeRuntime::GrazingWanted() const {
+  return opened_ && (main_sky_open_ || inspector_open_) && display_.ShowGrazing() &&
+         !presenter::InspectorGrazingUnavailable(input_, model_);
+}
+void AnalyzeRuntime::WithdrawGrazing() {
+  if (worker_.valid() && active_work_ == Work::kGrazing && !GrazingWanted() && ticket_) {
+    ticket_->RequestStop();
+  }
 }
 bool AnalyzeRuntime::MainViewBusy() const {
   const auto relevant = [](Work work) {
     return work == Work::kTrace || work == Work::kBoundaries || work == Work::kSelection || work == Work::kFiber ||
-           work == Work::kBandSum || work == Work::kRandomRadial;
+           work == Work::kBandSum || work == Work::kRandomRadial || work == Work::kGrazing;
   };
   return !cancelled_ &&
          ((pending_ && relevant(*pending_)) || (worker_.valid() && worker_epoch_ == epoch_ && relevant(active_work_)));
@@ -379,8 +396,7 @@ void AnalyzeRuntime::Request(Work work) {
     ready_ = band_complete_ = terrain_complete_ = false;
   }
   // Cursor work coalesces behind orthogonal work, never cancelling/starving BandSum.
-  if (ticket_ && (work == Work::kTrace || (active_work_ != Work::kBandSum && active_work_ != Work::kTerrain &&
-                                           active_work_ != Work::kSphere && active_work_ != Work::kBoundaries))) {
+  if (ticket_ && (work == Work::kTrace || !IndependentWork())) {
     ticket_->RequestStop();
   }
   ++revision_;
@@ -422,6 +438,8 @@ void AnalyzeRuntime::Start() {
   } else if (ready_ && !model_.Curves().boundaries_attempted) {
     // Before Fiber sources can be appended: ordinary curve indices never move.
     work = Work::kBoundaries;
+  } else if (ready_ && GrazingWanted() && !snapshot_->grazing) {
+    work = Work::kGrazing;
   } else if (ready_ && model_.EffectiveSkeleton().family == presenter::Skeleton::kRandom &&
              (!snapshot_->radial || (!snapshot_->radial_initialized && display_.profile != InspectorProfile::kFiber))) {
     work = Work::kRandomRadial;
@@ -450,8 +468,11 @@ void AnalyzeRuntime::Start() {
   const auto model = model_;
   const auto previous = snapshot_;
   const auto ticket = ticket_;
-  status_ =
-      work == Work::kBandSum ? "Computing path density (BandSum); arcs are available" : "Computing literal-path data";
+  // Independent grazing withdrawal discards its completion, so retain the settled path status.
+  if (work != Work::kGrazing) {
+    status_ =
+        work == Work::kBandSum ? "Computing path density (BandSum); arcs are available" : "Computing literal-path data";
+  }
   const bool focus_fiber = display_.profile == InspectorProfile::kFiber;
   const bool spectral = SpectralEnabled();
   const bool enrich_collapsed = display_.collapsed_density || spectral;
@@ -465,8 +486,7 @@ void AnalyzeRuntime::Poll() {
   if (!worker_.valid() || worker_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
     return;
   }
-  const bool orthogonal = active_work_ == Work::kBandSum || active_work_ == Work::kTerrain ||
-                          active_work_ == Work::kSphere || active_work_ == Work::kBoundaries;
+  const bool orthogonal = IndependentWork();
   const bool current = worker_epoch_ == epoch_ && !presenter::QueryTicket::ShouldStop(ticket_.get());
   try {
     const auto result = worker_.get();
@@ -495,6 +515,8 @@ void AnalyzeRuntime::Poll() {
           }
           model_.Adopt(std::move(curves));
           RestoreSelection(model_, cursor);  // Boundary arrival never chooses a piece for the user.
+        } else if (result->work == Work::kGrazing) {
+          snapshot_->grazing = std::move(result->snapshot->grazing);
         } else if (result->work == Work::kBandSum) {
           snapshot_->raster = std::move(result->snapshot->raster);
           band_complete_ = true;
@@ -549,6 +571,11 @@ void AnalyzeRuntime::Poll() {
         curves.boundaries_attempted = true;
         model_.Adopt(std::move(curves));
         RestoreSelection(model_, result_cursor);
+      } else if (active_work_ == Work::kGrazing) {
+        snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
+        auto failed = std::make_shared<presenter::GrazingOverlay>();
+        failed->incomplete = true;
+        snapshot_->grazing = std::move(failed);
       } else if (active_work_ == Work::kBandSum) {
         snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
         snapshot_->raster.error = LUMICE_ERR_UNKNOWN;
@@ -629,6 +656,12 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     presenter::QueryInspectorBoundaries(input, manifold, curves, ticket.get());
     model.Adopt(std::move(curves));
     out.model = std::move(model);
+    out.snapshot = std::move(next);
+    return out;
+  }
+  if (work == Work::kGrazing) {
+    next->grazing = std::make_shared<presenter::GrazingOverlay>(
+        presenter::QueryInspectorGrazing(input, manifold, model.Curves(), ticket.get()));
     out.snapshot = std::move(next);
     return out;
   }
@@ -1245,6 +1278,15 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
       (edit.kind == Kind::kActiveEvent ? display_.active_event : display_.hovered_event) = valid ? edit.index : -1;
       break;
     }
+    case Kind::kEntryGrazing:
+    case Kind::kExitGrazing:
+      if (edit.enabled && presenter::InspectorGrazingUnavailable(input_, model_)) {
+        break;
+      }
+      (edit.kind == Kind::kEntryGrazing ? display_.entry_grazing : display_.exit_grazing) = edit.enabled;
+      WithdrawGrazing();
+      Start();
+      break;
     case Kind::kCorridorWalls:
       display_.corridor_walls = edit.enabled;
       break;

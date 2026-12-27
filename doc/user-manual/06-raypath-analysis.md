@@ -66,6 +66,20 @@ Render workspace do not inherit it. Ordinary stationary clicks on visible arcs
 select native nodes; an empty-sky click queries an independent 3D Fiber. These
 path picks require an inspectable single-crystal selection and do not move the ROI.
 
+Sun **Entry Grazing** and **Exit Grazing** are separate, default-off items in
+**Layers** and the Inspector's **Overlays** menu. They share eligibility and state:
+an entry/exit path with at least two faces and a Q² reference with exactly two free
+axes (Column or Lowitz). Green solid entry and orange dash-dot exit remain
+independent of Arc Curves. They are read-only optical limits that **ignore finite
+aperture**, allow partial reflections and imply no ray, flux or Profile. They never
+intercept ordinary arc/sky picks, Point marker drags or Alt/Option ROI placement.
+Parallel slab limits coincide and appear under Entry only. Unsupported contexts
+explain disabled items; Lamp stays discovery-only. Computation starts on demand,
+stops when both toggles or the last display host close, and rejects old
+path/skeleton/generation completions. A pending/incomplete/none-sampled legend and
+per-member Diagnostics describe the finite search; no segments is not proof of
+absence. Hiding a layer preserves the current Inspector selection and plots.
+
 The AnalysisList presents path identity, energy share, cumulative share and uncertainty.
 P/B/D grouping merges physically equivalent paths; it does not change their total
 energy. The filter editor's similarly named bits mean label equivalence, which can

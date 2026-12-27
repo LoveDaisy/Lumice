@@ -55,6 +55,8 @@ TEST(InspectorOverlayCommands, EveryExistingIdentityKeepsItsDefaultAndTargetsOnl
     { Kind::kTirMarkers, "tir_markers", "TIR Markers", false },
     { Kind::kLayer, "tir_arcs", "TIR Arcs", true },
     { Kind::kCorridorWalls, "corridor_walls", "Corridor Walls", false },
+    { Kind::kEntryGrazing, "entry_grazing", "Entry Grazing", false },
+    { Kind::kExitGrazing, "exit_grazing", "Exit Grazing", false },
     { Kind::kOpticalBounds, "optical_bounds", "Optical Bounds", false },
     { Kind::kSphereContours, "contours", "Contours", true },
     { Kind::kSphereTir, "tir", "TIR", true },
@@ -78,6 +80,30 @@ TEST(InspectorOverlayCommands, EveryExistingIdentityKeepsItsDefaultAndTargetsOnl
     EXPECT_EQ(edit->kind, value.kind);
     EXPECT_EQ(edit->enabled, !value.selected);
   }
+}
+
+TEST(InspectorOverlayCommands, GrazingKeysSurviveOmissionReorderingAndDisabledRows) {
+  gui::InspectorDisplay display;
+  const lumice::presenter::AnalyzeViewModel model;
+  display.exit_grazing = true;
+  std::array<gui::components::Command, 3> rows{ overlays::Describe(Kind::kExitGrazing, display, model),
+                                                overlays::Describe(Kind::kLayer, display, model),
+                                                overlays::Describe(Kind::kEntryGrazing, display, model) };
+  const auto less = [](const auto& a, const auto& b) { return std::string_view(a.key) < b.key; };
+  std::sort(rows.begin(), rows.end(), less);
+  do {
+    const gui::components::Rows<gui::components::Command> offered{ rows.data(), rows.size() };
+    ASSERT_TRUE(overlays::Edit("entry_grazing", offered));
+    EXPECT_EQ(overlays::Edit("entry_grazing", offered)->kind, Kind::kEntryGrazing);
+    EXPECT_TRUE(overlays::Edit("entry_grazing", offered)->enabled);
+    EXPECT_EQ(overlays::Edit("exit_grazing", offered)->kind, Kind::kExitGrazing);
+    EXPECT_FALSE(overlays::Edit("exit_grazing", offered)->enabled);
+    EXPECT_EQ(overlays::Edit("tir_arcs", offered)->kind, Kind::kLayer);
+  } while (std::next_permutation(rows.begin(), rows.end(), less));
+  const auto exit = overlays::Describe(Kind::kExitGrazing, display, model, nullptr, false, "Not Q^2");
+  EXPECT_STREQ(exit.reason, "Not Q^2");
+  EXPECT_FALSE(overlays::Edit("exit_grazing", { &exit, 1 }));
+  EXPECT_FALSE(overlays::Edit("entry_grazing", { &exit, 1 }));
 }
 
 TEST(InspectorOverlayCommands, DistinctCanvasControlsKeepTheirOwnStateAndExplicitEditKinds) {

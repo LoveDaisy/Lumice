@@ -126,6 +126,17 @@ const char* TirName(int status) {
   }
 }
 
+LUMICE_AnalyzeAxisLaw AxisLawFromScene(const LUMICE_CrystalParam& ensemble) {
+  const auto convert = [](const LUMICE_Distribution& axis) {
+    // The scene sampler treats zero width as constant. Analyze requires that
+    // atom explicitly; a zero-width stochastic law is not a continuous density.
+    return LUMICE_AnalyzeDistribution{ axis.spread == 0 ? LUMICE_DIST_NO_RANDOM : axis.type, axis.center, axis.spread };
+  };
+  LUMICE_AnalyzeAxisLaw law{ convert(ensemble.azimuth), convert(ensemble.zenith), convert(ensemble.roll) };
+  law.latitude.center = 90.0f - ensemble.zenith.center;
+  return law;
+}
+
 SkeletonChoice RecommendSkeleton(const LUMICE_AnalyzeAxisLaw& law) {
   // Deliberately conservative, threshold-free preset hint, NOT a concentration
   // classifier: canonical latitude centers select a reference; custom centers
@@ -452,13 +463,12 @@ LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const L
   }
   const auto* law = next.dimension == 1 ? (family_options ? family_options->density_law : nullptr) :
                                           (caustic_options ? caustic_options->density_law : nullptr);
-  const auto matches = [](const LUMICE_AnalyzeDistribution& density, const LUMICE_Distribution& axis, bool latitude) {
-    return density.type == axis.type && density.center == (latitude ? 90.0f - axis.center : axis.center) &&
-           density.spread == axis.spread;
+  const auto scene_law = AxisLawFromScene(ensemble);
+  const auto matches = [](const LUMICE_AnalyzeDistribution& density, const LUMICE_AnalyzeDistribution& axis) {
+    return density.type == axis.type && density.center == axis.center && density.spread == axis.spread;
   };
-  const bool shared_law =
-      !law || (matches(law->azimuth, ensemble.azimuth, false) && matches(law->latitude, ensemble.zenith, true) &&
-               matches(law->roll, ensemble.roll, false));
+  const bool shared_law = !law || (matches(law->azimuth, scene_law.azimuth) &&
+                                   matches(law->latitude, scene_law.latitude) && matches(law->roll, scene_law.roll));
   std::vector<SkyDistinctMember> members;
   if (shared_law) {
     error = ExpandSkyDistinctMembers(ensemble, faces, symmetry, members);

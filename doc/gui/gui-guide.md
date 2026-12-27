@@ -286,6 +286,13 @@ The preview is also the camera's pointing surface. Dragging with the **left** bu
 
 Analyze v2 uses the main MC picture for discovery and ROI selection. Choose a path
 in AnalysisList and use **Inspect Path** for the separate, shared-cursor Inspector.
+Sun **Layers** and Inspector **Overlays** share default-off **Entry Grazing** and
+**Exit Grazing** for paths with entry/exit faces and a two-free-axis reference
+(Column or Lowitz). Green solid entry and orange dash-dot exit are read-only
+optical limits that ignore finite aperture, allow partial reflections and imply
+no ray, flux or Profile. Disabled items explain unsupported contexts; Lamp keeps
+its discovery-only boundary. Tracing is lazy and cancellable, with per-member
+sampled coverage in Diagnostics.
 The former class-map window and its coupled camera are retired; see the
 [current interaction boundary](analyze-interaction-contract.md) and [Inspector guide](path-inspector.md).
 
