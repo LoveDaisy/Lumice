@@ -12,7 +12,7 @@ import pytest
 
 from test.e2e._divergent_cases import lamp_scene
 from test.e2e._parity_metrics import _block_mean
-from test.e2e.capi_runner import run_scene_capi_buffered
+from test.e2e.capi_runner import run_scene_capi_buffered, run_scene_sequence_capi_buffered
 
 _GPU = "metal" if platform.system() == "Darwin" else "cuda"
 _AVAILABLE = platform.system() == "Darwin" or (
@@ -823,6 +823,66 @@ def test_lamp_mixture_adaptive_moments(backend, n, tmp_path):
     assert y == pytest.approx(np.dot(moments, corrections), rel=.0006)
     assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=2e-4)
     print(f"moments backend={backend} n={n} counts={counts} uncorrected={moments} Y={y} emitted={result.emitted_energy}")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("bright_roots", [1, 8])
+@pytest.mark.parametrize("dispatch", ["default", 8192, "single"])
+def test_lamp_mixture_rare_bright_batches(backend, bright_roots, dispatch, tmp_path, monkeypatch):
+    """A dark majority cannot hide a rare entry rounded to zero in each batch."""
+    n = 65539 * bright_roots
+    doc = _mixture_scene(n, [(1, 65538, 5), (2, 1, 2)])
+    doc["crystal"][1]["axis"]["zenith"] = 0
+    expected = bright_roots * _parallel_side_y(height=2) / 6
+    if dispatch == "default":
+        monkeypatch.delenv("LUMICE_DISPATCH_RAY_NUM", raising=False)
+    else:
+        monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", str(n if dispatch == "single" else dispatch))
+    result = _run(doc, tmp_path / "rare.json", backend, 1847,
+                  num_workers=1, preserve_dispatch_env=True)
+    y = result.flt_buf[:, :, 1].sum(dtype=float)
+    print(f"rare bright backend={backend} roots={bright_roots} dispatch={dispatch} Y={y:.12g} expected={expected:.12g}")
+    assert result.emitted_energy == n
+    assert y > 0
+    # Only 1–8 bright roots: these integral estimates are noisy. The
+    # physical scale is independent; deterministic one-root equality below
+    # and the native allocation log check separately pin batch accounting.
+    assert y == pytest.approx(expected, rel=.35)
+    assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=2e-4)
+    assert result.anchor_l99_sky == pytest.approx(y * 2048, rel=2e-4)
+    if backend != "legacy":
+        counts = [int(re.search(r"roots=(\d+)", line)[1]) for line in result.log_lines
+                  if "lamp transmission mask=" in line]
+        assert sum(counts) == bright_roots
+    if bright_roots == 1 and dispatch != "single":
+        # The dark sibling never consumes an integral draw. Exactly one bright
+        # root therefore uses the same sample, regardless of dispatch boundaries.
+        monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", str(n))
+        reference = _run(doc, tmp_path / "single.json", backend, 1847,
+                         num_workers=1, preserve_dispatch_env=True)
+        assert reference.emitted_energy == n
+        np.testing.assert_array_equal(result.flt_buf, reference.flt_buf)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_lamp_mixture_remainder_resets_on_scene_change(backend, tmp_path, monkeypatch):
+    monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "8192")
+    paths = []
+    for i, share in enumerate((65538, 65537)):
+        # Each scene independently rounds the bright share down to zero.
+        # Leaking the first scene's remainder would deal the second one a root.
+        doc = _mixture_scene(32768, [(1, share, 5), (2, 1, 2)])
+        doc["crystal"][1]["axis"]["zenith"] = 0
+        path = tmp_path / f"scene-{i}.json"
+        path.write_text(json.dumps(doc))
+        paths.append(str(path))
+    result = run_scene_sequence_capi_buffered(paths, backend=backend, sim_seed=1847,
+                                             num_workers=1, preserve_dispatch_env=True)
+    assert result.routed_backend == backend and not result.fell_back
+    assert result.emitted_energy == 32768
+    np.testing.assert_array_equal(result.flt_buf, 0)
 
 
 @pytest.mark.slow

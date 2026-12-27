@@ -295,7 +295,8 @@ class Simulator {
                                         std::shared_ptr<const RaypathColorConfig> raypath_color,
                                         const WlParam& wl_param, float emitted_weight, size_t ray_num,
                                         uint64_t generation, const RayAllocationSnapshot* ray_alloc,
-                                        RayAllocationTally* tally_out);
+                                        RayAllocationTally* tally_out,
+                                        std::vector<std::vector<double>>& ray_alloc_carry);
 
   // scrum-312 (third-clock drain): for SupportsThirdClockDrain() backends the
   // device XYZ accumulator persists across per-batch sessions; this window holds

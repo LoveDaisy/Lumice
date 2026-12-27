@@ -3488,7 +3488,15 @@ LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
     // corrections come from the one resolver; the corrections travel to the
     // gen / transit kernels as a per-dispatch scalar (both are per-ci dispatches).
     size_t crystal_cnt = ms_info.setting_.size();
-    std::vector<double> carry(crystal_cnt, 0.0);
+    std::vector<double> local_carry(crystal_cnt, 0.0);
+    auto* lamp_carry = impl_->spec.scene->light_source_.lamp_ ? impl_->spec.lamp_ray_alloc_carry : nullptr;
+    if (lamp_carry) {
+      lamp_carry->resize(impl_->spec.scene->ms_.size());
+      if ((*lamp_carry)[impl_->ms_idx].size() != crystal_cnt) {
+        (*lamp_carry)[impl_->ms_idx].assign(crystal_cnt, 0.0);
+      }
+    }
+    auto& carry = lamp_carry ? (*lamp_carry)[impl_->ms_idx] : local_carry;
     const auto deal = DealLayerRays(impl_->spec.scene->ray_allocation_, ms_info,
                                     impl_->spec.ray_alloc != nullptr ? &impl_->spec.ray_alloc->q[impl_->ms_idx] : nullptr,
                                     total_ray_num, carry, first_ms);

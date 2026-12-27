@@ -2290,6 +2290,7 @@ struct CudaTraceBackend::Impl {
   // each entry sized to that layer's crystal_cnt. Mirrors simulator.cpp:830
   // ray_alloc_carry[mi]. Cleared per BeginSession.
   std::vector<std::vector<double>> ray_alloc_carry_;
+  std::vector<std::vector<double>>* lamp_ray_alloc_carry_ = nullptr;
 
   // Session-level exit pool.
   ExitRayRecord* d_exit_ = nullptr;
@@ -2736,6 +2737,7 @@ void CudaTraceBackend::Impl::ClearSession() {
   lat_attempts_ci_start_ = 0;
 
   ray_alloc_carry_.clear();
+  lamp_ray_alloc_carry_ = nullptr;
   poly_cnt_ = 0;
   tri_cnt_ = 0;
   h_exit_count_ = 0;
@@ -4224,6 +4226,7 @@ void CudaTraceBackend::Impl::PrepareBatch(const SessionSpec& spec) {
   scene_ = spec.scene;
   render_ = spec.renders.empty() ? nullptr : spec.renders[0];
   ray_alloc_ = spec.ray_alloc;
+  lamp_ray_alloc_carry_ = spec.scene->light_source_.lamp_ ? spec.lamp_ray_alloc_carry : nullptr;
   wl_ = spec.wl;
 
   assert(!rng_seeded_ || spec.seed == 0 || spec.seed == rng_seeded_seed_);
@@ -4595,10 +4598,11 @@ CudaTraceBackend::Impl::LayerExecution CudaTraceBackend::Impl::PrepareLayer(size
   // the host-roots fallback applies the same multiply on the host. carry is
   // per-(layer) persistent across batches (largest-remainder), mirroring the
   // legacy simulator's ray_alloc_carry[mi].
-  if (ray_alloc_carry_.size() < n_ms_layers_) {
-    ray_alloc_carry_.resize(n_ms_layers_);
+  auto& layer_carry = lamp_ray_alloc_carry_ ? *lamp_ray_alloc_carry_ : ray_alloc_carry_;
+  if (layer_carry.size() < n_ms_layers_) {
+    layer_carry.resize(n_ms_layers_);
   }
-  auto& carry = ray_alloc_carry_[ms_layer_idx_];
+  auto& carry = layer_carry[ms_layer_idx_];
   if (carry.size() != crystal_cnt) {
     carry.assign(crystal_cnt, 0.0);
   }

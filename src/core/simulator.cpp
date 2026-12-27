@@ -695,9 +695,15 @@ void Simulator::Run() {
             deliver_tally();
             return false;
           }
+          // Commit a Lamp deal only after the backend succeeds. A failed batch
+          // is replayed on CPU and must not advance the shared remainder twice.
+          auto lamp_carry = config.light_source_.lamp_ ? ray_alloc_carry : std::vector<std::vector<double>>{};
           try {
             SimulateOneWavelengthWithBackend(*backend, config, *batch.renders_, batch.raypath_color_, wl_param,
-                                             emitted_weight, sub_ray_num, generation, ray_alloc, tally_out);
+                                             emitted_weight, sub_ray_num, generation, ray_alloc, tally_out, lamp_carry);
+            if (config.light_source_.lamp_) {
+              ray_alloc_carry = std::move(lamp_carry);
+            }
             deliver_tally();
             return true;
           } catch (const BackendUnavailableError& e) {
@@ -1564,7 +1570,8 @@ void Simulator::SimulateOneWavelengthWithBackend(TraceBackend& backend, const Sc
                                                  std::shared_ptr<const RaypathColorConfig> raypath_color,
                                                  const WlParam& wl_param, float emitted_weight, size_t ray_num,
                                                  uint64_t generation, const RayAllocationSnapshot* ray_alloc,
-                                                 RayAllocationTally* tally_out) {
+                                                 RayAllocationTally* tally_out,
+                                                 std::vector<std::vector<double>>& ray_alloc_carry) {
   ILOG_TRACE(logger_, "Run(backend): ray({}), wl({:.1f},{:.2f})", ray_num, wl_param.wl_, wl_param.weight_);
 
   if (ray_num == 0 || scene.ms_.empty()) {
@@ -1582,6 +1589,9 @@ void Simulator::SimulateOneWavelengthWithBackend(TraceBackend& backend, const Sc
   // `effective_seed_` for a plain Run() (== `seed_` when that is set, so the determinism
   // contract is unchanged), a derived one for a continued Run() (see Run()'s entry).
   SessionSpec spec{ &scene, {}, wl_param, session_seed_, std::move(raypath_color), ray_num, ray_alloc };
+  if (scene.light_source_.lamp_) {
+    spec.lamp_ray_alloc_carry = &ray_alloc_carry;
+  }
   spec.renders.reserve(renders.size());
   for (const auto& r : renders) {
     spec.renders.push_back(&r);

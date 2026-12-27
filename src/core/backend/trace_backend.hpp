@@ -247,6 +247,10 @@ struct SessionSpec {
   // zero-cost path). Non-owning like `scene`: the Simulator holds the snapshot
   // for the batch that Loaded it, which outlives the session.
   const RayAllocationSnapshot* ray_alloc = nullptr;
+  // Lamp physics batches borrow the Simulator's per-layer allocation remainder.
+  // It outlives BeginSession/EndSession batches and resets on generation changes
+  // and new Runs. Null keeps standalone backend sessions and Sun allocation local.
+  std::vector<std::vector<double>>* lamp_ray_alloc_carry = nullptr;
 };
 
 // -----------------------------------------------------------------------------
