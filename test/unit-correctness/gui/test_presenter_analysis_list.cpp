@@ -72,16 +72,17 @@ std::shared_ptr<AnalysisListPayload> ExcludePayload(std::uint8_t symmetry = 3) {
   return payload;
 }
 
-TEST(PresenterAnalysisList, ProgressNeedsIntentAndAnObservationOfCompletion) {
-  for (const auto observed :
-       { std::optional<int>{}, std::optional<int>{ LUMICE_LIFECYCLE_RUNNING },
-         std::optional<int>{ LUMICE_LIFECYCLE_COMPLETED }, std::optional<int>{ LUMICE_LIFECYCLE_IDLE } }) {
-    EXPECT_FALSE(AnalysisListInProgress(false, observed));
+TEST(PresenterAnalysisList, ProgressEndsOnlyWhenTheOwnedResultSettles) {
+  EXPECT_TRUE(AnalysisListInProgress(true, AnalysisRunStatus::kRunning));
+  EXPECT_FALSE(AnalysisListInProgress(false, AnalysisRunStatus::kRunning));
+  for (const bool started : { false, true }) {
+    EXPECT_TRUE(AnalysisListInProgress(started, AnalysisRunStatus::kStopping));
+    for (const auto terminal :
+         { AnalysisRunStatus::kNotStarted, AnalysisRunStatus::kStopped, AnalysisRunStatus::kCompleted,
+           AnalysisRunStatus::kFailed, AnalysisRunStatus::kInterrupted }) {
+      EXPECT_FALSE(AnalysisListInProgress(started, terminal));
+    }
   }
-  EXPECT_TRUE(AnalysisListInProgress(true, std::nullopt));
-  EXPECT_TRUE(AnalysisListInProgress(true, LUMICE_LIFECYCLE_RUNNING));
-  EXPECT_FALSE(AnalysisListInProgress(true, LUMICE_LIFECYCLE_COMPLETED));
-  EXPECT_FALSE(AnalysisListInProgress(true, LUMICE_LIFECYCLE_IDLE));
 }
 
 TEST(PresenterAnalysisList, OnlyStrictlyNewGenerationAdoptsAndClearsSelection) {

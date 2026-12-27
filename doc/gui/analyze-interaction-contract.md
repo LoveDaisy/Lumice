@@ -27,7 +27,15 @@ coverage and uncertainty limits.
   loaded MC picture (`sim_state == kDone`); a new or modified scene must Run first
   (or Revert its edits). A busy slot remains Stop. ROI changes and repeated Analyze
   runs do not modify the MC lifecycle. The host owns the MC discovery run and stop
-  handshake. Display changes, row selection and Inspector opening are not Run.
+  handshake. Producer completion keeps Run, Continue and document replacement
+  unavailable until the same capture epoch drains and its final immutable table
+  read succeeds. A failed final read or superseding run ends the busy state with
+  an explicit failed/interrupted label, preserving the last successful partial
+  table. Table and CSV share that status, including when no result arrived. Stop
+  stays asynchronous and settles its final partial read before releasing the gate.
+  A successful Stop before the first result says stopped with no result available;
+  a read error or natural completion without a result still says failed.
+  Display changes, row selection and Inspector opening are not Run.
 - The main canvas has independent MC Image (default on), Path Density (on-demand
   BandSum), Arc Curves, Blur Band and Dispersion layers. MC and Density together
   use a 25% / 75% blend; both off leaves dark sky with the enabled vector layers.

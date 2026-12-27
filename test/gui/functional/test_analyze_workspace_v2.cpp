@@ -37,6 +37,7 @@
 #include "include/lumice_render.h"
 #include "presenter/analysis_list.hpp"
 #include "presenter/entry_editor_presenter.hpp"
+#include "support/server_poller_test_peer.hpp"
 #include "test_gui_shared.hpp"
 
 namespace {
@@ -78,10 +79,14 @@ struct WorkspaceProbe {
   bool capture_text = false;
   bool picker_latch_on_release = false;
   std::string text;
+  std::function<void()> settlement_tick;
 };
 WorkspaceProbe g_probe;
 
 void DrawFixture(ImGuiTestContext*) {
+  if (g_probe.settlement_tick) {
+    g_probe.settlement_tick();
+  }
   // Floating geometry belongs to this scene. The input harness may move a tool
   // aside to expose another item; that position must not clip later cases.
   if (g_probe.park_inspector && gui::g_state.analysis.inspector_open && ImGui::FindWindowByName("Path Inspector")) {
@@ -158,6 +163,7 @@ struct WorkspaceCleanup {
   ImGuiTestContext* ctx;
   ~WorkspaceCleanup() {
     g_probe.capture_text = false;
+    g_probe.settlement_tick = {};
     g_frame_observer = {};
     if (ImGui::GetCurrentContext()->LogEnabled) {
       ImGui::LogFinish();
@@ -524,6 +530,19 @@ bool CaretVisible(ImGuiTestContext* ctx, const char* ref) {
                        [&](const auto& v) { return glyph.Contains(v.pos) && v.uv.x == uv.x && v.uv.y == uv.y; }) >= 3;
 }
 
+struct FrameAnalysisSource : gui::AnalysisRunSource {
+  std::optional<LUMICE_DrainResult> drain = LUMICE_DrainResult{ 40, 41 };
+  std::shared_ptr<const pres::AnalysisListPayload> result;
+  int reads = 0;
+  bool busy_during_read = false;
+  std::optional<LUMICE_DrainResult> Drain() override { return drain; }
+  std::shared_ptr<const pres::AnalysisListPayload> Read() override {
+    ++reads;
+    busy_during_read = gui::g_state.analysis_run_in_progress;
+    return result;
+  }
+};
+
 bool FinishedAnalysis() {
   LUMICE_SimLifecycleResult lifecycle{};
   LUMICE_DrainResult drain{};
@@ -639,9 +658,213 @@ bool CheckStoppedAnalysis(ImGuiTestContext* ctx) {
          csv.find("# total_rays: " + std::to_string(total) + "\n") != std::string::npos &&
          RenderedText(ctx).find("Analyze stopped: partial results.") != std::string::npos;
 }
+void CheckStopWithoutPayload(ImGuiTestContext* ctx, bool read_error) {
+  StartWorkspace(ctx);
+  const WorkspaceCleanup cleanup{ ctx };
+  SeedMappedScene();
+  auto& state = gui::g_state;
+  state.use_lamp = true;
+  state.sim.infinite = false;
+  state.sim.ray_num_millions = 0.01f;
+  IM_CHECK(StartServer(ctx, true));
+  gui::CaptureAnalysisScene(state, state.analysis.list.BuildRequest(), {}, 41, 10);
+  state.analysis.started = false;
+  state.analysis.list.SetRunStatus(pres::AnalysisRunStatus::kStopping);
+  const char* top_run = "//##TopBar/" ICON_FA_PLAY " Run";
+  ctx->Yield(3);
+  IM_CHECK(!Enabled(ctx, top_run));
+  IM_CHECK(!gui::DoRun(true));
+  // Control the Stop barrier's final read, independent of worker scheduling.
+  // The empty server supplies a real successful present=0 API read.
+  const auto absent = state.analysis.list.ReadEntries(gui::g_server, {});
+  IM_CHECK(absent);
+  IM_CHECK(!absent->info.present);
+  gui::FinishAnalysisRun(state, read_error ? nullptr : absent, true);
+  ctx->Yield(3);
+  const char* status =
+      read_error ? "Analyze final read failed: no result available." : "Analyze stopped: no result available.";
+  IM_CHECK(state.analysis.list.RunStatus() ==
+           (read_error ? pres::AnalysisRunStatus::kFailed : pres::AnalysisRunStatus::kStopped));
+  IM_CHECK(!state.analysis.started);
+  IM_CHECK(!state.analysis_run_in_progress);
+  IM_CHECK(!state.analysis.list.Payload());
+  IM_CHECK(Enabled(ctx, top_run));
+  IM_CHECK(RenderedText(ctx).find(status) != std::string::npos);
+  const auto csv = state.analysis.list.Csv("stopped-before-first-result");
+  IM_CHECK(csv.find(std::string("# run_status: ") + status) != std::string::npos);
+  IM_CHECK(csv.find("# region: none (no result)") != std::string::npos);
+  IM_CHECK(
+      gui::ExportAnalysisResultsCsv(GuiTestTempPath(read_error ? "stop_read_error.csv" : "stop_no_result.csv"), csv));
+  IM_CHECK(CaptureWorkspace(ctx, read_error ? "stop_read_error.png" : "stop_no_result.png"));
+  ctx->ItemClick(top_run);
+  state.dirty = false;
+  IM_CHECK(WaitFor(ctx, [] { return gui::g_state.sim_state == gui::GuiState::SimState::kDone; }, 45));
+  IM_CHECK_EQ(state.analysis.list.Csv("stopped-before-first-result"), csv);
+}
+
 }  // namespace
 
 void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
+  {
+    auto* test =
+        IM_REGISTER_TEST(engine, "analysis_settlement", "stop_without_first_result_releases_run_with_no_result");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) { CheckStopWithoutPayload(ctx, false); };
+  }
+  {
+    auto* test = IM_REGISTER_TEST(engine, "analysis_settlement", "stop_read_error_releases_run_with_failed_status");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) { CheckStopWithoutPayload(ctx, true); };
+  }
+  {
+    auto* test =
+        IM_REGISTER_TEST(engine, "analysis_settlement", "drain_and_final_read_release_actual_run_and_preserve_export");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      IM_CHECK(StartServer(ctx, true));
+      auto& state = gui::g_state;
+      state.sim.infinite = false;
+      state.sim.ray_num_millions = 0.01f;
+      state.analysis.list.SetRegion(pres::AnalysisRegion::kWholeSky);
+      gui::CaptureAnalysisScene(state, state.analysis.list.BuildRequest(), {}, 41, 10);
+      IM_CHECK(gui::AdoptAnalysisSnapshot(state, Payload({ Entry("C0:3-5", 10) })));
+      IM_CHECK(state.analysis.list.ApplyRead(state.analysis.list.Payload()));
+      gui::PreviewSnapshot observation;
+      observation.valid = true;
+      observation.epoch = 41;
+      observation.session_kind = LUMICE_SESSION_ANALYSIS;
+      observation.lifecycle = LUMICE_LIFECYCLE_COMPLETED;
+      FrameAnalysisSource source;
+      source.result = Payload({ Entry("C0:3-5", 10), Entry("C0:3-6", 5, 0, 0, { 3, 6 }) }, 0, 12);
+      g_probe.settlement_tick = [&] { gui::SyncAnalysisRun(state, &observation, source); };
+      ctx->Yield(3);
+      const char* top_run = "//##TopBar/" ICON_FA_PLAY " Run";
+      IM_CHECK(!Enabled(ctx, top_run));
+      IM_CHECK(!gui::DoRun(true));
+      IM_CHECK(!gui::DoRun(false));
+      IM_CHECK(!gui::DoContinue());
+      IM_CHECK(!gui::DoAnalyze());
+      const auto run_item = ctx->ItemInfo(top_run);
+      ctx->MouseMoveToPos(run_item.RectFull.GetCenter());
+      ctx->MouseClick(0);
+      IM_CHECK(state.analysis.started);
+      IM_CHECK_EQ(source.reads, 0);
+      // Input remains responsive while only the consumer/final read is pending.
+      ctx->SetRef(kList);
+      ctx->ItemInputValue(kSearch, "3-5");
+      IM_CHECK_EQ(std::string(state.analysis.search.data()), std::string("3-5"));
+      ctx->ItemInputValue(kSearch, "");
+      const auto csv_pending = state.analysis.list.Csv("pending");
+      IM_CHECK(csv_pending.find("# run_status: Analyze running") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "settlement_pending.png"));
+      source.drain = LUMICE_DrainResult{ 41, 41 };
+      ctx->Yield(3);
+      IM_CHECK_EQ(source.reads, 1);
+      IM_CHECK(source.busy_during_read);
+      IM_CHECK(Enabled(ctx, top_run));
+      IM_CHECK(!state.analysis_run_in_progress);
+      IM_CHECK(state.analysis.list.RunStatus() == pres::AnalysisRunStatus::kCompleted);
+      IM_CHECK(state.analysis.message.empty());
+      IM_CHECK_EQ(state.analysis.list.Payload()->entries.size(), 2u);
+      IM_CHECK(!state.analysis.list.Selection());
+      const auto held = state.analysis.list.Payload();
+      const auto csv = state.analysis.list.Csv("settled");
+      IM_CHECK(csv.find("#1(3-6),") != std::string::npos);
+      IM_CHECK(csv.find("# run_status: Analyze completed.") != std::string::npos);
+      IM_CHECK(gui::ExportAnalysisResultsCsv(GuiTestTempPath("settled.csv"), csv));
+      IM_CHECK(CaptureWorkspace(ctx, "settlement_completed.png"));
+      g_probe.settlement_tick = {};
+      ctx->ItemClick(top_run);
+      state.dirty = false;
+      IM_CHECK(WaitFor(ctx, [] { return gui::g_state.sim_state == gui::GuiState::SimState::kDone; }, 45));
+      IM_CHECK(Enabled(ctx, top_run));
+      IM_CHECK(state.analysis.list.Payload() == held);
+      IM_CHECK_EQ(state.analysis.list.Csv("settled"), csv);
+      IM_CHECK(CaptureWorkspace(ctx, "settlement_replacement_render.png"));
+    };
+  }
+  {
+    auto* test =
+        IM_REGISTER_TEST(engine, "analysis_settlement", "failed_first_final_read_releases_actual_run_with_honest_csv");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      IM_CHECK(StartServer(ctx, true));
+      auto& state = gui::g_state;
+      gui::CaptureAnalysisScene(state, state.analysis.list.BuildRequest(), {}, 41, 10);
+      gui::PreviewSnapshot observation;
+      observation.valid = true;
+      observation.epoch = 41;
+      observation.session_kind = LUMICE_SESSION_ANALYSIS;
+      observation.lifecycle = LUMICE_LIFECYCLE_COMPLETED;
+      FrameAnalysisSource source;
+      source.drain = LUMICE_DrainResult{ 41, 41 };
+      g_probe.settlement_tick = [&] { gui::SyncAnalysisRun(state, &observation, source); };
+      ctx->Yield(3);
+      IM_CHECK_EQ(source.reads, 1);
+      IM_CHECK(source.busy_during_read);
+      IM_CHECK(Enabled(ctx, "//##TopBar/" ICON_FA_PLAY " Run"));
+      IM_CHECK(!state.analysis_run_in_progress);
+      IM_CHECK(!state.analysis.list.Payload());
+      IM_CHECK(state.analysis.list.RunStatus() == pres::AnalysisRunStatus::kFailed);
+      IM_CHECK(RenderedText(ctx).find("Analyze final read failed: no result available.") != std::string::npos);
+      IM_CHECK(state.analysis.list.Csv("failed").find("# run_status: Analyze final read failed") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "settlement_failed_without_payload.png"));
+      g_probe.settlement_tick = {};
+    };
+  }
+  {
+    auto* test = IM_REGISTER_TEST(engine, "analysis_settlement", "completed_observation_keeps_actual_run_disabled");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      IM_CHECK(StartServer(ctx, true));
+      auto& state = gui::g_state;
+      state.analysis.list.SetRegion(pres::AnalysisRegion::kWholeSky);
+      state.analysis.list.SetBudget(1, true);
+      IM_CHECK(gui::DoAnalyze());
+      gui::g_server_poller.Stop();
+      auto snapshot = std::make_shared<gui::PreviewSnapshot>();
+      snapshot->valid = true;
+      snapshot->epoch = state.analysis.capture->epoch;
+      snapshot->session_kind = LUMICE_SESSION_ANALYSIS;
+      snapshot->lifecycle = LUMICE_LIFECYCLE_COMPLETED;
+      // The producer observation is controlled; the real consumer cannot drain an
+      // infinite run. This holds the completion-to-drain window across input frames.
+      gui::ServerPollerTestPeer::Publish(gui::g_server_poller, snapshot);
+      ctx->Yield(3);
+      LUMICE_DrainResult drain{};
+      IM_CHECK_EQ(LUMICE_GetDrainStatus(gui::g_server, &drain), LUMICE_OK);
+      IM_CHECK_EQ(drain.current_epoch, snapshot->epoch);
+      IM_CHECK(drain.drained_epoch != snapshot->epoch);
+      ctx->LogInfo("[settlement] completed epoch=%llu drained=%llu busy=%d run_enabled=%d status=%s", snapshot->epoch,
+                   drain.drained_epoch, state.analysis_run_in_progress, Enabled(ctx, "//##TopBar/" ICON_FA_PLAY " Run"),
+                   state.analysis.list.RunStatusText());
+      IM_CHECK(CaptureWorkspace(ctx, "completed_undrained.png"));
+      IM_CHECK(state.analysis_run_in_progress);
+      IM_CHECK(!Enabled(ctx, "//##TopBar/" ICON_FA_PLAY " Run"));
+      IM_CHECK(!Enabled(ctx, "//##TopBar/" ICON_FA_FORWARD " Continue"));
+      IM_CHECK(!gui::DoRun(true));
+      IM_CHECK(!gui::DoRun(false));
+      IM_CHECK(!gui::DoContinue());
+      IM_CHECK(!gui::DoAnalyze());
+      ctx->ItemClick(kStop);
+      IM_CHECK(WaitFor(ctx, [] { return !gui::g_state.analysis_run_in_progress; }));
+      IM_CHECK(gui::g_state.analysis.list.RunStatus() == pres::AnalysisRunStatus::kStopped);
+      // The Render presenter paints its terminal Stop state on the next frame.
+      // Observe the submitted Run item as well as the settled Analyze state.
+      IM_CHECK(WaitFor(ctx, [&] { return Enabled(ctx, "//##TopBar/" ICON_FA_PLAY " Run"); }));
+      IM_CHECK(CaptureWorkspace(ctx, "settlement_stopped.png"));
+    };
+  }
+
   {
     auto* test =
         IM_REGISTER_TEST(engine, "analyze_workspace_v2", "tir_arcs_and_geometry_walls_share_real_camera_and_cursor");
@@ -2892,6 +3115,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick(kRun);
       IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
       auto& list = gui::g_state.analysis.list;
+      IM_CHECK(Enabled(ctx, "//##TopBar/" ICON_FA_PLAY " Run"));
+      IM_CHECK(CaptureWorkspace(ctx, "sun_completed_run_reenabled.png"));
+      IM_CHECK(gui::ExportAnalysisResultsCsv(GuiTestTempPath("sun_completed.csv"), list.Csv("Sun completed")));
       IM_CHECK(list.Payload());
       IM_CHECK(!list.Payload()->entries.empty());
       const auto generation = list.Payload()->info.snapshot_generation;
@@ -3174,6 +3400,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(list.RunStatus() == pres::AnalysisRunStatus::kCompleted);
       IM_CHECK(SameRowsAsFrame(list.Parameters().symmetry));
       IM_CHECK(RenderedText(ctx).find("Analyze completed.") != std::string::npos);
+      IM_CHECK(Enabled(ctx, "//##TopBar/" ICON_FA_PLAY " Run"));
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_completed_run_reenabled.png"));
+      IM_CHECK(gui::ExportAnalysisResultsCsv(GuiTestTempPath("lamp_completed.csv"), list.Csv("Lamp completed")));
       IM_CHECK(list.Payload());
       IM_CHECK(!list.Payload()->entries.empty());
       IM_CHECK(!list.Payload()->literal_entries.empty());

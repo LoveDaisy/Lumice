@@ -24,6 +24,7 @@
 #include "gui/preview_coordinates.hpp"
 #include "gui/ray_num_domain.hpp"
 #include "gui/raypath_segments.hpp"
+#include "gui/server_poller.hpp"
 #include "gui/sim_state_rules.hpp"
 #include "gui/theme.hpp"
 #include "gui/toolbar_layout.hpp"
@@ -947,6 +948,7 @@ void CaptureAnalysisScene(GuiState& state, const LUMICE_RaypathAnalysisRequest& 
   list.SetReadSymmetry(parameters.symmetry);
   list.SetBudget(parameters.ray_num_millions, parameters.infinite);
   state.analysis.started = true;
+  state.analysis_run_in_progress = true;
   auto capture = std::make_shared<GuiState::RaypathAnalysisSession::Capture>();
   capture->document = static_cast<const SceneDocument&>(state);
   capture->submitted_scene = submitted_scene ? std::move(submitted_scene) : BuildScene(state, SceneIntent::kSimCommit);
@@ -977,6 +979,74 @@ bool AdoptAnalysisSnapshot(GuiState& state, const std::shared_ptr<const presente
   auto next = std::make_shared<presenter::AnalysisListPayload>(*payload);
   next->analyzed_cone_center = state.analysis.analyzed_cone_center;
   return state.analysis.list.Adopt(next);
+}
+
+void FinishAnalysisRun(GuiState& state, const std::shared_ptr<const presenter::AnalysisListPayload>& payload,
+                       bool stopped) {
+  auto& list = state.analysis.list;
+  // Do not replace a good partial table with info-only rows before a read succeeds.
+  // The first result can be this final read; the poller need not have published one.
+  if (payload && payload->info.present) {
+    list.Adopt(payload);
+  }
+  const bool read = payload && payload->info.present && list.ApplyRead(payload);
+  // Stop may precede the first consumed batch. Absence is only expected then;
+  // losing an existing result or completing naturally without one is a failure.
+  const bool stopped_without_result = stopped && payload && !payload->info.present && !list.Payload();
+  list.SetRunStatus(read || stopped_without_result ?
+                        (stopped ? presenter::AnalysisRunStatus::kStopped : presenter::AnalysisRunStatus::kCompleted) :
+                        presenter::AnalysisRunStatus::kFailed);
+  state.analysis.started = false;
+  state.analysis_run_in_progress = false;
+}
+
+void InterruptAnalysisRun(GuiState& state) {
+  state.analysis.list.SetRunStatus(presenter::AnalysisRunStatus::kInterrupted);
+  state.analysis.started = false;
+  state.analysis_run_in_progress = false;
+}
+
+void SyncAnalysisRun(GuiState& state, const PreviewSnapshot* snapshot, AnalysisRunSource& source) {
+  auto& list = state.analysis.list;
+  state.analysis_run_in_progress = presenter::AnalysisListInProgress(state.analysis.started, list.RunStatus());
+  if (!state.analysis.started || !state.analysis.capture ||
+      list.RunStatus() != presenter::AnalysisRunStatus::kRunning || !snapshot || !snapshot->valid) {
+    return;
+  }
+  const auto epoch = state.analysis.capture->epoch;
+  if (snapshot->epoch > epoch || (snapshot->epoch == epoch && snapshot->session_kind != LUMICE_SESSION_ANALYSIS)) {
+    InterruptAnalysisRun(state);
+    return;
+  }
+  if (snapshot->epoch != epoch) {
+    return;
+  }
+  if (snapshot->lifecycle == LUMICE_LIFECYCLE_COMPLETED) {
+    const auto drain = source.Drain();
+    if (!drain) {
+      FinishAnalysisRun(state, {}, false);
+      return;
+    }
+    if (drain->current_epoch > epoch) {
+      InterruptAnalysisRun(state);
+      return;
+    }
+    const LUMICE_SimLifecycleResult lifecycle{ snapshot->lifecycle, epoch, snapshot->session_kind };
+    if (ShouldSelfPause(lifecycle, *drain)) {
+      // Forced final read: a cached partial read at the same generation is not
+      // completion evidence. The busy gate stays closed throughout this read.
+      FinishAnalysisRun(state, source.Read(), false);
+      return;
+    }
+  }
+  const auto held = list.Payload() ? list.Payload()->info.snapshot_generation : 0ULL;
+  if (snapshot->analysis && snapshot->analysis->info.snapshot_generation > held) {
+    const auto next = source.Read();
+    if (next && next->info.present && next->info.snapshot_generation >= snapshot->analysis->info.snapshot_generation &&
+        list.Adopt(next)) {
+      list.ApplyRead(next);
+    }
+  }
 }
 
 static std::optional<presenter::InspectorInput> AnalysisPathInput(const GuiState& state, std::string& reason) {

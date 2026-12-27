@@ -158,6 +158,36 @@ bool BackendFallbackWarningEdge(bool fell_back, bool& warned_latch) {
 }
 
 namespace {
+// All rows and metadata of a read come from one immutable frame. The GUI owns
+// run starts, but check the live epoch around the read as well as the poll epoch.
+class ServerAnalysisRunSource final : public AnalysisRunSource {
+ public:
+  ServerAnalysisRunSource(GuiState& state, LUMICE_Server* server, unsigned long long epoch)
+      : state_(state), server_(server), epoch_(epoch) {}
+  std::optional<LUMICE_DrainResult> Drain() override {
+    LUMICE_DrainResult drain{};
+    return LUMICE_GetDrainStatus(server_, &drain) == LUMICE_OK ? std::optional<LUMICE_DrainResult>{ drain } :
+                                                                 std::nullopt;
+  }
+  std::shared_ptr<const presenter::AnalysisListPayload> Read() override {
+    if (!Matches()) {
+      return {};
+    }
+    auto payload = state_.analysis.list.ReadEntries(server_, state_.analysis.analyzed_cone_center);
+    return Matches() ? payload : nullptr;
+  }
+
+ private:
+  bool Matches() const {
+    LUMICE_SimLifecycleResult lifecycle{};
+    return LUMICE_GetSimLifecycle(server_, &lifecycle) == LUMICE_OK && lifecycle.epoch == epoch_ &&
+           lifecycle.session_kind == LUMICE_SESSION_ANALYSIS;
+  }
+  GuiState& state_;
+  LUMICE_Server* server_;
+  unsigned long long epoch_;
+};
+
 std::future<void> g_stop_future;
 LUMICE_Server* g_stopping_analysis_server = nullptr;
 std::shared_ptr<const GuiState::RaypathAnalysisSession::Capture> g_stopping_analysis_capture;
@@ -181,20 +211,15 @@ void JoinPendingStop() {
     g_stopping_analysis_server = nullptr;
     // This runs on the GUI thread, after the worker/consumer Stop barrier. A
     // retired stop must not publish into a replacement document or capture.
-    LUMICE_SimLifecycleResult lifecycle{};
-    if (capture && server == g_server && capture == g_state.analysis.capture &&
-        LUMICE_GetSimLifecycle(server, &lifecycle) == LUMICE_OK && lifecycle.epoch == capture->epoch &&
-        lifecycle.session_kind == LUMICE_SESSION_ANALYSIS) {
-      LUMICE_ResultFrame* raw_frame = nullptr;
-      if (LUMICE_AcquireResultFrame(server, &raw_frame) == LUMICE_OK && raw_frame) {
-        ResultFramePtr frame(raw_frame);
-        auto payload = std::make_shared<presenter::AnalysisListPayload>();
-        if (LUMICE_FrameGetRaypathAnalysisInfo(frame.get(), 0, &payload->info) == LUMICE_OK && payload->info.present) {
-          AdoptAnalysisSnapshot(g_state, payload);
-          g_state.analysis.list.RefreshEntries(server);
-        }
+    if (capture && server == g_server && capture == g_state.analysis.capture) {
+      LUMICE_SimLifecycleResult lifecycle{};
+      if (LUMICE_GetSimLifecycle(server, &lifecycle) == LUMICE_OK && lifecycle.epoch == capture->epoch &&
+          lifecycle.session_kind == LUMICE_SESSION_ANALYSIS) {
+        ServerAnalysisRunSource source(g_state, server, capture->epoch);
+        FinishAnalysisRun(g_state, source.Read(), true);
+      } else {
+        InterruptAnalysisRun(g_state);
       }
-      g_state.analysis.list.SetRunStatus(presenter::AnalysisRunStatus::kStopped);
     }
   }
 }
@@ -2648,6 +2673,7 @@ class RealEngineSession final : public IEngineSession {
       g_stopping_analysis_server = server_;
       g_stopping_analysis_capture = state_.analysis.capture;
       state_.analysis.list.SetRunStatus(presenter::AnalysisRunStatus::kStopping);
+      state_.analysis_run_in_progress = true;
     }
     state_.analysis.started = false;
     g_stop_inflight.store(true);
@@ -2679,6 +2705,12 @@ void ApplyGuiEffects(GuiState& state, LUMICE_Server* server, const GuiEffects& e
 }
 
 bool DoRun(bool user_initiated) {
+  // Enforce the same admission for direct/automatic callers as for the widgets.
+  // Defer without joining an in-flight Stop on the UI thread.
+  if (presenter::AnalysisListInProgress(g_state.analysis.started, g_state.analysis.list.RunStatus()) ||
+      g_stop_inflight.load() || g_state.run_intent == RunIntent::kStopping) {
+    return false;
+  }
   if (!g_server) {
     return true;
   }
@@ -2854,7 +2886,9 @@ bool DocumentContinuable(const GuiState& state) {
 }
 
 bool DoContinue() {
-  if (!g_server) {
+  if (!CanContinue(g_server != nullptr, g_state.sim_state,
+                   presenter::AnalysisListInProgress(g_state.analysis.started, g_state.analysis.list.RunStatus()),
+                   g_state.run_intent, g_state.server_session_is_analysis, DocumentContinuable(g_state))) {
     return false;
   }
   // Same two joins DoRun opens with, for the same reasons: a Stop may still be draining on the
@@ -2898,7 +2932,11 @@ bool DoAnalyze() {
       WhyCannotRunAnalyze(g_server != nullptr, g_state.sim_state, g_state.analysis_run_in_progress,
                           parameters.region == presenter::AnalysisRegion::kPoint, parameters.cone_center_valid);
   if (blocker != AnalyzeBlocker::kNone) {
-    g_state.analysis.message = AnalyzeBlockerTooltip(blocker);
+    // Busy already has a live Stop/status affordance. Do not leave a transient
+    // rejection message on the settled table after a direct repeated request.
+    if (blocker != AnalyzeBlocker::kBusy) {
+      g_state.analysis.message = AnalyzeBlockerTooltip(blocker);
+    }
     return false;
   }
   // Same reason DoRun joins first: a Stop may still be draining on the background thread, and the
@@ -3285,49 +3323,14 @@ void SyncFromPoller() {
     GUI_LOG_INFO("[GUI] Simulation done");
   }
 
-  // The analysis run's display state, derived the same way and beside it: intent + observation,
-  // every frame, one writer. Analyze has its own server epoch and consumer;
-  // the retained picture and its sim_state still belong to the last render.
+  // Analyze owns its busy gate until the matching consumer drain AND final
+  // immutable read settle. The retained picture still belongs to the last Render.
   {
-    const bool prev_in_progress = g_state.analysis_run_in_progress;
-    g_state.analysis_run_in_progress = presenter::AnalysisListInProgress(
-        g_state.analysis.started, snap && snap->valid &&
-                                          (!g_state.analysis.capture || !g_state.analysis.capture->epoch ||
-                                           snap->epoch == g_state.analysis.capture->epoch) ?
-                                      std::optional<int>{ snap->lifecycle } :
-                                      std::nullopt);
-    if (prev_in_progress && !g_state.analysis_run_in_progress) {
-      GUI_LOG_INFO("[GUI] Raypath analysis finished");
-    }
-    // The result: adopted when its generation is new, ignored otherwise (a carry-forward of the
-    // result already on show is what every poll after the last snapshot carries).
-    // The poller's payload names the result; its entries are read here, on this thread, under
-    // the panel's symmetry — in the same frame as the adoption, so the list is never a frame late.
-    auto& list = g_state.analysis.list;
-    const bool matching = snap && snap->valid && g_state.analysis.capture &&
-                          snap->epoch == g_state.analysis.capture->epoch &&
-                          snap->session_kind == LUMICE_SESSION_ANALYSIS;
-    if (matching && list.RunStatus() == presenter::AnalysisRunStatus::kRunning &&
-        snap->lifecycle == LUMICE_LIFECYCLE_COMPLETED) {
-      LUMICE_DrainResult drain{};
-      const LUMICE_SimLifecycleResult lifecycle{ snap->lifecycle, snap->epoch, snap->session_kind };
-      if (LUMICE_GetDrainStatus(g_server, &drain) == LUMICE_OK && ShouldSelfPause(lifecycle, drain)) {
-        LUMICE_ResultFrame* raw_frame = nullptr;
-        if (LUMICE_AcquireResultFrame(g_server, &raw_frame) == LUMICE_OK && raw_frame) {
-          ResultFramePtr frame(raw_frame);
-          auto final = std::make_shared<presenter::AnalysisListPayload>();
-          if (LUMICE_FrameGetRaypathAnalysisInfo(frame.get(), 0, &final->info) == LUMICE_OK && final->info.present) {
-            AdoptAnalysisSnapshot(g_state, final);
-            list.RefreshEntries(g_server);
-            list.SetRunStatus(presenter::AnalysisRunStatus::kCompleted);
-          }
-        }
-      }
-    }
-    if (matching && list.RunStatus() != presenter::AnalysisRunStatus::kStopping &&
-        list.RunStatus() != presenter::AnalysisRunStatus::kStopped && AdoptAnalysisSnapshot(g_state, snap->analysis)) {
-      g_state.analysis.list.RefreshEntries(g_server);
-      GUI_LOG_VERBOSE("[GUI] SyncFromPoller: analysis result adopted");
+    const bool was_busy = g_state.analysis_run_in_progress;
+    ServerAnalysisRunSource source(g_state, g_server, g_state.analysis.capture ? g_state.analysis.capture->epoch : 0);
+    SyncAnalysisRun(g_state, snap.get(), source);
+    if (was_busy && !g_state.analysis_run_in_progress) {
+      GUI_LOG_INFO("[GUI] {}", g_state.analysis.list.RunStatusText());
     }
   }
 

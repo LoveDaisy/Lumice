@@ -12,6 +12,12 @@ namespace lumice::gui {
 // Observes real worker state without manufacturing it. Holding the publication lock parks
 // PollOnce before GetDrainStatus, which still dereferences the server wrapper after publishing.
 struct ServerPollerTestPeer {
+  // Publish a controlled lifecycle after Stop() has quiesced the real publisher.
+  static void Publish(ServerPoller& poller, std::shared_ptr<const PreviewSnapshot> snapshot) {
+    std::lock_guard<std::mutex> lock(poller.publish_mutex_);
+    poller.StorePublished(std::move(snapshot));
+  }
+
   static std::unique_lock<std::mutex> HoldPublication(ServerPoller& poller) {
     return std::unique_lock<std::mutex>(poller.publish_mutex_);
   }

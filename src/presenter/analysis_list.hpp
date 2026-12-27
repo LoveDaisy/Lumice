@@ -81,9 +81,10 @@ enum class AnalysisExcludeEligibility {
   kFilterClassMismatch
 };
 const char* AnalysisExcludeReason(AnalysisExcludeEligibility eligibility);
-bool AnalysisListInProgress(bool started, std::optional<int> observed_lifecycle);
-
-enum class AnalysisRunStatus { kNotStarted, kRunning, kStopping, kStopped, kCompleted };
+enum class AnalysisRunStatus { kNotStarted, kRunning, kStopping, kStopped, kCompleted, kFailed, kInterrupted };
+// Producer completion alone does not settle the result. The owner changes status
+// only after its matching drain/final read or an explicit terminal failure.
+bool AnalysisListInProgress(bool started, AnalysisRunStatus status);
 
 class AnalysisList {
  public:
@@ -111,6 +112,12 @@ class AnalysisList {
   // Re-read the current server frame under the selected read symmetry. A failed
   // attempt is remembered, leaving the old immutable result and its symmetry intact.
   bool RefreshEntries(LUMICE_Server* server);
+  // One complete immutable read, including Lamp literal rows from the same frame.
+  // Unlike RefreshEntries, this also works before the first poll and always reads,
+  // even when a partial read already used this generation/symmetry.
+  // Null means read failure; non-null with info.present=0 means successful absence.
+  std::shared_ptr<const AnalysisListPayload> ReadEntries(LUMICE_Server* server,
+                                                         const std::array<float, 3>& cone_center) const;
   // Value entry for a completed read (also usable by a future asynchronous adapter).
   // Sun retains text selection; absent text resolves to no selected row. Lamp
   // withdraws selection on generation/symmetry changes and removes absent keys.
