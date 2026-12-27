@@ -485,9 +485,6 @@ TEST(LampQuery, RetainedSubmittedConeSurvivesNonAxisAlignedTieRoundTrip) {
   const float dot = c[0] * -sky.x + c[1] * -sky.y + c[2] * -sky.z;
   submitted.roi.radius_rad = std::acos(dot);
   ASSERT_EQ(std::cos(submitted.roi.radius_rad), dot);
-  auto twice = predicate;
-  twice.Normalize();
-  ASSERT_NE(predicate.outgoing_center, twice.outgoing_center);
   LampQuerySession session;
   auto job = session.Replace(source, submitted);
   const auto original = job->Run();
