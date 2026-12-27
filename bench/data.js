@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798349216883,
+  "lastUpdate": 1798349219455,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "4862cf7c7baf78d7796c6a0874d86d8cf318ab1e",
-          "message": "Merge pull request #792 from LoveDaisy/goal/support-ground-coordinates-for-street-lamps\n\nSupport ground coordinates for street lamps",
-          "timestamp": "2026-12-16T14:45:59+08:00",
-          "tree_id": "6427fc080298b9a8ee4229531192c99b06628849",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/4862cf7c7baf78d7796c6a0874d86d8cf318ab1e"
-        },
-        "date": 1797403770038,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 97.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.1,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 91.5,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "8a1fffc67bf970b8b63206da6c0abcab78fbb2fd",
           "message": "Merge pull request #794 from LoveDaisy/goal/integrate-the-interactive-lamp-scene-editor\n\nIntegrate the interactive Lamp Scene editor",
           "timestamp": "2026-12-16T17:27:53+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.9,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6d505a6bf93c0c113dadd6c374b2673f692fa761",
+          "message": "Merge pull request #902 from LoveDaisy/goal/keep-analyze-busy-until-final-results-settle\n\nKeep Analyze busy until final results settle",
+          "timestamp": "2026-12-27T13:24:17+08:00",
+          "tree_id": "9005145ea812d7ee02c0e0c2bc8e054bf30f46b6",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/6d505a6bf93c0c113dadd6c374b2673f692fa761"
+        },
+        "date": 1798349218752,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 87.5,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.2,
             "unit": "%"
           }
         ]
