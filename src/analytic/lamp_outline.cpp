@@ -578,9 +578,13 @@ class Outline {
           return true;
         }
         double along[3];
-        Cross3(normal, u, along);
+        const double arc = so3::AngleBetween(a, b);
+        const double t = arc > 0 ? std::min(1.0, so3::AngleBetween(a, u) / arc) : 0;
+        for (int q = 0; q < 3; ++q) {
+          along[q] = (1 - t) * curve.nodes[k - 1].tangent[q] + t * curve.nodes[k].tangent[q];
+        }
         const double scale = Norm3(along) * Norm3(tangent);
-        if (scale > 0 && std::fabs(Dot3(along, tangent)) > std::cos(kKinkAngle) * scale) {
+        if (scale > 0 && Dot3(along, tangent) > std::cos(kKinkAngle) * scale) {
           return true;
         }
       }
@@ -589,19 +593,20 @@ class Outline {
   }
 
   bool SharedInterval(const Node& a, const Node& b, const std::vector<Curve>& curves) {
-    double normal[3];
-    Cross3(a.u, b.u, normal);
     for (const auto& curve : curves) {
       bool shared = true;
       // A contact or crossing alone cannot own an interval. Compare both ends
-      // and three interior locations, allowing either direction of traversal.
+      // and three interior locations. Stored tangents follow the field gradient,
+      // independent of walking direction, so opposite domain sides stay distinct.
       for (int i = 0; i <= 4 && shared; ++i) {
         double u[3], tangent[3];
         for (int q = 0; q < 3; ++q) {
           u[q] = (1 - i / 4.0) * a.u[q] + (i / 4.0) * b.u[q];
         }
         so3::Normalize3(u);
-        Cross3(normal, u, tangent);
+        for (int q = 0; q < 3; ++q) {
+          tangent[q] = (1 - i / 4.0) * a.tangent[q] + (i / 4.0) * b.tangent[q];
+        }
         shared = CoveredByCurve(curve, u, tangent);
       }
       if (shared) {

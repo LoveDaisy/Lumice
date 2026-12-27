@@ -220,8 +220,9 @@ both FMA paths; no roundoff-dependent residual is used as a direction.
 Seed coverage alone does not prevent a new walk from re-entering a previously
 traced arc after a gap or kink. For each feature, continuation intervals now
 carry ownership before placement. Both endpoints and three interior body
-positions must match one previous curve with parallel or antiparallel tangent
-before that interval is suppressed. The same spherical-arc distance ruler is
+positions must match one previous curve with the same field-oriented tangent
+before that interval is suppressed. This tangent is independent of walking direction;
+opposite domain sides remain distinct even when their arcs are nearby. The same spherical-arc distance ruler is
 used for seed coverage and interval comparison. Unmatched intervals, including
 novel ends of a partially overlapping walk, remain. Drawing lifts the pen across
 owned intervals, so it cannot bridge across the removed stretch. Vertical sides
