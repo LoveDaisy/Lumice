@@ -39,8 +39,11 @@ world frustum, optionally bounded in depth. The query does not infer a unique
 The selection is the intersection of interval and planes, within the angular ROI.
 `complement` reverses that intersection within the same ROI. `selected` plus
 `complement` therefore recovers `roi`. Matching identities are in original producer
-order, including distinct actual reused placements. Native Density can read their
-positions from the retained producer and hand the same identities to inspection.
+order, including distinct actual reused placements. The optional `identities`
+array is only a producer-order prefix. A capped prefix can omit entire later
+replications or wavelength batches; it is neither the selected mass nor a
+representative sample. Use the complete point traversal below for projection,
+native Density and selecting actual events for inspection.
 A display camera rotation changes only projection bins; it never moves O or
 changes a world selection.
 
@@ -146,3 +149,84 @@ Cancellation is polled every 256 accepted-source records and after reduction.
 Cancelled work cannot publish; no partially accumulated estimates are returned.
 Job/revision identity also fences late complete results across sessions, including
 identical revisions and sources. There is no internal thread or background task.
+
+## Complete bounded point traversal
+
+`LampQueryPointStream` pins one complete immutable `LampQueryResult` and its
+producer. It traverses **every** matching actual event in source order, regardless
+of `identity_limit`, including zero, without resampling or replaying optics.
+Query reduction and traversal share one membership classification: the job's
+once-normalized ROI, the half-open distance interval, inclusive world planes and
+complement within the ROI. The stream retains that exact derived ROI rather than
+normalizing the submitted echo again. Sky display rotation never affects points
+or membership. No sky-atlas mapping is used by the stream.
+
+Each `LampQueryPoint` owns only `{identity, position, sky, b, y}`. `identity`
+is the original `{RunId,event_index}`, suitable for `InspectSelectedLamp` with
+the retained producer and its submitting capture/generation. Position is the
+producer's **float** `b*sky`, in world metres at O=0, exactly as used by plane
+selection. Detail inspection also supplies a double product; its difference from
+the point position is float rounding. `y` is the original linear Y, without
+exposure, density, color or display normalization. Values contain no borrowed
+event/geometry pointers and survive stream/source destruction.
+
+```cpp
+// query is a shared_ptr<const LampQueryResult> from a successful job.
+lumice::LampQueryPointStream stream(query);
+std::array<lumice::LampQueryPoint, 256> points;
+for (;;) {
+  const auto page = stream.Read(query, points.data(), points.size(), 4096, &cancel);
+  if (page.status != lumice::LampPointStatus::kMore &&
+      page.status != lumice::LampPointStatus::kComplete) {
+    break;  // Withdraw the interrupted/obsolete traversal from the consuming view.
+  }
+  // Consume only points[0..page.count); keep the query's source and revision label.
+  if (page.status == lumice::LampPointStatus::kComplete) {
+    break;
+  }
+}
+```
+
+`capacity` must be 1–4096 and the nonnull caller-owned buffer must have at least
+that many elements. `scan_limit` must be 1–65536 (default 65536). Invalid bounds
+throw `invalid_argument` before any cursor/output changes. Each call returns at
+most `capacity` values and examines at most `scan_limit` source events, including
+rejected events; `scanned` reports those examinations. A `kMore` page may be empty:
+continue until `kComplete`, which may itself contain points. Reading again after
+completion returns `kComplete` with zero count and zero scanned. No clipping is
+silent. Across a complete traversal, the sum of `scanned` is the source event
+count and the sum of `count` is the query's selected event count.
+
+Every read supplies the expected query object. A different object, even with
+the same source and revision in another session, returns `kStaleView` with zero
+count/scanned and leaves the cursor intact. This prevents applying an old cursor
+to a new view. An explicitly retained old query remains readable after session
+replacement, cancellation or destruction. Session cancellation fences query jobs,
+not already-complete immutable views. Consumers cancel the old **stream** when
+withdrawing a view. The constructor takes a weak query owner and locks it once;
+expired, fabricated or unsuccessful queries return `kUnavailable`, never a
+successful empty stream. Inspect `query->status` for the original failure reason.
+`LampQueryResult` is default-constructible but cannot be copied, moved or assigned:
+job provenance stays on the original object, exposed by the job only through a
+const shared owner. A mutable fabricated result cannot inherit that provenance.
+
+`Cancel()` is the stream's sole cross-thread operation; `Read` is single-reader
+and callers must finish it before destroying the stream. A caller-owned atomic
+stop flag can also be supplied per call. Cancellation is polled at entry, at
+most every 256 examined records, and before returning a page. Any observed stop
+is latched for that stream, including after the flag is cleared. `kCancelled`
+has zero valid count; discard the output buffer contents and any incomplete
+downstream aggregate. Previously delivered values remain ordinary values, not
+a certificate of a complete selection. A fresh stream starts at the beginning.
+
+The cursor holds one shared query owner, an index and a cancellation flag.
+Construction and reads allocate no event-dependent storage; reads allocate no
+heap memory. Output storage is caller-owned, at most `4096*sizeof(LampQueryPoint)`
+per buffer; the implementation does not retain that buffer. Query/producer
+backing, other cursors/buffers, consumer render targets, allocator overhead and
+stack add separately to RSS. Each examined record does constant work bounded by
+32 planes, with direct event/position access; across pages traversal is O(N),
+including sparse selections. Each new traversal rescans the source. No full-event
+copy, persistent point array, O(N) identity index, bitmap or source-sized cache
+is introduced. This deliberately trades repeat sparse-scan speed for a fixed
+memory bound; consumers may build their own separately budgeted reductions.

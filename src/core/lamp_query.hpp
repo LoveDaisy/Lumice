@@ -76,7 +76,15 @@ struct LampDistanceMass {
 enum class LampQueryStatus { kComplete, kCancelled, kMemoryLimit, kCoverageUnavailable, kSourceIncomplete };
 class LampQueryJob;
 class LampQuerySession;
+class LampQueryPointStream;
 struct LampQueryResult {
+  LampQueryResult() = default;
+  // Job provenance belongs to this object; never transfer it to a mutable copy.
+  LampQueryResult(const LampQueryResult&) = delete;
+  LampQueryResult& operator=(const LampQueryResult&) = delete;
+  LampQueryResult(LampQueryResult&&) = delete;
+  LampQueryResult& operator=(LampQueryResult&&) = delete;
+
   std::shared_ptr<const SelectedLampResult> source;
   LampQueryRequest request;
   uint64_t revision = 0;
@@ -99,7 +107,40 @@ struct LampQueryResult {
  private:
   friend class LampQueryJob;
   friend class LampQuerySession;
+  friend class LampQueryPointStream;
   std::shared_ptr<const uint8_t> token_;
+  SelectedLampRoi roi_;  // The job's once-normalized predicate, not the submitted echo.
+};
+
+// Small owning values, never borrowed events. Position is the producer's float
+// b * sky in world metres at O=0; Y is its original linear contribution.
+struct LampQueryPoint {
+  SelectedLampIdentity identity;
+  divergent::Vec3 position{}, sky{};
+  double b = 0, y = 0;
+};
+enum class LampPointStatus { kMore, kComplete, kCancelled, kUnavailable, kStaleView };
+struct LampPointPage {
+  LampPointStatus status = LampPointStatus::kUnavailable;
+  size_t count = 0, scanned = 0;
+};
+
+// Single-reader cursor with independent cross-thread cancellation. Pins exactly
+// one complete query/source; session replacement does not mutate retained views.
+// Each call must name that exact view, fencing accidental mixed-view consumption.
+class LampQueryPointStream {
+ public:
+  static constexpr size_t kMaxPoints = 4096;
+  static constexpr size_t kMaxScan = 65536;
+  explicit LampQueryPointStream(const std::weak_ptr<const LampQueryResult>& query);
+  LampPointPage Read(const std::shared_ptr<const LampQueryResult>& view, LampQueryPoint* points, size_t capacity,
+                     size_t scan_limit = kMaxScan, const std::atomic<bool>* cancel = nullptr);
+  void Cancel() const { cancelled_.store(true, std::memory_order_relaxed); }
+
+ private:
+  std::shared_ptr<const LampQueryResult> query_;
+  size_t next_ = 0;
+  mutable std::atomic<bool> cancelled_{ false };
 };
 
 // No worker is created here. Run on a caller-owned worker. A job retains its exact
