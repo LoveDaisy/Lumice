@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798332611322,
+  "lastUpdate": 1798332613891,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "b2511578da4d9b390971c79532afd09a801995fa",
-          "message": "Merge pull request #783 from LoveDaisy/goal/trace-q2-corridor-walls-and-internal-tir-arcs\n\nTrace Q2 corridor walls and internal TIR arcs",
-          "timestamp": "2026-12-12T17:38:06+08:00",
-          "tree_id": "0111f54541920372476a227416ae30f37bf60b28",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/b2511578da4d9b390971c79532afd09a801995fa"
-        },
-        "date": 1797068473390,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 120.5,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.7,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.6,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "8d7dc19f10953161fa46d1687cfbff623386e53b",
           "message": "Merge pull request #784 from LoveDaisy/goal/preview-and-pin-per-interface-fresnel-curves-in\n\nPreview and pin per-interface Fresnel factors in Inspector",
           "timestamp": "2026-12-12T19:49:09+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.7,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4490c562b369e9479120e144fca3c3ce52e95975",
+          "message": "Merge pull request #897 from LoveDaisy/goal/restore-filtered-lamp-energy-across-hit-limits\n\nRestore filtered Lamp energy across hit limits",
+          "timestamp": "2026-12-27T08:46:09+08:00",
+          "tree_id": "28a0c559dac1f08c258edf84acebe12a7a78ead8",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/4490c562b369e9479120e144fca3c3ce52e95975"
+        },
+        "date": 1798332613214,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 87.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.7,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95,
             "unit": "%"
           }
         ]
