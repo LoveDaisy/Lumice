@@ -12,6 +12,8 @@ import statistics
 import sys
 from pathlib import Path
 
+from test.e2e.benchmark_cli import BenchmarkResult
+
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
@@ -22,15 +24,19 @@ import local_throughput_gate as lg  # noqa: E402
 gate = importlib.import_module("test.e2e._multi_renderer_throughput")
 
 
-class _FakeResult:
+class _FakeResult(BenchmarkResult):
     def __init__(self, rps, backend):
-        self.multi_rps = rps
-        self.backend = backend
-        self.fell_back = False
-        self.multi_basis = "drain_aligned" if backend != "cpu" else "finite"
+        row = dict(rays_per_sec=rps, backend=backend, fell_back=False,
+                   rate_basis="drain_aligned" if backend != "cpu" else "steady",
+                   active_sec=round(4_500_000 / rps, 3), rays=5_000_000,
+                   workers=12 if backend == "cpu" else 1,
+                   window_sec=round(20971520 / rps, 3),
+                   window_rays=20971520, n_drains_in_window=10)
+        super().__init__(passes={"multi": row})
 
 
-def _run_gate(monkeypatch, tmp_path, ratio, profile=None):
+def _run_gate(monkeypatch, tmp_path, ratio, profile=None, cpu_rate=1e6,
+              backend="metal", single_b_rate=10e6, damage=None):
     """Run the gate with every dual sample at `ratio` x the single arms' rate."""
     calls = []
 
@@ -38,14 +44,17 @@ def _run_gate(monkeypatch, tmp_path, ratio, profile=None):
         name = str(config_path)
         calls.append(name)
         if backend_env is None:
-            return _FakeResult(1.0e6, "cpu")
-        rps = 10.0e6 * ratio if "dual" in name else 10.0e6
-        return _FakeResult(rps, backend_env)
+            return _FakeResult(cpu_rate, "cpu")
+        rps = 10.0e6 * ratio if "dual" in name else (single_b_rate if "single_b" in name else 10e6)
+        result = _FakeResult(rps, backend_env)
+        if damage and len(calls) == 4:
+            result.multi.update(damage)
+        return result
 
     monkeypatch.setattr(gate, "run_benchmark", fake_run)
     monkeypatch.setattr(gate, "write_infinite_variant", lambda path, tmp: path)
     kwargs = {} if profile is None else {"profile": profile}
-    gate.run_dual_renderer_gate(tmp_path, tmp_path, "metal", 1, "unit", **kwargs)
+    gate.run_dual_renderer_gate(tmp_path, tmp_path, backend, 1, "unit", **kwargs)
     return calls
 
 
@@ -136,3 +145,35 @@ def test_each_interleaved_rep_prints_a_machine_readable_triplet(monkeypatch, tmp
         "[unit] rep=2/2 dual_rps=9000000.000000 single_a_rps=10000000.000000 "
         "single_b_rps=10000000.000000",
     ]
+
+
+@pytest.mark.parametrize("cpu_rate", [5e6, 7e6, 12e6, 20e6])
+def test_metal_cpu_gains_alone_cannot_report_a_dual_fallback(monkeypatch, tmp_path, cpu_rate):
+    _run_gate(monkeypatch, tmp_path, 0.95, cpu_rate=cpu_rate)
+
+
+def test_cuda_legacy_sanity_stays_binding(monkeypatch, tmp_path):
+    with pytest.raises(AssertionError, match="floor 2.0"):
+        _run_gate(monkeypatch, tmp_path, 0.95, cpu_rate=7e6, backend="cuda")
+
+
+@pytest.mark.parametrize("ratio,single_b_rate", [(0.84, 8e6), (0.9, 11e6)])
+def test_either_single_arm_can_independently_fail_metal(monkeypatch, tmp_path, ratio, single_b_rate):
+    with pytest.raises(AssertionError, match="second plane costs"):
+        _run_gate(monkeypatch, tmp_path, ratio, single_b_rate=single_b_rate)
+
+
+@pytest.mark.parametrize("damage", [
+    {"rays_per_sec": 0}, {"rays_per_sec": float("nan")},
+    {"rays_per_sec": float("inf")}, {"backend": "cpu"}, {"fell_back": True},
+    {"window_sec": 0}, {"n_drains_in_window": 9}, {"rate_basis": "wall_fallback"},
+    {"window_sec": 2.0}, {"rays_per_sec": 1e12},
+])
+def test_one_invalid_dual_observation_cannot_be_hidden_in_a_median(monkeypatch, tmp_path, damage):
+    with pytest.raises(AssertionError):
+        _run_gate(monkeypatch, tmp_path, 0.95, damage=damage)
+
+
+def test_metal_invalid_legacy_context_still_fails_closed(monkeypatch, tmp_path):
+    with pytest.raises(AssertionError, match="invalid measurement"):
+        _run_gate(monkeypatch, tmp_path, 0.95, cpu_rate=float("nan"))

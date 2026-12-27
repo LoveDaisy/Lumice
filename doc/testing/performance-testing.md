@@ -421,6 +421,87 @@ itself — the act of observing changed the number being observed. Route any new
 around the critical path (sampling, a separate thread, a post-hoc counter), not through it.
 
 
+## Metal D1 and sanity measurements
+
+`test/performance/test_metal_throughput.py` keeps the binding D1 bound: Metal
+must reach **1.0 × real legacy multi-worker CPU** on both
+`ms_multi_crystal_complex_filter` and `ms_multi_crystal_filtered_bd`. The
+CPU denominator is the CLI's `multi` pass (physical-core workers, backend env
+unset), never the auxiliary explicit CPU backend or a single-worker pass.
+
+The old C2 1.5× CPU-relative floor mixed two questions: whether Metal suffered
+a disaster and whether CPU improved. The same problem had already required a
+3.0→1.5 recalibration in d7d761863; PRs #888–890 changed the CPU denominator
+again. That sanity proxy is retired. Direct backend/fallback checks catch
+routing loss, the unchanged 240 s subprocess timeout catches hangs, and D1
+rejects Metal below CPU parity, including catastrophic slowdown. These guards
+fail independently; a good rate cannot hide a fallback or an invalid sample.
+This does not detect every absolute Metal regression that stays above D1.
+The old CPU ratio also could not separate a numerator loss from a denominator
+gain; host-conditioned absolute regression benchmarking is a separate task.
+
+For D1, each scene uses three fixed interleaved pairs, reversing which arm
+runs first on alternate pairs. Metal uses the scene's 200M-ray twin and requires
+`rate_basis=steady` with at least 7 s of active measurement. Legacy retains the
+original finite fixture and requires `steady`; its CLI
+single-worker pass warms the CPU before the genuine multi-worker measurement.
+Only Metal's ray budget changes; crystal,
+filter, renderer and sampling settings stay intact. The previous 2M Metal
+fixture finished below one drain quantum and reported `wall_fallback` or
+`active_short`: those setup-inclusive rates measure short-run latency and
+cannot judge sustained throughput. Ten-drain Metal windows are still too short
+to escape the boost transient on these scenes. A same-machine, five-triple
+interleaved comparison of ten-drain Metal, 200M Metal and the original CPU
+fixture found short-window overstatement even after taking medians. Both Metal
+windows passed parity in that probe; the margin does not establish that short
+windows are safe near 1.0. D1 therefore uses the long window from §1.B.
+The statistic is the ratio of Metal and CPU medians over the three pairs,
+with every row, min/max and CoV printed. No outlier removal,
+performance retry, or threshold adjustment follows an observed red.
+For either finite arm, the total ray count must be a positive integer and
+rate × active time cannot exceed it,
+allowing for CLI rounding. The first observed chunk is excluded by the estimator
+but its count is not printed, so this is an upper-bound check rather than an
+exact reconstruction of the active ray count.
+
+The fixed 200M budget with a 7 s minimum active window is eligible only up to
+roughly 28M rays/s (slightly less after excluding the first chunk). Faster hosts
+can fail measurement validity even when their throughput is healthy. Before
+testing such a host, preselect a larger fixed `METAL_RAYS` in the protocol using
+independent host calibration, leave margin above seven seconds, and reprice the
+three-pair cost against the unchanged 180 s ceiling. Commit and freeze that
+protocol before collecting performance verdicts. Do not retry a short window
+with successively larger budgets or lower the minimum duration to obtain a pass.
+
+Three repetitions reduce isolated timing noise; they do not
+prove an idle-host false-positive rate or resolve clock/thermal drift. Near
+1.0, sampling noise can still cause a red. Record binary/revision, load,
+rate basis, sample dispersion and available clock evidence before attributing
+one to the engine. A busy-host diagnostic is not an idle calibration. The cost
+is six CLI processes per scene rather than two, plus 200M Metal windows.
+The CPU fixture already yields a valid steady window; increasing its budget
+adds cost without evidence of a measurement defect. Existing timeouts still
+apply per invocation. The duration registry prices the repeated work explicitly
+for the macOS rest job, retaining the standard 4×/180 s limits; initial budgets
+project three repetitions from main CI run 52035657940 plus 200M Metal rays
+per invocation. They are cost estimates, not new measured CI baselines or performance
+threshold calibrations.
+
+Metal's dual-renderer gate likewise treats dual/legacy CPU as **context only**:
+its former 2.0× fallback proxy can fail solely because CPU becomes faster.
+Every GPU sample still checks actual Metal routing, no fallback, successful
+exit, finite positive rate and valid whole-drain evidence. Drain-aligned rate,
+exact window ray count and time must agree within the CLI's independent
+0.1 rays/s and 1 ms rounding intervals before aggregation. Both dual/single
+bounds remain binding inside the test: **0.85 over 21 reps** for precise and
+**0.75 over 5 reps** for the `ci` diagnostic profile. The three finite legacy
+samples remain measured and must be valid, though they do not decide Metal performance. CUDA retains
+its existing 2.0× legacy sanity check and sampling protocol. Local scheduled
+log parsing and threshold overrides keep the same contract; caller blocking
+policy and the daily idle checks are unchanged. Measurement-contract failures
+say `invalid measurement` and fail closed before aggregation, separately from
+D1 or dual/single performance assertions. No new skips or xfails are used.
+
 ## Precise throughput gate (local schedule)
 
 The dual-renderer throughput gate requires dual rays/s ≥ **0.85** × each single renderer's
@@ -430,8 +511,9 @@ estimator is calibrated separately for each **reference machine's** noise: Metal
 of medians from 21 interleaved reps; CUDA, whose per-sample CoV is 10–17%, uses a 10% winsorized
 mean of 63 interleaved paired ratios. A GitHub-hosted runner is slower and noisier than either
 reference condition; measured there, the 0.85 gate has read 0.845 and turned green on a re-run
-with nothing changed. So the precise gate does not run on CI. It runs **on the reference machines
-themselves, on a daily schedule**, driven from the Metal reference machine (role names:
+with nothing changed. Hosted CI now deselects the dual gate entirely (PR #643).
+The precise gate runs **on the reference machines themselves, on a daily schedule**,
+driven from the Metal reference machine (role names:
 `machines.md`).
 
 **Two gates, two failure paths.** The same test and statistic run in two profiles, chosen by the
@@ -440,7 +522,7 @@ pytest option `--dual-gate-profile` (default `precise`; the numbers and the reas
 
 | Profile | Threshold × reps | Where | What catches it when red |
 |---|---|---|---|
-| `ci` — disaster floor | **0.75** × 5 | `E2E Slow (macOS ARM64 rest)` phase 2, every PR and every push to `main` or `release/*` | a `Metal dual-renderer throughput (reported, not blocking)` warning annotation on the run; since PR #633 a red here does **not** red the PR (see below) |
+| `ci` — disaster floor | **0.75** × 5 | explicit diagnostic invocations; current CI phase 2 deselects the dual case (PR #643) | the invocation exits nonzero when a bound fails; no hosted CI signal today |
 | `precise` | **0.85**; Metal: 21 ratio-of-median reps; CUDA: 63 reps, 10% winsorized paired-ratio mean | the reference machines, daily (this section) | a `[throughput-gate] <leg> fail` GitHub issue (see "Where to look" below) |
 
 The floor measures the same proposition it always did — against a true ratio of 0.6 it fires with
@@ -451,18 +533,20 @@ GPU contention during the dual arm only (dual/single 0.531 / 0.560 → red; the 
 the load read 0.900 / 0.933 → green). The floor's power figure models within-run variance only;
 two CI runs' median ratios differed by 0.17, which it does not cover.
 
-**Reported, not blocking (since PR #633).** The hosted floor's red used to fail the PR. PR #633
+**Hosted CI history and current boundary.** The hosted floor's red used to fail the PR. PR #633
 (main@1efc673fc) is why it no longer does: a tree that changed only CI/docs read 0.695/0.706 on
 the hosted runner while the same SHA read 0.945/0.965 on the reference machine the same day, so
-the hosted ratio cannot carry a blocking verdict on its own. A hosted red now means: the ratio
-fell below 0.75 on that runner on that day — a signal to look at, not a verdict. The test's own
-asserts (routing, drain alignment, legacy sanity, the ratio) stay hard; only the CI call layer
-stopped merging that exit code into the step's. Three boundaries of the disposition, stated as
-losses rather than fine print:
+the hosted ratio cannot carry a blocking verdict on its own. Since PR #643, the
+workflow deselects the dual case entirely. The `ci` profile remains available for
+explicit diagnostics. The test's own
+asserts (routing, valid drain measurements, the dual/single ratio) stay hard; only the CI call layer
+controls whether it is executed. This correction changes neither selection nor
+blocking policy. Three boundaries remain:
 
 - **General (non-structural) regressions lost their PR-blocking discovery channel.** This ratio
-  was the perf measurement that could red a PR; a slowdown it would have caught now surfaces as
-  the warning annotation, or up to a day later on the scheduled precise gate.
+  was the perf measurement that could red a PR; a dual-specific slowdown outside
+  the parity and heavy-scene D1 checks now surfaces on the scheduled precise gate
+  after merge, with no hosted warning today.
 - **A ratio is not a complete performance guard.** Both arms slowing together leaves the ratio
   unchanged (dual and single lose by the same factor), and the ratio says nothing about absolute
   throughput. Structural correctness — routing, per-renderer planes, the dual ledger — is the

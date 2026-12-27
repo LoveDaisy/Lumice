@@ -22,9 +22,9 @@ at ~1.06× legacy.
 @pytest.mark.slow — needs the release binary; Darwin-only (Metal). ~70 s on the Metal
 reference machine above; measured 278 s on a GitHub-hosted macOS CI runner (PR run
 35169897211) with the precise profile — do not reuse the 70 s figure for CI timeout
-budgeting. CI runs the ``ci`` profile (``--dual-gate-profile=ci``: 0.75 over 5 reps),
-not the numbers above, and since PR #633 its result there is a reported signal,
-not a blocking one — see the shared module's docstring for both whys.
+budgeting. The ``ci`` diagnostic profile remains 0.75 over 5 reps. Hosted CI
+deselects this case since PR #643; the scheduled reference-machine gate keeps
+the precise profile. Caller selection and blocking policy are unchanged.
 """
 
 from __future__ import annotations
