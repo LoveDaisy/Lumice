@@ -3085,6 +3085,125 @@ TEST(PartitionCrystalRayNum, DarkSiblingNeverDealtWhileShareEntryCarriesTheBatch
   EXPECT_DOUBLE_EQ(carry[1], 0.0);
 }
 
+namespace {
+
+// The equal-weight ordering probes: exact shares make the correction branches'
+// carries tie exactly, and the tie-break (index order) decides who receives or
+// donates each batch's marginal ray. The telescoped identity bounds whatever
+// pattern emerges to sub-ray cumulative drift; these tests pin the pattern
+// itself so a future edit that turns it into an anchored bias fails loudly.
+std::vector<unsigned long long> DealShapedSequence(lumice::LampRayAllocation& allocation,
+                                                   const std::vector<float>& weights, size_t ray_num, size_t batches,
+                                                   size_t line) {
+  lumice::MsInfo layer;
+  layer.setting_.resize(weights.size());
+  for (size_t ci = 0; ci < weights.size(); ++ci) {
+    layer.setting_[ci].crystal_proportion_ = weights[ci];
+  }
+  std::vector<unsigned long long> cumulative(weights.size(), 0ULL);
+  for (size_t batch = 0; batch < batches; ++batch) {
+    const auto deal =
+        allocation.Deal(lumice::SceneConfig::RayAllocationMode::kProportional, layer, nullptr, ray_num, line);
+    size_t total = 0;
+    for (size_t ci = 0; ci < weights.size(); ++ci) {
+      total += deal.counts[ci];
+      cumulative[ci] += deal.counts[ci];
+    }
+    EXPECT_EQ(total, ray_num) << "batch " << batch << " dealt " << total << " of " << ray_num;
+  }
+  return cumulative;
+}
+
+}  // namespace
+
+TEST(LampRayAllocation, EqualWeightMarginalGrantsAlternateInsteadOfAnchoring) {
+  lumice::LampRayAllocation allocation;
+  // Odd batches carry exactly one marginal ray per deal. The tie-break hands
+  // the first one to the lower index, which flips the carry states and forces
+  // the next marginal to the other entry: the grant pattern must alternate,
+  // never settle on one entry.
+  size_t first_entry_marginals = 0;
+  size_t second_entry_marginals = 0;
+  lumice::MsInfo layer;
+  layer.setting_.resize(2);
+  layer.setting_[0].crystal_proportion_ = 100.0f;
+  layer.setting_[1].crystal_proportion_ = 100.0f;
+  for (size_t batch = 0; batch < 512; ++batch) {
+    const auto deal = allocation.Deal(lumice::SceneConfig::RayAllocationMode::kProportional, layer, nullptr, 127, 0);
+    EXPECT_EQ(deal.counts[0] + deal.counts[1], 127u) << "batch " << batch;
+    first_entry_marginals += deal.counts[0] > deal.counts[1] ? 1u : 0u;
+    second_entry_marginals += deal.counts[1] > deal.counts[0] ? 1u : 0u;
+  }
+  EXPECT_GT(first_entry_marginals, 0u);
+  EXPECT_GT(second_entry_marginals, 0u);
+  EXPECT_LE(first_entry_marginals > second_entry_marginals ? first_entry_marginals - second_entry_marginals :
+                                                             second_entry_marginals - first_entry_marginals,
+            2u);
+}
+
+TEST(LampRayAllocation, DualSceneShapedDealsKeepEveryEntryWithinOneRayOfItsShare) {
+  lumice::LampRayAllocation allocation;
+  // The dual fixture's exact deal shape at the legacy arm's dispatch grain and
+  // full batch count (156250 x 128 = 20M roots): two equal-weight entries and
+  // one rare entry. Measured realization: both equal entries land on the same
+  // cumulative count, and the rare entry receives its accumulated share
+  // (19980) — a donation monopoly between the equal pair (which batches donate
+  // the rare grant) may exist, but it must never translate into a count gap.
+  const auto cumulative = DealShapedSequence(allocation, { 100.0f, 100.0f, 0.2f }, 128, 156250, 0);
+  EXPECT_EQ(cumulative[0], cumulative[1]);
+  ExpectTracksShare(cumulative, { 100.0f, 100.0f, 0.2f }, 156250ULL * 128);
+}
+
+TEST(LampRayAllocation, PermutedEntryOrderKeepsEveryEntryAtItsShare) {
+  // The same weights in rotated entry order, each rotation its own allocation
+  // (a permuted scene is a different scene generation): per-entry cumulative
+  // must be order-invariant — the identity is position-symmetric, so no
+  // rotation may move an entry more than the sub-ray carry bound from its own
+  // share, and the same weight at two different positions must read the same
+  // count (the equal pair is interchangeable within that bound).
+  const std::vector<std::vector<float>> rotations = {
+    { 100.0f, 100.0f, 0.2f },
+    { 0.2f, 100.0f, 100.0f },
+    { 100.0f, 0.2f, 100.0f },
+  };
+  std::vector<std::vector<unsigned long long>> cumulative_by_rotation;
+  for (const auto& weights : rotations) {
+    lumice::LampRayAllocation allocation;
+    cumulative_by_rotation.push_back(DealShapedSequence(allocation, weights, 128, 4096, 0));
+    ExpectTracksShare(cumulative_by_rotation.back(), weights, 4096ULL * 128);
+  }
+  for (size_t rotation = 1; rotation < rotations.size(); ++rotation) {
+    // Positions of the rare (smallest) weight in the base rotation and this one.
+    const size_t rare_base = std::min_element(rotations[0].begin(), rotations[0].end()) - rotations[0].begin();
+    const size_t rare_here =
+        std::min_element(rotations[rotation].begin(), rotations[rotation].end()) - rotations[rotation].begin();
+    EXPECT_NEAR(static_cast<double>(cumulative_by_rotation[rotation][rare_here]),
+                static_cast<double>(cumulative_by_rotation[0][rare_base]), 1.0)
+        << "rotation " << rotation << ": the rare entry's count moved with its position";
+  }
+}
+
+TEST(LampRayAllocation, DiscreteLinesDealIndependentlyWithoutCrossLineAnchoring) {
+  // Two discrete lines of one allocation, dealt the way the product interleaves
+  // them: each line keeps its own carry set (its own budget here), and each
+  // line's per-entry cumulative tracks that line's share identity — no entry may
+  // be anchored to a spectral line through the shared allocation.
+  lumice::LampRayAllocation allocation;
+  std::vector<unsigned long long> line0(3, 0ULL);
+  std::vector<unsigned long long> line1(3, 0ULL);
+  const std::vector<float> weights = { 100.0f, 100.0f, 0.2f };
+  for (size_t batch = 0; batch < 4096; ++batch) {
+    const auto deal0 = DealShapedSequence(allocation, weights, 128, 1, 0);
+    const auto deal1 = DealShapedSequence(allocation, weights, 64, 1, 1);
+    for (size_t ci = 0; ci < weights.size(); ++ci) {
+      line0[ci] += deal0[ci];
+      line1[ci] += deal1[ci];
+    }
+  }
+  ExpectTracksShare(line0, weights, 4096ULL * 128);
+  ExpectTracksShare(line1, weights, 4096ULL * 64);
+}
+
 namespace lumice {
 TEST(SegmentHistory, SaturationIncludesFinalSlotAndDoesNotReadRecords) {
   RayBuffer source;

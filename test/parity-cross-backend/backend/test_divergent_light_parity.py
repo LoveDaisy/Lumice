@@ -1030,6 +1030,48 @@ def test_lamp_mixture_residual_siblings(backend, tmp_path):
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_lamp_mixture_equal_weight_order_invariance(backend, tmp_path):
+    """Permuting equal-weight entries cannot shift per-entry landed energy.
+
+    The e2e counterpart of the equal-weight deal probes (LampRayAllocation
+    order tests): equal shares make the exact-total correction branches' carries
+    tie exactly and the index-ordered tie-break decides who receives or donates
+    each batch's marginal ray, so this is the sharpest order permutation to
+    check. Each entry carries its own geometry (plate / column), each mixture
+    order is anchored on per-entry independent references — the isolated runs
+    of the same seed — and on the physical entrance-area oracle, in both orders
+    and every seed; the order-discrepancy statistics must stay consistent with
+    zero. A count-level anchor would have to move whole rays per batch to be
+    visible here, and the deal-level identity already bounds that to sub-ray.
+    """
+    n = 16387
+    physical = {1: _parallel_side_y(), 2: _horizontal_column_side_y()}
+    orders = ([(1, 1, 1), (2, 1, 1)], [(2, 1, 1), (1, 1, 1)])
+    expected = (physical[1] + physical[2]) / 2
+    discrepancies = [[], []]
+    for seed in _SEEDS:
+        refs = {}
+        for crystal in (1, 2):
+            isolated = _run(_mixture_scene(n, [(crystal, 1, 1)]), tmp_path / "isolated.json", backend, seed)
+            assert isolated.emitted_energy == n
+            refs[crystal] = isolated.flt_buf[:, :, 1].sum(dtype=float) / n
+        for i, entries in enumerate(orders):
+            result = _run(_mixture_scene(n, entries), tmp_path / "mixture.json", backend, seed)
+            y = result.flt_buf[:, :, 1].sum(dtype=float) / n
+            assert result.emitted_energy == n
+            reference = (refs[1] + refs[2]) / 2
+            assert y == pytest.approx(expected, rel=.025)
+            assert y == pytest.approx(reference, rel=.025)
+            discrepancies[i].append(y - reference)
+            print(f"equal-weight order backend={backend} order={i} seed={seed} "
+                  f"Y/root={y:.12g} isolated-mean={reference:.12g} expected={expected:.12g}")
+    for discrepancy in np.asarray(discrepancies):
+        se = discrepancy.std(ddof=1) / np.sqrt(len(_SEEDS))
+        assert abs(discrepancy.mean()) <= 5 * se + .005 * expected
+
+
+@pytest.mark.slow
 @pytest.mark.skipif(not _AVAILABLE, reason="requires Metal or CUDA")
 def test_lamp_mixture_drain_windows(tmp_path, monkeypatch):
     monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "8192")
