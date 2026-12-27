@@ -70,6 +70,54 @@ class RayAllocationOnline {
 // largest-remainder correction. carry[ci] accumulates fractional remainders across calls,
 // enabling fair allocation for crystals with proportion * ray_num < 1.
 // Caller must ensure carry.size() == proportions.size(). Returns array with exact sum == ray_num.
+//
+// Precision and conservation contract (bound to persistent carry):
+//  - Proportions are normalized in double; the shares a deal hands out sum to
+//    1 up to the double rounding floor, so each deal conserves carry mass as
+//    Σcarry' = Σcarry + (Σshare − 1)·ray_num and Σcarry stays fractional for
+//    any physically reachable run length. (A float sum here made Σshare miss
+//    1 by ~1e-8 relative; with carry kept across batches — LampRayAllocation,
+//    every backend batch loop — that pumped Σcarry by ~1e-4·ray_num/8192 per
+//    deal, drove deficit past the entry count, and starved rare entries.)
+//  - Both correction branches run until the batch total is exactly ray_num;
+//    neither truncates. The deficit branch bounds its partial_sort by the
+//    entry count (no state can form an out-of-bounds iterator) and the
+//    surplus branch reclaims up to each entry's own allocation.
+//  - carry[ci] IS the entry's cumulative deviation quota_i − cum_i (quota_i =
+//    share_i · total_roots over the run), so the telescoped identity
+//      cum_i = share_i · total_roots − carry_i(final)
+//    holds exactly. A deal without surplus keeps every entry within one ray
+//    of its quota: floor remainders are [0, 1), deficit grants land in
+//    (−1, 0), clamped negative dues stay in (−1, 0).
+//  - The surplus branch fires only when entries ahead of their quota were
+//    clamped to zero and their clamped mass exceeds the batch's fractional
+//    mass; it must then hand rays back — possibly several, since the clamped
+//    mass is not capped at one ray. Rays are surrendered one at a time: after
+//    each surrender the candidates are re-ranked by the relative burden the
+//    surrender leaves behind, (carry + 1) / (share · ray_num) with carry the
+//    cumulative-deviation ledger (quota − dealt) as of that moment, and the
+//    next ray goes to the least-burdened candidate. A dominant entry
+//    therefore absorbs consecutive reclaims (each surrendered ray raises its
+//    burden by only 1/(share·ray_num)), while an entry dealt a fraction of a
+//    ray per batch jumps past burden 1 with the first ray it gives up and is
+//    not retaken while a larger-share entry remains less burdened. A reclaim
+//    books its ray as carry credit; the next deal's floor pass pays credits
+//    out (floor(carry + share·ray_num) rises one-for-one), but a later deal
+//    that overshoots again may reclaim the paid credit — always by the same
+//    least-burden rule. Repayment therefore follows the cumulative ledger,
+//    not a fixed one-deal deadline; what the ledger guarantees is that a
+//    surrendered ray is owed, never lost. Per-entry carry stays in
+//    [−1, entry_count + 2), and cumulative counts track quota to within one
+//    ray at every prefix on any batch whose floor pass does not overshoot;
+//    an overshooting batch moves the deviation of the reclaim's payer (and
+//    of an entry repaid-then-reclaimed by a same-batch surplus) past the
+//    one-ray bound by the surrendered-ray count — the tightest contract that
+//    holds, since Σ_i(quota_i − cum_i) = 0 makes strictly keeping every entry
+//    inside one ray at every prefix impossible under exact batch totals with
+//    non-negative deals (the durable tests in test_simulator.cpp assert it,
+//    including a multi-ray overshoot where taking one ray per candidate — or
+//    ranking by within-batch fractional part — pushed a rare entry 1.04 rays
+//    past its quota while the dominant entry could have paid both).
 std::unique_ptr<size_t[]> PartitionCrystalRayNum(const std::vector<float>& proportions, size_t ray_num,
                                                  std::vector<double>& carry);
 
@@ -207,13 +255,30 @@ void LogRayAllocationState(Logger& logger, const RayAllocationOnline& online, co
 // inferred from the scene or backend: each caller keeps its existing clock.
 struct LayerRayDeal {
   LayerRayAllocation allocation;
-  std::unique_ptr<size_t[]> counts;
+  std::shared_ptr<const size_t[]> counts;
   double emitted_equivalent_delta = 0.0;
 };
 
 LayerRayDeal DealLayerRays(SceneConfig::RayAllocationMode mode, const MsInfo& layer,
                            const std::vector<float>* q_for_layer, size_t ray_num, std::vector<double>& carry,
                            bool first_layer);
+
+// One Lamp scene generation's root allocation, shared by all workers. Discrete
+// line indices have independent remainders; an illuminant uses index zero.
+// Only dealing holds the mutex. The returned counts, corrections and emitted
+// charge stay together while tracing, including a replay after backend failure.
+// Lamp has one active layer, even when more layers are configured. Remainder
+// mass is conserved across the generation's whole lifetime under the
+// precision/conservation contract documented on PartitionCrystalRayNum.
+class LampRayAllocation {
+ public:
+  LayerRayDeal Deal(SceneConfig::RayAllocationMode mode, const MsInfo& layer, const std::vector<float>* q_for_layer,
+                    size_t ray_num, size_t line);
+
+ private:
+  std::mutex mutex_;
+  std::vector<std::vector<double>> carry_;
+};
 
 }  // namespace lumice
 

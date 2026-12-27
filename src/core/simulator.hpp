@@ -26,6 +26,8 @@ namespace lumice {
 class FilterSpec;
 class SelectedLampCollector;
 class RayAllocationOnline;
+class LampRayAllocation;
+struct LayerRayDeal;
 
 template <class T>
 class Queue;
@@ -35,12 +37,8 @@ using QueuePtrU = std::unique_ptr<Queue<T>>;
 template <class T>
 using QueuePtrS = std::shared_ptr<Queue<T>>;
 
-// NOTE: of the four shared_ptr fields below, the first three (scene_, renders_,
-// raypath_color_) are shared_ptr<const T> input snapshots bound once when the
-// batch is constructed and never written again. ray_alloc_online_ is the
-// exception: it is non-const and the worker writes into it (Accumulate) while
-// running the batch — a synchronized channel, not a snapshot. See its own
-// comment below for why.
+// scene_, renders_ and raypath_color_ are immutable input snapshots. The
+// allocation authorities are synchronized channels shared by the workers.
 struct SimBatch {
   size_t ray_num_ = 0;
   std::shared_ptr<const SceneConfig> scene_;
@@ -87,6 +85,10 @@ struct SimBatch {
   // drops. (Why that number had to drop: doc/testing/performance-testing.md, "CPU worker
   // handoff grain".)
   size_t physics_ray_num_ = 0;
+
+  // Shared by every handoff of one GenerateScene invocation. Old in-flight
+  // batches retain their own authority across a scene change or a new Run.
+  std::shared_ptr<LampRayAllocation> lamp_ray_allocation_;
 
   // The physics batch size this handoff is traced in (see physics_ray_num_).
   size_t PhysicsRayNum() const {
@@ -279,7 +281,8 @@ class Simulator {
                              uint64_t generation, std::vector<std::vector<double>>& ray_alloc_carry,
                              const RayAllocationSnapshot* ray_alloc, RayAllocationTally* tally_out,
                              const std::vector<RenderConfig>& renders,
-                             std::optional<float> illuminant_unit = std::nullopt);
+                             std::optional<float> illuminant_unit = std::nullopt,
+                             const LayerRayDeal* lamp_deal = nullptr);
 
   // Backend-routed wavelength step (TraceBackend seam, scrum-258.1 exit-seam).
   // Drives backend.BeginSession -> (TraceLayer -> Recombine)+ -> ReadbackExitRays
@@ -295,7 +298,7 @@ class Simulator {
                                         std::shared_ptr<const RaypathColorConfig> raypath_color,
                                         const WlParam& wl_param, float emitted_weight, size_t ray_num,
                                         uint64_t generation, const RayAllocationSnapshot* ray_alloc,
-                                        RayAllocationTally* tally_out);
+                                        RayAllocationTally* tally_out, const LayerRayDeal* lamp_deal);
 
   // scrum-312 (third-clock drain): for SupportsThirdClockDrain() backends the
   // device XYZ accumulator persists across per-batch sessions; this window holds

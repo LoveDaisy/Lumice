@@ -2290,6 +2290,7 @@ struct CudaTraceBackend::Impl {
   // each entry sized to that layer's crystal_cnt. Mirrors simulator.cpp:830
   // ray_alloc_carry[mi]. Cleared per BeginSession.
   std::vector<std::vector<double>> ray_alloc_carry_;
+  const LayerRayDeal* lamp_deal_ = nullptr;
 
   // Session-level exit pool.
   ExitRayRecord* d_exit_ = nullptr;
@@ -2346,7 +2347,7 @@ struct CudaTraceBackend::Impl {
   IlluminantType illuminant_{};
   std::vector<WlEntry> wl_pool_host_;
   TransmissionWindow transmission_;
-  DeviceFilterDesc first_filter_{};
+  std::vector<DeviceFilterDesc> lamp_filters_;
   std::vector<uint8_t> use_ordinary_cdf_;  // Per first-layer population, cached with the filter descriptors.
   CudaLampPlan* d_lamp_plan_ = nullptr;
   bool lamp_directed_ = false;
@@ -2736,6 +2737,7 @@ void CudaTraceBackend::Impl::ClearSession() {
   lat_attempts_ci_start_ = 0;
 
   ray_alloc_carry_.clear();
+  lamp_deal_ = nullptr;
   poly_cnt_ = 0;
   tri_cnt_ = 0;
   h_exit_count_ = 0;
@@ -3928,7 +3930,7 @@ void CudaTraceBackend::Impl::EnsureFilterBuffers(const SessionSpec& spec) {
   }
 
   // Upload descriptors.
-  first_filter_ = descs.front();
+  lamp_filters_.assign(descs.begin(), descs.begin() + spec.scene->ms_.front().setting_.size());
   // A filtered fallback still uses the uniform draw, even when another
   // population in this dispatch uses the CDF. Discrete pools replicate one wavelength.
   use_ordinary_cdf_.clear();
@@ -4224,6 +4226,7 @@ void CudaTraceBackend::Impl::PrepareBatch(const SessionSpec& spec) {
   scene_ = spec.scene;
   render_ = spec.renders.empty() ? nullptr : spec.renders[0];
   ray_alloc_ = spec.ray_alloc;
+  lamp_deal_ = spec.lamp_deal;
   wl_ = spec.wl;
 
   assert(!rng_seeded_ || spec.seed == 0 || spec.seed == rng_seeded_seed_);
@@ -4408,7 +4411,7 @@ void CudaTraceBackend::Impl::PrepareExitBindings(const SessionSpec& spec, const 
     lamp_directed_ = false;
     if (spec.scene->light_source_.lamp_) {
       CudaLampPlan plan{};
-      const char* reason = MakeLampPlan(ms_setting.crystal_.param_, crystal_for_geom, first_filter_, wl_pool_host_,
+      const char* reason = MakeLampPlan(ms_setting.crystal_.param_, crystal_for_geom, lamp_filters_.front(), wl_pool_host_,
                                         spec.scene->ms_[0].setting_.size(), false, plan.paths);
       if (reason) {
         ILOG_VERBOSE(wl_logger, "CUDA lamp ordinary tracing: {}", reason);
@@ -4592,9 +4595,8 @@ CudaTraceBackend::Impl::LayerExecution CudaTraceBackend::Impl::PrepareLayer(size
   // (p, or q under adaptive) and the per-ci weight corrections come from the
   // one resolver, as on every other backend; the corrections reach the gen /
   // transit kernels as a per-dispatch scalar (both are per-ci launches) and
-  // the host-roots fallback applies the same multiply on the host. carry is
-  // per-(layer) persistent across batches (largest-remainder), mirroring the
-  // legacy simulator's ray_alloc_carry[mi].
+  // the host-roots fallback applies the same multiply on the host. Lamp uses
+  // the host's reserved deal; other sessions retain their per-layer carry.
   if (ray_alloc_carry_.size() < n_ms_layers_) {
     ray_alloc_carry_.resize(n_ms_layers_);
   }
@@ -4602,8 +4604,10 @@ CudaTraceBackend::Impl::LayerExecution CudaTraceBackend::Impl::PrepareLayer(size
   if (carry.size() != crystal_cnt) {
     carry.assign(crystal_cnt, 0.0);
   }
-  auto deal = DealLayerRays(scene_->ray_allocation_, ms_layer,
-                            ray_alloc_ != nullptr ? &ray_alloc_->q[ms_layer_idx_] : nullptr, n, carry, first_ms);
+  auto deal = lamp_deal_ && first_ms ?
+                  *lamp_deal_ :
+                  DealLayerRays(scene_->ray_allocation_, ms_layer,
+                                ray_alloc_ ? &ray_alloc_->q[ms_layer_idx_] : nullptr, n, carry, first_ms);
   emitted_ray_equivalent_delta_this_batch_ += deal.emitted_equivalent_delta;
 
   // Zero the layer's accumulators ONCE before the ci-loop: each ci's trace
@@ -4974,9 +4978,12 @@ TransmissionPlan CudaTraceBackend::Impl::LaunchCrystalTrace(const LayerExecution
   packed_roots_ = crystal.directed;
   if (layer.lamp && layer.first_ms && !capture_ray_mask_ && planes_.size() == 1 && !color_params.has_color_groups &&
       !color_params.color_class_count && !color_params.assignment.enabled) {
-    const auto& shape = crystal.ci_crystal_fb ? *crystal.ci_crystal_fb : pool_crystals_.front();
-    const auto& filter = scene_->ms_.front().setting_.front().filter_;
-    transmission = PlanTransmission(*scene_, shape, first_filter_, wl_pool_host_, crystal.ci_n,
+    const auto& shape = crystal.ci_crystal_fb ?
+                            *crystal.ci_crystal_fb :
+                            pool_crystals_[ci_pool_slot_base_[layer_ci_base_[ms_layer_idx_] + crystal.ci]];
+    const auto& filter = ms_setting.filter_;
+    transmission = PlanTransmission(*scene_, shape, lamp_filters_.at(crystal.ci), wl_pool_host_, crystal.ci_n,
+                                    crystal.ci, layer.deal.allocation.corrections[crystal.ci],
                                     std::get_if<ComplexFilterParam>(&filter.param_));
     divergent_params.transmission_mask = transmission.mask;
     if (divergent_params.transmission_mask) {
@@ -4987,7 +4994,7 @@ TransmissionPlan CudaTraceBackend::Impl::LaunchCrystalTrace(const LayerExecution
   const bool single_exit =
       layer.lamp && layer.first_ms && !crystal.directed && !capture_ray_mask_ && planes_.size() == 1 &&
       !color_params.has_color_groups && !color_params.color_class_count && !color_params.assignment.enabled &&
-      first_filter_.type == kDeviceFilterTypeNone &&
+      lamp_filters_.front().type == kDeviceFilterTypeNone &&
       SupportsSingleExit(*scene_, divergent_params.beam.enabled,
                          divergent::SelectSampler(divergent_params.lamp, divergent_params.support));
   if (single_exit) {
@@ -5041,10 +5048,10 @@ TransmissionPlan CudaTraceBackend::Impl::LaunchCrystalTrace(const LayerExecution
 
 void CudaTraceBackend::Impl::AccumulateLayerTransmission(LayerExecution& layer, const TransmissionPlan& transmission) {
   const auto& view = planes_[0].desc;
-  assert(!layer.deal.allocation.adaptive || (ray_alloc_tally_.size() == 1 && ray_alloc_tally_[0].size() == 1));
+  assert(!layer.deal.allocation.adaptive || ray_alloc_tally_.at(0).size() > transmission.entry);
   const auto samples =
       transmission_.Accumulate(*scene_, transmission, wl_pool_host_, gen_seed_, view.proj, view.far_off != kNoFarPlane,
-                               layer.deal.allocation.adaptive ? &ray_alloc_tally_[0][0] : nullptr);
+                               layer.deal.allocation.adaptive ? &ray_alloc_tally_[0][transmission.entry] : nullptr);
   layer.stats.exit_count += samples.count;
   layer.stats.exit_w_sum += static_cast<float>(samples.weight);
   orientation_count_this_batch_ += transmission.TotalAttempts();

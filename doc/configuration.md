@@ -685,10 +685,38 @@ This adds no direct view of the bare source.
 
 Both `adaptive` (the GUI default) and `proportional` support straight
 transmission, the equal-height paths and exit sampling described below.
-Use exactly one layer with one positive entry. Even a second entry with
-zero proportion disables these paths. The sole entry receives every root
-and its weight correction is one. This setting controls allocation across
-entries, independently of how incident directions are sampled.
+Use one configured layer. Straight transmission and the equal-height integral
+are decided independently for each entry, using its own fixed shape, axis and
+complete filter. A zero-share or unsupported sibling does not disable an eligible
+entry. Each integral uses the roots actually dealt to that entry and its allocation
+correction `p/q`; moments exclude that correction, just like traced placements.
+Attempts add no roots to the emitted-energy denominator. These contributions add
+in linear XYZ before exposure and join the image, landed energy and sky anchor
+once across CPU batches and native CUDA/Metal drain windows. This setting controls
+allocation across entries, independently of how incident directions are sampled.
+Lamp allocation retains fractional root shares across physics batches, so a rare
+entry does not lose its entire contribution to repeated rounding. CPU workers
+share this state within a scene generation, with independent remainders per
+discrete line index. GPU fallback reuses the reserved counts and corrections.
+Attached selected-path runs admit each wavelength before reserving its allocation;
+rejected or cancelled wavelengths do not advance shared remainders.
+A new run or scene generation starts with fresh remainders. Remainder mass is
+normalized and conserved in double precision, so it never accumulates into a
+whole-ray drift: every batch's dealt total is exact, and on any batch whose
+floor pass does not overshoot, each entry's cumulative count tracks its share
+to within one ray. The overshoot is real and can take back more than one ray:
+when entries ahead of their quota are clamped to zero for the batch, their
+clamped mass can exceed the batch's fractional mass. Each reclaimed ray goes to
+the entry that stays least burdened relative to its own share after surrendering
+it, re-selected after every ray — a large-share entry absorbs consecutive
+reclaims, and a rare entry is not retaken while a larger-share entry remains
+less burdened. The surrendered ray is booked in the entry's remainder, and the
+next floor pass deals it out again; a later overshoot can reclaim it once more,
+always by the same least-burden rule, so repayment follows the cumulative
+ledger rather than a fixed one-batch deadline — the ray is owed, never lost.
+The weight ratio between entries therefore never turns into a lost
+contribution, whatever the run length.
+The exit-sampling optimizations below retain their single-entry restrictions.
 
 Adaptive logs count roots dealt and tally each actual placement or
 independent integral sample before projection, including those outside the
@@ -697,7 +725,7 @@ selection correction. It can differ from the all-exit sum. Neither
 extra placements nor integration attempts add roots. A camera edit can
 reuse the tally. Changing entries or proportions starts a new tally.
 
-Use one layer and one fixed regular hexagonal prism with six unit face
+Each integrated entry must be a fixed regular hexagonal prism with six unit face
 distances and no synchronized scalars. Any finite nonzero absolute height
 that produces eight faces qualifies. All sampled refractive indices must
 lie strictly between 1.2 and 1.4. Use free azimuth and roll, fixed,
@@ -728,7 +756,7 @@ planes. A batch still contributes to the image and exposure anchor
 when none of its roots generate a traced ray segment.
 
 Grouping, capture, analysis, direction/crystal predicates (including those in
-compound filters), multiple entries, other crystal families, beams and other
+compound filters), multiple configured layers, other crystal families, beams and other
 unsupported combinations retain the previous estimator, which can miss
 parallel transmission or produce large weights. These restrictions apply to
 CPU, CUDA and Metal alike. A missing integration mask alone does not prove an

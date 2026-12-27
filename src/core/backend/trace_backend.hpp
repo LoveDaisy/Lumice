@@ -18,6 +18,7 @@
 
 namespace lumice {
 struct TransmissionPlanes;
+struct LayerRayDeal;
 
 // =============================================================================
 // TraceBackend — session-scoped backend abstraction for the ray-tracing pipeline.
@@ -247,6 +248,10 @@ struct SessionSpec {
   // zero-cost path). Non-owning like `scene`: the Simulator holds the snapshot
   // for the batch that Loaded it, which outlives the session.
   const RayAllocationSnapshot* ray_alloc = nullptr;
+  // Immutable first-layer Lamp deal reserved by the Simulator. Counts and p/q
+  // corrections belong to the same snapshot. A CPU fallback reuses this deal.
+  // Borrowed through EndSession; null keeps standalone sessions and Sun local.
+  const LayerRayDeal* lamp_deal = nullptr;
 };
 
 // -----------------------------------------------------------------------------

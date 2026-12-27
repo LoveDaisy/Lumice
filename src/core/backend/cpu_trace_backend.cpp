@@ -299,13 +299,15 @@ LayerHandlePtr CpuTraceBackend::TraceLayer(const RootRaySource& roots) {
   // Partition rays across crystal populations within this MS layer.
   // Mirrors Simulator::SimulateOneWavelength: the layer's allocation input (p,
   // or q under adaptive) + per-entry weight corrections come from the one
-  // resolver, with a zeros carry (one session = one wavelength here, no
-  // cross-wavelength accumulation).
+  // resolver. Lamp consumes the host's reserved deal; other sessions use
+  // a zeros carry (one session = one wavelength, no cross-wavelength carry).
   size_t crystal_cnt = ms_info.setting_.size();
   std::vector<double> carry(crystal_cnt, 0.0);
-  const auto deal = DealLayerRays(spec_.scene->ray_allocation_, ms_info,
-                                  spec_.ray_alloc != nullptr ? &spec_.ray_alloc->q[ms_idx_] : nullptr, total_ray_num,
-                                  carry, first_ms);
+  const auto deal =
+      spec_.lamp_deal && first_ms ?
+          *spec_.lamp_deal :
+          DealLayerRays(spec_.scene->ray_allocation_, ms_info, spec_.ray_alloc ? &spec_.ray_alloc->q[ms_idx_] : nullptr,
+                        total_ray_num, carry, first_ms);
   const auto& alloc = deal.allocation;
   const auto& crystal_ray_num = deal.counts;
   emitted_ray_equivalent_delta_this_batch_ += deal.emitted_equivalent_delta;

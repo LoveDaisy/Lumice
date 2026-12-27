@@ -2914,8 +2914,9 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
     if (spec.scene->light_source_.lamp_ && !params.capture_ray_mask &&
         params.num_renderers == 1 && !params.has_color_groups && !params.color_class_count && !params.assignment.enabled) {
       const auto* filters = static_cast<const DeviceFilterDesc*>([filter_desc_buf_ contents]);
-      const auto& filter = spec.scene->ms_.front().setting_.front().filter_;
-      transmission = PlanTransmission(*spec.scene, current_crystal, filters[0], wl_pool_host_, num_rays,
+      const auto& filter = spec.scene->ms_.front().setting_.at(crystal_id).filter_;
+      transmission = PlanTransmission(*spec.scene, current_crystal, filters[crystal_id], wl_pool_host_, num_rays,
+                                      crystal_id, pending_gen_params_->params.alloc_correction,
                                       std::get_if<ComplexFilterParam>(&filter.param_));
       params.divergent.transmission_mask = transmission.mask;
       if (params.divergent.transmission_mask) {
@@ -3019,10 +3020,10 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   // Integrate while the device traces the complementary exits.
   if (transmission.mask) {
     const auto& view = planes_[0].desc;
-    assert(!alloc_tally_on_ || (ray_alloc_tally_.size() == 1 && ray_alloc_tally_[0].size() == 1));
+    assert(!alloc_tally_on_ || ray_alloc_tally_.at(0).size() > transmission.entry);
     const auto direct = transmission_.Accumulate(*spec.scene, transmission, wl_pool_host_, gen_seed_,
                                                  view.proj, view.far_off != kNoFarPlane,
-                                                 alloc_tally_on_ ? &ray_alloc_tally_[0][0] : nullptr);
+                                                 alloc_tally_on_ ? &ray_alloc_tally_[0][transmission.entry] : nullptr);
     orientation_count_this_batch_ += transmission.TotalAttempts();
     last_stats.exit_count += direct.count;
     last_stats.exit_w_sum += static_cast<float>(direct.weight);
@@ -3488,9 +3489,11 @@ LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
     // gen / transit kernels as a per-dispatch scalar (both are per-ci dispatches).
     size_t crystal_cnt = ms_info.setting_.size();
     std::vector<double> carry(crystal_cnt, 0.0);
-    const auto deal = DealLayerRays(impl_->spec.scene->ray_allocation_, ms_info,
-                                    impl_->spec.ray_alloc != nullptr ? &impl_->spec.ray_alloc->q[impl_->ms_idx] : nullptr,
-                                    total_ray_num, carry, first_ms);
+    const auto deal = impl_->spec.lamp_deal && first_ms ?
+                          *impl_->spec.lamp_deal :
+                          DealLayerRays(impl_->spec.scene->ray_allocation_, ms_info,
+                                        impl_->spec.ray_alloc ? &impl_->spec.ray_alloc->q[impl_->ms_idx] : nullptr,
+                                        total_ray_num, carry, first_ms);
     const auto& alloc = deal.allocation;
     const auto& crystal_ray_num = deal.counts;
     impl_->emitted_ray_equivalent_delta_this_batch_ += deal.emitted_equivalent_delta;

@@ -552,6 +552,7 @@ void Simulator::Run() {
   CrystalCache crystal_cache;
   SimWorkspace workspace;
   std::vector<std::vector<double>> ray_alloc_carry;
+  std::shared_ptr<LampRayAllocation> local_lamp_allocation;
   uint64_t prev_generation = 0;
   // Standard-illuminant wavelength per physics batch, stratified across the batches of
   // this Run() (see WavelengthStratifier). Run()-scoped so a fixed-seed session replays.
@@ -614,6 +615,7 @@ void Simulator::Run() {
         // Reset carry when config changes (new generation = new proportions).
         if (generation != prev_generation) {
           ray_alloc_carry.clear();
+          local_lamp_allocation.reset();
           // Third-clock drain: flush the old generation's device XYZ window
           // BEFORE any new-generation batch traces into the (shared, persistent)
           // device buffer — otherwise the new generation's atomicAdds would mix into
@@ -641,6 +643,33 @@ void Simulator::Run() {
             wl_tally.clear();
           }
         };
+
+        std::optional<LayerRayDeal> lamp_deal;
+        auto prepare_wavelength = [&](size_t line) {
+          // Admission owns the wavelength boundary, including its allocation
+          // mutation. Rejected or cancelled batches cannot advance shared carry.
+          if (selected_lamp_) {
+            if (selected_lamp_->StopRequested()) {
+              stop_ = true;
+              return false;
+            }
+            selected_lamp_->CheckScope(config, generation, session_seed_, sub_ray_num);
+            selected_lamp_->BeginBatch();
+          }
+          if (!config.light_source_.lamp_ || config.ms_.empty()) {
+            return true;
+          }
+          // Server batches share one authority across workers. Direct Simulator
+          // callers get the same per-line clock within this Run/generation.
+          if (!batch.lamp_ray_allocation_ && !local_lamp_allocation) {
+            local_lamp_allocation = std::make_shared<LampRayAllocation>();
+          }
+          auto& allocation = batch.lamp_ray_allocation_ ? *batch.lamp_ray_allocation_ : *local_lamp_allocation;
+          lamp_deal = allocation.Deal(config.ray_allocation_, config.ms_.front(),
+                                      ray_alloc ? &ray_alloc->q.front() : nullptr, sub_ray_num, line);
+          return true;
+        };
+        auto lamp_deal_ptr = [&]() { return lamp_deal ? &*lamp_deal : nullptr; };
 
         bool use_backend =
             CanUseBackend(backend.get(), batch, logger_, warned_no_renders, warned_multi_renderer, warned_compat);
@@ -691,13 +720,17 @@ void Simulator::Run() {
           // catch-block fallback (run the legacy CPU path, report "backend not used").
           if (!backend) {
             SimulateOneWavelength(config, batch.raypath_color_.get(), wl_param, emitted_weight, sub_ray_num,
-                                  crystal_cache, workspace, generation, ray_alloc_carry, ray_alloc, tally_out, renders);
+                                  crystal_cache, workspace, generation, ray_alloc_carry, ray_alloc, tally_out, renders,
+                                  std::nullopt, lamp_deal_ptr());
             deliver_tally();
             return false;
           }
+          // The deal was reserved once before tracing. Both routes consume the
+          // same immutable counts/corrections if this backend rejects the batch.
           try {
             SimulateOneWavelengthWithBackend(*backend, config, *batch.renders_, batch.raypath_color_, wl_param,
-                                             emitted_weight, sub_ray_num, generation, ray_alloc, tally_out);
+                                             emitted_weight, sub_ray_num, generation, ray_alloc, tally_out,
+                                             lamp_deal_ptr());
             deliver_tally();
             return true;
           } catch (const BackendUnavailableError& e) {
@@ -727,7 +760,7 @@ void Simulator::Run() {
             }
             SimulateOneWavelength(config, batch.raypath_color_.get(), fallback, emitted_weight, sub_ray_num,
                                   crystal_cache, workspace, generation, ray_alloc_carry, ray_alloc, tally_out, renders,
-                                  unit);
+                                  unit, lamp_deal_ptr());
             deliver_tally();
             return false;
           }
@@ -735,6 +768,9 @@ void Simulator::Run() {
 
         const auto& spectrum = config.light_source_.spectrum_;
         if (auto* illuminant = std::get_if<IlluminantType>(&spectrum)) {
+          if (!prepare_wavelength(0)) {
+            break;
+          }
           // Standard illuminant.
           // Only backends with a per-ray wavelength
           // pool (Metal, WlPoolSize() > 0) sample wavelength per-ray on device. For
@@ -767,15 +803,19 @@ void Simulator::Run() {
             } else {
               SimulateOneWavelength(config, batch.raypath_color_.get(), wl_param, emitted_weight, sub_ray_num,
                                     crystal_cache, workspace, generation, ray_alloc_carry, ray_alloc, tally_out,
-                                    renders, unit);
+                                    renders, unit, lamp_deal_ptr());
               deliver_tally();
             }
           }
         } else {
           // Discrete wavelength list
           const auto& wl_params = std::get<std::vector<WlParam>>(spectrum);
-          for (const auto& wl_param : wl_params) {
+          for (size_t line = 0; line < wl_params.size(); ++line) {
+            const auto& wl_param = wl_params[line];
             if (stop_) {
+              break;
+            }
+            if (!prepare_wavelength(line)) {
               break;
             }
             // Discrete spectrum: the traced weight IS deterministic, so the
@@ -785,7 +825,7 @@ void Simulator::Run() {
             } else {
               SimulateOneWavelength(config, batch.raypath_color_.get(), wl_param, wl_param.weight_, sub_ray_num,
                                     crystal_cache, workspace, generation, ray_alloc_carry, ray_alloc, tally_out,
-                                    renders);
+                                    renders, std::nullopt, lamp_deal_ptr());
               deliver_tally();
             }
           }
@@ -817,15 +857,8 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
                                       CrystalCache& crystal_cache, SimWorkspace& workspace, uint64_t generation,
                                       std::vector<std::vector<double>>& ray_alloc_carry,
                                       const RayAllocationSnapshot* ray_alloc, RayAllocationTally* tally_out,
-                                      const std::vector<RenderConfig>& renders, std::optional<float> illuminant_unit) {
-  if (selected_lamp_) {
-    if (selected_lamp_->StopRequested()) {
-      stop_ = true;
-      return;
-    }
-    selected_lamp_->CheckScope(config, generation, session_seed_, ray_num);
-    selected_lamp_->BeginBatch();
-  }
+                                      const std::vector<RenderConfig>& renders, std::optional<float> illuminant_unit,
+                                      const LayerRayDeal* lamp_deal) {
   size_t original_ray_num = ray_num;  // ray_num is overwritten in the ms loop; keep original for normalization.
 
   // Design 2 (task-engine-redirect-design2 Step 4): the CPU emit gate now
@@ -924,8 +957,12 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
       ray_alloc_carry[mi].assign(ms_crystal_cnt, 0.0);
     }
 
-    const auto deal = DealLayerRays(config.ray_allocation_, m, ray_alloc != nullptr ? &ray_alloc->q[mi] : nullptr,
-                                    ray_num, ray_alloc_carry[mi], first_ms);
+    LayerRayDeal local_deal;
+    if (!lamp_deal || !first_ms) {
+      local_deal = DealLayerRays(config.ray_allocation_, m, ray_alloc != nullptr ? &ray_alloc->q[mi] : nullptr, ray_num,
+                                 ray_alloc_carry[mi], first_ms);
+    }
+    const auto& deal = lamp_deal && first_ms ? *lamp_deal : local_deal;
     const auto& alloc = deal.allocation;
     const auto& corrections = alloc.corrections;
     const auto& crystal_ray_num = deal.counts;
@@ -1137,12 +1174,12 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
         }
         const float refractive_index = curr_crystal.GetRefractiveIndex(wl_param.wl_);
         if (divergent_mode && cn == 0 && renders.size() == 1 && !chain_ids_on && !selected_lamp_ &&
-            (!alloc.adaptive || !color_cfg.exclusive_) && color_cfg.classes_.empty() && ms_crystal_cnt == 1) {
+            (!alloc.adaptive || !color_cfg.exclusive_) && color_cfg.classes_.empty()) {
           const auto desc = detail::BuildDeviceFilterDesc(s.filter_, curr_crystal, s.crystal_.axis_);
           const bool initial = !workspace.transmission_stream;
           const std::vector<WlEntry> pool{ { refractive_index, wl_param.weight_, 0, 0, 0 } };
-          const auto direct = PlanTransmission(config, curr_crystal, desc, pool, crystal_ray_num[ci],
-                                               std::get_if<ComplexFilterParam>(&s.filter_.param_));
+          const auto direct = PlanTransmission(config, curr_crystal, desc, pool, crystal_ray_num[ci], ci,
+                                               corrections[ci], std::get_if<ComplexFilterParam>(&s.filter_.param_));
           transmission_mask = direct.mask;
           if (transmission_mask) {
             if (initial) {
@@ -1151,8 +1188,9 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
             stochastic_orientation_sample_count += direct.TotalAttempts();
             // Keep the integral out of the per-ray float payload. Even a
             // whole physics batch can weigh less than half a float ulp at zero.
-            transmission =
+            const auto samples =
                 SampleTransmission(config, direct, pool, session_seed_, workspace.transmission_stream, tally_entry);
+            transmission.insert(transmission.end(), samples.begin(), samples.end());
           }
         }
         // The independent integral must own all straight paths before the
@@ -1563,7 +1601,7 @@ void Simulator::SimulateOneWavelengthWithBackend(TraceBackend& backend, const Sc
                                                  std::shared_ptr<const RaypathColorConfig> raypath_color,
                                                  const WlParam& wl_param, float emitted_weight, size_t ray_num,
                                                  uint64_t generation, const RayAllocationSnapshot* ray_alloc,
-                                                 RayAllocationTally* tally_out) {
+                                                 RayAllocationTally* tally_out, const LayerRayDeal* lamp_deal) {
   ILOG_TRACE(logger_, "Run(backend): ray({}), wl({:.1f},{:.2f})", ray_num, wl_param.wl_, wl_param.weight_);
 
   if (ray_num == 0 || scene.ms_.empty()) {
@@ -1581,6 +1619,9 @@ void Simulator::SimulateOneWavelengthWithBackend(TraceBackend& backend, const Sc
   // `effective_seed_` for a plain Run() (== `seed_` when that is set, so the determinism
   // contract is unchanged), a derived one for a continued Run() (see Run()'s entry).
   SessionSpec spec{ &scene, {}, wl_param, session_seed_, std::move(raypath_color), ray_num, ray_alloc };
+  if (scene.light_source_.lamp_) {
+    spec.lamp_deal = lamp_deal;
+  }
   spec.renders.reserve(renders.size());
   for (const auto& r : renders) {
     spec.renders.push_back(&r);

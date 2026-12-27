@@ -18,12 +18,24 @@ std::unique_ptr<size_t[]> PartitionCrystalRayNum(const std::vector<float>& propo
     return c_num;
   }
 
-  // Normalize proportions
-  float total_prop = 0.0f;
+  // Normalize proportions. The sum is accumulated in double: the shares below
+  // are double quotients, and a float sum here made Σshare deviate from 1 by
+  // up to the float epsilon relative (e.g. [1.f, 0.2f] → 1 + 1.2e-8). Since a
+  // deal conserves carry mass as Σcarry' = Σcarry + (Σshare − 1)·ray_num, that
+  // deviation pumped |Σcarry| by ~1e-4·ray_num/8192 per batch. Once carry went
+  // persistent across batches (LampRayAllocation, and every backend batch loop
+  // that keeps carry), the pump had no per-batch reset to hide it: it drove
+  // deficit past the entry count (out-of-bounds partial_sort, ASan-confirmed
+  // at ~30.2M cumulative roots for [1.f, 0.2f] at 8192 rays/batch) and starved
+  // rare entries by trapping whole drift rays in a grant/reclaim vortex
+  // ([1.f, 5e-8f] dealt 1 ray where 2.097 had accumulated). Double sums reduce
+  // the per-batch drift to the double rounding floor (~1e-12 per deal), so
+  // Σcarry stays fractional for any physically reachable run length.
+  double total_prop = 0.0;
   for (size_t ci = 0; ci < crystal_cnt; ci++) {
-    total_prop += std::max(0.0f, proportions[ci]);
+    total_prop += static_cast<double>(std::max(0.0f, proportions[ci]));
   }
-  if (total_prop <= 0.0f) {
+  if (total_prop <= 0.0) {
     return c_num;
   }
 
@@ -42,34 +54,103 @@ std::unique_ptr<size_t[]> PartitionCrystalRayNum(const std::vector<float>& propo
     assigned += alloc;
   }
 
-  // Largest-remainder correction: distribute deficit or surplus.
+  // Largest-remainder correction: distribute deficit or surplus. Both branches
+  // run until the batch total is exactly ray_num — an entry may receive or
+  // give back several rays, and neither branch may exit early, because a deal
+  // that ends short of ray_num loses rays and one that overshoots corrupts the
+  // conserved carry mass by the difference.
   if (assigned != ray_num) {
-    std::vector<size_t> idx(crystal_cnt);
-    std::iota(idx.begin(), idx.end(), 0);
-
     if (assigned < ray_num) {
       // Deficit: give extra rays to crystals with largest carry (closest to rounding up).
+      // Exact normalization keeps deficit <= crystal_cnt (each floor loses less
+      // than one ray and the conserved Σcarry stays near zero), so the loop
+      // below normally runs a single pass; the loop itself plus the
+      // crystal_cnt-bounded partial_sort extent are the by-construction safety
+      // net — no state, however drifted, can form an out-of-bounds iterator or
+      // end the deal short of ray_num.
+      std::vector<size_t> idx(crystal_cnt);
+      std::iota(idx.begin(), idx.end(), 0);
       size_t deficit = ray_num - assigned;
-      std::partial_sort(idx.begin(), idx.begin() + deficit, idx.end(),
-                        [&carry](size_t a, size_t b) { return carry[a] > carry[b]; });
-      for (size_t i = 0; i < deficit; i++) {
-        c_num[idx[i]]++;
-        carry[idx[i]] -= 1.0;
+      while (deficit > 0) {
+        const size_t grant = std::min(deficit, crystal_cnt);
+        std::partial_sort(idx.begin(), idx.begin() + grant, idx.end(),
+                          [&carry](size_t a, size_t b) { return carry[a] != carry[b] ? carry[a] > carry[b] : a < b; });
+        for (size_t i = 0; i < grant; i++) {
+          c_num[idx[i]]++;
+          carry[idx[i]] -= 1.0;
+        }
+        deficit -= grant;
       }
     } else {
-      // Surplus: reclaim rays from crystals with smallest carry that have alloc > 0.
+      // Surplus: the floor pass over-issued because entries whose due was
+      // negative (they are ahead of their cumulative quota) were clamped to
+      // zero, while ray_num must still be met exactly. The clamped mass can
+      // exceed one ray, so the batch may have to take several rays back.
+      // Rays are surrendered one at a time; after every surrender the
+      // candidates are re-ranked by the relative burden the surrender leaves
+      // behind — (carry + 1) / (share · ray_num), where the +1 is the ray
+      // about to be taken and carry is the cumulative-deviation ledger
+      // (quota − dealt) as of now — and the next ray goes to the
+      // least-burdened candidate. Two properties fall out of re-selecting per
+      // ray instead of taking at most one ray per candidate in a single sort
+      // order (the pre-2026-12 behavior took by within-batch fractional part
+      // and the first cut of this fix sorted once by ascending pre-surrender
+      // burden — both handed a multi-ray surplus to a rare entry while the
+      // dominant entry had thousands of rays it could have returned):
+      //   - A dominant entry absorbs consecutive reclaims. Surrendering a ray
+      //     raises an entry's burden by 1/(share·ray_num) — after two rays
+      //     the dominant entry is still ~2/65504, while a rare entry
+      //     (share·ray_num < 1) jumps past 1 with the first ray it gives up,
+      //     so once a rare entry has paid one ray it is not selected again
+      //     while a larger-share entry remains less burdened.
+      //   - A zero-share entry that an early deficit grant left holding a
+      //     ray ranks first (burden 0.0) and pays it back immediately.
+      // A reclaim books its ray as carry credit. The next deal's floor pass
+      // pays credits out (floor(carry + share·ray_num) rises one-for-one),
+      // but a later deal that overshoots again may reclaim the paid credit —
+      // always by the same least-burden rule. Repayment therefore follows the
+      // cumulative ledger, not a fixed one-deal deadline; what is guaranteed
+      // is that a surrendered ray is owed, never lost.
       size_t surplus = assigned - ray_num;
-      // Partition: crystals with alloc > 0 first, then sort by carry ascending.
-      auto reclaimable_end = std::partition(idx.begin(), idx.end(), [&c_num](size_t i) { return c_num[i] > 0; });
-      std::partial_sort(idx.begin(),
-                        idx.begin() + std::min(surplus, static_cast<size_t>(reclaimable_end - idx.begin())),
-                        reclaimable_end, [&carry](size_t a, size_t b) { return carry[a] < carry[b]; });
-      for (size_t i = 0; i < surplus && idx.begin() + i < reclaimable_end; i++) {
-        c_num[idx[i]]--;
-        carry[idx[i]] += 1.0;
+      while (surplus > 0) {
+        size_t payer = crystal_cnt;
+        double payer_burden = 0.0;
+        for (size_t ci = 0; ci < crystal_cnt; ci++) {
+          if (c_num[ci] == 0) {
+            continue;
+          }
+          const double weight = static_cast<double>(std::max(0.0f, proportions[ci]));
+          const double burden =
+              weight <= 0.0 ? 0.0 : (carry[ci] + 1.0) / (weight / total_prop * static_cast<double>(ray_num));
+          if (payer == crystal_cnt || burden < payer_burden) {
+            payer = ci;
+            payer_burden = burden;
+          }
+        }
+        c_num[payer] -= 1;
+        carry[payer] += 1.0;
+        surplus -= 1;
       }
     }
   }
+
+#ifndef NDEBUG
+  {
+    // Post-condition, debug builds only: the deal is exact and no carry debt
+    // escaped the bounded range. A violation means the algorithm above broke
+    // its own contract; production keeps the deal (the branches cannot exit
+    // early) and the asserts only make the failure loud in tests.
+    size_t total = 0;
+    for (size_t ci = 0; ci < crystal_cnt; ci++) {
+      total += c_num[ci];
+    }
+    assert(total == ray_num && "PartitionCrystalRayNum must deal exactly ray_num rays");
+    for (size_t ci = 0; ci < crystal_cnt; ci++) {
+      assert(carry[ci] >= -(static_cast<double>(crystal_cnt) + 2.0) && "carry debt escaped the bounded range");
+      assert(carry[ci] < static_cast<double>(crystal_cnt) + 2.0 && "carry credit escaped the bounded range");
+    }
+  }
+#endif
 
   return c_num;
 }
@@ -308,6 +389,20 @@ LayerRayDeal DealLayerRays(SceneConfig::RayAllocationMode mode, const MsInfo& la
         deal.counts.get(), deal.allocation.corrections, layer.setting_.size());
   }
   return deal;
+}
+
+
+LayerRayDeal LampRayAllocation::Deal(SceneConfig::RayAllocationMode mode, const MsInfo& layer,
+                                     const std::vector<float>* q_for_layer, size_t ray_num, size_t line) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (carry_.size() <= line) {
+    carry_.resize(line + 1);
+  }
+  auto& carry = carry_[line];
+  if (carry.size() != layer.setting_.size()) {
+    carry.assign(layer.setting_.size(), 0.0);
+  }
+  return DealLayerRays(mode, layer, q_for_layer, ray_num, carry, true);
 }
 
 }  // namespace lumice

@@ -281,6 +281,56 @@ TEST(LampTransmission, AdaptiveSingleEntryCountsActualSamplesAndOnlyDealtRoots) 
   EXPECT_TRUE(RayAllocationInputsChanged(scene, changed));
 }
 
+TEST(LampTransmission, MixtureEntryKeepsItsOwnAxisCorrectionAndMoments) {
+  Scene s({ 3, 6 });
+  s.prism.h_ = { DistributionType::kNoRandom, 1, 0 };
+  SceneConfig scene{};
+  scene.max_hits_ = 64;
+  scene.light_source_.lamp_.emplace().distance_ = 20;
+  scene.light_source_.lamp_->altitude_ = 15;
+  auto& settings = scene.ms_.emplace_back().setting_;
+  settings.resize(2);
+  for (auto& entry : settings) {
+    entry.crystal_proportion_ = 1;
+    entry.crystal_.param_ = s.prism;
+    entry.crystal_.axis_ = s.axis;
+  }
+  // Unsupported sibling must not veto a valid entry or supply its axis.
+  settings[0].crystal_.axis_.roll_dist.spread = 180;
+  settings[1].crystal_.axis_.latitude_dist = { DistributionType::kNoRandom, 90, 0 };
+  EXPECT_EQ(PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, 65, 0).mask, 0u);
+  for (size_t roots : { 0u, 1u, 7u, 65u, 65536u }) {
+    const auto plan = PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, roots, 1, .25);
+    if (!roots) {
+      EXPECT_EQ(plan.mask, 0u);
+      continue;
+    }
+    EXPECT_EQ(plan.entry, 1u);
+    EXPECT_EQ(plan.roots, roots);
+    EXPECT_EQ(plan.mask, 252u);
+    auto uncorrected = plan;
+    uncorrected.correction = 1;
+    std::optional<RandomNumberGenerator> a, b;
+    RayAllocationEntryTally actual{};
+    const auto samples = SampleTransmission(scene, plan, s.pool, 42, a, &actual);
+    const auto reference = SampleTransmission(scene, uncorrected, s.pool, 42, b);
+    EXPECT_EQ(samples.size(), reference.size());
+    EXPECT_FALSE(samples.empty());
+    double sum = 0, squares = 0;
+    for (size_t i = 0; i < std::min(samples.size(), reference.size()); ++i) {
+      EXPECT_DOUBLE_EQ(samples[i].weight, .25 * reference[i].weight);
+      EXPECT_EQ(samples[i].wavelength, reference[i].wavelength);
+      sum += reference[i].weight;
+      squares += reference[i].weight * reference[i].weight;
+    }
+    EXPECT_EQ(actual.rays, 0u);  // Sampling never counts roots a second time.
+    EXPECT_DOUBLE_EQ(actual.sum_w, sum);
+    EXPECT_DOUBLE_EQ(actual.sum_w2, squares);
+  }
+  settings[1].crystal_proportion_ = 0;
+  EXPECT_EQ(PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, 65, 1).mask, 0u);
+}
+
 TEST(LampTransmission, OnlyDirectedIncidenceRequiresModerateHeight) {
   Scene s({ 3, 6 });
   s.axis.latitude_dist = { DistributionType::kNoRandom, 0, 0 };
@@ -359,7 +409,7 @@ TEST(LampTransmission, HighBudgetDoesNotBroadenEligibility) {
         std::get<PrismCrystalParam>(crystal.param_).d_[0].center = 1.1f;
         break;
     }
-    EXPECT_EQ(mask(scene), 0u);
+    EXPECT_EQ(mask(scene), constraint == 4 ? 252u : 0u);
   }
   base.light_source_.spectrum_ = IlluminantType::kD65;
   base.ms_[0].setting_[0].filter_.param_ = SimpleFilterParam{ NoneFilterParam{} };
