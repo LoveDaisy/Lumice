@@ -698,6 +698,8 @@ Lamp allocation retains fractional root shares across physics batches, so a rare
 entry does not lose its entire contribution to repeated rounding. CPU workers
 share this state within a scene generation, with independent remainders per
 discrete line index. GPU fallback reuses the reserved counts and corrections.
+Attached selected-path runs admit each wavelength before reserving its allocation;
+rejected or cancelled wavelengths do not advance shared remainders.
 A new run or scene generation starts with fresh remainders. Remainder mass is
 normalized and conserved in double precision, so it never accumulates into a
 whole-ray drift: every batch's dealt total is exact, and on any batch whose

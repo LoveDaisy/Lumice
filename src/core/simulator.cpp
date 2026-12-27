@@ -645,9 +645,19 @@ void Simulator::Run() {
         };
 
         std::optional<LayerRayDeal> lamp_deal;
-        auto prepare_lamp_deal = [&](size_t line) {
+        auto prepare_wavelength = [&](size_t line) {
+          // Admission owns the wavelength boundary, including its allocation
+          // mutation. Rejected or cancelled batches cannot advance shared carry.
+          if (selected_lamp_) {
+            if (selected_lamp_->StopRequested()) {
+              stop_ = true;
+              return false;
+            }
+            selected_lamp_->CheckScope(config, generation, session_seed_, sub_ray_num);
+            selected_lamp_->BeginBatch();
+          }
           if (!config.light_source_.lamp_ || config.ms_.empty()) {
-            return;
+            return true;
           }
           // Server batches share one authority across workers. Direct Simulator
           // callers get the same per-line clock within this Run/generation.
@@ -657,6 +667,7 @@ void Simulator::Run() {
           auto& allocation = batch.lamp_ray_allocation_ ? *batch.lamp_ray_allocation_ : *local_lamp_allocation;
           lamp_deal = allocation.Deal(config.ray_allocation_, config.ms_.front(),
                                       ray_alloc ? &ray_alloc->q.front() : nullptr, sub_ray_num, line);
+          return true;
         };
         auto lamp_deal_ptr = [&]() { return lamp_deal ? &*lamp_deal : nullptr; };
 
@@ -757,7 +768,9 @@ void Simulator::Run() {
 
         const auto& spectrum = config.light_source_.spectrum_;
         if (auto* illuminant = std::get_if<IlluminantType>(&spectrum)) {
-          prepare_lamp_deal(0);
+          if (!prepare_wavelength(0)) {
+            break;
+          }
           // Standard illuminant.
           // Only backends with a per-ray wavelength
           // pool (Metal, WlPoolSize() > 0) sample wavelength per-ray on device. For
@@ -802,7 +815,9 @@ void Simulator::Run() {
             if (stop_) {
               break;
             }
-            prepare_lamp_deal(line);
+            if (!prepare_wavelength(line)) {
+              break;
+            }
             // Discrete spectrum: the traced weight IS deterministic, so the
             // denominator is charged with it directly — no expectation needed.
             if (use_backend && backend) {
@@ -844,14 +859,6 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
                                       const RayAllocationSnapshot* ray_alloc, RayAllocationTally* tally_out,
                                       const std::vector<RenderConfig>& renders, std::optional<float> illuminant_unit,
                                       const LayerRayDeal* lamp_deal) {
-  if (selected_lamp_) {
-    if (selected_lamp_->StopRequested()) {
-      stop_ = true;
-      return;
-    }
-    selected_lamp_->CheckScope(config, generation, session_seed_, ray_num);
-    selected_lamp_->BeginBatch();
-  }
   size_t original_ray_num = ray_num;  // ray_num is overwritten in the ms loop; keep original for normalization.
 
   // Design 2 (task-engine-redirect-design2 Step 4): the CPU emit gate now

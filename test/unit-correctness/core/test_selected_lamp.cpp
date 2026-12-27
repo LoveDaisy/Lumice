@@ -1389,3 +1389,127 @@ TEST(SelectedLamp, CompleteResultsAfterCancellationPulsesExactlyMatchControl) {
   RecordProperty("complete_pulses", complete);
   RecordProperty("cancelled_pulses", cancelled);
 }
+
+TEST(SelectedLamp, RejectedSharedDealsLeaveDeferredAllocationUntouched) {
+  for (const bool cancelled : { false, true }) {
+    [&] {
+      auto scene = Scene();
+      scene.ms_[0].setting_[1].crystal_proportion_ = 10;
+      auto request = Request();
+      request.roots_per_replication = 600;
+      request.batch_roots = 256;
+      std::atomic<bool> cancel{ false };
+      lumice::SelectedLampCollector collector(scene, request, &cancel);
+      ASSERT_TRUE(collector.BeginReplication(0, request.seed));
+      auto allocation = std::make_shared<lumice::LampRayAllocation>();
+      lumice::LampRayAllocation control;
+      auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
+      auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
+      lumice::Simulator simulator(input, output, request.seed);
+      simulator.SetSelectedLampCollector(&collector);
+      // A cancellation observed after tracing must precede admission
+      // of the next malformed chunk, including any allocation it would reserve.
+      simulator.SetAllDataObserverForTest(
+          [](void* context, const lumice::RayBuffer&) {
+            auto* flag = static_cast<std::atomic<bool>*>(context);
+            if (flag) {
+              *flag = true;
+            }
+          },
+          cancelled ? &cancel : nullptr);
+      auto enqueue = [&](size_t roots) {
+        lumice::SimBatch batch;
+        batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
+        batch.generation_ = request.discovery_generation;
+        batch.ray_num_ = roots;
+        batch.physics_ray_num_ = roots;
+        batch.lamp_ray_allocation_ = allocation;
+        input->Emplace(std::move(batch));
+      };
+      // Three wavelengths complete before the next handoff when not cancelled.
+      enqueue(256);
+      enqueue(128);
+      input->Emplace(lumice::SimBatch{});
+      if (cancelled) {
+        EXPECT_NO_THROW(simulator.Run());
+      } else {
+        EXPECT_THROW(simulator.Run(), std::invalid_argument);
+      }
+      const size_t completed_lines = cancelled ? 1 : 3;
+      for (size_t line = 0; line < completed_lines; ++line) {
+        control.Deal(scene.ray_allocation_, scene.ms_[0], nullptr, 256, line);
+      }
+      // Consume deferred one-root deals: this observes the shared authority's
+      // fractional state, even when a rejected chunk emits no SimData or tally.
+      for (size_t line = 0; line < 3; ++line) {
+        for (size_t next = 0; next < 22; ++next) {
+          const auto actual = allocation->Deal(scene.ray_allocation_, scene.ms_[0], nullptr, 1, line);
+          const auto expected = control.Deal(scene.ray_allocation_, scene.ms_[0], nullptr, 1, line);
+          EXPECT_EQ(actual.counts[0], expected.counts[0]);
+          EXPECT_EQ(actual.counts[1], expected.counts[1]);
+        }
+      }
+      const auto result = collector.Finish();
+      EXPECT_FALSE(result->HasEstimate());
+      EXPECT_EQ(result->BatchCount(), cancelled ? 0u : 3u);
+    }();
+  }
+}
+
+TEST(SelectedLamp, RenderedMixtureKeepsDirectEnergyInTheObservedPathExactlyOnce) {
+  const auto scene = Scene();
+  auto request = Request();
+  request.representative = { 1, 2 };
+  request.sampling = lumice::SelectedLampSampling::kOrdinary;
+  request.roots_per_replication = 600;
+  request.batch_roots = 256;
+  const auto control = SameRun(scene, request);
+  lumice::SelectedLampCollector collector(scene, request);
+  ASSERT_TRUE(collector.BeginReplication(0, request.seed));
+  auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
+  auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
+  lumice::Simulator simulator(input, output, request.seed);
+  simulator.SetSelectedLampCollector(&collector);
+  Captured captured;
+  simulator.SetAllDataObserverForTest(ObserveCapture, &captured);
+  lumice::SimBatch batch;
+  batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
+  batch.renders_ = std::make_shared<const std::vector<lumice::RenderConfig>>(1);
+  batch.generation_ = request.discovery_generation;
+  batch.ray_num_ = request.roots_per_replication;
+  batch.physics_ray_num_ = request.batch_roots;
+  input->Emplace(std::move(batch));
+  input->Emplace(lumice::SimBatch{});
+  simulator.Run();
+  const auto result = collector.Finish();
+  ASSERT_TRUE(result->HasEstimate());
+  ASSERT_EQ(result->BatchCount(), 9u);
+  EXPECT_FALSE(simulator.BackendActive());
+  double exposure = 0;
+  size_t index = 0;
+  while (!output->Empty()) {
+    const auto data = output->Get();
+    const auto& b = result->BatchAt(index);
+    const auto& observed = captured.emitted.events.at(index++);
+    EXPECT_EQ(data.root_ray_count_, b.roots);
+    EXPECT_EQ(b.roots, index <= 6 ? 256u : 88u);
+    EXPECT_FALSE(observed.empty());
+    const auto& expected = control.emitted.batches.at(index - 1);
+    EXPECT_EQ(data.outgoing_d_, expected.outgoing_d_);
+    EXPECT_EQ(data.outgoing_w_, expected.outgoing_w_);
+    EXPECT_DOUBLE_EQ(data.emitted_energy_, b.emitted_energy);
+    const auto& lines = std::get<std::vector<lumice::WlParam>>(scene.light_source_.spectrum_);
+    EXPECT_DOUBLE_EQ(data.emitted_energy_, float(b.roots) * lines[(index - 1) % lines.size()].weight_);
+    const auto& first = result->EntryAt(b.entry_begin);
+    const auto& second = result->EntryAt(b.entry_begin + 1);
+    EXPECT_EQ(first.attempts + second.attempts, b.roots);
+    EXPECT_DOUBLE_EQ(first.attempts * first.correction + second.attempts * second.correction, b.roots);
+    exposure += data.emitted_energy_;
+  }
+  EXPECT_EQ(index, 9u);
+  EXPECT_DOUBLE_EQ(result->Exposure(), exposure);
+  EXPECT_DOUBLE_EQ(result->EstimateY(), result->SumY() / exposure);
+  EXPECT_GT(result->SumY(), 0);
+  EXPECT_DOUBLE_EQ(result->SumY(), control.selected->SumY());
+  CheckGeometry(*result);
+}
