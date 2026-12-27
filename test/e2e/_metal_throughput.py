@@ -14,10 +14,19 @@ import math
 import statistics
 from pathlib import Path
 
-from test.e2e.benchmark_cli import BenchmarkResult, run_benchmark, write_infinite_variant
+from test.e2e.benchmark_cli import BenchmarkResult, run_benchmark
 
-N_REPS = 5
+N_REPS = 3
+METAL_RAYS = 200_000_000
+MIN_METAL_WINDOW_SEC = 7.0
 D1_GATE = 1.0
+
+
+def _rounded_ray_bounds(rate: float, seconds: float) -> tuple[float, float]:
+    """Ray-count interval implied by independent CLI rounding of rate and time."""
+    low = max(0.0, rate - 0.05) * max(0.0, seconds - 0.0005)
+    high = (rate + 0.05) * (seconds + 0.0005)
+    return math.nextafter(low, -math.inf), math.nextafter(high, math.inf)
 
 
 def assert_metal_measurement(
@@ -44,6 +53,8 @@ def assert_metal_measurement(
         fields += ["window_rays", "window_sec", "n_drains_in_window"]
     else:
         fields += ["active_sec", "workers"]
+        if expected_backend == "metal":
+            fields += ["rays"]
     for field in fields:
         value = row.get(field)
         assert (isinstance(value, (int, float)) and not isinstance(value, bool)
@@ -55,6 +66,31 @@ def assert_metal_measurement(
         assert isinstance(drains, int) and drains >= 10, (
             f"{label}: invalid measurement: requires at least 10 whole drain windows, got {drains}"
         )
+        # EstimateBenchmarkRate divides this exact ray count by the window time.
+        # The CLI rounds rate to 0.1 rays/s and time to 1 ms independently;
+        # require overlapping rounding intervals, rather than a relative tolerance.
+        rate, seconds, rays = row["rays_per_sec"], row["window_sec"], row["window_rays"]
+        min_rays, max_rays = _rounded_ray_bounds(rate, seconds)
+        assert isinstance(rays, int) and min_rays <= rays <= max_rays, (
+            f"{label}: invalid measurement: inconsistent drain window: "
+            f"{rays} rays / {seconds}s contradicts {rate} rays/s "
+            "at CLI rounding precision (0.1 rays/s, 1 ms)"
+        )
+    elif expected_backend == "metal":
+        assert (isinstance(row["workers"], int) and row["workers"] == 1
+                and isinstance(row["rays"], int) and row["rays"] >= METAL_RAYS
+                and row["active_sec"] >= MIN_METAL_WINDOW_SEC), (
+            f"{label}: invalid measurement: sustained Metal requires a single engine "
+            f"and at least {METAL_RAYS} rays / {MIN_METAL_WINDOW_SEC}s active window"
+        )
+        # The finite estimator excludes the first observed chunk. Its size is
+        # not printed, so exact reconstruction is unavailable, but the inferred
+        # active rays cannot exceed the total count.
+        min_rays, _ = _rounded_ray_bounds(row["rays_per_sec"], row["active_sec"])
+        assert min_rays <= row["rays"], (
+            f"{label}: invalid measurement: steady rate/window implies more than "
+            f"the total {row['rays']} rays"
+        )
     else:
         assert isinstance(row["workers"], int) and row["workers"] > 1, (
             f"{label}: invalid measurement: legacy denominator must use real multi-worker CPU"
@@ -62,16 +98,19 @@ def assert_metal_measurement(
 
 
 def run_heavy_gate(config: Path, tmp_dir: Path, timeout_sec: int) -> float:
-    """Five fixed interleaved pairs; compare medians without retrying or trimming.
+    """Three fixed interleaved pairs; compare medians without retrying or trimming.
 
-    GPU spans ten whole drains after its warm-up drain. CPU retains the
-    committed finite fixture and the CLI's real legacy multi-worker pass;
+    GPU uses 200M rays to span the boost transient (performance-testing.md §1.B).
+    CPU retains the committed finite fixture and the CLI's real legacy multi-worker pass;
     its single-worker pass warms the CPU before each measured multi pass.
     Alternating pair order balances which backend follows the other.
     """
-    gpu_config = write_infinite_variant(config, tmp_dir)
+    gpu_config = tmp_dir / f"{config.stem}.200M.json"
+    cfg = json.loads(config.read_text(encoding="utf-8"))
+    cfg["scene"]["ray_num"] = METAL_RAYS
+    gpu_config.write_text(json.dumps(cfg), encoding="utf-8")
     arms = {"legacy": (config, None, "cpu", "steady"),
-            "metal": (gpu_config, "metal", "metal", "drain_aligned")}
+            "metal": (gpu_config, "metal", "metal", "steady")}
     samples = {arm: [] for arm in arms}
     for rep in range(N_REPS):
         order = ("legacy", "metal") if rep % 2 == 0 else ("metal", "legacy")
@@ -90,7 +129,7 @@ def run_heavy_gate(config: Path, tmp_dir: Path, timeout_sec: int) -> float:
               f"CoV={cov:.3f} min={min(values):.0f} max={max(values):.0f} n={len(values)}")
     print(f"[throughput] {config.stem}: legacy_multi={medians['legacy']:.0f} "
           f"metal_multi={medians['metal']:.0f} ratio={ratio:.3f} "
-          f"(legacy_basis=steady, metal_basis=drain_aligned; D1 gate>={D1_GATE})")
+          f"(legacy_basis=steady, metal_basis=steady, metal_rays={METAL_RAYS}; D1 gate>={D1_GATE})")
     assert ratio >= D1_GATE, (
         f"{config.stem}: D1 throughput regression ratio={ratio:.3f} < {D1_GATE} — "
         "sustained Metal no longer matches real legacy multi-worker CPU."

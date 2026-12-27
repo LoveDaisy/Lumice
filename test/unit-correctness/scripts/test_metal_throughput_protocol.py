@@ -10,12 +10,15 @@ from test.e2e.benchmark_cli import BenchmarkResult
 from test.e2e.runner import get_project_root
 
 
-def measurement(backend="metal", rate=15e6):
+def measurement(backend="metal", rate=15e6, basis=None):
     row = dict(backend=backend, fell_back=False, rays_per_sec=rate, workers=12,
                rate_basis="steady", active_sec=1.5)
     if backend == "metal":
         row.update(workers=1, rate_basis="drain_aligned", window_rays=20971520,
-                   window_sec=1.398, n_drains_in_window=10)
+                   window_sec=round(20971520 / rate, 3), n_drains_in_window=10)
+        if basis == "steady":
+            row.update(rate_basis=basis, rays=gate.METAL_RAYS,
+                       active_sec=round((gate.METAL_RAYS - 2097152) / rate, 3))
     return BenchmarkResult(passes={"multi": row})
 
 
@@ -37,16 +40,15 @@ def run_gate(monkeypatch, tmp_path, metal_rate, cpu_rate):
         assert backend_env in (None, "metal")
         cfg = json.loads(path.read_text())
         backend = "metal" if backend_env == "metal" else "cpu"
-        budget = "infinite" if backend == "metal" else original["scene"]["ray_num"]
+        budget = gate.METAL_RAYS if backend == "metal" else original["scene"]["ray_num"]
         assert cfg == {**original, "scene": {**original["scene"], "ray_num": budget}}
         assert timeout == 240
         calls.append(backend)
-        return measurement(backend, metal_rate if backend == "metal" else cpu_rate)
+        return measurement(backend, metal_rate if backend == "metal" else cpu_rate, "steady")
 
     monkeypatch.setattr(gate, "run_benchmark", fake_run)
     ratio = gate.run_heavy_gate(config, tmp_path, 240)
-    assert calls == ["cpu", "metal", "metal", "cpu", "cpu", "metal", "metal", "cpu",
-                     "cpu", "metal"]
+    assert calls == ["cpu", "metal", "metal", "cpu", "cpu", "metal"]
     assert json.loads(config.read_text()) == original
     return ratio
 
@@ -76,6 +78,51 @@ def test_invalid_drain_evidence_is_a_measurement_failure(field, value):
     r.multi[field] = value
     with pytest.raises(AssertionError, match="invalid measurement"):
         gate.assert_metal_measurement(r, "metal", "drain_aligned", "unit")
+
+
+@pytest.mark.parametrize("seconds", [1.397500001, 1.398, 1.398499999, 10.000499999])
+def test_independent_cli_rounding_of_rate_and_time_is_valid(seconds):
+    r = measurement()
+    r.multi.update(window_sec=round(seconds, 3), rays_per_sec=round(20971520 / seconds, 1))
+    gate.assert_metal_measurement(r, "metal", "drain_aligned", "rounding")
+
+
+def test_rate_rounding_interval_is_included_in_window_check():
+    r = measurement()
+    r.multi.update(window_rays=1, window_sec=6.667, rays_per_sec=0.1)
+    gate.assert_metal_measurement(r, "metal", "drain_aligned", "rounding")
+
+
+@pytest.mark.parametrize("rate,seconds", [(15e6, 2.0), (1e12, 2.0),
+                                         (15e6, 1.399), (15e6, 1.397)])
+def test_contradictory_positive_drain_fields_fail_before_aggregation(rate, seconds):
+    r = measurement()
+    r.multi.update(rays_per_sec=rate, window_sec=seconds)
+    with pytest.raises(AssertionError, match="inconsistent drain window"):
+        gate.assert_metal_measurement(r, "metal", "drain_aligned", "contradiction")
+
+
+def test_corrected_reviewer_rate_fails_d1_against_12m_cpu(monkeypatch, tmp_path):
+    with pytest.raises(AssertionError, match="D1 throughput regression"):
+        run_gate(monkeypatch, tmp_path, 20971520 / 2.0, 12e6)
+
+
+@pytest.mark.parametrize("damage", [{"rays": 20_971_520}, {"rays": None},
+                                    {"active_sec": 0}, {"active_sec": 6.999}, {"workers": 12},
+                                    {"rate_basis": "active_short"}])
+def test_long_metal_requires_full_budget_and_steady_single_engine(damage):
+    r = measurement(basis="steady")
+    r.multi.update(damage)
+    with pytest.raises(AssertionError, match="invalid measurement"):
+        gate.assert_metal_measurement(r, "metal", "steady", "long")
+
+
+@pytest.mark.parametrize("rate", [20e6, 1e12])
+def test_long_metal_rate_cannot_imply_more_active_rays_than_total(rate):
+    r = measurement(basis="steady")
+    r.multi["rays_per_sec"] = rate
+    with pytest.raises(AssertionError, match="steady rate/window"):
+        gate.assert_metal_measurement(r, "metal", "steady", "contradiction")
 
 
 @pytest.mark.parametrize("field,value", [("active_sec", 0), ("workers", 1), ("workers", 1.5)])
@@ -117,21 +164,22 @@ def test_timeout_is_not_retried_or_treated_as_a_sample(monkeypatch, tmp_path):
     assert len(calls) == 1
 
 
-def test_one_invalid_sample_is_not_hidden_by_the_other_four(monkeypatch, tmp_path):
+@pytest.mark.parametrize("damage", [{"rays_per_sec": 0}, {"rays": 20_971_520}])
+def test_one_invalid_sample_is_not_hidden_by_the_other_samples(monkeypatch, tmp_path, damage):
     calls = []
 
     def fake_run(path, backend_env, timeout):
         calls.append(backend_env)
-        r = measurement("metal" if backend_env else "cpu")
-        if len(calls) == 7:
-            r.multi["rays_per_sec"] = 0
+        r = measurement("metal" if backend_env else "cpu", basis="steady")
+        if len(calls) == 6:
+            r.multi.update(damage)
         return r
 
     monkeypatch.setattr(gate, "run_benchmark", fake_run)
     config = get_project_root() / "test/e2e/configs/ms_multi_crystal_filtered_bd.json"
     with pytest.raises(AssertionError, match="invalid measurement"):
         gate.run_heavy_gate(config, tmp_path, 240)
-    assert len(calls) == 7
+    assert len(calls) == 6
 
 
 def test_merged_cpu_gain_example_keeps_binding_d1(monkeypatch, tmp_path):

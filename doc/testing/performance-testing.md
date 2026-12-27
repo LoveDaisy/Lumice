@@ -440,38 +440,49 @@ This does not detect every absolute Metal regression that stays above D1.
 The old CPU ratio also could not separate a numerator loss from a denominator
 gain; host-conditioned absolute regression benchmarking is a separate task.
 
-For D1, each scene now uses five fixed interleaved pairs, reversing which arm
-runs first on alternate pairs. Metal uses the scene's infinite-budget twin:
-a warm-up drain followed by at least ten whole drain windows, with
-`rate_basis=drain_aligned`. Legacy retains the original finite fixture and requires `steady`; its CLI
+For D1, each scene uses three fixed interleaved pairs, reversing which arm
+runs first on alternate pairs. Metal uses the scene's 200M-ray twin and requires
+`rate_basis=steady` with at least 7 s of active measurement. Legacy retains the
+original finite fixture and requires `steady`; its CLI
 single-worker pass warms the CPU before the genuine multi-worker measurement.
 Only Metal's ray budget changes; crystal,
 filter, renderer and sampling settings stay intact. The previous 2M Metal
 fixture finished below one drain quantum and reported `wall_fallback` or
 `active_short`: those setup-inclusive rates measure short-run latency and
-cannot judge sustained throughput. The new statistic is the ratio of the five
-arm medians, with every row, min/max and CoV printed. No outlier removal,
+cannot judge sustained throughput. Ten-drain Metal windows are still too short
+to escape the boost transient on these scenes. A same-machine, five-triple
+interleaved comparison of ten-drain Metal, 200M Metal and the original CPU
+fixture found short-window overstatement even after taking medians. Both Metal
+windows passed parity in that probe; the margin does not establish that short
+windows are safe near 1.0. D1 therefore uses the long window from §1.B.
+The statistic is the ratio of Metal and CPU medians over the three pairs,
+with every row, min/max and CoV printed. No outlier removal,
 performance retry, or threshold adjustment follows an observed red.
+For a finite Metal row, rate × active time cannot exceed the total ray count,
+allowing for CLI rounding. The first observed chunk is excluded by the estimator
+but its count is not printed, so this is an upper-bound check rather than an
+exact reconstruction of the active ray count.
 
-This is a bounded parity sentinel, not the ~7 s per-sample clock-stability
-benchmark in §1.B. Five repetitions reduce isolated timing noise; they do not
+Three repetitions reduce isolated timing noise; they do not
 prove an idle-host false-positive rate or resolve clock/thermal drift. Near
 1.0, sampling noise can still cause a red. Record binary/revision, load,
 rate basis, sample dispersion and available clock evidence before attributing
 one to the engine. A busy-host diagnostic is not an idle calibration. The cost
-is ten CLI processes per scene rather than two, plus longer Metal windows.
+is six CLI processes per scene rather than two, plus 200M Metal windows.
 The CPU fixture already yields a valid steady window; increasing its budget
 adds cost without evidence of a measurement defect. Existing timeouts still
 apply per invocation. The duration registry prices the repeated work explicitly
 for the macOS rest job, retaining the standard 4×/180 s limits; initial budgets
-project five repetitions from main CI run 52035657940 plus ten Metal drain
-windows. They are cost estimates, not new measured CI baselines or performance
+project three repetitions from main CI run 52035657940 plus 200M Metal rays
+per invocation. They are cost estimates, not new measured CI baselines or performance
 threshold calibrations.
 
 Metal's dual-renderer gate likewise treats dual/legacy CPU as **context only**:
 its former 2.0× fallback proxy can fail solely because CPU becomes faster.
 Every GPU sample still checks actual Metal routing, no fallback, successful
-exit, finite positive rate and valid whole-drain evidence. Both dual/single
+exit, finite positive rate and valid whole-drain evidence. Drain-aligned rate,
+exact window ray count and time must agree within the CLI's independent
+0.1 rays/s and 1 ms rounding intervals before aggregation. Both dual/single
 bounds remain binding inside the test: **0.85 over 21 reps** for precise and
 **0.75 over 5 reps** for the `ci` diagnostic profile. The three finite legacy
 samples remain measured and must be valid, though they do not decide Metal performance. CUDA retains

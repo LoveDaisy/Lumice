@@ -1,8 +1,8 @@
 """Binding D1 gate: sustained Metal >= real legacy multi-worker CPU.
 
 Two heavy multi-scattering, multi-crystal filtered scenes retain their committed
-physics and render settings. Metal uses its infinite-budget twin for ten
-whole drain windows; CPU retains the committed finite fixture. Five fixed
+physics and render settings. Metal uses a 200M-ray twin to span the boost
+transient; CPU retains the committed finite fixture. Three fixed
 interleaved pairs report all rows, dispersion and the ratio of medians; no retries, trimming or xfails.
 Routing and valid-rate guards plus the bounded subprocess catch fallback,
 invalid instrumentation, catastrophic slowdown and hangs directly. CPU gains

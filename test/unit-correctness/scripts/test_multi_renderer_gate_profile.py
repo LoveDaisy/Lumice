@@ -29,7 +29,8 @@ class _FakeResult(BenchmarkResult):
         row = dict(rays_per_sec=rps, backend=backend, fell_back=False,
                    rate_basis="drain_aligned" if backend != "cpu" else "steady",
                    active_sec=1.0, workers=12 if backend == "cpu" else 1,
-                   window_sec=1.0, window_rays=20971520, n_drains_in_window=10)
+                   window_sec=round(20971520 / rps, 3),
+                   window_rays=20971520, n_drains_in_window=10)
         super().__init__(passes={"multi": row})
 
 
@@ -165,6 +166,7 @@ def test_either_single_arm_can_independently_fail_metal(monkeypatch, tmp_path, r
     {"rays_per_sec": 0}, {"rays_per_sec": float("nan")},
     {"rays_per_sec": float("inf")}, {"backend": "cpu"}, {"fell_back": True},
     {"window_sec": 0}, {"n_drains_in_window": 9}, {"rate_basis": "wall_fallback"},
+    {"window_sec": 2.0}, {"rays_per_sec": 1e12},
 ])
 def test_one_invalid_dual_observation_cannot_be_hidden_in_a_median(monkeypatch, tmp_path, damage):
     with pytest.raises(AssertionError):
