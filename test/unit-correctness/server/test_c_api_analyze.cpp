@@ -2046,24 +2046,28 @@ TEST(AnalyzeCapi, LampRotatedAxialLowitzSlabsKeepEveryPoseAndPlacementValid) {
     const auto m = BoundaryManifold(4, sign * kPi / 6);
     for (double altitude : { .2, -.2 }) {
       const double lamp[]{ std::cos(altitude), 0, std::sin(altitude) };
-      for (int budget : { 85000, 150000, 4000000 }) {
+      int prefix_budget = 0;
+      for (int budget : { 4000000, 150000, 0 }) {
         LUMICE_AnalyzeLampOptions options{};
         EXPECT_EQ(LUMICE_AnalyzeLampDefaults(&options), LUMICE_OK);
-        options.max_evaluations = budget;
+        options.max_evaluations = budget == 0 ? prefix_budget : budget;
         LUMICE_AnalyzeResult* raw = nullptr;
         EXPECT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), lamp, &m, &options, nullptr, &raw), LUMICE_OK);
         Result result(raw);
         LUMICE_AnalyzeLampOutline info{};
         EXPECT_EQ(LUMICE_AnalyzeGetLampOutline(raw, &info), LUMICE_OK);
-        EXPECT_LE(info.evaluations, budget);
+        EXPECT_LE(info.evaluations, options.max_evaluations);
         EXPECT_TRUE(info.status == LUMICE_ANALYZE_BOUNDARY_SAMPLED || info.status == LUMICE_ANALYZE_BOUNDARY_BUDGET);
-        if (budget == 85000) {
+        if (budget == 0) {
           EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_BUDGET);
-          EXPECT_EQ(info.evaluations, budget);
+          EXPECT_EQ(info.evaluations, prefix_budget);
         }
         if (budget == 4000000) {
           EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
           EXPECT_GT(info.unresolved, 0);
+          // Derive a real prefix budget from this context's work, rather than
+          // relying on an architecture-specific continuation evaluation count.
+          prefix_budget = info.evaluations - 1;
         }
         int nodes = 0, tir_lines = 0;
         double pose_error = 0, closure_error = 0, orthogonal_error = 0, optical_error = 0;
@@ -2108,8 +2112,8 @@ TEST(AnalyzeCapi, LampRotatedAxialLowitzSlabsKeepEveryPoseAndPlacementValid) {
         std::printf(
             "LAMP_ROTATED_AXIAL face=%d altitude=%.17g budget=%d status=%d evaluations=%d lines=%d "
             "nodes=%d tir=%d pose_error=%.17g closure_error=%.17g orthogonal_error=%.17g optical_error=%.17g\n",
-            face, altitude, budget, info.status, info.evaluations, info.line_count, nodes, tir_lines, pose_error,
-            closure_error, orthogonal_error, optical_error);
+            face, altitude, options.max_evaluations, info.status, info.evaluations, info.line_count, nodes, tir_lines,
+            pose_error, closure_error, orthogonal_error, optical_error);
         EXPECT_EQ(tir_lines, 0);
         EXPECT_GT(nodes, 100);
         EXPECT_LT(pose_error, 2e-12);
