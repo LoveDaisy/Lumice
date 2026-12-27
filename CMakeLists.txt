@@ -1082,6 +1082,7 @@ set(lumice_analytic_kernel_src
   "${PROJ_SRC_DIR}/analytic/path_fiber.cpp"
   "${PROJ_SRC_DIR}/analytic/entry_measure.cpp"
   "${PROJ_SRC_DIR}/analytic/corridor_boundary.cpp"
+  "${PROJ_SRC_DIR}/analytic/lamp_outline.cpp"
   "${PROJ_SRC_DIR}/analytic/dp_field.cpp"
   "${PROJ_SRC_DIR}/analytic/dp_critical.cpp"
   "${PROJ_SRC_DIR}/analytic/dp_boundary.cpp"

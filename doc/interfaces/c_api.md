@@ -46,7 +46,8 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 507        // ABI version, encoded major*100 + minor (v5.07)
+#define LUMICE_API_VERSION 508        // ABI version, encoded major*100 + minor (v5.08)
+// v5.08 adds controlled finite-distance Lamp outlines; existing layouts unchanged.
 // v5.07 adds AnalyzeTraceGrazingBoundariesControlled; existing symbols and layouts are unchanged.
 // v5.06 widens LUMICE_MAX_CONFIG_RAYPATH_LEN 32 -> 64 (matching core kMaxHits); recompile scene clients.
 // v5.04 adds SceneSetExclusiveColors, SetNaturalVisible and FrameGetColorAssignment
@@ -398,6 +399,50 @@ counts nor a coverage percentage.
 `failed_projections` counts failed root/refinement/node constructions. These are
 sampled diagnostics, and `globally_complete` remains zero. BUDGET, CANCELLED and
 DEADLINE retain their meanings even when some admission decisions are reused.
+
+### Finite-distance Lamp outline (v5.08)
+
+`LUMICE_AnalyzeLampDefaults`, `LUMICE_AnalyzeTraceLampOutlineControlled`,
+`LUMICE_AnalyzeGetLampOutline` and indexed `LUMICE_AnalyzeGetLampLine` are additive
+engine Analyze symbols. Existing layouts and the standalone analytic ABI are unchanged.
+The controlled query borrows path, unit observer-to-lamp vector, manifold, optional
+options and optional control only during the call; `*out` must initially be NULL.
+The result owns immutable node arrays until `LUMICE_AnalyzeResultDestroy(&result)`.
+Destroying the path/control or reading another result cannot invalidate them.
+Readers reject the wrong result kind and line indices outside [0,line_count), and
+clear their output on failure. Null arguments return NULL_ARG; unsupported context,
+nonempty output slots and invalid options return INVALID_VALUE without publication.
+
+The new `LUMICE_AnalyzeLampOptions`, `LampNode`, `LampLine` and `LampOutline` types
+are declared in `lumice_analyze.h`. `kind` identifies fold, finite wall, internal TIR,
+entry/exit grazing or corner; `step` is a zero-based literal index (`face` is its
+physical number), with -1 for fold/wall/corner. `sky` is observer-to-crystal;
+`u` is crystal-to-lamp in body coordinates; `pose` is row-major body-to-world;
+`distance` is observer-to-crystal distance divided by observer-to-lamp distance.
+Only 0 < distance < `max_distance_ratio` (1000) is returned.
+
+Defaults are grid 160, budget 4,000,000, max_step 0.25° and max_sky_step 0.5°
+(API angles are radians). Grid must be 8–512, budget positive, both steps finite
+and strictly between 1e-5 and 0.1 radians. Evaluations count optical evaluations
+plus distance placements, never exceeding budget. Cancellation uses the existing
+one-way control; it returns OK with status CANCELLED and an owned partial result.
+The status enum is `LUMICE_AnalyzeBoundaryStatus`; BUDGET is distinct from SAMPLED.
+SAMPLED with `collapsed=1` identifies algebraic slab-operator collapse with a sampled open witness (straight paths
+have no lines). SAMPLED with `collapsed=0, line_count=0` is a sampled empty search,
+not proven darkness. `globally_complete` is always 0; `unresolved` counts abandoned
+walks or known non-isolated fold sets, and `placement_continua` counts encountered non-isolated distance equations
+omitted from line output. These counters do not certify coverage.
+
+Near the lamp, reconstructing a unit incident direction from `lamp-distance*sky`
+loses O(epsilon L/a) relative precision. `pose*u` retains the local approaching
+optical direction; use absolute spatial closure in this limit.
+
+Only ideal omnidirectional point lamps and full-turn periodic 1/2-DOF yaw laws
+are supported. Random/partial axes, one-face paths, and lamp directions with
+hypot(x,y)<1e-3 are refused. No beam/radius/layer/range clipping or near-eye Sun
+lines are supplied. Exact equal-height repeated roots are solved once; distinct
+nearby roots retain their physical identity. See the [derivation, insets and
+coverage limits](../raypath/lamp-outline.md) before treating these as support bounds.
 
 ### Retained capability version history
 

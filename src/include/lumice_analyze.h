@@ -745,6 +745,56 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetBoundaryTrace(const LUMICE_AnalyzeR
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetBoundaryArc(const LUMICE_AnalyzeResult* result, int piece_index,
                                                          LUMICE_AnalyzeBoundaryArc* out);
 
+// Where one path's light ends in the sky when it comes from a lamp nearby (v5.08). Crystals
+// along a sight line see such a lamp in different directions, so the light fills an area where
+// the sun would draw a curve. Lines for crystals right at the eye are the sun's own, with the
+// sun in the lamp's direction, and are not repeated here.
+typedef enum LUMICE_AnalyzeLampLineKind_ {
+  LUMICE_ANALYZE_LAMP_FOLD = 0,           // geometric fold; no brightness is computed
+  LUMICE_ANALYZE_LAMP_CORRIDOR_WALL = 1,  // the crystal's faces no longer line up
+  LUMICE_ANALYZE_LAMP_INTERNAL_TIR = 2,   // onset of total reflection at `step`
+  LUMICE_ANALYZE_LAMP_ENTRY_GRAZING = 3,
+  LUMICE_ANALYZE_LAMP_EXIT_GRAZING = 4,
+  LUMICE_ANALYZE_LAMP_CORNER = 5  // two ends at once, any spin
+} LUMICE_AnalyzeLampLineKind;
+typedef struct LUMICE_AnalyzeLampOptions_ {
+  int grid_n, max_evaluations;
+  double max_step, max_sky_step;  // radians, on the crystal's sphere and in the sky
+} LUMICE_AnalyzeLampOptions;
+typedef struct LUMICE_AnalyzeLampNode_ {
+  double sky[3];    // the direction the light is seen in
+  double distance;  // from the eye to the crystal, where the eye to the lamp is 1
+  double u[3];      // from the crystal to the lamp, crystal frame
+  double pose[9];   // crystal frame to world, row-major
+} LUMICE_AnalyzeLampNode;
+typedef struct LUMICE_AnalyzeLampLine_ {
+  int kind, step, face;  // literal step, entry=0; -1 for folds, walls and corners
+  const LUMICE_AnalyzeLampNode* nodes;
+  int node_count;
+} LUMICE_AnalyzeLampLine;
+typedef struct LUMICE_AnalyzeLampOutline_ {
+  int status;  // LUMICE_AnalyzeBoundaryStatus. A sampled search: it can miss a small line
+  int line_count;
+  int collapsed;  // algebraic no-area optics, with a sampled open witness
+  int evaluations, unresolved;
+  int placement_continua;     // encountered non-isolated distances, omitted from lines
+  int globally_complete;      // always 0: finite-grid seeding is not a completeness proof
+  double max_distance_ratio;  // 1000: only 0 < distance < this cutoff is returned
+  LUMICE_AnalyzeLampOptions options;
+} LUMICE_AnalyzeLampOutline;
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeLampDefaults(LUMICE_AnalyzeLampOptions* out);
+// `lamp` is the unit vector from the eye to the lamp, not at the zenith or nadir. The manifold
+// needs a free azimuth and at most one more free angle, over its whole circle; any other is
+// LUMICE_ERR_INVALID_VALUE. Paths need two faces or more. No distance enters: the lines depend on
+// the lamp's direction alone. No beam, source radius, range or layer clipping is applied.
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeTraceLampOutlineControlled(
+    const LUMICE_AnalyzePath* path, const double lamp[3], const LUMICE_AnalyzeManifold* manifold,
+    const LUMICE_AnalyzeLampOptions* options, const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetLampOutline(const LUMICE_AnalyzeResult* result,
+                                                         LUMICE_AnalyzeLampOutline* out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetLampLine(const LUMICE_AnalyzeResult* result, int line_index,
+                                                      LUMICE_AnalyzeLampLine* out);
+
 // Selected TIR piece only, evaluated at stored poses (no retracing or inverse map).
 // Source context is retained by value. Supplied path must match shape, literal word AND n;
 // no replacement sun/manifold can be supplied. Wall pieces and other result kinds reject.

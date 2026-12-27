@@ -657,6 +657,8 @@
 // (5788 -> 9884) grow accordingly; recompile scene clients.
 // ADDED (v5.07): Sun Q2 entry/exit grazing limits in lumice_analyze.h.
 // Existing symbols, layouts and the standalone analytic ABI remain unchanged.
-#define LUMICE_API_VERSION 507
+// ADDED (v5.08): finite-distance Lamp outline controlled query and frozen readers.
+// Existing layouts and the standalone analytic ABI are unchanged.
+#define LUMICE_API_VERSION 508
 
 #endif  // LUMICE_API_VERSION_H_
