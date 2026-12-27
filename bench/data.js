@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798385731988,
+  "lastUpdate": 1798385734578,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "2a4c8ad8145c65235b702d6954636b4c5c797223",
-          "message": "Merge pull request #812 from LoveDaisy/goal/cut-release-5-1-0\n\nCut release 5.1.0",
-          "timestamp": "2026-12-18T12:17:45+08:00",
-          "tree_id": "b8a3ddb03ae34829efbbf7e2b5a1bcef0a3c37fb",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/2a4c8ad8145c65235b702d6954636b4c5c797223"
-        },
-        "date": 1797567650229,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 83.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.3,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.9,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "8f642f9b4060ea542a35f7eda1339da762591bc5",
           "message": "Merge pull request #813 from LoveDaisy/goal/give-inner-a-face-for-github-workflow-diffs\n\nGive inner a face for GitHub workflow diffs",
           "timestamp": "2026-12-18T12:40:43+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.6,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fd16917aeeca8aee715f1732ada20d4a92cfa376",
+          "message": "Merge pull request #919 from LoveDaisy/goal/stream-complete-selected-lamp-contributions-with\n\nStream complete selected Lamp contributions with bounded memory",
+          "timestamp": "2026-12-27T23:27:39+08:00",
+          "tree_id": "6a364e10fb0326c342f26478a5b20113dfd3d7b0",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/fd16917aeeca8aee715f1732ada20d4a92cfa376"
+        },
+        "date": 1798385734064,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 77.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.3,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.7,
             "unit": "%"
           }
         ]
