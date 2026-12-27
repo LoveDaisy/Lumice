@@ -120,6 +120,61 @@ def final_input_commit(rows, events):
     raise ValueError("missing successful commit of final input's applied value")
 
 
+def commit_coverage(commit, draws, desktop, matches, possible_sources):
+    """Describe recorded boundaries, without inferring a dropped frame or its cause."""
+    epoch = commit["epoch"]
+    recorded = [d for d in draws.values() if d["epoch"] == epoch]
+    submitted = [d for d in recorded if not d["overridden"]]
+    swapped_frames = {r["frame"] for r in desktop}
+    swapped = [d for d in submitted if d["frame"] in swapped_frames]
+    possible = sum(any(e == epoch for e, _ in sources) for sources in possible_sources.values())
+    matched = [m for m in matches.values() if m[0]["epoch"] == epoch]
+    if matched:
+        coverage = "observed"
+    elif not recorded:
+        coverage = "no_recorded_draw"
+    elif not submitted:
+        coverage = "only_overridden_draws"
+    elif not swapped:
+        coverage = "no_recorded_swap"
+    elif possible:
+        coverage = "possible_identity_only"
+    else:
+        coverage = "unmatched_desktop"
+    return {
+        "coverage": coverage,
+        "draw_frames": len(recorded),
+        "unoverridden_draw_frames": len(submitted),
+        "swapped_frames": len(swapped),
+        "possible_observations": possible,
+        "matched_observations": len(matched),
+        "unique_source_observations": sum(bool(m[1]) for m in matched),
+        "first_draw_after_commit_ms": min(d["ms"] for d in recorded) - commit["ms"] if recorded else None,
+    }
+
+
+def observation_costs(draws, desktop, observer_ends):
+    """Pair costs within each frame; swap wait and uninstrumented work are excluded."""
+    phases = {}
+    for row in desktop:
+        phase = row["phase"]
+        group = phases.setdefault(phase, {"costs": [], "times": []})
+        costs = (draws[row["frame"]]["instrument_ms"], row["ms"] - row["capture_begin_ms"],
+                 observer_ends[row["frame"]] - row["ms"])
+        if any(not math.isfinite(c) or c < 0 for c in costs):
+            raise ValueError("invalid observer cost boundary")
+        group["costs"].append(sum(costs))
+        group["times"].append(row["ms"])
+    return {
+        phase: {
+            "frames": len(group["costs"]),
+            "accounted_observer_ms": distribution(group["costs"]),
+            "capture_interval_ms": distribution([b - a for a, b in zip(group["times"], group["times"][1:])]),
+        }
+        for phase, group in phases.items()
+    }
+
+
 def summarize(rows):
     if not rows or any(not isinstance(r.get("ms"), (int, float)) for r in rows):
         raise ValueError("missing timestamps")
@@ -180,6 +235,7 @@ def summarize(rows):
             "phase": c["phase"],
             "injected_delay": c["phase"] == "delayed_scene_change",
             "observed_upper_ms": observed[c["epoch"]]["ms"] - c["ms"] if c["epoch"] in observed else None,
+            **commit_coverage(c, draws, desktop, matches, possible_sources_by_frame),
         }
         for c in commits
     ]
@@ -312,6 +368,7 @@ def summarize(rows):
         "reference_and_readback_instrument_ms": distribution([r["instrument_ms"] for r in draws.values()]),
         "desktop_capture_instrument_ms": distribution([r["ms"] - r["capture_begin_ms"] for r in desktop]),
         "association_and_evidence_instrument_ms": distribution([observer_ends[r["frame"]] - r["ms"] for r in desktop]),
+        "observation_by_phase": observation_costs(draws, desktop, observer_ends),
         "upload_ms": {
             path: {
                 metric: distribution([r[metric] for r in uploads if r["staged"] == staged])

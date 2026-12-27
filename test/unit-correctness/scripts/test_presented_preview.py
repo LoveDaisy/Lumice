@@ -685,3 +685,90 @@ def test_epoch_ambiguous_observation_marks_every_possible_source_seen():
     assert 21 not in _MODULE.associate_desktop(rows, possible)
     assert possible[21] == {(2, 900), (3, 200)}
     assert _MODULE.summarize(rows)["steady_meaningfully_changed_pictures_per_second"] == 0
+
+
+def test_coverage_distinguishes_absent_draw_from_unidentified_desktop():
+    result = _MODULE.summarize(evidence())
+    commits = {r["epoch"]: r for r in result["commits"]}
+    assert commits[4]["coverage"] == "no_recorded_draw"
+    assert commits[4]["draw_frames"] == 0
+    assert commits[4]["first_draw_after_commit_ms"] is None
+    assert commits[3]["coverage"] == "observed"
+    assert commits[3]["draw_frames"] == 5
+    assert commits[3]["unoverridden_draw_frames"] == 3
+    assert commits[3]["swapped_frames"] == 3
+    assert commits[3]["possible_observations"] == 3
+    assert commits[3]["matched_observations"] == 3
+    assert commits[3]["unique_source_observations"] == 1
+    assert commits[3]["first_draw_after_commit_ms"] == 1
+
+
+def test_coverage_uses_replayed_identity_instead_of_recorded_match_claim():
+    rows = evidence()
+    # A real submitted draw with no matching desktop must not be called a missing draw.
+    draw = next(r for r in rows if r["event"] == "draw" and r["frame"] == 5).copy()
+    draw.update(frame=50, serial=50, epoch=4, ms=25.1)
+    capture = next(r for r in rows if r["event"] == "desktop" and r["frame"] == 5).copy()
+    capture.update(frame=50, ms=25.4, swap_return_ms=25.2, capture_begin_ms=25.3,
+                   signature=picture([200, 20, 180]), matched_epoch=4, matched_serial=50)
+    rows.extend([draw, capture, dict(event="observer_end", frame=50, ms=25.45)])
+    result = _MODULE.summarize(sorted(rows, key=lambda r: r["ms"]))
+    commit = next(r for r in result["commits"] if r["epoch"] == 4)
+    assert commit["coverage"] == "unmatched_desktop"
+    assert commit["draw_frames"] == commit["swapped_frames"] == 1
+    assert commit["possible_observations"] == commit["matched_observations"] == 0
+    assert 4 in result["unobserved_epochs"]
+
+
+def test_observer_cost_is_paired_per_frame_and_excludes_swap_wait():
+    rows = evidence()
+    next(r for r in rows if r["event"] == "draw" and r["frame"] == 5)["instrument_ms"] += 1
+    next(r for r in rows if r["event"] == "observer_end" and r["frame"] == 6)["ms"] += 1
+    result = _MODULE.summarize(sorted(rows, key=lambda r: r["ms"]))
+    costs = result["observation_by_phase"]["steady"]
+    assert costs["frames"] == 2
+    # Each frame costs 2.15 ms; summing separate component p50s would give 1.15 ms.
+    assert costs["accounted_observer_ms"]["p50"] == pytest.approx(2.15)
+    assert costs["capture_interval_ms"]["p50"] == pytest.approx(.65)
+
+
+@pytest.mark.parametrize("stage", ["no_recorded_swap", "possible_identity_only"])
+def test_unobserved_coverage_retains_swap_and_ambiguity_boundaries(stage):
+    rows = evidence()
+    draw = next(r for r in rows if r["event"] == "draw" and r["frame"] == 5).copy()
+    draw.update(frame=50, serial=50, epoch=4, ms=25.1)
+    rows.append(draw)
+    if stage == "possible_identity_only":
+        capture = next(r for r in rows if r["event"] == "desktop" and r["frame"] == 5).copy()
+        capture.update(frame=50, ms=25.4, swap_return_ms=25.2, capture_begin_ms=25.3)
+        rows.extend([capture, dict(event="observer_end", frame=50, ms=25.45)])
+    result = _MODULE.summarize(sorted(rows, key=lambda r: r["ms"]))
+    commit = next(r for r in result["commits"] if r["epoch"] == 4)
+    assert commit["coverage"] == stage
+    assert commit["draw_frames"] == 1
+    assert commit["matched_observations"] == commit["unique_source_observations"] == 0
+    assert commit["possible_observations"] == int(stage == "possible_identity_only")
+    assert 4 in result["unobserved_epochs"]
+
+
+def test_only_overridden_draws_do_not_claim_submission_or_observation():
+    rows = evidence()
+    draws = {r["frame"]: r for r in rows if r["event"] == "draw" and r["overridden"]}
+    commit = _MODULE.commit_coverage(dict(epoch=3, ms=6), draws, [], {}, {})
+    assert commit["coverage"] == "only_overridden_draws"
+    assert commit["draw_frames"] == 2
+    assert commit["unoverridden_draw_frames"] == commit["swapped_frames"] == 0
+    assert commit["matched_observations"] == commit["unique_source_observations"] == 0
+
+
+@pytest.mark.parametrize("field", ["instrument_ms", "observer_end"])
+def test_negative_observer_cost_is_not_reported_as_timing_evidence(field):
+    rows = evidence()
+    if field == "instrument_ms":
+        next(r for r in rows if r["event"] == "draw")["instrument_ms"] = -1
+    else:
+        end = next(r for r in rows if r["event"] == "observer_end")
+        end["ms"] -= .2
+        rows.sort(key=lambda r: r["ms"])
+    with pytest.raises(ValueError, match="observer cost boundary"):
+        _MODULE.summarize(rows)
