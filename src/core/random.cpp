@@ -132,6 +132,9 @@ float RandomNumberGenerator::Get(Distribution dist) {
 
 void RandomNumberGenerator::Reset() {
   generator_.seed(seed_);
+  // Adapters may retain draws from the previous engine stream.
+  gauss_dist_.reset();
+  uniform_dist_.reset();
   entry_generator_.reset();
 }
 

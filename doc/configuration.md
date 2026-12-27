@@ -2091,6 +2091,12 @@ fixes the run's random seed instead of drawing one from the clock. The value use
 randomly seeded). A seeded run is single-threaded by contract — the worker pool is sized to one —
 so the draw order is fixed and two runs of one seed on one machine trace the same rays.
 
+On the host, an explicit RNG reset or reseed restarts both the engine and its distribution
+adapters, discarding any saved Gaussian draw. Ordinary fixed-seed Render and analysis runs
+therefore replay even after earlier Gaussian sampling on the same thread. Freshly seeded
+sequences and uninterrupted streams retain their draw order. Continuing a render still uses
+its explicitly derived continuation stream; the default random-seed policy is unchanged.
+
 What the seed buys, precisely: **bit-exact replay — the same seed producing a byte-identical
 image — holds only within one platform + one C++ standard library + one ISA level + one trace
 backend.** The `std::mt19937` core stream is fully specified by the standard, but the distribution
