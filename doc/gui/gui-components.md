@@ -63,7 +63,9 @@ key-scoped scalar identity remains unchanged. Pass the same layout to `Acknowled
 The field registry's `EditRegisteredFloat` applies applicability and bounds, then the Presenter's
 edit and declared LookAt unlock intent. View rows, registered alternative editors and camera
 wheel/orbit/roll routes share that application step; gesture gains and angle wrapping stay with
-their existing hosts. Drawing a bounded field never publishes a display-only clamp.
+their existing hosts. An admitted nonzero orbit also ends LookAt follow intent when the pose
+stays at a bound; a no-op scalar edit preserves the lock. Drawing a bounded field never
+publishes a display-only clamp.
 
 `DrawDomainScalar(id, ScalarSpec, value)` is for indexed collection fields with no static document key (axis, shape, proportion and layer probability). The domain owner supplies bounds, format, scale and applicability, rather than inventing indexed keys in the registry. It reuses `SliderWithInput`, including both label placements, and suppresses display-only clamps. `DrawValidatedText` borrows a null-terminated host buffer and a current validation error. Invalid input receives semantic error fill plus a persistent hint; Enter submits only valid text via `TextEdit::submitted`, while `entered` separately reports the raw Enter event even for invalid drafts so hosts can navigate without accepting them; Esc restores ImGui's activation text and returns cancel, and Tab returns navigation without stealing framework focus traversal. A trailing-action slot reserves design width on the same input row. The component neither validates a domain nor stores another text copy.
 

@@ -40,7 +40,7 @@ Render 与 Analyze 继续共用 ImGui。11 月 25 日的反馈揭示了两个根
 
 **2.12 Render 字段组件。** `FieldLayout` 复用 `panels.hpp` 已有的 `LabelPlacement` 权威定义：Render 默认标签后置，新设计窗口可前置，表格格内可省略标签。`BindField` 接受各类 primitive 注册项；`DrawScalar`、`DrawIntField`、`DrawBoolField`、`DrawChoiceField`、`DrawColorField` 核对类型，读取当前编辑副本的适用性、禁用原因和当前不生效说明，借用值并返回 optional 编辑。重绘或显示钳值不写回。Choice 宿主提供已有的值/名称表及序列化映射；存值与生效值不同时，宿主传入生效显示值。颜色借用 RGB 三元组。连续编辑在同帧返回，staging、释放提交和副作用归宿主。
 
-已注册 View 行通过 `FieldLayout::slider_id_suffix` 保留宿主当前 ID scope 内原有的 label-derived slider/input ID；事务状态按 input ID 区分，默认的 key scope 标量身份保持不变。`AcknowledgeScalarEdit` 传入相同 layout。registry 的 `EditRegisteredFloat` 应用适用性、范围、Presenter edit 与字段声明的 LookAt 解锁意图；View 行、注册替代编辑器、滚轮及轨道/roll 手势共用这一步，手势增益和角度 wrap 仍由原宿主负责。绘制有界字段不会发布仅用于显示的钳值。
+已注册 View 行通过 `FieldLayout::slider_id_suffix` 保留宿主当前 ID scope 内原有的 label-derived slider/input ID；事务状态按 input ID 区分，默认的 key scope 标量身份保持不变。`AcknowledgeScalarEdit` 传入相同 layout。registry 的 `EditRegisteredFloat` 应用适用性、范围、Presenter edit 与字段声明的 LookAt 解锁意图；View 行、注册替代编辑器、滚轮及轨道/roll 手势共用这一步，手势增益和角度 wrap 仍由原宿主负责。已准入的非零 orbit 即使被限位挡住也结束 LookAt 跟随意图；未改变数值的标量编辑保留锁定。绘制有界字段不会发布仅用于显示的钳值。
 
 `DrawDomainScalar(id, ScalarSpec, value)` 服务无静态文档键的集合索引字段（axis、shape、proportion、layer probability）。领域 owner 提供边界、格式、刻度和适用性，不向 registry 发明索引键。它复用 `SliderWithInput` 的标签前后置及显示钳值抑制。`DrawValidatedText` 借用以零结尾的宿主缓冲区与当前校验错误：错误用语义填色及常显说明表达，Enter 仅对合法文本返回 `TextEdit::submitted`，另以 `entered` 独立报告包含非法草稿在内的原始 Enter 事件，供宿主导航而不接受草稿；Esc 恢复 ImGui 激活时文本并返回取消，Tab 返回导航事件而不抢框架焦点遍历。尾随动作在同一输入行预留设计宽度；组件不校验领域、不另存文本镜像。
 

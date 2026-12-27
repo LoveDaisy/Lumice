@@ -2313,6 +2313,8 @@ void ApplyCameraOrbitDrag(GuiState& state, const ImVec2& delta, int vp_w_px, int
   if ((delta.x == 0.0f && delta.y == 0.0f) || !ConstraintFor("renderer.azimuth", state).enabled) {
     return;
   }
+  // A manual orbit ends follow intent even when the pose stays at a domain boundary.
+  UnlockLookAt(state);
   auto& rc = state.renderer;
   // Sensitivity is the lens's angular resolution at the frame center, so one pixel of
   // drag moves the content one pixel whatever the FOV and viewport are. A fixed deg/px

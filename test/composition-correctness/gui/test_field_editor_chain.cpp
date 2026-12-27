@@ -59,6 +59,15 @@ TEST(FieldEditorChain, CameraAlternativesShareAdmissionBoundsAndLookAtIntent) {
   EXPECT_TRUE(lumice::gui::EditRegisteredFloat("renderer.elevation", state, -100));
   EXPECT_FLOAT_EQ(state.renderer.elevation, -90);
   EXPECT_FALSE(state.look_at.locked);
+
+  // A nonzero orbit gesture expresses manual camera intent even at the pole clamp.
+  state.renderer.lens_type = lumice::gui::kLensTypeGlobe;
+  state.renderer.fov = 30;
+  state.renderer.elevation = 89;
+  state.look_at.locked = true;
+  lumice::gui::ApplyCameraOrbitDrag(state, { 0, -100 }, 800, 600);
+  EXPECT_FLOAT_EQ(state.renderer.elevation, 89);
+  EXPECT_FALSE(state.look_at.locked);
 }
 
 // ---------------------------------------------------------------------------------------------
