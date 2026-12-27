@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798375015996,
+  "lastUpdate": 1798375021004,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "05009ecd1062739a443c9329e975b4e4256c757e",
-          "message": "Merge pull request #806 from LoveDaisy/goal/fix-disappearing-macos-tools-during-cross-displa\n\nFix disappearing macOS tools during cross-display drags",
-          "timestamp": "2026-12-18T09:07:31+08:00",
-          "tree_id": "55d5ade4953d4b4fbc7938d1cde91ad9a2ce2bb3",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/05009ecd1062739a443c9329e975b4e4256c757e"
-        },
-        "date": 1797556204170,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 1021013.9,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1076418.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-V3\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 838314.8,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 899273.2,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "8aeeafacd6a24af5410999735e424f091c6a5d66",
           "message": "Merge pull request #807 from LoveDaisy/goal/document-street-lamps-in-the-user-manual\n\nDocument street lamps in the user manual",
           "timestamp": "2026-12-18T10:35:28+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 740244.6,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "dc18dc1e8176d0ffbc59d1d5102beb88d08fb23d",
+          "message": "Merge pull request #911 from LoveDaisy/goal/reject-mismatched-selected-lamp-batches-before-t\n\nReject mismatched selected Lamp batches before tracing",
+          "timestamp": "2026-12-27T20:29:13+08:00",
+          "tree_id": "60a95ebe9413e61b1719653ba969d1a2fdf337f6",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/dc18dc1e8176d0ffbc59d1d5102beb88d08fb23d"
+        },
+        "date": 1798375020459,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1616312.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1364570.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 951775.3,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 796271.7,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
         ]
       }
