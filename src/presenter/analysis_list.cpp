@@ -94,8 +94,8 @@ std::vector<std::string> ClassMembers(const LUMICE_CrystalParam& crystal, const 
 
 }  // namespace
 
-bool AnalysisListInProgress(bool started, std::optional<int> observed_lifecycle) {
-  return started && (!observed_lifecycle || *observed_lifecycle == LUMICE_LIFECYCLE_RUNNING);
+bool AnalysisListInProgress(bool started, AnalysisRunStatus status) {
+  return (started && status == AnalysisRunStatus::kRunning) || status == AnalysisRunStatus::kStopping;
 }
 
 void AnalysisList::BeginCapture(bool lamp, unsigned long long generation_floor) {
@@ -113,6 +113,12 @@ const char* AnalysisList::RunStatusText() const {
       return payload_ ? "Analyze stopped: partial results." : "Analyze stopped: no result available.";
     case AnalysisRunStatus::kCompleted:
       return "Analyze completed.";
+    case AnalysisRunStatus::kFailed:
+      return payload_ ? "Analyze final read failed: last partial results retained." :
+                        "Analyze final read failed: no result available.";
+    case AnalysisRunStatus::kInterrupted:
+      return payload_ ? "Analyze interrupted by a replacement run: partial results retained." :
+                        "Analyze interrupted by a replacement run: no result available.";
     case AnalysisRunStatus::kNotStarted:
       return "Analyze has not started.";
   }
@@ -225,42 +231,49 @@ bool AnalysisList::RefreshEntries(LUMICE_Server* server) {
     return false;
   }
   RecordReadAttempt();
+  return ApplyRead(ReadEntries(server, payload_->analyzed_cone_center));
+}
+std::shared_ptr<const AnalysisListPayload> AnalysisList::ReadEntries(LUMICE_Server* server,
+                                                                     const std::array<float, 3>& cone_center) const {
+  if (!server) {
+    return {};
+  }
   LUMICE_ResultFrame* raw_frame = nullptr;
   if (LUMICE_AcquireResultFrame(server, &raw_frame) != LUMICE_OK || raw_frame == nullptr) {
-    return false;
+    return {};
   }
   ResultFramePtr frame(raw_frame);
   auto next = std::make_shared<AnalysisListPayload>();
   const auto symmetry = parameters_.symmetry;
   if (LUMICE_FrameGetRaypathAnalysisInfo(frame.get(), symmetry, &next->info) != LUMICE_OK || !next->info.present) {
-    return false;
+    return {};
   }
   next->entries.resize(static_cast<size_t>(std::max(next->info.entry_count, 0)) + 1);
   if (LUMICE_FrameGetRaypathAnalysis(frame.get(), symmetry, next->entries.data(), next->info.entry_count) !=
       LUMICE_OK) {
-    return false;
+    return {};
   }
   const auto sentinel = std::find_if(next->entries.begin(), next->entries.end(),
                                      [](const LUMICE_RaypathHistogramEntry& entry) { return entry.count == 0; });
   next->entries.erase(sentinel, next->entries.end());
   if (lamp_capture_) {
     LUMICE_RaypathAnalysisInfo literal_info{};
-    if (LUMICE_FrameGetRaypathAnalysisInfo(frame.get(), 0, &literal_info) != LUMICE_OK ||
+    if (LUMICE_FrameGetRaypathAnalysisInfo(frame.get(), 0, &literal_info) != LUMICE_OK || !literal_info.present ||
         literal_info.snapshot_generation != next->info.snapshot_generation) {
-      return false;
+      return {};
     }
     next->literal_entries.resize(static_cast<size_t>(std::max(literal_info.entry_count, 0)) + 1);
     if (LUMICE_FrameGetRaypathAnalysis(frame.get(), 0, next->literal_entries.data(), literal_info.entry_count) !=
         LUMICE_OK) {
-      return false;
+      return {};
     }
     const auto end = std::find_if(next->literal_entries.begin(), next->literal_entries.end(),
                                   [](const auto& entry) { return entry.count == 0; });
     next->literal_entries.erase(end, next->literal_entries.end());
   }
   next->entries_symmetry = symmetry;
-  next->analyzed_cone_center = payload_->analyzed_cone_center;
-  return ApplyRead(next);
+  next->analyzed_cone_center = cone_center;
+  return next;
 }
 
 void AnalysisList::SetSceneDisplay(std::map<int, int> core_to_pool, std::vector<bool> layer_multi_crystal) {
@@ -332,8 +345,10 @@ std::optional<AnalysisChainIdentity> AnalysisList::SelectedChain() const {
   return result;
 }
 std::string AnalysisList::Csv(std::string_view exported_at) const {
+  const std::string status =
+      run_status_ == AnalysisRunStatus::kNotStarted ? "" : std::string("# run_status: ") + RunStatusText() + "\n";
   if (!payload_) {
-    return "# Lumice raypath analysis\n# exported_at: " + std::string(exported_at) +
+    return status + "# Lumice raypath analysis\n# exported_at: " + std::string(exported_at) +
            "\n# region: none (no result)\nRaypath,Energy,Cumulative %,+/-\n";
   }
   RaypathAnalysisCsvInputs in;
@@ -352,8 +367,6 @@ std::string AnalysisList::Csv(std::string_view exported_at) const {
     labels.push_back(RowLabel(entry));
   }
   const auto csv = BuildRaypathAnalysisCsv(payload_->entries, display_, in, exported_at, labels);
-  const std::string status =
-      run_status_ == AnalysisRunStatus::kNotStarted ? "" : std::string("# run_status: ") + RunStatusText() + "\n";
   if (!lamp_capture_) {
     return status + csv;
   }

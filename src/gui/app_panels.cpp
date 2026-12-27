@@ -460,8 +460,8 @@ void RenderTopBar(float window_width) {
   // stay disabled while the backend is still draining an async Stop (kStopping), not just while simulating.
   bool simulating = IsSimulating(g_state.sim_state);
   bool stopping = IsStopping(g_state.sim_state);
-  // Counts the analysis run: while one is tracing, a render commit would be refused by the server
-  // and New / Open would tear down the backend under it, so all three stay shut until it ends.
+  // Analyze also owns the backend while its consumer drains and the final list
+  // is read, even after producer completion permits another engine commit.
   bool busy = IsBackendBusy(g_state.sim_state, g_state.analysis_run_in_progress);
   if (simulating) {
     // Stop is a destructive action in the same sense as delete/remove — it shares their palette

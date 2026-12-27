@@ -241,9 +241,9 @@ struct GuiState : SceneDocument, EntryEditorSession, RenderSessionPresenter {
     std::optional<AnalysisSceneIdentity> analyzed_scene;
   };
   AnalysisResultView analysis_result;
-  // DERIVED each frame from analysis.started and the poller's lifecycle observation
-  // (presenter::AnalysisListInProgress). Gates the top bar's Run / New / Open the
-  // same way IsBusy does, and the panel's own Analyze button.
+  // Derived from the owned list status and intent, including final-read/Stop
+  // settlement. Producer COMPLETED alone does not release this gate. Gates
+  // Run / New / Open and the panel's own Analyze button.
   bool analysis_run_in_progress = false;
 };
 

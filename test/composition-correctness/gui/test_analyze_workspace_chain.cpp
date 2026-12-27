@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -15,6 +16,8 @@
 #include "gui/file_io.hpp"
 #include "gui/gui_state.hpp"
 #include "gui/raypath_segments.hpp"
+#include "gui/server_poller.hpp"
+#include "gui/sim_state_rules.hpp"
 #include "include/lumice_scene.h"
 #include "support/gui/gui_test_harness.hpp"
 #include "support/scene_json_helpers.hpp"
@@ -140,6 +143,262 @@ class AnalyzeWorkspaceChain : public ::testing::Test {
  protected:
   void TearDown() override { gui::ResetAnalyzeWorkspace(false); }
 };
+
+// Controlled producer/drain/read boundaries exercise the same adapter called by
+// SyncFromPoller. Actual widget admission and real servers are covered with frames.
+struct ControlledAnalysisSource : gui::AnalysisRunSource {
+  std::optional<LUMICE_DrainResult> drain = LUMICE_DrainResult{ 40, 41 };
+  std::shared_ptr<const pres::AnalysisListPayload> result;
+  std::function<void()> during_read;
+  int reads = 0;
+  int drains = 0;
+  std::optional<LUMICE_DrainResult> Drain() override {
+    ++drains;
+    return drain;
+  }
+  std::shared_ptr<const pres::AnalysisListPayload> Read() override {
+    ++reads;
+    if (during_read) {
+      during_read();
+    }
+    return result;
+  }
+};
+
+std::shared_ptr<const pres::AnalysisListPayload> SettlementRows(unsigned long long generation, bool extra = false) {
+  auto result = std::make_shared<pres::AnalysisListPayload>();
+  result->info.present = 1;
+  result->info.snapshot_generation = generation;
+  result->info.roi_mode = LUMICE_RAYPATH_ROI_FULL_SKY;
+  LUMICE_RaypathHistogramEntry row{};
+  std::snprintf(row.display, sizeof(row.display), "C0:3-5");
+  row.count = 4;
+  row.energy = 10;
+  result->entries.push_back(row);
+  if (extra) {
+    std::snprintf(row.display, sizeof(row.display), "C0:3-6");
+    row.energy = 5;
+    result->entries.push_back(row);
+  }
+  result->literal_entries = result->entries;
+  result->info.entry_count = static_cast<int>(result->entries.size());
+  return result;
+}
+
+gui::PreviewSnapshot CompletedAnalysisObservation() {
+  gui::PreviewSnapshot observation;
+  observation.valid = true;
+  observation.epoch = 41;
+  observation.session_kind = LUMICE_SESSION_ANALYSIS;
+  observation.lifecycle = LUMICE_LIFECYCLE_COMPLETED;
+  return observation;
+}
+
+void BeginSettlement(gui::GuiState& state, bool lamp = false) {
+  state.use_lamp = lamp;
+  state.run_intent = gui::RunIntent::kLoaded;
+  gui::CaptureAnalysisScene(state, state.analysis.list.BuildRequest(), {}, 41, 10);
+}
+
+TEST_F(AnalyzeWorkspaceChain, CompletionKeepsAdmissionClosedUntilMatchingDrainAndForcedFinalRead) {
+  for (const bool lamp : { false, true }) {
+    const auto check = [&] {
+      auto state = Scene();
+      BeginSettlement(state, lamp);
+      auto observation = CompletedAnalysisObservation();
+      auto& list = state.analysis.list;
+      const auto partial = SettlementRows(11);
+      ASSERT_TRUE(gui::AdoptAnalysisSnapshot(state, partial));
+      ASSERT_TRUE(list.ApplyRead(list.Payload()));
+      list.Select("C0:3-5");
+      ControlledAnalysisSource source;
+      // No new poll generation: final reading must bypass the partial-read cache.
+      source.result = SettlementRows(11, true);
+      EXPECT_FALSE(list.EntriesNeedRefresh());
+      observation.valid = false;
+      gui::SyncAnalysisRun(state, &observation, source);
+      EXPECT_TRUE(state.analysis_run_in_progress);
+      EXPECT_EQ(source.drains, 0);
+      EXPECT_EQ(source.reads, 0);
+      observation.valid = true;
+      gui::SyncAnalysisRun(state, &observation, source);
+      EXPECT_TRUE(state.analysis_run_in_progress);
+      EXPECT_EQ(list.RunStatus(), pres::AnalysisRunStatus::kRunning);
+      EXPECT_NE(list.Csv("undrained").find("# run_status: Analyze running"), std::string::npos);
+      EXPECT_FALSE(gui::CanRunFromModal(true, gui::GuiState::SimState::kDone, state.analysis_run_in_progress));
+      EXPECT_EQ(gui::WhyCannotContinue(true, gui::GuiState::SimState::kDone, state.analysis_run_in_progress,
+                                       gui::RunIntent::kRunCompleted, false, true),
+                gui::ContinueBlocker::kBusy);
+      EXPECT_EQ(source.reads, 0);
+      // A different epoch's drain cannot certify this capture.
+      source.drain = LUMICE_DrainResult{ 40, 40 };
+      gui::SyncAnalysisRun(state, &observation, source);
+      EXPECT_TRUE(state.analysis_run_in_progress);
+      EXPECT_EQ(source.reads, 0);
+      state.sun.altitude += 3;  // Real edits remain pending across settlement.
+      const auto edited = state.sun.altitude;
+      source.drain = LUMICE_DrainResult{ 41, 41 };
+      source.during_read = [&] {
+        EXPECT_TRUE(state.analysis_run_in_progress);
+        EXPECT_EQ(list.RunStatus(), pres::AnalysisRunStatus::kRunning);
+      };
+      gui::SyncAnalysisRun(state, &observation, source);
+      EXPECT_EQ(source.reads, 1);
+      EXPECT_FALSE(state.analysis_run_in_progress);
+      EXPECT_FALSE(state.analysis.started);
+      EXPECT_EQ(list.RunStatus(), pres::AnalysisRunStatus::kCompleted);
+      ASSERT_EQ(list.Payload()->entries.size(), 2u);
+      EXPECT_EQ(list.Payload()->literal_entries.size(), 2u);
+      EXPECT_EQ(list.Selection(), std::optional<std::string>{ "C0:3-5" });
+      EXPECT_NE(list.Csv("final").find("C0:3-6,"), std::string::npos);
+      EXPECT_NE(list.Csv("final").find("# run_status: Analyze completed."), std::string::npos);
+      EXPECT_TRUE(gui::CanRunFromModal(true, gui::GuiState::SimState::kDone, state.analysis_run_in_progress));
+      EXPECT_EQ(state.sun.altitude, edited);
+      observation.analysis = SettlementRows(99, true);
+      source.result = observation.analysis;
+      gui::SyncAnalysisRun(state, &observation, source);
+      EXPECT_EQ(source.reads, 1) << "terminal results reject late polls";
+      EXPECT_EQ(list.Payload()->info.snapshot_generation, 11u);
+    };
+    check();
+  }
+}
+
+TEST_F(AnalyzeWorkspaceChain, FinalReadWithoutFirstPollCanCompleteEmptyOrReportUnavailable) {
+  for (const bool empty : { false, true }) {
+    const auto check = [&] {
+      auto state = Scene();
+      BeginSettlement(state, true);
+      auto observation = CompletedAnalysisObservation();
+      ControlledAnalysisSource source;
+      source.drain = LUMICE_DrainResult{ 41, 41 };
+      auto result = std::make_shared<pres::AnalysisListPayload>(*SettlementRows(12));
+      if (empty) {
+        result->entries.clear();
+        result->literal_entries.clear();
+        result->info.entry_count = 0;
+      }
+      source.result = result;
+      gui::SyncAnalysisRun(state, &observation, source);
+      EXPECT_FALSE(state.analysis_run_in_progress);
+      EXPECT_EQ(state.analysis.list.RunStatus(), pres::AnalysisRunStatus::kCompleted);
+      ASSERT_TRUE(state.analysis.list.Payload());
+      EXPECT_EQ(state.analysis.list.Payload()->entries.size(), empty ? 0u : 1u);
+    };
+    check();
+  }
+  for (const bool drain_error : { false, true }) {
+    const auto check = [&] {
+      auto state = Scene();
+      BeginSettlement(state);
+      auto observation = CompletedAnalysisObservation();
+      ControlledAnalysisSource source;
+      source.drain = drain_error ? std::nullopt : std::optional<LUMICE_DrainResult>{ { 41, 41 } };
+      gui::SyncAnalysisRun(state, &observation, source);
+      EXPECT_FALSE(state.analysis_run_in_progress);
+      EXPECT_FALSE(state.analysis.list.Payload());
+      EXPECT_EQ(state.analysis.list.RunStatus(), pres::AnalysisRunStatus::kFailed);
+      EXPECT_NE(state.analysis.list.Csv("failed").find("# run_status: Analyze final read failed: no result available."),
+                std::string::npos);
+      EXPECT_TRUE(gui::CanRunFromModal(true, gui::GuiState::SimState::kDone, state.analysis_run_in_progress));
+      EXPECT_EQ(source.reads, drain_error ? 0 : 1);
+    };
+    check();
+  }
+}
+
+TEST_F(AnalyzeWorkspaceChain, FailedOrRetiredFinalReadsPreserveSuccessfulPartialRecordsAndSelection) {
+  for (const auto final :
+       { std::shared_ptr<const pres::AnalysisListPayload>{}, SettlementRows(10), SettlementRows(11) }) {
+    const auto check = [&] {
+      auto state = Scene();
+      BeginSettlement(state);
+      auto& list = state.analysis.list;
+      ASSERT_TRUE(gui::AdoptAnalysisSnapshot(state, SettlementRows(12, true)));
+      const auto held = list.Payload();
+      list.Select("C0:3-5");
+      auto observation = CompletedAnalysisObservation();
+      ControlledAnalysisSource source;
+      source.drain = LUMICE_DrainResult{ 41, 41 };
+      source.result = final;
+      gui::SyncAnalysisRun(state, &observation, source);
+      EXPECT_FALSE(state.analysis_run_in_progress);
+      EXPECT_EQ(list.RunStatus(), pres::AnalysisRunStatus::kFailed);
+      EXPECT_EQ(list.Payload(), held);
+      EXPECT_TRUE(list.Selection());
+      EXPECT_NE(list.Csv("failed").find("C0:3-6,"), std::string::npos);
+      EXPECT_NE(list.Csv("failed").find("final read failed: last partial results retained"), std::string::npos);
+      source.result = SettlementRows(99);
+      observation.analysis = source.result;
+      gui::SyncAnalysisRun(state, &observation, source);
+      EXPECT_EQ(list.Payload(), held);
+      EXPECT_EQ(source.reads, 1);
+    };
+    check();
+  }
+}
+
+TEST_F(AnalyzeWorkspaceChain, OldObservationsAreIgnoredAndReplacementTerminatesWithoutAdoptingItsData) {
+  for (const int replacement : { 0, 1, 2 }) {
+    const auto check = [&] {
+      auto state = Scene();
+      BeginSettlement(state);
+      auto& list = state.analysis.list;
+      ASSERT_TRUE(gui::AdoptAnalysisSnapshot(state, SettlementRows(11)));
+      const auto held = list.Payload();
+      list.Select("C0:3-5");
+      auto observation = CompletedAnalysisObservation();
+      observation.analysis = SettlementRows(99);
+      ControlledAnalysisSource source;
+      source.result = observation.analysis;
+      --observation.epoch;
+      gui::SyncAnalysisRun(state, &observation, source);
+      EXPECT_EQ(source.reads, 0);
+      EXPECT_EQ(source.drains, 0);
+      EXPECT_TRUE(state.analysis_run_in_progress);
+      EXPECT_EQ(list.Payload(), held);
+      observation.epoch = 41;
+      if (replacement == 0) {
+        source.drain = LUMICE_DrainResult{ 41, 42 };
+      } else if (replacement == 1) {
+        observation.session_kind = LUMICE_SESSION_RENDER;
+      } else {
+        observation.epoch = 42;
+      }
+      gui::SyncAnalysisRun(state, &observation, source);
+      EXPECT_FALSE(state.analysis_run_in_progress);
+      EXPECT_EQ(list.RunStatus(), pres::AnalysisRunStatus::kInterrupted);
+      EXPECT_EQ(list.Payload(), held);
+      EXPECT_TRUE(list.Selection());
+      EXPECT_NE(list.Csv("replaced").find("interrupted by a replacement run"), std::string::npos);
+      EXPECT_EQ(source.reads, 0);
+    };
+    check();
+  }
+}
+
+TEST_F(AnalyzeWorkspaceChain, StoppingKeepsAdmissionClosedAndSettlesOnlyTheExplicitFinalPartialRead) {
+  auto state = Scene();
+  BeginSettlement(state);
+  state.analysis.started = false;
+  state.analysis.list.SetRunStatus(pres::AnalysisRunStatus::kStopping);
+  auto observation = CompletedAnalysisObservation();
+  ControlledAnalysisSource source;
+  source.drain = LUMICE_DrainResult{ 41, 41 };
+  source.result = SettlementRows(12);
+  gui::SyncAnalysisRun(state, &observation, source);
+  EXPECT_TRUE(state.analysis_run_in_progress);
+  EXPECT_EQ(source.reads, 0);
+  gui::FinishAnalysisRun(state, source.Read(), true);
+  EXPECT_FALSE(state.analysis_run_in_progress);
+  EXPECT_EQ(state.analysis.list.RunStatus(), pres::AnalysisRunStatus::kStopped);
+  EXPECT_NE(state.analysis.list.Csv("stopped").find("# run_status: Analyze stopped: partial results."),
+            std::string::npos);
+  const auto held = state.analysis.list.Payload();
+  observation.analysis = SettlementRows(99);
+  gui::SyncAnalysisRun(state, &observation, source);
+  EXPECT_EQ(state.analysis.list.Payload(), held);
+}
 
 TEST_F(AnalyzeWorkspaceChain, InspectorInputResolvesFrozenCoreIdAndNominalShapeNotLivePoolSlot) {
   auto state = Scene();
