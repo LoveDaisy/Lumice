@@ -326,7 +326,9 @@ reference-step interactions, retaining repeated-face step identity.
 main Analyze **Layers** and Inspector profile **Overlays** menus. Both project the
 same runtime preferences and eligibility. They require a Sun path with at least
 entry and exit faces and an actual Q² reference manifold with exactly two free
-axes (Column or Lowitz). Other skeletons, missing/multiple-scattering selections,
+axes (Column or Lowitz). Zero-width scene axes are translated to explicit pinned
+Analyze coordinates; positive-width distributions retain their original law.
+Other skeletons, missing/multiple-scattering selections,
 Lamp discovery and stale main-picture paths show disabled items with reasons.
 The u-Sphere and Crystal menus omit these sky-only commands.
 

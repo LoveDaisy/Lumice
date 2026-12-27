@@ -511,10 +511,13 @@ TEST_F(AnalyzeWorkspaceChain, InspectorInputResolvesFrozenCoreIdAndNominalShapeN
   EXPECT_EQ(input->law.azimuth.type, LUMICE_DIST_UNIFORM);
   EXPECT_DOUBLE_EQ(input->law.azimuth.center, 15);
   EXPECT_DOUBLE_EQ(input->law.azimuth.spread, 360);
-  EXPECT_EQ(input->law.latitude.type, LUMICE_DIST_GAUSS);
+  EXPECT_EQ(input->law.latitude.type, LUMICE_DIST_NO_RANDOM);
   // The analytic capability uses latitude = 90 degrees - scene-wire zenith.
   EXPECT_DOUBLE_EQ(input->law.latitude.center, 90);
   EXPECT_DOUBLE_EQ(input->law.latitude.spread, 0);
+  LUMICE_AnalyzeDensity* raw_density = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeDensityCreate(&input->law, &raw_density), LUMICE_OK);
+  const pres::Density density(raw_density);
   EXPECT_DOUBLE_EQ(input->law.roll.center, -10);
   EXPECT_DOUBLE_EQ(input->law.roll.spread, 360);
   // Analytic sun is a source position, not the engine's incoming propagation.

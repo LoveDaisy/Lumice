@@ -716,7 +716,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(StartServer(ctx, true));
       SeedMappedScene();
       gui::g_state.crystals[1].height = 1;
-      gui::g_state.crystals[1].zenith = { gui::AxisDistType::kGauss, 90, .1f };
+      gui::g_state.crystals[1].zenith = { gui::AxisDistType::kGauss, 90, 0 };
       gui::g_state.crystals[1].axis_preset = gui::AxisPreset::kColumn;
       IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
       gui::g_state.renderer.lens_type = gui::kLensTypeDualFisheyeEqualArea;

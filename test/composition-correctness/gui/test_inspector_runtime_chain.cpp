@@ -141,17 +141,15 @@ TEST(InspectorRuntimeChain, GrazingIsLazyReadOnlyAndIndependentOfSelectionMember
 
 TEST(InspectorRuntimeChain, GrazingWithdrawalReplacementGenerationAndClosureRejectStaleCompletion) {
   auto input = fixture::InspectorPrism();
-  input.faces = { 4, 1 };
-  input.law.latitude = input.law.roll = { 2, 0, 2 };
-  input.ensemble.zenith = { 2, 90, 2 };
-  input.ensemble.roll = { 2, 0, 2 };
+  input.faces = { 3, 5, 1, 7 };
+  input.law.roll = { 1, 0, 360 };
+  input.ensemble.roll = { 1, 0, 360 };
   input.symmetry = 6;
   gui::AnalyzeRuntime runtime;
   runtime.SetInspectorOpen(false);
   runtime.Apply({ Kind::kSkyMap });  // Closure exercises grazing demand, without an unrelated BandSum raster.
   runtime.SetMainSkyOpen(true);
   runtime.Open(input, 21);
-  runtime.Apply({ Kind::kSkeleton, static_cast<int>(vm::Skeleton::kLowitz) });
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   ASSERT_GT(runtime.Model().Curves().members.size(), 1u);
   runtime.Apply({ Kind::kEntryGrazing, 0, 0, true });

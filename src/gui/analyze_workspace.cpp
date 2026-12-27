@@ -1091,8 +1091,11 @@ static std::optional<presenter::InspectorInput> AnalysisPathInput(const GuiState
     input.shape.upper_wedge_deg = wire.upper_wedge_angle;
     input.shape.lower_wedge_deg = wire.lower_wedge_angle;
   }
-  const auto convert = [](const LUMICE_Distribution& distribution) {
-    return LUMICE_AnalyzeDistribution{ distribution.type, distribution.center, distribution.spread };
+  const auto convert = [sun = !LampAnalysis(state)](const LUMICE_Distribution& distribution) {
+    // The scene sampler treats zero width as constant. Sun Analyze requires that
+    // atom explicitly; a zero-width stochastic law is not a continuous density.
+    return LUMICE_AnalyzeDistribution{ sun && distribution.spread == 0 ? LUMICE_DIST_NO_RANDOM : distribution.type,
+                                       distribution.center, distribution.spread };
   };
   input.law = { convert(wire.azimuth), convert(wire.zenith), convert(wire.roll) };
   // Scene wire angles are zenith; the analytic capability explicitly consumes latitude.
