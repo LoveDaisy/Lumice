@@ -1930,6 +1930,20 @@ The raw JSONL separates these facts:
   The accounted sum excludes swap waiting and uninstrumented work; it is neither total UI
   frame time nor the overhead relative to an uninstrumented process. Separate these costs
   from polling delays before attributing a responsiveness change to a cadence adjustment.
+- To localize an epoch with no draw, a separate diagnostic must join result-frame acquisition,
+  quality/content admission, immutable publication, GUI snapshot reception, upload acceptance or
+  rejection, and the next successful commit by epoch and serial. A publication after the last
+  GUI read but before a new commit can fail the current-epoch ownership gate without ever
+  being drawn.
+  Record unknown producer-readiness times and unpolled epochs; an acquisition timestamp does
+  not establish when the producer first made the frame available.
+- Resource comparisons need separate unchanged, sustained-edit and stopped-idle windows, with
+  CPU, OS wake counters and ray deltas sampled at the same boundaries. Ray counters reset at
+  restart: sum valid per-epoch deltas or retain epoch-owned pre-restart totals, never subtract
+  counters belonging to different epochs. Exclude invalid carry-forward stats and report boundary
+  sampling skew; unobserved final batches remain unknown. Include a separate
+  idle window without the desktop observer to expose its process cost; neither window measures
+  WindowServer work or establishes uninstrumented responsiveness.
 - `upload_bench` alternates seven staged and seven client-memory uploads of real retained
   scene data. Scale scan and contiguous quantization are timed separately; complete upload
   includes a signalled GPU fence after the call, with an untimed drain before each sample.

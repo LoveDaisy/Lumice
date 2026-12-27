@@ -721,11 +721,14 @@ def test_coverage_uses_replayed_identity_instead_of_recorded_match_claim():
 
 
 def test_observer_cost_is_paired_per_frame_and_excludes_swap_wait():
-    result = _MODULE.summarize(evidence())
+    rows = evidence()
+    next(r for r in rows if r["event"] == "draw" and r["frame"] == 5)["instrument_ms"] += 1
+    next(r for r in rows if r["event"] == "observer_end" and r["frame"] == 6)["ms"] += 1
+    result = _MODULE.summarize(sorted(rows, key=lambda r: r["ms"]))
     costs = result["observation_by_phase"]["steady"]
     assert costs["frames"] == 2
-    # 1 ms independent reference/readback + .05 ms capture + .1 ms association.
-    assert costs["accounted_observer_ms"]["p50"] == pytest.approx(1.15)
+    # Each frame costs 2.15 ms; summing separate component p50s would give 1.15 ms.
+    assert costs["accounted_observer_ms"]["p50"] == pytest.approx(2.15)
     assert costs["capture_interval_ms"]["p50"] == pytest.approx(.65)
 
 
