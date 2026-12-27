@@ -1915,6 +1915,21 @@ The raw JSONL separates these facts:
   draws without a recorded swap are excluded from presentation history. Recovery requires a
   matching valid submission drawn after the override expired, rather than borrowing a hidden
   new source rendered during the hold.
+- The analyzer's per-commit `coverage` describes recorded boundaries: `no_recorded_draw`,
+  `only_overridden_draws`, `no_recorded_swap`, `possible_identity_only`, `unmatched_desktop`
+  or `observed`. Counts retain all draws, unoverridden draws and their recorded swaps, possible
+  observations, epoch matches and observations with a unique serial. Possible identities
+  come from the independent pixel replay, including conflicting epochs; recorded match
+  claims do not establish identity. An epoch match may still have an ambiguous serial.
+  `first_draw_after_commit_ms` includes reference rendering/readback instrumentation.
+  These categories localize missing evidence; a missing draw does not prove that the
+  simulator produced no frame, and an unmatched capture does not prove a dropped frame.
+- `observation_by_phase` pairs reference/readback, capture and association/evidence costs
+  within each frame before summarizing their sum. It also reports capture intervals within
+  each phase. Summing independently computed percentiles would not give a paired cost.
+  The accounted sum excludes swap waiting and uninstrumented work; it is neither total UI
+  frame time nor the overhead relative to an uninstrumented process. Separate these costs
+  from polling delays before attributing a responsiveness change to a cadence adjustment.
 - `upload_bench` alternates seven staged and seven client-memory uploads of real retained
   scene data. Scale scan and contiguous quantization are timed separately; complete upload
   includes a signalled GPU fence after the call, with an untimed drain before each sample.
