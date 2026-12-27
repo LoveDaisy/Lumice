@@ -211,6 +211,187 @@ TEST(LampQuery, NearFarOneAngleAndSpatialSelectionsSurviveDisplayRotation) {
   }
 }
 
+// Independent geometric oracle: order rays by half-plane and cross product,
+// then count the longitude boundary rays passed. No inverse trig or query helper.
+size_t GeometricSkyCell(const lumice::LampSkyGrid& grid, lumice::divergent::Vec3 sky) {
+  const auto& m = grid.rotation;
+  const double x = m[0] * sky.x + m[1] * sky.y + m[2] * sky.z;
+  const double y = m[3] * sky.x + m[4] * sky.y + m[5] * sky.z;
+  const double z = m[6] * sky.x + m[7] * sky.y + m[8] * sky.z;
+  auto half = [](double a, double b) { return b < 0 || (b == 0 && a < 0) ? 0 : 1; };
+  size_t column = 0;
+  for (size_t edge = 1; edge < grid.columns; ++edge) {
+    const double angle = -kPi + 2 * kPi * double(edge) / grid.columns;
+    // Axis and diagonal boundaries have exact rays, independent of trig rounding.
+    double ex = std::cos(angle), ey = std::sin(angle);
+    if ((8 * edge) % grid.columns == 0) {
+      const std::array<std::array<double, 2>, 8> octants{
+        { { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 } }
+      };
+      ex = octants[8 * edge / grid.columns][0];
+      ey = octants[8 * edge / grid.columns][1];
+    }
+    if (half(ex, ey) < half(x, y) ||
+        (half(ex, ey) == half(x, y) && static_cast<long double>(ex) * y - static_cast<long double>(ey) * x >= 0)) {
+      ++column;
+    }
+  }
+  const double length = std::hypot(x, y, z);
+  size_t row = 0;
+  for (size_t edge = 1; edge < grid.rows; ++edge) {
+    row += z >= (-1 + 2 * double(edge) / grid.rows) * length;
+  }
+  return row * grid.columns + column;
+}
+
+TEST(LampQuery, AtlasExactSeamSignedZerosAndAdjacentDirectionsUseGeometricSides) {
+  // The smallest nonzero float rounds atan2 to +/-pi on common libms.
+  // Its geometric side must survive, as must ordinary nearby directions.
+  const float tiny = std::nextafter(0.0f, 1.0f);
+  const std::vector<lumice::divergent::Vec3> directions{ { -1, +0.0f, 0 }, { -1, -0.0f, 0 },  { -1, tiny, 0 },
+                                                         { -1, -tiny, 0 }, { -1, 1e-14f, 0 }, { -1, -1e-14f, 0 },
+                                                         { 1, 0, 0 },      { 0, -1, 0 },      { 0, 1, 0 },
+                                                         { -1, -1, 0 },    { 1, -1, 0 },      { 1, 1, 0 },
+                                                         { -1, 1, 0 } };
+  for (size_t columns : { 1u, 2u, 7u, 64u, 127u }) {
+    for (size_t turn = 0; turn < 4; ++turn) {
+      lumice::LampSkyGrid grid;
+      grid.columns = columns;
+      grid.rows = 4;
+      const std::array<std::array<double, 9>, 4> rotations{ { { 1, 0, 0, 0, 1, -0.0, 0, 0, 1 },
+                                                              { 0, -1, 0, 1, 0, 0, 0, 0, 1 },
+                                                              { -1, 0, 0, 0, -1, 0, 0, 0, 1 },
+                                                              { 0, 1, 0, -1, 0, 0, 0, 0, 1 } } };
+      grid.rotation = rotations[turn];
+      for (const auto& display : directions) {
+        // Invert each quarter-turn by signed coordinate permutations.
+        const std::array<lumice::divergent::Vec3, 4> world{ { display,
+                                                              { display.y, -display.x, display.z },
+                                                              { -display.x, -display.y, display.z },
+                                                              { -display.y, display.x, display.z } } };
+        const auto& d = world[turn];
+        SCOPED_TRACE(::testing::Message() << columns << " columns, turn " << turn << ", direction " << d.x << ',' << d.y
+                                          << ", sign " << std::signbit(d.y));
+        if (turn == 0 && display.x < 0 && display.y == 0) {
+          const auto& m = grid.rotation;
+          const double y = m[3] * d.x + m[4] * d.y + m[5] * d.z;
+          EXPECT_EQ(std::signbit(y), std::signbit(display.y));
+        }
+        EXPECT_EQ(lumice::detail::LampSkyCell(grid, d), GeometricSkyCell(grid, d));
+      }
+    }
+  }
+}
+
+TEST(LampQuery, ActualRotatedCancellationSeamPreservesMassDistanceRoiAndIdentities) {
+  const auto source = Side();
+  ASSERT_TRUE(source->HasEstimate());
+  // Locate a real direction for which a proper display rotation cancels y to
+  // exactly +0 in double arithmetic. No event or retained producer is modified.
+  size_t target = source->EventCount();
+  LampQueryRequest q;
+  for (size_t i = 0; i < source->EventCount(); ++i) {
+    const auto& d = source->EventAt(i).placement.sky;
+    const double h = std::hypot(double(d.x), double(d.y));
+    if (h == 0 || d.x == 0 || d.y == 0) {
+      continue;
+    }
+    // A 29-bit coefficient times a float is exactly representable in double.
+    // Make either product exact so this also covers fused multiply-add orders.
+    for (bool exact_first : { true, false }) {
+      double a = std::ldexp(std::round(std::ldexp(d.x / h, 29)), -29);
+      double b = std::ldexp(std::round(std::ldexp(d.y / h, 29)), -29);
+      if (exact_first) {
+        a = (b * d.x) / d.y;
+      } else {
+        b = (a * d.y) / d.x;
+      }
+      const double x = -a * d.x - b * d.y;
+      const double y = b * d.x - a * d.y + 0.0 * d.z;
+      if (x < 0 && y == 0 && !std::signbit(y) && b * d.x != 0 && std::abs(a * a + b * b - 1) < 1e-10) {
+        target = i;
+        q.sky.rotation = { -a, -b, 0, b, -a, 0, 0, 0, 1 };
+        break;
+      }
+    }
+    if (target != source->EventCount()) {
+      break;
+    }
+  }
+  ASSERT_LT(target, source->EventCount());
+  const auto& event = source->EventAt(target);
+  q.lower_m = event.placement.b;
+  q.upper_m = std::nextafter(q.lower_m, INFINITY);
+  q.distance_edges_m = { q.lower_m, q.upper_m };
+  q.roi = { true, { -event.placement.sky.x, -event.placement.sky.y, -event.placement.sky.z }, .5f };
+  q.planes = { { { 0, 0, 1 }, source->Position({ source->RunId(), target }).z } };
+  const auto unrotated_request = [&] {
+    auto r = q;
+    r.sky.rotation = {};
+    r.sky.rotation[0] = r.sky.rotation[4] = r.sky.rotation[8] = 1;
+    return r;
+  }();
+  const auto unrotated = Query(source, unrotated_request);
+  ASSERT_TRUE(unrotated->HasEstimate());
+  Reconcile(*source, *unrotated, unrotated_request);
+  ASSERT_GT(unrotated->selected.y, 0);
+  ASSERT_TRUE(std::any_of(unrotated->identities.begin(), unrotated->identities.end(),
+                          [&](const auto& id) { return id.event == target; }));
+  const auto seam_rotation = q.sky.rotation;
+  auto check_rotation = [&](double yaw) {
+    SCOPED_TRACE(yaw);
+    for (size_t k = 0; k < 3; ++k) {
+      q.sky.rotation[k] = std::cos(yaw) * seam_rotation[k] - std::sin(yaw) * seam_rotation[k + 3];
+      q.sky.rotation[k + 3] = std::sin(yaw) * seam_rotation[k] + std::cos(yaw) * seam_rotation[k + 3];
+    }
+    const auto& m = q.sky.rotation;
+    const auto& d = event.placement.sky;
+    const double projected_y = m[3] * d.x + m[4] * d.y + m[5] * d.z;
+    if (yaw == 0) {
+      ASSERT_EQ(projected_y, 0);
+      EXPECT_FALSE(std::signbit(projected_y));
+    } else {
+      ASSERT_LT(projected_y * yaw, 0);
+    }
+    auto check_width = [&](size_t columns) {
+      SCOPED_TRACE(columns);
+      q.sky.columns = columns;
+      EXPECT_EQ(GeometricSkyCell(q.sky, d) % columns, yaw < 0 ? columns - 1 : 0u);
+      const auto rotated = Query(source, q);
+      ASSERT_TRUE(rotated->HasEstimate());
+      Reconcile(*source, *rotated, q);
+      EXPECT_DOUBLE_EQ(rotated->selected.y, unrotated->selected.y);
+      EXPECT_DOUBLE_EQ(rotated->roi.y, unrotated->roi.y);
+      ASSERT_EQ(rotated->identities.size(), unrotated->identities.size());
+      std::vector<double> mass(rotated->sky.size());
+      std::vector<size_t> counts(rotated->sky.size());
+      for (size_t j = 0; j < rotated->identities.size(); ++j) {
+        const auto& id = rotated->identities[j];
+        EXPECT_EQ(id.run, unrotated->identities[j].run);
+        EXPECT_EQ(id.event, unrotated->identities[j].event);
+        const auto& e = *source->Find(id);
+        const auto cell = GeometricSkyCell(q.sky, e.placement.sky);
+        mass[cell] += e.y;
+        ++counts[cell];
+      }
+      for (size_t i = 0; i < mass.size(); ++i) {
+        EXPECT_NEAR(rotated->sky[i].y, mass[i], std::abs(mass[i]) * 2e-12);
+        EXPECT_EQ(rotated->sky[i].events, counts[i]);
+      }
+      for (size_t i = 0; i < rotated->distance.size(); ++i) {
+        EXPECT_DOUBLE_EQ(rotated->distance[i].mass.y, unrotated->distance[i].mass.y);
+        EXPECT_EQ(rotated->distance[i].mass.events, unrotated->distance[i].mass.events);
+      }
+    };
+    for (size_t columns : { 1u, 7u, 64u, 127u }) {
+      check_width(columns);
+    }
+  };
+  for (double yaw : { 0.0, -1e-14, 1e-14 }) {
+    check_rotation(yaw);
+  }
+}
+
 TEST(LampQuery, ExactMetreBoundariesNarrowWeakEmptyAndLongDistance) {
   auto source = Side();
   ASSERT_GT(source->EventCount(), 100u);

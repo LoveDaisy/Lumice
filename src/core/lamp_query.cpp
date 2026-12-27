@@ -105,7 +105,9 @@ Membership Classify(const LampQueryRequest& q, const SelectedLampRoi& roi, const
   }
   return selected != q.complement ? Membership::kSelected : Membership::kComplement;
 }
-size_t SkyCell(const LampSkyGrid& grid, divergent::Vec3 sky) {
+}  // namespace
+
+size_t detail::LampSkyCell(const LampSkyGrid& grid, divergent::Vec3 sky) {
   const auto& m = grid.rotation;
   const double x = m[0] * sky.x + m[1] * sky.y + m[2] * sky.z;
   const double y = m[3] * sky.x + m[4] * sky.y + m[5] * sky.z;
@@ -113,12 +115,13 @@ size_t SkyCell(const LampSkyGrid& grid, divergent::Vec3 sky) {
   // Normalize only for display binning, never for ROI membership.
   const double length = std::sqrt(x * x + y * y + z * z);
   const double longitude = (std::atan2(y, x) + kPi) / (2 * kPi);
-  const size_t col = std::min(grid.columns - 1, static_cast<size_t>(longitude * grid.columns));
+  // Both signed zeros denote the same ray at the [-pi,pi) seam. Test the
+  // projected coordinates: atan2 can also round a nonzero neighbor to +/-pi.
+  const size_t col = x < 0 && y == 0 ? 0 : std::min(grid.columns - 1, static_cast<size_t>(longitude * grid.columns));
   const size_t row =
       std::min(grid.rows - 1, static_cast<size_t>(std::clamp((z / length + 1) / 2, 0.0, 1.0) * grid.rows));
   return row * grid.columns + col;
 }
-}  // namespace
 
 LampRatio EstimateLampRatio(const std::vector<LampRatioBlock>& blocks) {
   LampRatio result;
@@ -243,7 +246,7 @@ std::shared_ptr<const LampQueryResult> LampQueryJob::Run() const {
           std::upper_bound(request_.distance_edges_m.begin(), request_.distance_edges_m.end(), e.placement.b) -
           request_.distance_edges_m.begin();
       add(3 + bin, batch.replication, e.y);
-      add(3 + ndistance + SkyCell(request_.sky, e.placement.sky), batch.replication, e.y);
+      add(3 + ndistance + detail::LampSkyCell(request_.sky, e.placement.sky), batch.replication, e.y);
       if (r.identities.size() < ids) {
         r.identities.push_back({ source.RunId(), j });
       } else {
