@@ -569,6 +569,75 @@ bool SameRowsAsFrame(std::uint8_t symmetry) {
   }
   return true;
 }
+bool DragLampMarkerAndCamera(ImGuiTestContext* ctx) {
+  auto& state = gui::g_state;
+  ctx->SetRef("//##AnalyzePanorama");
+  const auto picture = ctx->ItemInfo("mc_picture").RectFull;
+  const auto center = picture.GetCenter();
+  ctx->MouseMoveToPos(center);
+  ctx->KeyDown(ImGuiMod_Alt);
+  ctx->MouseClick(0);
+  ctx->KeyUp(ImGuiMod_Alt);
+  ctx->Yield(2);
+  const auto roi = state.analysis.list.Parameters().cone_center;
+  const auto camera = std::make_pair(state.renderer.azimuth, state.renderer.elevation);
+  ctx->MouseDown(0);
+  ctx->Yield(3);
+  ctx->MouseMoveToPos(ImVec2(center.x + 35, center.y + 12));
+  ctx->Yield(3);
+  const bool marker_moved = roi != state.analysis.list.Parameters().cone_center;
+  const bool camera_fixed = camera == std::make_pair(state.renderer.azimuth, state.renderer.elevation);
+  ctx->MouseUp(0);
+  ctx->Yield(2);
+  const auto moved = state.analysis.list.Parameters().cone_center;
+  ctx->MouseMoveToPos(ImVec2(center.x - 65, center.y));
+  ctx->MouseDown(0);
+  ctx->Yield(3);
+  ctx->MouseMoveToPos(ImVec2(center.x - 30, center.y - 20));
+  ctx->Yield(3);
+  const bool camera_moved = camera != std::make_pair(state.renderer.azimuth, state.renderer.elevation);
+  const bool marker_fixed = moved == state.analysis.list.Parameters().cone_center;
+  ctx->MouseUp(0);
+  ctx->Yield(2);
+  ctx->LogInfo("Lamp held gestures: marker_moved=%d camera_fixed=%d camera_moved=%d marker_fixed=%d", marker_moved,
+               camera_fixed, camera_moved, marker_fixed);
+  return !ctx->IsError() && marker_moved && camera_fixed && camera_moved && marker_fixed;
+}
+
+bool CheckStoppedAnalysis(ImGuiTestContext* ctx) {
+  auto& list = gui::g_state.analysis.list;
+  if (!list.Payload() || list.RunStatus() != pres::AnalysisRunStatus::kStopped ||
+      !SameRowsAsFrame(list.Parameters().symmetry)) {
+    return false;
+  }
+  const auto generation = list.Payload()->info.snapshot_generation;
+  const auto count = [](const auto& payload) {
+    LUMICE_RayCount total = payload.info.other_count;
+    for (const auto& row : payload.entries) {
+      total += row.count;
+    }
+    return total;
+  };
+  const auto total = count(*list.Payload());
+  ctx->LogInfo("Stopped server/table: gen=%llu symmetry=%u count=%lld", generation, list.Payload()->entries_symmetry,
+               static_cast<long long>(total));
+  ctx->SetRef(kList);
+  for (const char* bit : { "P", "B", "D" }) {
+    ctx->ItemClick(bit);
+    ctx->Yield(2);
+    if (ctx->IsError() || !SameRowsAsFrame(list.Parameters().symmetry) ||
+        list.Payload()->info.snapshot_generation != generation || count(*list.Payload()) != total) {
+      return false;
+    }
+    ctx->LogInfo("Stopped regroup: gen=%llu symmetry=%u count=%lld", generation, list.Payload()->entries_symmetry,
+                 static_cast<long long>(count(*list.Payload())));
+  }
+  const auto csv = list.Csv("stopped-evidence");
+  return csv.find("# run_status: Analyze stopped: partial results.") != std::string::npos &&
+         csv.find("# snapshot_generation: " + std::to_string(generation)) != std::string::npos &&
+         csv.find("# total_rays: " + std::to_string(total) + "\n") != std::string::npos &&
+         RenderedText(ctx).find("Analyze stopped: partial results.") != std::string::npos;
+}
 }  // namespace
 
 void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
@@ -2961,6 +3030,95 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     };
   }
   {
+    auto* test = IM_REGISTER_TEST(engine, "lamp_discovery", "held_marker_and_orbit_keep_independent_ownership");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      IM_CHECK(StartServer(ctx, true));
+      SeedMappedScene();
+      auto& state = gui::g_state;
+      state.use_lamp = true;
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
+      state.renderer.lens_type = gui::kLensTypeFisheyeEqualArea;
+      state.renderer.fov = 120;
+      g_probe.upload_picture = true;
+      ctx->ItemClick(kPoint);
+      ctx->Yield(3);
+      IM_CHECK(DragLampMarkerAndCamera(ctx));
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_held_gestures.png"));
+      // The frozen Lamp guard also applies while the live document shows Sun.
+      state.use_lamp = false;
+      ctx->Yield(3);
+      IM_CHECK(DragLampMarkerAndCamera(ctx));
+      IM_CHECK(CaptureWorkspace(ctx, "frozen_lamp_sun_held_gestures.png"));
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      IM_CHECK(!state.analysis.inspector_open);
+    };
+  }
+  {
+    auto* test = IM_REGISTER_TEST(engine, "lamp_discovery", "stop_before_first_poll_and_retired_stop_are_fenced");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      auto& state = gui::g_state;
+      state.use_lamp = true;
+      IM_CHECK(StartServer(ctx, true));
+      state.analysis.list.SetRegion(pres::AnalysisRegion::kWholeSky);
+      state.analysis.list.SetBudget(1, true);
+      IM_CHECK(gui::DoAnalyze());
+      gui::g_server_poller.Stop();
+      gui::g_server_poller.InvalidateAnalysisResult();
+      IM_CHECK(!state.analysis.list.Payload());
+      ctx->Yield(2);
+      IM_CHECK(RenderedText(ctx).find("waiting for the first result") != std::string::npos);
+      IM_CHECK(RenderedText(ctx).find("No analysis yet") == std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_waiting_first_frame.png"));
+      ctx->ItemClick(kStop);
+      // Do not join here: normal frame synchronization must consume the ready Stop.
+      IM_CHECK(WaitFor(ctx, [&] { return state.analysis.list.RunStatus() == pres::AnalysisRunStatus::kStopped; }, 20));
+      IM_CHECK(CheckStoppedAnalysis(ctx));
+      IM_CHECK(!state.analysis.list.Payload()->entries.empty());
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_early_stop.png"));
+      std::ofstream(GuiTestTempPath("lamp_early_stop.csv")) << state.analysis.list.Csv("early-stop");
+      state.analysis.list.SetBudget(1, true);
+      IM_CHECK(gui::DoAnalyze());
+      gui::g_server_poller.Stop();
+      gui::DoStop();
+      // Replace the document/capture before consuming the async completion. The
+      // pending stop's identity must reject its final frame and status update.
+      gui::CaptureAnalysisScene(state, state.analysis.list.BuildRequest());
+      const auto replacement = state.analysis.capture;
+      gui::JoinPendingStop();
+      IM_CHECK(state.analysis.capture == replacement);
+      IM_CHECK(!state.analysis.list.Payload());
+      IM_CHECK(state.analysis.list.RunStatus() == pres::AnalysisRunStatus::kRunning);
+      state.analysis.started = false;
+    };
+  }
+  {
+    auto* test = IM_REGISTER_TEST(engine, "lamp_discovery", "rejected_initial_request_shows_error_without_payload");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      gui::g_state.use_lamp = true;
+      IM_CHECK(StartServer(ctx, true));
+      auto& list = gui::g_state.analysis.list;
+      list.SetRegion(pres::AnalysisRegion::kPoint);
+      list.SetConeCenter({ 0, 0, 0 }, true);
+      IM_CHECK(!gui::DoAnalyze());
+      IM_CHECK(!list.Payload());
+      IM_CHECK(gui::g_state.analysis.message.find("Analyze could not start") != std::string::npos);
+      ctx->Yield(2);
+      IM_CHECK(RenderedText(ctx).find(gui::g_state.analysis.message) != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_initial_error.png"));
+    };
+  }
+  {
     auto* test = IM_REGISTER_TEST(engine, "lamp_discovery", "real_run_freeze_selection_restart_and_source_switch");
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
@@ -3012,6 +3170,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick(kRun);
       IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
       auto& list = state.analysis.list;
+      IM_CHECK(list.RunStatus() == pres::AnalysisRunStatus::kCompleted);
+      IM_CHECK(RenderedText(ctx).find("Analyze completed.") != std::string::npos);
       IM_CHECK(list.Payload());
       IM_CHECK(!list.Payload()->entries.empty());
       IM_CHECK(!list.Payload()->literal_entries.empty());
@@ -3140,10 +3300,15 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(WaitFor(
           ctx, [&] { return state.analysis_run_in_progress && list.Payload() && !list.Payload()->entries.empty(); },
           45));
+      gui::g_server_poller.Stop();
+      const auto before_stop_generation = list.Payload()->info.snapshot_generation;
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
       ctx->ItemClick(kStop);
       gui::JoinPendingStop();
       IM_CHECK(WaitFor(ctx, [&] { return !state.analysis_run_in_progress; }, 20));
+      IM_CHECK(list.Payload()->info.snapshot_generation > before_stop_generation);
       IM_CHECK(list.Payload());
+      IM_CHECK(CheckStoppedAnalysis(ctx));
       const auto stopped = list.Payload();
       IM_CHECK(CaptureWorkspace(ctx, "lamp_cancelled.png"));
       list.SetBudget(0.03f, false);

@@ -75,8 +75,10 @@ void SyncPathPreview(GuiState& state) {
     g_path_key.clear();
     g_path_symmetry = 0;
     g_path_active = g_captured_inspector_requested = false;
-    g_picture_press.suppressed |= !g_picture_press.action.empty();
-    g_picture_press.action.clear();
+    if (g_picture_press.action == "path") {
+      g_picture_press.suppressed = true;
+      g_picture_press.action.clear();
+    }
     if (!SceneMatches(state)) {
       state.analysis.list.Select(std::nullopt);
     }
@@ -553,8 +555,14 @@ void DrawAnalysisList(GuiState& state) {
                                                   ImGui::GetContentRegionAvail().x);
   // Symmetry edits above can replace the payload and its display order in this frame.
   const auto payload = list.Payload();
+  ImGui::TextWrapped("%s", list.RunStatusText());
   if (!payload) {
-    ImGui::TextWrapped("No analysis yet. Choose a region and press Run Analyze.");
+    if (list.RunStatus() == presenter::AnalysisRunStatus::kNotStarted) {
+      ImGui::TextWrapped("No analysis yet. Choose a region and press Run Analyze.");
+    }
+    if (!session.message.empty()) {
+      ImGui::TextWrapped("%s", session.message.c_str());
+    }
     return;
   }
   if (LampAnalysis(state) && payload->entries.empty() && payload->info.other_count == 0) {

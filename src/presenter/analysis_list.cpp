@@ -99,8 +99,24 @@ bool AnalysisListInProgress(bool started, std::optional<int> observed_lifecycle)
 }
 
 void AnalysisList::BeginCapture(bool lamp, unsigned long long generation_floor) {
+  run_status_ = AnalysisRunStatus::kRunning;
   lamp_capture_ = lamp;
   generation_floor_ = generation_floor;
+}
+const char* AnalysisList::RunStatusText() const {
+  switch (run_status_) {
+    case AnalysisRunStatus::kRunning:
+      return payload_ ? "Analyze running: partial results." : "Analyze running: waiting for the first result.";
+    case AnalysisRunStatus::kStopping:
+      return "Analyze stopping: waiting for the final partial result.";
+    case AnalysisRunStatus::kStopped:
+      return payload_ ? "Analyze stopped: partial results." : "Analyze stopped: no result available.";
+    case AnalysisRunStatus::kCompleted:
+      return "Analyze completed.";
+    case AnalysisRunStatus::kNotStarted:
+      return "Analyze has not started.";
+  }
+  return "";
 }
 void AnalysisList::SetRegion(AnalysisRegion region) {
   if (lamp_capture_ && region != parameters_.region) {
@@ -336,10 +352,12 @@ std::string AnalysisList::Csv(std::string_view exported_at) const {
     labels.push_back(RowLabel(entry));
   }
   const auto csv = BuildRaypathAnalysisCsv(payload_->entries, display_, in, exported_at, labels);
+  const std::string status =
+      run_status_ == AnalysisRunStatus::kNotStarted ? "" : std::string("# run_status: ") + RunStatusText() + "\n";
   if (!lamp_capture_) {
-    return csv;
+    return status + csv;
   }
-  return "# source: Lamp; independent CPU single-scattering discovery\n# snapshot_generation: " +
+  return status + "# source: Lamp; independent CPU single-scattering discovery\n# snapshot_generation: " +
          std::to_string(payload_->info.snapshot_generation) +
          "\n# coverage: first scattering layer; ordinary chain tracing; direct integration bypassed; not "
          "Render-equivalent"

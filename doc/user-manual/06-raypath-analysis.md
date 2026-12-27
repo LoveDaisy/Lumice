@@ -49,7 +49,10 @@ the scene document with Render: crystals, Sun and view controls are on the left,
 the main picture in the middle, and AnalysisList on the right. Use the top-bar **Run**
 to render the scene first if no MC image/server is available. Choose **Whole sky**
 or **Point** (the initial choice), set the cone radius and ray budget in **Options**,
-then explicitly press **Run Analyze**. Stop ends the discovery run; selecting a row
+then explicitly press **Run Analyze**. Stop drains the discovery run and retains its final
+partial table, labeled **Analyze stopped: partial results** in the workspace and CSV.
+Before the first frame the workspace shows a waiting status; a completed budget is labeled
+**Analyze completed**. Selecting a row
 or opening the Inspector does not start one. Drag the Point marker or Alt/Option-click
 the picture to place the cone; ordinary drag and wheel remain camera gestures.
 

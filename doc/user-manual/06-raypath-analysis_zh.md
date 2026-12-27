@@ -35,7 +35,9 @@ Lamp 支持 **Run → Analyze → Run Analyze**、**Whole sky** 和 **Point** �
 在顶栏从 **Render** 切到 **Analyze**。三列工作区与 Render 共用场景文档：左侧是晶体、
 Sun 与视图控件，中间是主图，右侧是 AnalysisList。尚无 MC 图像/服务器时，先用顶栏 **Run**
 渲染场景。选择 **Whole sky** 或 **Point**（初始选择），在 **Options** 中设置锥半径与光线预算，
-再显式按 **Run Analyze**。Stop 结束发现运行；选中一行或打开 Inspector 都不是 Run。
+再显式按 **Run Analyze**。Stop 等待发现运行退出并保留最终部分表格，工作区和 CSV
+标注 **Analyze stopped: partial results**。首帧前显示等待状态，预算完成标注
+**Analyze completed**。选中一行或打开 Inspector 都不是 Run。
 拖动 Point 标记或 Alt/Option+单击主图可放置锥中心；普通拖动与滚轮仍是相机手势。
 
 主图把 MC 预览与所选路径的 Sky Map 叠在一起。**Layers** 独立控制 **MC Image**、

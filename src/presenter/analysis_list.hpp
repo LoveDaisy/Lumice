@@ -83,10 +83,15 @@ enum class AnalysisExcludeEligibility {
 const char* AnalysisExcludeReason(AnalysisExcludeEligibility eligibility);
 bool AnalysisListInProgress(bool started, std::optional<int> observed_lifecycle);
 
+enum class AnalysisRunStatus { kNotStarted, kRunning, kStopping, kStopped, kCompleted };
+
 class AnalysisList {
  public:
   const AnalysisListParameters& Parameters() const { return parameters_; }
   void BeginCapture(bool lamp, unsigned long long generation_floor = 0);
+  void SetRunStatus(AnalysisRunStatus status) { run_status_ = status; }
+  AnalysisRunStatus RunStatus() const { return run_status_; }
+  const char* RunStatusText() const;
   void SetRegion(AnalysisRegion region);
   void SetConeCenter(const std::array<float, 3>& direction, bool valid);
   void SetDisplayRadius(float radius_deg);
@@ -131,6 +136,7 @@ class AnalysisList {
  private:
   void RecomputeDisplay();
   void RecordReadAttempt();
+  AnalysisRunStatus run_status_ = AnalysisRunStatus::kNotStarted;
   bool lamp_capture_ = false;
   unsigned long long generation_floor_ = 0;
   AnalysisListParameters parameters_;

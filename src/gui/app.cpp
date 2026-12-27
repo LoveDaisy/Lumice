@@ -159,6 +159,8 @@ bool BackendFallbackWarningEdge(bool fell_back, bool& warned_latch) {
 
 namespace {
 std::future<void> g_stop_future;
+LUMICE_Server* g_stopping_analysis_server = nullptr;
+std::shared_ptr<const GuiState::RaypathAnalysisSession::Capture> g_stopping_analysis_capture;
 // The startup calibration run, once CalibrateQualityThreshold has handed it to a background thread
 // (see RunCalibrationInBackground). Same single-owner shape as g_stop_future: valid() while the
 // thread may still be using g_server, released by JoinPendingCalibration.
@@ -174,6 +176,26 @@ void JoinPendingStop() {
   if (g_stop_future.valid()) {
     g_stop_future.wait();
     g_stop_future = {};
+    const auto capture = std::move(g_stopping_analysis_capture);
+    const auto server = g_stopping_analysis_server;
+    g_stopping_analysis_server = nullptr;
+    // This runs on the GUI thread, after the worker/consumer Stop barrier. A
+    // retired stop must not publish into a replacement document or capture.
+    LUMICE_SimLifecycleResult lifecycle{};
+    if (capture && server == g_server && capture == g_state.analysis.capture &&
+        LUMICE_GetSimLifecycle(server, &lifecycle) == LUMICE_OK && lifecycle.epoch == capture->epoch &&
+        lifecycle.session_kind == LUMICE_SESSION_ANALYSIS) {
+      LUMICE_ResultFrame* raw_frame = nullptr;
+      if (LUMICE_AcquireResultFrame(server, &raw_frame) == LUMICE_OK && raw_frame) {
+        ResultFramePtr frame(raw_frame);
+        auto payload = std::make_shared<presenter::AnalysisListPayload>();
+        if (LUMICE_FrameGetRaypathAnalysisInfo(frame.get(), 0, &payload->info) == LUMICE_OK && payload->info.present) {
+          AdoptAnalysisSnapshot(g_state, payload);
+          g_state.analysis.list.RefreshEntries(server);
+        }
+      }
+      g_state.analysis.list.SetRunStatus(presenter::AnalysisRunStatus::kStopped);
+    }
   }
 }
 
@@ -2622,6 +2644,11 @@ class RealEngineSession final : public IEngineSession {
   void StartPolling() override { g_server_poller.Start(server_); }
   void WakeForRestart() override { g_server_poller.WakeForRestart(server_); }
   void Stop() override {
+    if (state_.analysis.started && state_.analysis.capture) {
+      g_stopping_analysis_server = server_;
+      g_stopping_analysis_capture = state_.analysis.capture;
+      state_.analysis.list.SetRunStatus(presenter::AnalysisRunStatus::kStopping);
+    }
     state_.analysis.started = false;
     g_stop_inflight.store(true);
     g_stop_future = std::async(std::launch::async, [srv = server_] {
@@ -3229,6 +3256,9 @@ void ToggleCompositePreview(GuiState& state) {
 }
 
 void SyncFromPoller() {
+  if (g_stop_future.valid() && g_stop_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    JoinPendingStop();
+  }
   // Atomically load the whole immutable snapshot (invariant I5). One lock-free atomic_load; the
   // consumer never observes a half-updated field combination.
   auto snap = g_server_poller.LoadSnapshot();
@@ -3273,7 +3303,16 @@ void SyncFromPoller() {
     // result already on show is what every poll after the last snapshot carries).
     // The poller's payload names the result; its entries are read here, on this thread, under
     // the panel's symmetry — in the same frame as the adoption, so the list is never a frame late.
-    if (snap && AdoptAnalysisSnapshot(g_state, snap->analysis)) {
+    auto& list = g_state.analysis.list;
+    const bool matching = snap && snap->valid && g_state.analysis.capture &&
+                          snap->epoch == g_state.analysis.capture->epoch &&
+                          snap->session_kind == LUMICE_SESSION_ANALYSIS;
+    if (matching && list.RunStatus() == presenter::AnalysisRunStatus::kRunning &&
+        snap->lifecycle == LUMICE_LIFECYCLE_COMPLETED) {
+      list.SetRunStatus(presenter::AnalysisRunStatus::kCompleted);
+    }
+    if (matching && list.RunStatus() != presenter::AnalysisRunStatus::kStopping &&
+        list.RunStatus() != presenter::AnalysisRunStatus::kStopped && AdoptAnalysisSnapshot(g_state, snap->analysis)) {
       g_state.analysis.list.RefreshEntries(g_server);
       GUI_LOG_VERBOSE("[GUI] SyncFromPoller: analysis result adopted");
     }
