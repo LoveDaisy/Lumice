@@ -28,7 +28,8 @@ class _FakeResult(BenchmarkResult):
     def __init__(self, rps, backend):
         row = dict(rays_per_sec=rps, backend=backend, fell_back=False,
                    rate_basis="drain_aligned" if backend != "cpu" else "steady",
-                   active_sec=1.0, workers=12 if backend == "cpu" else 1,
+                   active_sec=round(4_500_000 / rps, 3), rays=5_000_000,
+                   workers=12 if backend == "cpu" else 1,
                    window_sec=round(20971520 / rps, 3),
                    window_rays=20971520, n_drains_in_window=10)
         super().__init__(passes={"multi": row})

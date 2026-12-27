@@ -458,10 +458,20 @@ windows are safe near 1.0. D1 therefore uses the long window from §1.B.
 The statistic is the ratio of Metal and CPU medians over the three pairs,
 with every row, min/max and CoV printed. No outlier removal,
 performance retry, or threshold adjustment follows an observed red.
-For a finite Metal row, rate × active time cannot exceed the total ray count,
+For either finite arm, the total ray count must be a positive integer and
+rate × active time cannot exceed it,
 allowing for CLI rounding. The first observed chunk is excluded by the estimator
 but its count is not printed, so this is an upper-bound check rather than an
 exact reconstruction of the active ray count.
+
+The fixed 200M budget with a 7 s minimum active window is eligible only up to
+roughly 28M rays/s (slightly less after excluding the first chunk). Faster hosts
+can fail measurement validity even when their throughput is healthy. Before
+testing such a host, preselect a larger fixed `METAL_RAYS` in the protocol using
+independent host calibration, leave margin above seven seconds, and reprice the
+three-pair cost against the unchanged 180 s ceiling. Commit and freeze that
+protocol before collecting performance verdicts. Do not retry a short window
+with successively larger budgets or lower the minimum duration to obtain a pass.
 
 Three repetitions reduce isolated timing noise; they do not
 prove an idle-host false-positive rate or resolve clock/thermal drift. Near

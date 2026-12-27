@@ -52,14 +52,24 @@ def assert_metal_measurement(
     if basis == "drain_aligned":
         fields += ["window_rays", "window_sec", "n_drains_in_window"]
     else:
-        fields += ["active_sec", "workers"]
-        if expected_backend == "metal":
-            fields += ["rays"]
+        fields += ["active_sec", "workers", "rays"]
     for field in fields:
         value = row.get(field)
         assert (isinstance(value, (int, float)) and not isinstance(value, bool)
                 and math.isfinite(value) and value > 0), (
             f"{label}: invalid measurement: {field}={value!r}; expected finite positive number"
+        )
+    if basis == "steady":
+        assert isinstance(row["rays"], int), (
+            f"{label}: invalid measurement: rays={row['rays']!r}; expected positive integer"
+        )
+        # Both finite estimators exclude the first observed chunk. Its size is
+        # not printed, so exact reconstruction is unavailable, but the inferred
+        # active rays cannot exceed the total count on either backend.
+        min_rays, _ = _rounded_ray_bounds(row["rays_per_sec"], row["active_sec"])
+        assert min_rays <= row["rays"], (
+            f"{label}: invalid measurement: steady rate/window implies more than "
+            f"the total {row['rays']} rays"
         )
     if basis == "drain_aligned":
         drains = row["n_drains_in_window"]
@@ -82,14 +92,6 @@ def assert_metal_measurement(
                 and row["active_sec"] >= MIN_METAL_WINDOW_SEC), (
             f"{label}: invalid measurement: sustained Metal requires a single engine "
             f"and at least {METAL_RAYS} rays / {MIN_METAL_WINDOW_SEC}s active window"
-        )
-        # The finite estimator excludes the first observed chunk. Its size is
-        # not printed, so exact reconstruction is unavailable, but the inferred
-        # active rays cannot exceed the total count.
-        min_rays, _ = _rounded_ray_bounds(row["rays_per_sec"], row["active_sec"])
-        assert min_rays <= row["rays"], (
-            f"{label}: invalid measurement: steady rate/window implies more than "
-            f"the total {row['rays']} rays"
         )
     else:
         assert isinstance(row["workers"], int) and row["workers"] > 1, (

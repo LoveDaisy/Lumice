@@ -12,7 +12,7 @@ from test.e2e.runner import get_project_root
 
 def measurement(backend="metal", rate=15e6, basis=None):
     row = dict(backend=backend, fell_back=False, rays_per_sec=rate, workers=12,
-               rate_basis="steady", active_sec=1.5)
+               rate_basis="steady", rays=2_000_000, active_sec=round(1_800_000 / rate, 3))
     if backend == "metal":
         row.update(workers=1, rate_basis="drain_aligned", window_rays=20971520,
                    window_sec=round(20971520 / rate, 3), n_drains_in_window=10)
@@ -131,6 +131,34 @@ def test_legacy_denominator_requires_real_multi_worker_steady_measurement(field,
     r.multi[field] = value
     with pytest.raises(AssertionError, match="invalid measurement"):
         gate.assert_metal_measurement(r, "cpu", "steady", "unit")
+
+
+@pytest.mark.parametrize("rays", [None, 0, -1, 2_000_000.5, True])
+def test_legacy_denominator_requires_positive_integer_ray_count(rays):
+    r = measurement("cpu")
+    if rays is None:
+        del r.multi["rays"]
+    else:
+        r.multi["rays"] = rays
+    with pytest.raises(AssertionError, match="invalid measurement: rays"):
+        gate.assert_metal_measurement(r, "cpu", "steady", "legacy")
+
+
+def test_impossible_legacy_rate_is_measurement_failure_before_d1(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_run(path, backend_env, timeout):
+        calls.append(backend_env)
+        r = measurement("metal" if backend_env else "cpu", basis="steady")
+        if backend_env is None:
+            r.multi.update(rays=2_000_000, active_sec=0.2, rays_per_sec=15_000_000)
+        return r
+
+    monkeypatch.setattr(gate, "run_benchmark", fake_run)
+    config = get_project_root() / "test/e2e/configs/ms_multi_crystal_filtered_bd.json"
+    with pytest.raises(AssertionError, match="invalid measurement: steady rate/window"):
+        gate.run_heavy_gate(config, tmp_path, 240)
+    assert calls == [None]
 
 
 @pytest.mark.parametrize("field,value", [("backend", "cpu"), ("fell_back", True), ("fell_back", None)])
