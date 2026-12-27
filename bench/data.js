@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798381592231,
+  "lastUpdate": 1798381594686,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "8b3efc5486566437c473b9afa6c0bdeca6a0139e",
-          "message": "Merge pull request #810 from LoveDaisy/goal/make-the-manual-s-output-commands-runnable-as-wr\n\nMake the manual's output commands runnable as written",
-          "timestamp": "2026-12-18T11:39:59+08:00",
-          "tree_id": "3066ad2ab342e2f6cb09631f58ff24a273145c57",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/8b3efc5486566437c473b9afa6c0bdeca6a0139e"
-        },
-        "date": 1797565413383,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 90.7,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.5,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.7,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "ccb472dddc80beab50c7fe7ee87e6d54df928d0a",
           "message": "Merge pull request #811 from LoveDaisy/goal/reconcile-the-manual-s-gui-chapters-with-the-shi\n\nReconcile the manual's GUI chapters with the shipped GUI",
           "timestamp": "2026-12-18T12:00:38+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.7,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "deace04887b9b607d76a2338761e0c26e89a39f7",
+          "message": "Merge pull request #913 from LoveDaisy/goal/recover-direct-lamp-energy-in-crystal-mixtures\n\nRecover direct Lamp energy in crystal mixtures",
+          "timestamp": "2026-12-27T22:20:16+08:00",
+          "tree_id": "97174f3e0ef704f67f446266ac4f5e6db31bda17",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/deace04887b9b607d76a2338761e0c26e89a39f7"
+        },
+        "date": 1798381594054,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 73.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.5,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.6,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 91.3,
             "unit": "%"
           }
         ]
