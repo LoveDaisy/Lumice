@@ -1369,6 +1369,10 @@ TEST(AnalyzeViewModel, BlurSummaryUsesDegreesAndDoesNotInventAnUnavailableProjec
   EXPECT_NEAR(*summary.perpendicular_deg, 0.02 * 180 / kPi, 1e-12);
   EXPECT_NEAR(*summary.parallel_deg, 0.02 * std::cos(0.4) * 180 / kPi, 1e-12);
   EXPECT_NE(summary.text.find("1-sigma"), std::string::npos);
+  EXPECT_EQ(summary.text.find("Sky blur (linear, 1-sigma)\n"), 0u);
+  EXPECT_NE(summary.text.find("Local first-order tangent-plane sensitivity, not a physical full-sky width."),
+            std::string::npos);
+  EXPECT_EQ(summary.text.find("envelope hidden"), std::string::npos);
   blur.projection_available = 0;
   blur.azimuth_available = 0;
   summary = vm::SummarizeBlur(blur);
@@ -1416,7 +1420,7 @@ TEST(AnalyzeViewModel, WideBlurSummaryRetainsAnglesAndExplainsHiddenEnvelope) {
   EXPECT_DOUBLE_EQ(*summary.parallel_deg, 0.5 * 180 / kPi);
   EXPECT_DOUBLE_EQ(*summary.azimuth_deg, 0.75 * 180 / kPi);
   EXPECT_NE(summary.text.find("perpendicular=120 deg"), std::string::npos);
-  const char* note = "; exceeds small-angle linear regime (envelope hidden)";
+  const char* note = "Perpendicular exceeds 30 deg display bound (envelope hidden).";
   EXPECT_NE(summary.text.find(note), std::string::npos);
   EXPECT_DOUBLE_EQ(blur.sigma_perp, 120 * kPi / 180);
   for (double sigma : { 0.0, vm::kMaxLinearBlurEnvelopeRad, std::numeric_limits<double>::quiet_NaN(),
@@ -1430,6 +1434,41 @@ TEST(AnalyzeViewModel, WideBlurSummaryRetainsAnglesAndExplainsHiddenEnvelope) {
   blur.projection_available = 1;
   blur.status = 1;
   EXPECT_EQ(vm::SummarizeBlur(blur).text.find(note), std::string::npos);
+}
+
+TEST(AnalyzeViewModel, LinearBlurQualificationDoesNotDependOnPerpendicularOrProjection) {
+  LUMICE_AnalyzeBlur blur{};
+  blur.sigma_major = 474571.66 * kPi / 180;
+  blur.sigma_minor = 8.3316348e-7 * kPi / 180;
+  blur.sigma_parallel = blur.sigma_major;
+  blur.sigma_perp = 6.8322228e-5 * kPi / 180;
+  for (int projection : { 1, 0 }) {
+    blur.projection_available = projection;
+    const auto summary = vm::SummarizeBlur(blur);
+    EXPECT_DOUBLE_EQ(summary.major_deg, blur.sigma_major * 180 / kPi);
+    EXPECT_DOUBLE_EQ(summary.minor_deg, blur.sigma_minor * 180 / kPi);
+    EXPECT_NE(summary.text.find("major=474571.66 deg"), std::string::npos);
+    EXPECT_NE(summary.text.find("minor=8.3316348e-07 deg"), std::string::npos);
+    EXPECT_NE(summary.text.find("Local first-order tangent-plane sensitivity, not a physical full-sky width."),
+              std::string::npos);
+    EXPECT_EQ(summary.text.find("envelope hidden"), std::string::npos);
+    EXPECT_EQ(summary.perpendicular_deg.has_value(), projection != 0);
+    EXPECT_EQ(summary.parallel_deg.has_value(), projection != 0);
+    if (projection) {
+      EXPECT_TRUE(vm::InspectorBlurEnvelopeValid(blur));
+      EXPECT_NE(summary.text.find("parallel=474571.66 deg"), std::string::npos);
+    } else {
+      EXPECT_NE(summary.text.find("projection unavailable"), std::string::npos);
+      EXPECT_EQ(summary.text.find("parallel="), std::string::npos);
+    }
+  }
+  blur.status = 4;
+  blur.error = "path invalid";
+  blur.projection_available = blur.azimuth_available = 1;
+  const auto unavailable = vm::SummarizeBlur(blur);
+  EXPECT_EQ(unavailable.text, "Sky blur unavailable (status 4): path invalid");
+  EXPECT_FALSE(unavailable.projection_available || unavailable.azimuth_available);
+  EXPECT_FALSE(unavailable.perpendicular_deg || unavailable.parallel_deg || unavailable.azimuth_deg);
 }
 
 TEST(AnalyzeViewModel, EmptyCorridorRetainsAnAvailableZeroFactorAndProduct) {

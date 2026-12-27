@@ -620,22 +620,26 @@ BlurSummary SummarizeBlur(const LUMICE_AnalyzeBlur& blur) {
   if (blur.status != 0) {
     text << "Sky blur unavailable (status " << blur.status << "): " << (blur.error ? blur.error : "unspecified");
   } else {
-    text << "Sky blur 1-sigma: major=" << out.major_deg << " deg, minor=" << out.minor_deg << " deg";
+    // A large principal sensitivity can coexist with a narrow or unavailable
+    // perpendicular projection. Qualify the model independently of envelope eligibility.
+    text << "Sky blur (linear, 1-sigma)\n"
+         << "Local first-order tangent-plane sensitivity, not a physical full-sky width.\n"
+         << "major=" << out.major_deg << " deg\nminor=" << out.minor_deg << " deg";
     if (out.azimuth_available) {
       out.azimuth_deg = blur.major_azimuth * kDegrees;
-      text << ", azimuth=" << *out.azimuth_deg << " deg";
+      text << "\nazimuth=" << *out.azimuth_deg << " deg";
     } else {
-      text << "; no distinguished principal azimuth";
+      text << "\nNo distinguished principal azimuth";
     }
     if (out.projection_available) {
       out.perpendicular_deg = blur.sigma_perp * kDegrees;
       out.parallel_deg = blur.sigma_parallel * kDegrees;
-      text << "; perpendicular=" << *out.perpendicular_deg << " deg, parallel=" << *out.parallel_deg << " deg";
+      text << "\nperpendicular=" << *out.perpendicular_deg << " deg\nparallel=" << *out.parallel_deg << " deg";
       if (std::isfinite(blur.sigma_perp) && blur.sigma_perp > kMaxLinearBlurEnvelopeRad) {
-        text << "; exceeds small-angle linear regime (envelope hidden)";
+        text << "\nPerpendicular exceeds 30 deg display bound (envelope hidden).";
       }
     } else {
-      text << "; curve-normal/tangent projection unavailable";
+      text << "\nCurve-normal/tangent projection unavailable";
     }
   }
   out.text = text.str();
