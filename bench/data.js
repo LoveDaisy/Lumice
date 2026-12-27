@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798394111092,
+  "lastUpdate": 1798394113789,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "2682b1fbb45657acc6900a14e157452bf4f1466c",
-          "message": "Merge pull request #815 from LoveDaisy/goal/recast-the-changelog-s-api-version-trigger-as-a\n\nRecast the changelog's API-version trigger as a cue",
-          "timestamp": "2026-12-18T15:29:45+08:00",
-          "tree_id": "f8c292b7b6b27e1d0c99fe65cd86c62c4787820a",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/2682b1fbb45657acc6900a14e157452bf4f1466c"
-        },
-        "date": 1797579397012,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 89.7,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.1,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.9,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "2797266642e2685d0e4a39c3cf0ee6ae6f3d088e",
           "message": "Merge pull request #816 from LoveDaisy/goal/create-the-output-directory-when-it-is-missing\n\nCreate the output directory when it is missing",
           "timestamp": "2026-12-18T15:52:31+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.7,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "83d0d69b0ce6be8d16616e8db625f4be282aa255",
+          "message": "Merge pull request #920 from LoveDaisy/goal/restore-seeded-replay-after-cached-gaussian-draw\n\nRestore fixed-seed replay after Gaussian sampling",
+          "timestamp": "2026-12-28T01:52:38+08:00",
+          "tree_id": "474fd97a23abd497dd974275445b736e1d8e3bc5",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/83d0d69b0ce6be8d16616e8db625f4be282aa255"
+        },
+        "date": 1798394113110,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 78.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.2,
             "unit": "%"
           }
         ]
