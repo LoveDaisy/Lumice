@@ -454,3 +454,119 @@ def test_legacy_trace_cannot_fabricate_missing_causal_evidence():
     next(r for r in rows if r["event"] == "context").pop("evidence_version")
     with pytest.raises(ValueError, match="version 2"):
         _MODULE.summarize(rows)
+
+
+@pytest.mark.parametrize("submitted_delta", [-4, 0])
+@pytest.mark.parametrize("old_witness", ["submitted", "reference", "invalid_draw"])
+def test_desktop_needs_joint_agreement_and_either_prior_witness_vetoes(submitted_delta, old_witness):
+    rows = evidence()
+    final = next(r for r in rows if r["event"] == "draw" and r["frame"] == 4)
+    sample = next(r for r in rows if r["event"] == "desktop" and r["frame"] == 4)
+    yellow = final["reference"]
+    final["submitted"] = [v + submitted_delta for v in yellow]
+    sample["signature"] = [v + 1 for v in yellow]
+    old = dict(final, frame=20, serial=21, epoch=4, ms=25.2,
+               reference=[v + 6 for v in yellow], drawn=[v + 6 for v in yellow],
+               submitted=[v + 3 for v in yellow])
+    if old_witness == "reference":
+        old["reference"], old["drawn"], old["submitted"] = old["submitted"], old["submitted"], old["reference"]
+    elif old_witness == "invalid_draw":
+        old["drawn"] = [v + 30 for v in yellow]
+    # Both desktop captures are unchanged, although their reported epochs differ.
+    rows.extend([old, dict(sample, frame=20, ms=25.4, phase="drag", swap_return_ms=25.25, capture_begin_ms=25.3),
+                 dict(event="observer_end", frame=20, ms=25.45)])
+    rows.sort(key=lambda r: r["ms"])
+    possible = {}
+    assert 4 not in _MODULE.associate_desktop(rows, possible)
+    assert (4, 21) in possible[4]
+    with pytest.raises(ValueError, match="changed/final picture"):
+        _MODULE.summarize(rows)
+
+
+def test_reference_agreement_alone_cannot_supply_a_candidate():
+    rows = evidence()
+    final = next(r for r in rows if r["event"] == "draw" and r["frame"] == 4)
+    sample = next(r for r in rows if r["event"] == "desktop" and r["frame"] == 4)
+    final["submitted"] = [v - 4 for v in final["reference"]]
+    sample["signature"] = [v + 1 for v in final["reference"]]
+    with pytest.raises(ValueError, match="changed/final picture"):
+        _MODULE.summarize(rows)
+
+
+def test_submitted_only_possible_source_is_seen_before_later_resolution():
+    rows = evidence()
+    source = next(r for r in rows if r["event"] == "draw" and r["frame"] == 5)
+    sample = next(r for r in rows if r["event"] == "desktop" and r["frame"] == 5)
+    green = source["reference"]
+    # The earlier desktop could be serial 200 via submitted pixels only. Its later
+    # reference and desktop change >8, but resolving that serial is not a new source.
+    prior = dict(source, frame=20, serial=200, ms=23.01,
+                 reference=[v + 6 for v in green], drawn=[v + 6 for v in green],
+                 submitted=[v + 3 for v in green])
+    sample["signature"] = [v + 1 for v in green]
+    later = next(r for r in rows if r["event"] == "draw" and r["frame"] == 6)
+    later["serial"] = 200
+    later["reference"] = later["drawn"] = later["submitted"] = [v + 20 for v in green]
+    next(r for r in rows if r["event"] == "desktop" and r["frame"] == 6)["signature"] = later["reference"]
+    rows.extend([prior, dict(sample, frame=20, ms=23.05, swap_return_ms=23.02, capture_begin_ms=23.03),
+                 dict(event="observer_end", frame=20, ms=23.06)])
+    rows.sort(key=lambda r: r["ms"])
+    association = _MODULE.associate_desktop(rows)[5]
+    assert association[1] == 0
+    assert (3, 200) in association[2]
+    assert _MODULE.summarize(rows)["steady_meaningfully_changed_pictures_per_second"] == 0
+
+
+@pytest.mark.parametrize("admitted_ms", [0.8, 2, 2.5, 4.2])
+def test_scene_text_must_be_admitted_before_its_commit(admitted_ms):
+    rows = evidence()
+    next(r for r in rows if r["event"] == "input_consumed" and r.get("characters"))["ms"] = admitted_ms
+    rows.sort(key=lambda r: r["ms"])
+    with pytest.raises(ValueError, match="causal scene input/commit"):
+        _MODULE.summarize(rows)
+
+
+@pytest.mark.parametrize("boundary", ["scene_commit", "final_commit", "draw_swap", "swap_capture", "capture_end"])
+def test_reordered_commit_draw_swap_capture_is_refused(boundary):
+    rows = evidence()
+    sample = next(r for r in rows if r["event"] == "desktop" and r["frame"] == 0)
+    if boundary.endswith("commit"):
+        epoch, ms = (2, 3.1) if boundary == "scene_commit" else (5, 28.1)
+        next(r for r in rows if r["event"] == "commit_end" and r["epoch"] == epoch)["ms"] = ms
+    elif boundary == "draw_swap":
+        sample["swap_return_ms"] = 2.9
+    elif boundary == "swap_capture":
+        sample["capture_begin_ms"] = 3.1
+    else:
+        sample["ms"] = 3.4
+    rows.sort(key=lambda r: r["ms"])
+    with pytest.raises(ValueError, match="causal"):
+        _MODULE.summarize(rows)
+
+
+def test_epoch_ambiguous_observation_marks_every_possible_source_seen():
+    rows = evidence()
+    source = next(r for r in rows if r["event"] == "draw" and r["frame"] == 5)
+    sample = next(r for r in rows if r["event"] == "desktop" and r["frame"] == 5)
+    green = source["reference"]
+    rows.extend([
+        dict(source, frame=20, epoch=2, serial=900, ms=23.31,
+             reference=[v + 26 for v in green], drawn=[v + 26 for v in green], submitted=[v + 23 for v in green]),
+        dict(source, frame=21, serial=200, ms=23.32,
+             reference=[v + 20 for v in green], drawn=[v + 20 for v in green], submitted=[v + 20 for v in green]),
+        dict(sample, frame=20, ms=23.315, swap_return_ms=23.311, capture_begin_ms=23.312,
+             signature=[v + 21 for v in green]),
+        dict(event="observer_end", frame=20, ms=23.316),
+        dict(sample, frame=21, ms=23.35, swap_return_ms=23.33, capture_begin_ms=23.34,
+             signature=[v + 21 for v in green]),
+        dict(event="observer_end", frame=21, ms=23.36),
+    ])
+    later = next(r for r in rows if r["event"] == "draw" and r["frame"] == 6)
+    later["serial"] = 200
+    later["reference"] = later["drawn"] = later["submitted"] = [v + 40 for v in green]
+    next(r for r in rows if r["event"] == "desktop" and r["frame"] == 6)["signature"] = later["reference"]
+    rows.sort(key=lambda r: r["ms"])
+    possible = {}
+    assert 21 not in _MODULE.associate_desktop(rows, possible)
+    assert possible[21] == {(2, 900), (3, 200)}
+    assert _MODULE.summarize(rows)["steady_meaningfully_changed_pictures_per_second"] == 0

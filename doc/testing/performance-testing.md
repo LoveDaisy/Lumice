@@ -1938,7 +1938,13 @@ A normal scene-change phase precedes the independent stale-canvas injection. Inj
 commits are retained in the raw coverage table and excluded from ordinary latency percentiles.
 The analyzer independently associates each desktop sample against only the draw history
 available at capture time, checking source/actual-draw agreement, spatial signal and cross-epoch
-ambiguity. Scene and final response require both reference and observed pixels to differ from
+ambiguity. A candidate must agree with the desktop within tolerance in both its reference and
+actual submitted pixels. Any earlier non-overridden swapped submission whose reference or
+submitted pixels agree with the desktop remains a possible source, even if its draw is invalid;
+conflicting epochs veto the match and conflicting serials prevent a unique source claim. All
+possible sources are marked seen, including observations with no unique epoch match. Admitted
+scene text must precede its target commit, followed in order by draw, swap return and capture.
+Scene and final response require both reference and observed pixels to differ from
 the respective pre-input/pre-drag picture by more than twice the association tolerance. An
 early identifiable but weakly changed frame cannot start the response clock. Qualifying pixels
 captured before an input helper returns still count. Held desktop signatures are checked against

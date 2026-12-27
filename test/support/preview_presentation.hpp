@@ -5,6 +5,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <set>
+#include <utility>
 #include <vector>
 
 namespace lumice::test {
@@ -60,6 +62,53 @@ inline bool PreviewHasSignal(const PreviewSignature& s) {
     signal = signal || high - low > 8.0;
   }
   return signal;
+}
+
+struct PreviewSubmission {
+  uint64_t epoch = 0, serial = 0;
+  double draw_ms = 0, swap_ms = 0;
+  bool overridden = false;
+  PreviewSignature expected{}, drawn{}, submitted{};
+};
+
+struct PreviewAssociation {
+  const PreviewSubmission* matched = nullptr;
+  double distance = 1e9;
+  bool pixels_match = false, epoch_ambiguous = false, serial_ambiguous = false;
+  std::set<std::pair<uint64_t, uint64_t>> possible_sources;
+};
+
+// Match the replay analyzer: both reference and submitted pixels must agree with the
+// observation; either witness from any prior submission can make its identity ambiguous.
+template <typename Frames>
+PreviewAssociation AssociatePreview(const Frames& frames, const PreviewSignature& observed, double capture_begin_ms,
+                                    double tolerance) {
+  PreviewAssociation out;
+  if (!PreviewHasSignal(observed))
+    return out;
+  for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
+    if (it->overridden || it->swap_ms <= 0 || it->draw_ms > it->swap_ms || it->swap_ms > capture_begin_ms)
+      continue;
+    const double ref = PreviewDistance(it->expected, observed);
+    const double submitted = PreviewDistance(it->submitted, observed);
+    if (ref <= tolerance || submitted <= tolerance)
+      out.possible_sources.emplace(it->epoch, it->serial);
+    if (ref <= tolerance && submitted <= tolerance && ref < out.distance && PreviewHasSignal(it->expected) &&
+        PreviewHasSignal(it->drawn) && PreviewHasSignal(it->submitted) &&
+        PreviewDistance(it->drawn, it->expected) <= tolerance &&
+        PreviewDistance(it->submitted, it->expected) <= tolerance) {
+      out.distance = ref;
+      out.matched = &*it;
+    }
+  }
+  if (out.matched) {
+    for (const auto& source : out.possible_sources) {
+      out.epoch_ambiguous = out.epoch_ambiguous || source.first != out.matched->epoch;
+      out.serial_ambiguous = out.serial_ambiguous || source.second != out.matched->serial;
+    }
+    out.pixels_match = !out.epoch_ambiguous;
+  }
+  return out;
 }
 
 inline bool IsNewPresentedPreview(uint64_t expected_epoch, uint64_t wanted_epoch, const PreviewSignature& expected,

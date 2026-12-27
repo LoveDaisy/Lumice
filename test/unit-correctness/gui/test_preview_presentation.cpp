@@ -49,5 +49,84 @@ TEST(PreviewPresentation, SignaturePreservesSpatialChangeAndIgnoresAlphaAndInteg
   EXPECT_FALSE(PreviewHasSignal(SignPreview({}, 0, 0)));
 }
 
+PreviewSignature ShiftedPicture(double delta) {
+  PreviewSignature picture{};
+  for (size_t i = 0; i < picture.size(); ++i)
+    picture[i] = (i % 3 == 0 ? 140 : 20) + (i / 3 % 32) + delta;
+  return picture;
+}
+
+PreviewSubmission Submission(uint64_t epoch, uint64_t serial, double reference, double submitted) {
+  PreviewSubmission frame;
+  frame.epoch = epoch;
+  frame.serial = serial;
+  frame.draw_ms = 1;
+  frame.swap_ms = 2;
+  frame.expected = frame.drawn = ShiftedPicture(reference);
+  frame.submitted = ShiftedPicture(submitted);
+  return frame;
+}
+
+TEST(PreviewPresentation, DesktopNeedsBothReferenceAndActualSubmittedAgreement) {
+  // Each draw can pass reference parity while its submitted pixels contradict the desktop.
+  std::vector<PreviewSubmission> frames{ Submission(5, 50, 0, -4) };
+  EXPECT_FALSE(AssociatePreview(frames, ShiftedPicture(1), 3, 4).pixels_match);
+  frames[0].submitted = ShiftedPicture(-3);
+  EXPECT_TRUE(AssociatePreview(frames, ShiftedPicture(1), 3, 4).pixels_match);
+  frames[0] = Submission(5, 50, 6, 3);
+  EXPECT_FALSE(AssociatePreview(frames, ShiftedPicture(1), 3, 4).pixels_match);
+}
+
+TEST(PreviewPresentation, EitherHistoricalWitnessObscuresEpochAndSerialEvenForInvalidDraws) {
+  for (const bool reference_close : { false, true }) {
+    for (const bool valid_draw : { false, true }) {
+      for (const bool same_epoch : { false, true }) {
+        std::vector<PreviewSubmission> frames{
+          Submission(same_epoch ? 5 : 4, 40, reference_close ? 3 : 6, reference_close ? 6 : 3), Submission(5, 50, 0, 0)
+        };
+        if (!valid_draw)
+          frames[0].drawn = ShiftedPicture(30);
+        const auto result = AssociatePreview(frames, ShiftedPicture(1), 3, 4);
+        EXPECT_EQ(result.matched, &frames[1]);
+        EXPECT_EQ(result.pixels_match, same_epoch);
+        EXPECT_EQ(result.epoch_ambiguous, !same_epoch);
+        EXPECT_TRUE(result.serial_ambiguous);
+        EXPECT_EQ(result.possible_sources.count({ same_epoch ? 5 : 4, 40 }), 1u);
+        EXPECT_EQ(result.possible_sources.count({ 5, 50 }), 1u);
+      }
+    }
+  }
+  // The unchanged desktop from the reviewer's old/new submissions cannot claim epoch 5.
+  std::vector<PreviewSubmission> frames{ Submission(4, 40, 6, 3), Submission(5, 50, 0, -4) };
+  const auto before = AssociatePreview(frames, ShiftedPicture(1), 3, 4);
+  frames.pop_back();
+  const auto after = AssociatePreview(frames, ShiftedPicture(1), 3, 4);
+  EXPECT_FALSE(before.pixels_match);
+  EXPECT_FALSE(after.pixels_match);
+}
+
+TEST(PreviewPresentation, OverriddenUnswappedAndFutureSubmissionsCannotMatchOrObscure) {
+  for (int excluded = 0; excluded < 4; ++excluded) {
+    std::vector<PreviewSubmission> frames{ Submission(4, 40, 6, 3), Submission(5, 50, 0, 0) };
+    if (excluded == 0)
+      frames[0].overridden = true;
+    else if (excluded == 1)
+      frames[0].swap_ms = 0;
+    else if (excluded == 2)
+      frames[0].swap_ms = 4;
+    else
+      frames[0].draw_ms = 2.5;
+    auto result = AssociatePreview(frames, ShiftedPicture(1), 3, 4);
+    EXPECT_TRUE(result.pixels_match);
+    EXPECT_FALSE(result.epoch_ambiguous);
+    EXPECT_FALSE(result.serial_ambiguous);
+    EXPECT_EQ(result.possible_sources.size(), 1u);
+    frames.pop_back();
+    result = AssociatePreview(frames, ShiftedPicture(1), 3, 4);
+    EXPECT_FALSE(result.pixels_match);
+    EXPECT_TRUE(result.possible_sources.empty());
+  }
+}
+
 }  // namespace
 }  // namespace lumice::test

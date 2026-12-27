@@ -37,13 +37,16 @@ def has_signal(signature):
     return any(max(signature[c::3]) - min(signature[c::3]) > 8 for c in range(3))
 
 
-def associate_desktop(rows):
+def associate_desktop(rows, possible_sources_by_frame=None):
     """Replay only draws available at capture time, independently of recorded verdicts."""
     history = []
     matches = {}
     swapped = {}
+    commits = {r["epoch"]: r["ms"] for r in rows if r["event"] in {"commit_end", "initial_commit_end"}}
     for row in rows:
         if row["event"] == "draw":
+            if row["epoch"] in commits and row["ms"] < commits[row["epoch"]]:
+                raise ValueError("missing causal commit/draw boundary")
             signal = has_signal(row["reference"])
             valid = (has_signal(row["drawn"]) and has_signal(row["submitted"])
                      and distance(row["reference"], row["drawn"]) <= 4
@@ -58,17 +61,21 @@ def associate_desktop(rows):
                 continue
             available = [(d, valid) for d, valid in history if not d["overridden"]
                          and d["frame"] in swapped and swapped[d["frame"]] <= row["capture_begin_ms"]]
-            # Include invalid draws in the ambiguity check, as the live probe does. A bad
-            # render cannot supply a match, but its reference can still obscure identity.
-            close = [(d, valid, distance(d["reference"], row["signature"])) for d, valid in available]
-            close = [(d, valid, delta) for d, valid, delta in close if delta <= 4]
-            candidates = [(d, delta) for d, valid, delta in close if valid]
-            if not candidates or len({d["epoch"] for d, _, _ in close}) != 1:
+            # BOTH witnesses must agree for a candidate. EITHER can obscure identity,
+            # even for an invalid draw or a reference outside the desktop tolerance.
+            close = [(d, valid, distance(d["reference"], row["signature"]),
+                      distance(d["submitted"], row["signature"])) for d, valid in available]
+            close = [(d, valid, ref, submitted) for d, valid, ref, submitted in close
+                     if ref <= 4 or submitted <= 4]
+            possible_sources = {(d["epoch"], d["serial"]) for d, _, _, _ in close}
+            if possible_sources_by_frame is not None:
+                possible_sources_by_frame[row["frame"]] = possible_sources
+            candidates = [(d, ref) for d, valid, ref, submitted in close if valid and ref <= 4 and submitted <= 4]
+            if not candidates or len({d["epoch"] for d, _, _, _ in close}) != 1:
                 continue
             # Reverse history preserves the live probe's newest-first tie breaking.
             matched, _ = min(reversed(candidates), key=lambda pair: pair[1])
-            serial = matched["serial"] if len({d["serial"] for d, _, _ in close}) == 1 else 0
-            possible_sources = {(d["epoch"], d["serial"]) for d, _, _ in close}
+            serial = matched["serial"] if len({d["serial"] for d, _, _, _ in close}) == 1 else 0
             matches[row["frame"]] = (matched, serial, possible_sources)
     return matches
 
@@ -130,7 +137,8 @@ def summarize(rows):
     if any(name in renderer for name in ("software", "llvmpipe", "softpipe", "gdi generic")):
         raise ValueError("software GL renderer is not native GPU evidence")
     draws = {r["frame"]: r for r in rows if r["event"] == "draw"}
-    matches = associate_desktop(rows)
+    possible_sources_by_frame = {}
+    matches = associate_desktop(rows, possible_sources_by_frame)
     delay_input = next((r for r in rows if r["event"] == "delay_input_begin"), None)
     if delay_input is None:
         raise ValueError("incomplete sensitivity experiment")
@@ -230,18 +238,22 @@ def summarize(rows):
         raise ValueError("missing admitted pressed-and-moving drag input/commit")
     useful = []
     seen_sources = set()
-    for r in steady:
-        source, serial, possible_sources = matches[r["frame"]]
-        identity = (source["epoch"], source["serial"])
-        if not useful:
-            useful.append(r)
-        elif (identity not in seen_sources and serial
-              and distance(source["reference"], matches[useful[-1]["frame"]][0]["reference"]) > 8
-              and distance(r["signature"], useful[-1]["signature"]) > 8):
-            useful.append(r)
+    steady_frames = {r["frame"] for r in steady}
+    for r in desktop:
+        if not (r["phase"] == "steady" and events["steady_begin"]["ms"] <= r["ms"] <= events["steady_end"]["ms"]):
+            continue
+        if r["frame"] in steady_frames:
+            source, serial, _ = matches[r["frame"]]
+            identity = (source["epoch"], source["serial"])
+            if not useful:
+                useful.append(r)
+            elif (identity not in seen_sources and serial
+                  and distance(source["reference"], matches[useful[-1]["frame"]][0]["reference"]) > 8
+                  and distance(r["signature"], useful[-1]["signature"]) > 8):
+                useful.append(r)
         # An ambiguous observation may already contain ANY of its candidate sources.
         # Later resolving one of those identities cannot establish a new source.
-        seen_sources.update(possible_sources)
+        seen_sources.update(possible_sources_by_frame.get(r["frame"], set()))
     uploads = [r for r in rows if r["event"] == "upload_bench"]
     if len(uploads) != 14 or any(not r["valid"] for r in uploads):
         raise ValueError("incomplete or invalid fenced full-upload experiment")
@@ -259,6 +271,9 @@ def summarize(rows):
         raise ValueError("missing actual text/button input admission evidence")
     input_ms = text_events[0]["ms"]
     release_ms = release_events[0]["ms"]
+    scene_commit = next(c for c in commits if c["epoch"] == scene_epoch)
+    if not events["input_begin"]["ms"] <= input_ms < scene_commit["ms"]:
+        raise ValueError("missing causal scene input/commit boundary")
     first_draws = [r for r in draws.values() if r["epoch"] == scene_epoch and
                    not r["overridden"] and distance(r["reference"], r["submitted"]) <= 4 and
                    has_signal(r["reference"]) and has_signal(r["drawn"]) and
@@ -268,6 +283,8 @@ def summarize(rows):
         raise ValueError("missing independently matched canvas draw")
     first_draw = first_draws[0]
     swaps = [r for r in desktop if r["frame"] == first_draw["frame"]]
+    if not swaps:
+        raise ValueError("missing causal draw/swap boundary")
     observer_ends = {r["frame"]: r["ms"] for r in rows if r["event"] == "observer_end"}
     if any(r["frame"] not in observer_ends for r in desktop):
         raise ValueError("missing observer cost boundary")

@@ -105,14 +105,7 @@ bool CaptureDesktop(int x, int y, int w, int h, std::vector<unsigned char>& rgba
 #endif
 }
 
-struct DrawnFrame {
-  uint64_t epoch = 0, serial = 0;
-  double draw_ms = 0, swap_ms = 0;
-  bool overridden = false;
-  Signature expected{};
-  Signature drawn{};
-  Signature submitted{};
-};
+using DrawnFrame = lumice::test::PreviewSubmission;
 
 struct DesktopProbe {
   Clock::time_point start = Clock::now();
@@ -437,33 +430,13 @@ struct DesktopProbe {
                  backend != LUMICE_BACKEND_CPU;
     const Signature observed = lumice::test::SignPreview(desktop, image_w, image_h);
     ++observations;
-    const DrawnFrame* matched = nullptr;
-    double best = 1e9;
     // A compositor may still show a previous submission. Associate against history, never stamp
     // the current epoch onto whatever pixels the desktop happened to return.
-    for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
-      if (it->overridden || it->swap_ms <= 0)
-        continue;
-      const double d = PreviewDistance(it->expected, observed);
-      if (lumice::test::PreviewHasSignal(it->expected) && lumice::test::PreviewHasSignal(it->submitted) &&
-          PreviewDistance(it->drawn, it->expected) <= tolerance &&
-          PreviewDistance(it->submitted, it->expected) <= tolerance && d < best) {
-        best = d;
-        matched = &*it;
-      }
-    }
-    bool matched_pixels = ok && matched && best <= tolerance && lumice::test::PreviewHasSignal(observed);
-    bool epoch_ambiguous = false, serial_ambiguous = false;
-    // A signature cannot distinguish nearly identical submissions. Do not assign their newest
-    // identity to an old display; keep every earlier epoch for this check, even during long drags.
-    for (const auto& frame : frames) {
-      if (matched_pixels && !frame.overridden && frame.swap_ms > 0 &&
-          PreviewDistance(frame.expected, observed) <= tolerance) {
-        epoch_ambiguous = epoch_ambiguous || frame.epoch != matched->epoch;
-        serial_ambiguous = serial_ambiguous || frame.serial != matched->serial;
-      }
-    }
-    matched_pixels = matched_pixels && !epoch_ambiguous;
+    const auto association = lumice::test::AssociatePreview(frames, observed, capture_begin, tolerance);
+    const DrawnFrame* matched = association.matched;
+    const double best = association.distance;
+    const bool matched_pixels = ok && association.pixels_match;
+    const bool epoch_ambiguous = association.epoch_ambiguous, serial_ambiguous = association.serial_ambiguous;
     if (matched_pixels)
       ++matches;
     const bool after_hold = !freeze || (freeze_until_ms > 0 && matched && matched->draw_ms >= freeze_until_ms);
