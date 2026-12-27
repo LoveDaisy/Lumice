@@ -655,6 +655,8 @@
 // BREAKING (v5.06): LUMICE_MAX_CONFIG_RAYPATH_LEN widened 32 -> 64 (matching core kMaxHits).
 // LUMICE_FilterParam (184 -> 312), LUMICE_ColorPredicate (172 -> 300), and LUMICE_ColorClass
 // (5788 -> 9884) grow accordingly; recompile scene clients.
-#define LUMICE_API_VERSION 506
+// ADDED (v5.07): Sun Q2 entry/exit grazing limits in lumice_analyze.h.
+// Existing symbols, layouts and the standalone analytic ABI remain unchanged.
+#define LUMICE_API_VERSION 507
 
 #endif  // LUMICE_API_VERSION_H_

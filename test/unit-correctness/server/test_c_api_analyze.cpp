@@ -1291,6 +1291,158 @@ LUMICE_AnalyzeManifold BoundaryManifold(int family = 2, double roll = 0) {
   return m;
 }
 
+TEST(AnalyzeCapi, GrazingContoursAreOptInOwnedAndCancellable) {
+  EXPECT_GE(LUMICE_API_VERSION, 507);
+  auto path = MakePath({ 3, 5 });
+  const auto m = BoundaryManifold();
+  const auto sun = Sun(20);
+  LUMICE_AnalyzeResult* raw = nullptr;
+  LUMICE_AnalyzeControl* control = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeControlCreate(&control), LUMICE_OK);
+  LUMICE_AnalyzeControlCancel(control);
+  const auto stopped =
+      LUMICE_AnalyzeTraceGrazingBoundariesControlled(path.get(), sun.data(), &m, nullptr, control, &raw);
+  LUMICE_AnalyzeControlDestroy(&control);
+  ASSERT_EQ(stopped, LUMICE_OK);
+  LUMICE_AnalyzeBoundaryTrace info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryTrace(raw, &info), LUMICE_OK);
+  EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_CANCELLED);
+  LUMICE_AnalyzeResultDestroy(&raw);
+
+  ASSERT_EQ(LUMICE_AnalyzeTraceGrazingBoundariesControlled(path.get(), sun.data(), &m, nullptr, nullptr, &raw),
+            LUMICE_OK);
+  Result result(raw);
+  path.reset();
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryTrace(result.get(), &info), LUMICE_OK);
+  EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+  EXPECT_EQ(info.coverage.corridor_evaluations, 0);
+  bool entry = false, exit = false;
+  for (int i = 0; i < info.piece_count; ++i) {
+    LUMICE_AnalyzeBoundaryArc arc{};
+    EXPECT_EQ(LUMICE_AnalyzeGetBoundaryArc(result.get(), i, &arc), LUMICE_OK);
+    entry |= arc.kind == LUMICE_ANALYZE_ENTRY_GRAZING && arc.face == 3 && arc.step == 0;
+    exit |= arc.kind == LUMICE_ANALYZE_EXIT_GRAZING && arc.face == 5 && arc.step == 1;
+    EXPECT_GE(arc.node_count, 2);
+    if (arc.node_count > 0) {
+      EXPECT_FALSE(arc.nodes[0].regular);
+      EXPECT_TRUE(std::isnan(arc.nodes[0].corridor_margin));
+    }
+  }
+  EXPECT_TRUE(entry);
+  EXPECT_TRUE(exit);
+}
+
+TEST(AnalyzeCapi, GrazingValidityBudgetsKindsAndStableNestedViews) {
+  static_assert(LUMICE_ANALYZE_MAX_FACES == 64);
+  static_assert(LUMICE_ANALYZE_CORRIDOR_WALL == 0 && LUMICE_ANALYZE_INTERNAL_TIR == 1);
+  auto path = MakePath();
+  auto m = BoundaryManifold();
+  const auto sun = Sun();
+  LUMICE_AnalyzeBoundaryOptions options{};
+  ASSERT_EQ(LUMICE_AnalyzeBoundaryDefaults(&options), LUMICE_OK);
+  LUMICE_AnalyzeResult* raw = nullptr;
+  const auto query = [&](const LUMICE_AnalyzePath* p, const LUMICE_AnalyzeManifold* manifold, const double* light,
+                         LUMICE_AnalyzeResult** out) {
+    return LUMICE_AnalyzeTraceGrazingBoundariesControlled(p, light, manifold, &options, nullptr, out);
+  };
+  EXPECT_EQ(query(nullptr, &m, sun.data(), &raw), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(query(path.get(), nullptr, sun.data(), &raw), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(query(path.get(), &m, nullptr, &raw), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(query(path.get(), &m, sun.data(), nullptr), LUMICE_ERR_NULL_ARG);
+  const double bad_sun[] = { 0, 0, 0 };
+  EXPECT_EQ(query(path.get(), &m, bad_sun, &raw), LUMICE_ERR_INVALID_VALUE);
+  for (int family : { 0, 1, 3 }) {
+    const auto disallowed = BoundaryManifold(family);
+    EXPECT_EQ(query(path.get(), &disallowed, sun.data(), &raw), LUMICE_ERR_INVALID_VALUE);
+    EXPECT_EQ(raw, nullptr);
+  }
+  auto one_face = MakePath({ 3 });
+  EXPECT_EQ(query(one_face.get(), &m, sun.data(), &raw), LUMICE_ERR_INVALID_VALUE);
+  options.grid_n = 2;
+  EXPECT_EQ(query(path.get(), &m, sun.data(), &raw), LUMICE_ERR_INVALID_VALUE);
+  ASSERT_EQ(LUMICE_AnalyzeBoundaryDefaults(&options), LUMICE_OK);
+  options.max_evaluations = 7;
+  ASSERT_EQ(query(path.get(), &m, sun.data(), &raw), LUMICE_OK);
+  LUMICE_AnalyzeBoundaryTrace info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryTrace(raw, &info), LUMICE_OK);
+  EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_BUDGET);
+  EXPECT_EQ(info.coverage.evaluations, 7);
+  EXPECT_EQ(info.piece_count, 0);
+  LUMICE_AnalyzeResultDestroy(&raw);
+  auto impossible = MakePath({ 3, 1, 1, 5 });
+  ASSERT_EQ(query(impossible.get(), &m, sun.data(), &raw), LUMICE_OK);
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryTrace(raw, &info), LUMICE_OK);
+  EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+  EXPECT_EQ(info.piece_count, 0);
+  LUMICE_AnalyzeResultDestroy(&raw);
+  // The maximum supported literal word must remain accepted and bounded.
+  auto crystal = Prism();
+  std::array<int, LUMICE_ANALYZE_MAX_FACES> faces{};
+  for (size_t i = 1; i + 1 < faces.size(); ++i) {
+    faces[i] = i % 2 == 1 ? 1 : 2;
+  }
+  faces.front() = 3;
+  faces.back() = 5;
+  LUMICE_AnalyzePath* long_raw = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzePathCreate(&crystal, faces.data(), static_cast<int>(faces.size()), kN, &long_raw), LUMICE_OK);
+  Path long_path(long_raw);
+  options.grid_n = 12;
+  options.max_evaluations = 1000000;
+  ASSERT_EQ(query(long_path.get(), &m, sun.data(), &raw), LUMICE_OK);
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryTrace(raw, &info), LUMICE_OK);
+  EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+  bool long_exit = false;
+  for (int i = 0; i < info.piece_count; ++i) {
+    LUMICE_AnalyzeBoundaryArc piece{};
+    if (LUMICE_AnalyzeGetBoundaryArc(raw, i, &piece) != LUMICE_OK) {
+      ADD_FAILURE() << "64-hit boundary piece could not be read";
+      continue;
+    }
+    long_exit |= piece.kind == LUMICE_ANALYZE_EXIT_GRAZING && piece.step == 63 && piece.face == 5;
+  }
+  EXPECT_TRUE(long_exit);
+  LUMICE_AnalyzeResultDestroy(&raw);
+  ASSERT_EQ(LUMICE_AnalyzeBoundaryDefaults(&options), LUMICE_OK);
+  options.grid_n = 48;
+  ASSERT_EQ(query(path.get(), &m, sun.data(), &raw), LUMICE_OK);
+  Result result(raw);
+  EXPECT_EQ(query(path.get(), &m, sun.data(), &raw), LUMICE_ERR_INVALID_VALUE);
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryTrace(result.get(), &info), LUMICE_OK);
+  ASSERT_GT(info.piece_count, 0);
+  auto density = MakeDensity();
+  LUMICE_AnalyzeResult* rejected = nullptr;
+  EXPECT_EQ(LUMICE_AnalyzeTirProfileControlled(path.get(), result.get(), 0, density.get(), nullptr, nullptr, &rejected),
+            LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(rejected, nullptr);
+  LUMICE_AnalyzeCurve curve{};
+  EXPECT_EQ(LUMICE_AnalyzeGetCurve(result.get(), 0, &curve), LUMICE_ERR_INVALID_VALUE);
+  LUMICE_AnalyzeBoundaryArc arc{};
+  EXPECT_EQ(LUMICE_AnalyzeGetBoundaryArc(result.get(), -1, &arc), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_AnalyzeGetBoundaryArc(result.get(), info.piece_count, &arc), LUMICE_ERR_INVALID_VALUE);
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryArc(result.get(), 0, &arc), LUMICE_OK);
+  ASSERT_GE(arc.node_count, 2);
+  ASSERT_NE(arc.nodes, nullptr);
+  const auto* nodes = arc.nodes;
+  const double q = nodes[0].q[0];
+  path.reset();
+  long_path.reset();
+  density.reset();
+  for (int i = info.piece_count - 1; i >= 0; --i) {
+    if (LUMICE_AnalyzeGetBoundaryArc(result.get(), i, &arc) != LUMICE_OK) {
+      ADD_FAILURE() << "Owned boundary piece could not be read";
+      continue;
+    }
+    EXPECT_EQ(arc.piece_index, i);
+    EXPECT_GE(arc.node_count, 2);
+  }
+  EXPECT_EQ(arc.nodes, nodes);
+  EXPECT_DOUBLE_EQ(nodes[0].q[0], q);
+  EXPECT_TRUE(std::isnan(nodes[0].sky_jacobian));
+  EXPECT_TRUE(std::isnan(nodes[0].geometry.sky_speed));
+  EXPECT_TRUE(std::isnan(nodes[0].side_values[0]));
+  EXPECT_TRUE(std::isnan(nodes[0].side_values[1]));
+}
+
 TEST(AnalyzeCapi, BoundaryColumnSignedJacobianTirPhysicsAndActualRays) {
   EXPECT_GE(LUMICE_API_VERSION, 502);
   auto path = MakePath({ 3, 5, 1, 7 });

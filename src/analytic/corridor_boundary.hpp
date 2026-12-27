@@ -10,10 +10,34 @@ namespace lumice::analytic {
 
 struct DiscoveryStop;
 
+namespace boundary_detail {
+// Walk output is refined only while running. A false return forbids treating
+// the partial prefix as a completed loop (even when it contains one point).
+template <class Samples, class Running, class Refine, class Failed>
+bool RefineWalk(const Samples& raw, Samples& fine, Running running, Refine refine, Failed failed) {
+  fine.push_back(raw.front());
+  for (size_t i = 1; i < raw.size(); ++i) {
+    if (!running()) {
+      return false;
+    }
+    if (!refine(raw[i - 1], raw[i])) {
+      if (!running()) {
+        return false;
+      }
+      failed();
+      fine.clear();
+      fine.push_back(raw[i]);
+    }
+  }
+  return running();
+}
+}  // namespace boundary_detail
+
+
 // Internal Q^2 contours, deliberately NOT PoseCurveKind additions: these are neither
 // caustics nor inputs to existing Profile/C enum dispatch. No representative ray is
 // implied at a wall (Evaluate's positive-area gate is intentionally not used).
-enum class BoundaryKind { kCorridorWall, kInternalTir };
+enum class BoundaryKind { kCorridorWall, kInternalTir, kEntryGrazing, kExitGrazing };
 enum class BoundaryEnd { kClosed, kDomain, kOptical, kCorridor, kUnresolved, kBudget, kCancelled, kDeadline };
 enum class BoundaryStatus { kSampled, kInvalidInput, kBudget, kCancelled, kDeadline };
 
@@ -42,7 +66,7 @@ struct BoundaryNode {
 
 struct BoundaryArc {
   BoundaryKind kind = BoundaryKind::kCorridorWall;
-  int step = -1;    // literal sequence index, entry=0; internal indices only
+  int step = -1;    // literal sequence index, entry=0; walls have no step
   int face = -1;    // physical face number, repeated faces retain distinct steps
   int branch = -1;  // result-local identity in Q, never deduplicated in u or sky
   std::vector<BoundaryNode> nodes;
@@ -85,6 +109,12 @@ struct BoundaryTrace {
 BoundaryTrace TraceCorridorBoundaries(const FaceNormalTable& normals, const FacePolygonTable& polygons,
                                       const int* slots, int slot_count, double refractive_index, const double sun[3],
                                       const PoseManifold& manifold, const BoundaryOptions& options = {});
+
+// Optical closure only, with partial reflections allowed and no finite-face gate.
+// Nodes carry limiting sky positions, not regular two-sided derivatives or flux.
+BoundaryTrace TraceGrazingBoundaries(const FaceNormalTable& normals, const FacePolygonTable& polygons, const int* slots,
+                                     int slot_count, double refractive_index, const double sun[3],
+                                     const PoseManifold& manifold, const BoundaryOptions& options = {});
 
 }  // namespace lumice::analytic
 
