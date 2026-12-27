@@ -550,6 +550,33 @@ TEST(SelectedLamp, StaleScopeAndUnfinishedWavelengthAreRejected) {
   EXPECT_THROW(collector.BeginBatch(), std::logic_error);
 }
 
+TEST(SelectedLamp, ExplicitAbortCannotBeReusedToPublishACompleteRun) {
+  const auto scene = Scene();
+  const auto request = Request();
+  lumice::SelectedLampCollector collector(scene, request);
+  collector.BeginReplication(0, request.seed);
+  collector.BeginBatch();
+  collector.AbortBatch();
+  EXPECT_TRUE(collector.StopRequested());
+  auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
+  auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
+  lumice::Simulator simulator(input, output, request.seed);
+  simulator.SetSelectedLampCollector(&collector);
+  lumice::SimBatch batch;
+  batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
+  batch.generation_ = request.discovery_generation;
+  batch.ray_num_ = request.roots_per_replication;
+  batch.physics_ray_num_ = request.batch_roots;
+  input->Emplace(std::move(batch));
+  input->Emplace(lumice::SimBatch{});
+  simulator.Run();
+  const auto aborted = collector.Finish();
+  EXPECT_EQ(aborted->Status(), lumice::SelectedLampStatus::kCancelled);
+  EXPECT_EQ(aborted->BatchCount(), 0u);
+  EXPECT_EQ(aborted->EventCount(), 0u);
+  EXPECT_FALSE(aborted->HasEstimate());
+}
+
 TEST(SelectedLamp, CancellationAtPublicationRollsBackTheWholeWavelengthAndRestartIsFresh) {
   const auto scene = Scene();
   auto request = Request();

@@ -444,6 +444,9 @@ void SelectedLampCollector::AbortBatch() {
     return;
   }
   auto& r = *result_;
+  if (r.status_ == SelectedLampStatus::kComplete) {
+    r.status_ = SelectedLampStatus::kCancelled;
+  }
   r.event_count_ = pending_.event_begin;
   r.optical_count_ = pending_.optical_begin;
   r.geometry_count_ = pending_.geometry_begin;
@@ -458,9 +461,6 @@ std::shared_ptr<const SelectedLampResult> SelectedLampCollector::Finish() {
   RequireWritable();
   if (active_) {
     AbortBatch();
-    if (result_->status_ == SelectedLampStatus::kComplete) {
-      result_->status_ = SelectedLampStatus::kCancelled;
-    }
   }
   if (cancel_ && cancel_->load(std::memory_order_relaxed)) {
     result_->status_ = SelectedLampStatus::kCancelled;

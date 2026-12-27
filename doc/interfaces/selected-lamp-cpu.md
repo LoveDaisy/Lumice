@@ -128,7 +128,7 @@ with no sampling arrays; the small failure envelope itself cannot fit a one-byte
 budget. A scene rejected before admission is not retained in that failure result.
 
 Capacity is never handled by dropping individual weighted events. Overflow,
-cancellation or an unfinished batch rolls back that whole wavelength's events,
+cancellation, explicit abort or an unfinished batch rolls back that whole wavelength's events,
 optics, geometry and entry metadata. Earlier complete blocks remain diagnostic
 evidence. The **whole run** then has no valid estimator: `HasEstimate()` is false,
 `EstimateY()` and `ReplicationY()` return NaN. This prevents outcome-dependent
@@ -137,6 +137,7 @@ capacity stopping from masquerading as an unbiased estimate. `SumY()` and
 Cancellation is checked between geometry chunks and hits; allocation and the
 currently executing placement are not preempted. Publication transfers sole
 ownership and seals the collector; no partially built generation is published.
+Aborting an active batch is terminal; restart requires a new collector.
 
 ## Consumer example
 

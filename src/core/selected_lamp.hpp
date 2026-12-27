@@ -167,7 +167,8 @@ class SelectedLampResult {
 };
 
 // Producer-thread only; cancellation is the sole cross-thread channel. Publication
-// seals ownership. An unfinished wavelength rolls back all its records together.
+// seals ownership. Aborting an active wavelength invalidates the whole run and
+// rolls back all its records together; restart requires a new collector.
 class SelectedLampCollector {
  public:
   SelectedLampCollector(const SceneConfig& scene, SelectedLampRequest request,
