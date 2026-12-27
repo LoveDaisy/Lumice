@@ -929,6 +929,86 @@ TEST(AnalyzeViewModel, PhysicalClassAssemblyRetainsSkyDistinctLiteralCurveIdenti
   EXPECT_FALSE(curves.members[0].source);
 }
 
+TEST(AnalyzeViewModel, SceneAxisLawPinsZeroWidthAndPreservesPositiveWidth) {
+  auto ensemble = Ensemble();
+  ensemble.azimuth = { LUMICE_DIST_GAUSS, 17, 0 };
+  ensemble.zenith = { LUMICE_DIST_UNIFORM, 71, 0 };
+  ensemble.roll = { LUMICE_DIST_NO_RANDOM, -13, 0 };
+  const auto pinned = vm::AxisLawFromScene(ensemble);
+  EXPECT_EQ(pinned.azimuth.type, LUMICE_DIST_NO_RANDOM);
+  EXPECT_EQ(pinned.latitude.type, LUMICE_DIST_NO_RANDOM);
+  EXPECT_EQ(pinned.roll.type, LUMICE_DIST_NO_RANDOM);
+  EXPECT_DOUBLE_EQ(pinned.azimuth.center, 17);
+  EXPECT_DOUBLE_EQ(pinned.latitude.center, 19);
+  EXPECT_DOUBLE_EQ(pinned.roll.center, -13);
+  EXPECT_DOUBLE_EQ(pinned.azimuth.spread, 0);
+  EXPECT_DOUBLE_EQ(pinned.latitude.spread, 0);
+  EXPECT_DOUBLE_EQ(pinned.roll.spread, 0);
+  EXPECT_EQ(ensemble.azimuth.type, LUMICE_DIST_GAUSS);
+  EXPECT_EQ(ensemble.zenith.type, LUMICE_DIST_UNIFORM);
+  EXPECT_FLOAT_EQ(ensemble.zenith.center, 71);
+  ensemble.azimuth.spread = .4f;
+  ensemble.zenith.spread = 180;
+  ensemble.roll = { LUMICE_DIST_ZIGZAG, -13, 2 };
+  const auto continuous = vm::AxisLawFromScene(ensemble);
+  EXPECT_EQ(continuous.azimuth.type, LUMICE_DIST_GAUSS);
+  EXPECT_EQ(continuous.latitude.type, LUMICE_DIST_UNIFORM);
+  EXPECT_EQ(continuous.roll.type, LUMICE_DIST_ZIGZAG);
+  EXPECT_DOUBLE_EQ(continuous.azimuth.center, 17);
+  EXPECT_DOUBLE_EQ(continuous.latitude.center, 19);
+  EXPECT_DOUBLE_EQ(continuous.roll.center, -13);
+  EXPECT_DOUBLE_EQ(continuous.azimuth.spread, static_cast<double>(.4f));
+  EXPECT_DOUBLE_EQ(continuous.latitude.spread, 180);
+  EXPECT_DOUBLE_EQ(continuous.roll.spread, 2);
+}
+
+TEST(AnalyzeViewModel, PinnedSceneLawKeepsSkyQuotientButRealOverridesDoNot) {
+  auto ensemble = Ensemble();
+  ensemble.zenith = { LUMICE_DIST_GAUSS, 90, 0 };
+  LUMICE_AnalyzeAxisLaw law{ { LUMICE_DIST_UNIFORM, 0, 360 },
+                             { LUMICE_DIST_NO_RANDOM, 0, 0 },
+                             { LUMICE_DIST_UNIFORM, 0, 360 } };
+  LUMICE_AnalyzeCausticOptions options{};
+  ASSERT_EQ(LUMICE_AnalyzeTraceDefaults(nullptr, &options), LUMICE_OK);
+  options.density_law = &law;
+  // A full-dimensional reference assembles identities without running a curve solver.
+  LUMICE_AnalyzeManifold manifold{};
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(0, 0, &manifold), LUMICE_OK);
+  const double sun[]{ 1, 0, 0 };
+  const auto check = [&](size_t count, int multiplicity) {
+    const auto original_type = ensemble.zenith.type;
+    vm::CurveSet curves;
+    ASSERT_EQ(vm::TracePhysicalClass(ensemble, Shape(), { 3, 5 }, 7, kN, sun, manifold, curves, nullptr, &options),
+              LUMICE_OK);
+    ASSERT_EQ(curves.members.size(), count);
+    for (const auto& member : curves.members) {
+      EXPECT_EQ(member.multiplicity, multiplicity);
+    }
+    EXPECT_TRUE(curves.point_query_required);
+    EXPECT_TRUE(curves.curves.empty());
+    EXPECT_EQ(ensemble.zenith.type, original_type);
+    EXPECT_FLOAT_EQ(ensemble.zenith.spread, 0);
+  };
+  check(1, 12);
+  ensemble.zenith.type = LUMICE_DIST_UNIFORM;
+  check(1, 12);
+  const auto original = law;
+  law.latitude.center = 1;
+  check(12, 1);
+  law = original;
+  law.latitude = { LUMICE_DIST_GAUSS, 0, .1f };
+  check(12, 1);
+  law = original;
+  law.azimuth.center = 1;
+  check(12, 1);
+  law = original;
+  law.roll.spread = 359;
+  check(12, 1);
+  law = original;
+  law.roll.type = LUMICE_DIST_GAUSS;
+  check(12, 1);
+}
+
 TEST(AnalyzeViewModel, ChiralMembersReuseNativeTracesAndKeepCollapsedQueries) {
   vm::InspectorInput input;
   input.ensemble = Ensemble();

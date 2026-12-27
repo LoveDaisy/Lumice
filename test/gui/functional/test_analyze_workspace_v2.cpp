@@ -835,7 +835,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!runtime.Snapshot().grazing);
       ctx->LogInfo("Grazing fixture: %s; members=%zu curves=%zu", runtime.Status().c_str(),
                    runtime.Model().Curves().members.size(), runtime.Model().Curves().curves.size());
-      IM_CHECK(!runtime.Model().Curves().members.empty());
+      IM_CHECK_EQ(runtime.Model().Curves().members.size(), 1u);
+      IM_CHECK_EQ(runtime.Model().Curves().members.front().multiplicity, 12);
       IM_CHECK(runtime.Model().Selection().arc);
       const auto selection = runtime.Model().Selection();
       const auto revision = runtime.Revision();
@@ -855,6 +856,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       g_frame_observer = {};
       IM_CHECK(roi_before_publication);
       IM_CHECK(runtime.Snapshot().grazing && !runtime.Snapshot().grazing->incomplete);
+      IM_CHECK_EQ(runtime.Snapshot().grazing->reports.size(), 1u);
       IM_CHECK(CaptureWorkspace(ctx, "grazing_entry_only_main.png"));
       ToggleCanvasLayer(ctx, "exit_grazing");
       IM_CHECK(runtime.Display().entry_grazing && runtime.Display().exit_grazing);

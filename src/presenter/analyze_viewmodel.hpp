@@ -15,6 +15,10 @@
 namespace lumice {
 namespace presenter {
 
+// Scene zero-width axes are atoms; Analyze uses explicit pinned types and latitude.
+// Return the canonical law without modifying the captured physical ensemble.
+LUMICE_AnalyzeAxisLaw AxisLawFromScene(const LUMICE_CrystalParam& ensemble);
+
 // Presentation hints only: the chosen manifold never changes the actual density law.
 enum class Skeleton { kRandom, kPlate, kColumn, kParry, kLowitz };
 struct SkeletonChoice {
