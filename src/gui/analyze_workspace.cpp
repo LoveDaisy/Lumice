@@ -114,7 +114,8 @@ void SyncPathPreview(GuiState& state) {
       g_picture_press.suppressed |= !g_picture_press.action.empty();
       g_picture_press.action.clear();
     }
-    if (g_captured_inspector_requested && state.analysis.inspector_open) {
+    // A live Inspector kept open across invalidation also follows the captured selection.
+    if (state.analysis.inspector_open) {
       const auto key = state.analysis.list.Selection().value_or("");
       const int symmetry = state.analysis.list.Parameters().symmetry;
       if (key != g_path_key || symmetry != g_path_symmetry) {

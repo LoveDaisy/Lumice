@@ -720,7 +720,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       auto chain = Entry("C0:3-5 -> C1:1-2", 40);
       chain.chain_len = 2;
       chain.chain[1] = Entry("unused", 0, 0, 1, { 1, 2 }).chain[0];
-      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 60), chain })));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 40), Entry("C0:3-6", 20, 0, 0, { 3, 6 }), chain })));
       gui::g_state.renderer.lens_type = gui::kLensTypeDualFisheyeEqualArea;
       auto& runtime = gui::WorkspaceInspector();
       ctx->ItemClick(RowRef("C0:3-5").c_str());
@@ -761,13 +761,33 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(CaptureWorkspace(ctx, "grazing_chain_selection_closed_inspector.png"));
       ClosePopup(ctx);
 
-      // A valid captured path remains inspectable after the main picture becomes stale.
+      // Keep the live Inspector open through invalidation, then follow captured row changes.
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Snapshot().grazing == overlay);
+      ctx->ItemClick(kInspect);
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(gui::g_state.analysis.inspector_open && grazing_ink("Path Inspector") > 0);
       gui::g_state.sun.altitude += 5;
       ctx->Yield(3);
       IM_CHECK(!gui::AnalysisPathPreviewActive());
+      IM_CHECK(gui::g_state.analysis.inspector_open && grazing_ink("Path Inspector") > 0);
+      ctx->SetRef(kList);
+      ctx->ItemClick(RowRef("C0:3-6").c_str());
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(runtime.Input().faces == std::vector<int>({ 3, 6 }));
+      IM_CHECK(gui::g_state.analysis.inspector_open && runtime.Snapshot().grazing);
+      IM_CHECK(grazing_ink("##AnalyzePanorama") == 0);
+      IM_CHECK(CaptureWorkspace(ctx, "grazing_live_to_stale_valid_row.png"));
+      ctx->ItemClick(RowRef(chain.display).c_str());
+      ctx->Yield(3);
+      IM_CHECK(!gui::g_state.analysis.inspector_open && !ActiveWindow("Path Inspector"));
+      IM_CHECK(!gui::AnalysisPathPreviewActive() && grazing_ink("##AnalyzePanorama") == 0);
+      IM_CHECK(!Enabled(ctx, kInspect));
+      IM_CHECK(CaptureWorkspace(ctx, "grazing_live_to_stale_chain_closed.png"));
+
+      // Explicit captured inspection remains available after closing an invalid host.
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
       ctx->ItemClick(kInspect);
       IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(gui::g_state.analysis.inspector_open && ActiveWindow("Path Inspector"));
