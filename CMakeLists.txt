@@ -33,8 +33,7 @@ project(Lumice VERSION 5.2.2)
 
 set(CMAKE_VERBOSE_MAKEFILE OFF)
 
-# ==================================================================================================
-# Basic
+# ===========================================================================================# Basic
 set(CMAKE_CXX_STANDARD 17)            # C++17...
 set(CMAKE_CXX_STANDARD_REQUIRED ON)   #...is required...
 set(CMAKE_CXX_EXTENSIONS OFF)         #...without compiler extensions like gnu++11
@@ -361,15 +360,13 @@ set(PROJ_TEST_DIR "${CMAKE_SOURCE_DIR}/test")
 set(PROJ_ROOT "${CMAKE_SOURCE_DIR}")
 
 
-# ==================================================================================================
-# Find modules
+# ===========================================================================================# Find modules
 find_package(Threads REQUIRED)  # GoogleTest needs it
 if(BUILD_GUI AND NOT WIN32)
   find_package(OpenGL REQUIRED)
 endif()
 
-# ==================================================================================================
-# CPM.cmake — lightweight dependency manager (wrapper around FetchContent)
+# ===========================================================================================# CPM.cmake — lightweight dependency manager (wrapper around FetchContent)
 # Cache CPM downloads outside cmake_build so clean builds (-k) don't re-download, and — since the
 # default below is a machine-level directory rather than a per-source-tree one — so that a fresh
 # clone or a new `git worktree` reuses whatever this machine already downloaded instead of
@@ -566,8 +563,7 @@ if(BUILD_GUI)
   unset(BUILD_SHARED_LIBS)
 endif()
 
-# ==================================================================================================
-# Add some definitions
+# ===========================================================================================# Add some definitions
 if(${CMAKE_HOST_SYSTEM_NAME} STREQUAL "Linux")
   add_compile_definitions(OS_LINUX)
 elseif(${CMAKE_HOST_SYSTEM_NAME} STREQUAL "Darwin")
@@ -576,8 +572,7 @@ elseif(${CMAKE_HOST_SYSTEM_NAME} STREQUAL "Windows")
   add_compile_definitions(OS_WIN)
 endif()
 
-# ==================================================================================================
-# Set submodules
+# ===========================================================================================# Set submodules
 set(lumice_include
   "${PROJ_SRC_DIR}")
 
@@ -612,6 +607,7 @@ set(lumice_core_src
   "${PROJ_SRC_DIR}/core/lamp_path_plan.cpp"
   "${PROJ_SRC_DIR}/core/selected_lamp.cpp"
   "${PROJ_SRC_DIR}/core/selected_lamp_detail.cpp"
+  "${PROJ_SRC_DIR}/core/lamp_query.cpp"
   "${PROJ_SRC_DIR}/core/prism_path_geometry.cpp"
   "${PROJ_SRC_DIR}/core/lamp_transmission.cpp"
   "${PROJ_SRC_DIR}/core/filter_spec.cpp"
@@ -902,8 +898,7 @@ foreach(_layer IN LISTS LUMICE_LAYER_ORDER)
   endforeach()
 endforeach()
 
-# ==================================================================================================
-# OBJECT library — compile sources once, reuse .o files across targets (library, test, bench).
+# ===========================================================================================# OBJECT library — compile sources once, reuse .o files across targets (library, test, bench).
 # test/bench link lumice_obj directly so all symbols are accessible regardless of
 # -fvisibility=hidden (visibility only affects shared-library export, not executable linking).
 add_library(lumice_obj OBJECT ${lumice_src})
@@ -1385,8 +1380,7 @@ if(BUILD_SHARED_LIBS AND NOT LUMICE_CUDA_ENABLED)
 endif()
 
 
-# ==================================================================================================
-# Framework-independent Lamp Scene capability, also usable with BUILD_GUI=OFF.
+# ===========================================================================================# Framework-independent Lamp Scene capability, also usable with BUILD_GUI=OFF.
 add_library(lumice_lamp_scene STATIC
   src/presenter/lamp_scene_geometry.cpp
   src/presenter/lamp_scene_camera.cpp
