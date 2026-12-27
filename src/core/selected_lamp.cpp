@@ -287,6 +287,16 @@ void SelectedLampCollector::RequireWritable() const {
     throw std::logic_error("selected Lamp publication is sealed");
   }
 }
+const SceneConfig& SelectedLampCollector::Scene() const {
+  RequireWritable();
+  return result_->scene_;
+}
+void SelectedLampCollector::RequireActiveBatch() const {
+  RequireWritable();
+  if (!active_) {
+    throw std::logic_error("selected Lamp batch is absent");
+  }
+}
 void SelectedLampCollector::CheckScope(const SceneConfig& scene, uint64_t generation, uint32_t session_seed) const {
   RequireWritable();
   if (!run_active_ || !(scene == result_->scene_) || generation != result_->request_.discovery_generation ||
@@ -294,18 +304,25 @@ void SelectedLampCollector::CheckScope(const SceneConfig& scene, uint64_t genera
     throw std::invalid_argument("selected Lamp batch does not match the frozen scene and generation");
   }
 }
-void SelectedLampCollector::BeginReplication(size_t replication, uint32_t seed) {
+bool SelectedLampCollector::BeginReplication(size_t replication, uint32_t seed) {
   RequireWritable();
-  const auto& r = *result_;
+  auto& r = *result_;
   const size_t per_replication = r.batch_capacity_ / r.request_.replications;
-  if (active_ || run_active_ || replication_ready_ || StopRequested() || replication != next_replication_ ||
+  if (active_ || run_active_ || replication_ready_ || replication != next_replication_ ||
       replication >= r.request_.replications || seed != r.request_.seed + replication ||
       r.batch_count_ != replication * per_replication) {
     throw std::invalid_argument("invalid selected Lamp replication boundary");
   }
+  if (StopRequested()) {
+    if (r.status_ == SelectedLampStatus::kComplete) {
+      r.status_ = SelectedLampStatus::kCancelled;
+    }
+    return false;
+  }
   pending_.replication = replication;
   pending_.seed = seed;
   replication_ready_ = true;
+  return true;
 }
 void SelectedLampCollector::BeginRun(uint32_t seed) {
   RequireWritable();
@@ -339,7 +356,7 @@ void SelectedLampCollector::BeginBatch() {
   active_ = true;
 }
 void SelectedLampCollector::Entry(size_t entry, size_t attempts, size_t initialized, float correction, bool directed) {
-  RequireWritable();
+  RequireActiveBatch();
   auto& r = *result_;
   if (r.entry_count_ > pending_.entry_begin && r.entries_[r.entry_count_ - 1].entry == entry) {
     auto& current = r.entries_[r.entry_count_ - 1];
@@ -355,11 +372,13 @@ void SelectedLampCollector::Entry(size_t entry, size_t attempts, size_t initiali
   r.entries_[r.entry_count_++] = { entry, attempts, initialized, correction, directed };
 }
 bool SelectedLampCollector::Matches(IdType crystal, const RaypathRecorder& word) const {
+  RequireActiveBatch();
   const auto& r = *result_;
   return crystal == r.request_.crystal_id && std::find(r.members_.begin(), r.members_.end(), word) != r.members_.end();
 }
 bool SelectedLampCollector::MakePlan(const CrystalConfig& config, const Crystal& crystal, float index, float weight,
                                      size_t populations, prism::PathSet& plan) const {
+  RequireActiveBatch();
   const auto& r = *result_;
   plan.count = 0;
   if (r.request_.sampling == SelectedLampSampling::kOrdinary || config.id_ != r.request_.crystal_id) {
@@ -389,7 +408,7 @@ void SelectedLampCollector::Add(const Crystal& crystal, size_t& geometry, const 
                                 const divergent::Placement& placement, divergent::LampPoint source, uint32_t reuse,
                                 uint32_t branch, size_t placement_index, size_t outgoing_index, float wavelength,
                                 size_t& optical_index) {
-  RequireWritable();
+  RequireActiveBatch();
   auto& r = *result_;
   if (!r.request_.roi.Contains({ -placement.sky.x, -placement.sky.y, -placement.sky.z }) || StopRequested()) {
     return;
@@ -427,11 +446,8 @@ void SelectedLampCollector::Add(const Crystal& crystal, size_t& geometry, const 
                                   SpectrumToYSingle(wavelength, placement.weight) };
 }
 void SelectedLampCollector::CommitBatch(size_t roots, float wavelength, float emitted_energy) {
-  RequireWritable();
+  RequireActiveBatch();
   auto& r = *result_;
-  if (!active_) {
-    throw std::logic_error("selected Lamp batch is absent");
-  }
   if (StopRequested() || r.batch_count_ == r.batch_capacity_) {
     if (!StopRequested()) {
       r.status_ = SelectedLampStatus::kMemoryLimit;
@@ -510,7 +526,9 @@ std::shared_ptr<const SelectedLampResult> RunSelectedLamp(const SceneConfig& sce
     Simulator simulator(input, output, seed);
     simulator.SetAnalysisForceCpu(true);
     simulator.SetSelectedLampCollector(&collector, true);
-    collector.BeginReplication(replication, seed);
+    if (!collector.BeginReplication(replication, seed)) {
+      break;
+    }
     SimBatch batch;
     batch.scene_ = frozen;
     batch.generation_ = request.discovery_generation;

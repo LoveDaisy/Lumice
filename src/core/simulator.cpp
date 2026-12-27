@@ -484,7 +484,12 @@ void Simulator::Run() {
         collector->BeginRun(seed);
         auto& tls = RandomNumberGenerator::GetInstance();
         saved_tls.emplace(tls);
-        tls = RandomNumberGenerator(seed);
+        // Domain-separate entry/pose sampling from the worker's direction and
+        // placement stream. Equal mt19937 seeds couple the first direction to
+        // the projected-face CDF and can remove an entire face's support.
+        const uint32_t mixed = DeriveContinuationSeed(seed, 0x4c414d50u);
+        const uint32_t tls_seed = mixed != seed ? mixed : (seed == 1 ? 2u : 1u);
+        tls = RandomNumberGenerator(tls_seed);
       }
     }
     ~SelectedRunScope() {

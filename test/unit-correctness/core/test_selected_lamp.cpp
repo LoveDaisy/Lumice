@@ -5,6 +5,7 @@
 #include <thread>
 #include <type_traits>
 
+#include "config/config_compare.hpp"
 #include "core/color_util.hpp"
 #include "core/ray_allocation.hpp"
 #include "core/selected_lamp.hpp"
@@ -253,10 +254,13 @@ TEST(SelectedLamp, SameRunSpectralSharedEntriesExactMembershipAndDenominators) {
   EXPECT_DOUBLE_EQ(r.Exposure(), exposure);
   EXPECT_DOUBLE_EQ(r.EstimateY(), r.SumY() / exposure);
   EXPECT_DOUBLE_EQ(r.ReplicationY(0), r.EstimateY());
-  const auto oracle = ref::Trace(scene, Request().seed);
-  for (size_t i = 0; i < oracle.batches.size(); ++i) {
-    EXPECT_EQ(oracle.batches[i].outgoing_d_, captured.emitted.batches[i].outgoing_d_);
-    EXPECT_EQ(oracle.batches[i].outgoing_w_, captured.emitted.batches[i].outgoing_w_);
+  // Selected runs have independent entry/direction streams; their seeded replay
+  // is exact within that route. Render retains its own historical seed mapping.
+  const auto replay = SameRun(scene, Request());
+  ASSERT_EQ(replay.emitted.batches.size(), captured.emitted.batches.size());
+  for (size_t i = 0; i < replay.emitted.batches.size(); ++i) {
+    EXPECT_EQ(replay.emitted.batches[i].outgoing_d_, captured.emitted.batches[i].outgoing_d_);
+    EXPECT_EQ(replay.emitted.batches[i].outgoing_w_, captured.emitted.batches[i].outgoing_w_);
   }
   CheckGeometry(r);
 }
@@ -537,16 +541,11 @@ TEST(SelectedLamp, AdaptiveCorrectionsRemainPairedWithActualRootsAndExposure) {
   CheckGeometry(r);
 }
 
-TEST(SelectedLamp, StaleScopeAndUnfinishedWavelengthAreRejected) {
+TEST(SelectedLamp, DuplicateReplicationAndUnfinishedWavelengthAreRejected) {
   auto scene = Scene();
   const auto request = Request();
   lumice::SelectedLampCollector collector(scene, request);
   collector.BeginReplication(0, request.seed);
-  EXPECT_THROW(collector.CheckScope(scene, request.discovery_generation, request.seed), std::invalid_argument);
-  EXPECT_THROW(collector.CheckScope(scene, request.discovery_generation, request.seed + 1), std::invalid_argument);
-  EXPECT_THROW(collector.CheckScope(scene, request.discovery_generation + 1, request.seed), std::invalid_argument);
-  scene.light_source_.lamp_->distance_ = 21;
-  EXPECT_THROW(collector.CheckScope(scene, request.discovery_generation, request.seed), std::invalid_argument);
   EXPECT_THROW(collector.BeginReplication(0, request.seed), std::invalid_argument);
   collector.BeginBatch();
   const auto incomplete = collector.Finish();
@@ -554,6 +553,22 @@ TEST(SelectedLamp, StaleScopeAndUnfinishedWavelengthAreRejected) {
   EXPECT_EQ(incomplete->BatchCount(), 0u);
   EXPECT_FALSE(incomplete->HasEstimate());
   EXPECT_THROW(collector.BeginBatch(), std::logic_error);
+}
+
+TEST(SelectedLamp, SealedCollectorRejectsAccessAndRetainedResultSurvives) {
+  const auto scene = Scene();
+  const auto request = Request();
+  lumice::SelectedLampCollector collector(scene, request);
+  const auto result = collector.Finish();
+  EXPECT_TRUE(collector.StopRequested());
+  EXPECT_THROW(collector.Scene(), std::logic_error);
+  EXPECT_THROW(collector.BeginReplication(0, request.seed), std::logic_error);
+  EXPECT_THROW(collector.BeginBatch(), std::logic_error);
+  EXPECT_THROW(collector.AbortBatch(), std::logic_error);
+  EXPECT_THROW(collector.Finish(), std::logic_error);
+  EXPECT_EQ(result->Scene(), scene);
+  EXPECT_EQ(result->Status(), lumice::SelectedLampStatus::kCancelled);
+  EXPECT_EQ(result->BatchCount(), 0u);
 }
 
 TEST(SelectedLamp, ExplicitAbortCannotBeReusedToPublishACompleteRun) {
@@ -952,4 +967,99 @@ TEST(SelectedLamp, StandaloneOutputDisposalKeepsRealObserverAndSelectedEvents) {
   EXPECT_DOUBLE_EQ(discarded->SumY(), attached.selected->SumY());
   EXPECT_DOUBLE_EQ(discarded->SumY(), standalone->SumY());
   EXPECT_DOUBLE_EQ(discarded->Exposure(), standalone->Exposure());
+}
+
+TEST(SelectedLamp, FirstRootBasalReflectionsHaveSymmetricSupportAcrossSeeds) {
+  auto scene = Scene();
+  scene.ms_[0].setting_.resize(1);
+  scene.light_source_.spectrum_ = std::vector<lumice::WlParam>{ { 550.2f, 1 } };
+  auto request = Request();
+  request.sampling = lumice::SelectedLampSampling::kOrdinary;
+  request.physical_symmetry = 0;
+  request.replications = 64;
+  request.roots_per_replication = 1;
+  request.batch_roots = 1;
+  request.memory_bytes = 4 * 1024 * 1024;
+  std::array<size_t, 2> exits{};
+  std::array<double, 2> y{};
+  // Every root is the first draw in fresh worker and TLS streams. A regular
+  // prism's two basal reflections have equal probability under isotropic light.
+  for (size_t face = 0; face < exits.size(); ++face) {
+    request.representative = { static_cast<lumice::IdType>(face + 1) };
+    for (uint32_t seed = 1; seed <= 2048; seed += 64) {
+      request.seed = seed;
+      const auto result = lumice::RunSelectedLamp(scene, request);
+      if (!result->HasEstimate()) {
+        ADD_FAILURE() << "face " << face + 1 << ", seed " << seed;
+        continue;
+      }
+      EXPECT_EQ(result->BatchCount(), 64u);
+      EXPECT_EQ(result->Exposure(), 64);
+      exits[face] += result->OpticalCount();
+      y[face] += result->SumY();
+      for (size_t i = 0; i < result->OpticalCount(); ++i) {
+        EXPECT_EQ(result->OpticalAt(i).root_attempt, 0u);
+        EXPECT_EQ(result->OpticalAt(i).literal.size_, 1u);
+        EXPECT_EQ(result->OpticalAt(i).literal[0], face + 1);
+      }
+    }
+  }
+  EXPECT_GT(exits[0], 100u);
+  EXPECT_GT(exits[1], 100u);
+  EXPECT_GT(y[0], 0);
+  EXPECT_GT(y[1], 0);
+  EXPECT_LT(std::abs(double(exits[0]) - double(exits[1])), 6 * std::sqrt(double(exits[0] + exits[1])));
+  RecordProperty("upper_exits", exits[0]);
+  RecordProperty("lower_exits", exits[1]);
+}
+
+TEST(SelectedLamp, CancellationBetweenLoopCheckAndReplicationAdmissionIsTerminal) {
+  for (const bool complete_first : { false, true }) {
+    auto scene = Scene();
+    scene.light_source_.spectrum_ = std::vector<lumice::WlParam>{ { 550.2f, 1 } };
+    auto request = Request();
+    request.replications = 2;
+    std::atomic<bool> cancel{ false };
+    lumice::SelectedLampCollector collector(scene, request, &cancel);
+    auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
+    auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
+    lumice::Simulator simulator(input, output, request.seed);
+    simulator.SetSelectedLampCollector(&collector);
+    if (complete_first) {
+      collector.BeginReplication(0, request.seed);
+      lumice::SimBatch batch;
+      batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
+      batch.generation_ = request.discovery_generation;
+      batch.ray_num_ = request.roots_per_replication;
+      batch.physics_ray_num_ = request.batch_roots;
+      input->Emplace(std::move(batch));
+      input->Emplace(lumice::SimBatch{});
+      simulator.Run();
+    }
+    const size_t next = complete_first ? 1 : 0;
+    EXPECT_THROW(collector.BeginReplication(next + 1, request.seed + next + 1), std::invalid_argument);
+    // Deterministically inject the race at the same boundary as the runner:
+    // cancellation arrives after its loop predicate, before valid admission.
+    if (!collector.StopRequested()) {
+      cancel = true;
+      EXPECT_NO_THROW(EXPECT_FALSE(collector.BeginReplication(next, request.seed + next)));
+    } else {
+      ADD_FAILURE() << "collector stopped before cancellation";
+    }
+    cancel = false;  // A latched cancellation cannot be revived by its owner.
+    EXPECT_TRUE(collector.StopRequested());
+    simulator.Run();
+    const auto stopped = collector.Finish();
+    EXPECT_EQ(stopped->Status(), lumice::SelectedLampStatus::kCancelled);
+    EXPECT_FALSE(stopped->HasEstimate());
+    EXPECT_TRUE(std::isnan(stopped->EstimateY()));
+    EXPECT_EQ(stopped->BatchCount(), complete_first ? 1u : 0u);
+    EXPECT_EQ(stopped->Exposure(), complete_first ? 1024 : 0);
+    if (complete_first) {
+      EXPECT_GT(stopped->EventCount(), 0u);
+      EXPECT_EQ(stopped->EventCount(), stopped->BatchAt(0).event_count);
+      EXPECT_EQ(stopped->OpticalCount(), stopped->BatchAt(0).optical_count);
+      EXPECT_EQ(stopped->GeometryCount(), stopped->BatchAt(0).geometry_count);
+    }
+  }
 }

@@ -87,9 +87,12 @@ Each replication is consumed by exactly one uninterrupted `Simulator::Run`.
 An early return, stop or exception invalidates that replication and the whole
 estimate; another Simulator or a restarted Run cannot supply the missing blocks.
 Only after a complete Run may the next replication begin with its distinct seed.
-Selected runs start both CPU generators with fresh distribution adapters, so a
-cached Gaussian sample from an earlier task cannot alter replay. The caller's
-thread-local generator, including cached samples, is restored on every exit.
+Selected runs start both CPU generators with fresh distribution adapters and
+distinct deterministic seeds: the worker uses the replication seed, while TLS
+uses its domain-separated derivation. This prevents direction/entry-face draw
+coupling, including on the first root. A cached Gaussian sample from an earlier
+task cannot alter replay. The caller's thread-local generator, including cached
+samples, is restored on every exit.
 
 ## Identity and real-ray recovery
 
@@ -151,6 +154,11 @@ ownership and seals the collector; no partially built generation is published.
 Aborting an active batch is terminal; restart requires a new collector.
 The collector is neither copyable nor movable. It uniquely owns writable storage
 until `Finish()` transfers it to shared const ownership, with no writable alias.
+Simulator record callbacks are private and require an active batch. After
+publication, `StopRequested()` is true and other public collector operations
+throw `logic_error`. At a valid replication boundary, `BeginReplication()`
+returns false and latches terminal cancellation if a stop arrived after the
+runner's loop check; malformed sequencing still throws `invalid_argument`.
 
 ## Consumer example
 

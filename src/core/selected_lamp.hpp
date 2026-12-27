@@ -177,9 +177,17 @@ class SelectedLampCollector {
   SelectedLampCollector& operator=(const SelectedLampCollector&) = delete;
   SelectedLampCollector(SelectedLampCollector&&) = delete;
   SelectedLampCollector& operator=(SelectedLampCollector&&) = delete;
-  void CheckScope(const SceneConfig& scene, uint64_t generation, uint32_t session_seed) const;
-  void BeginReplication(size_t replication, uint32_t seed);
+  // False means terminal stop at a valid boundary; malformed sequencing throws.
+  bool BeginReplication(size_t replication, uint32_t seed);
   void BeginBatch();
+  void AbortBatch();
+  bool StopRequested() const;
+  std::shared_ptr<const SelectedLampResult> Finish();
+  const SceneConfig& Scene() const;
+
+ private:
+  friend class Simulator;
+  void CheckScope(const SceneConfig& scene, uint64_t generation, uint32_t session_seed) const;
   void Entry(size_t entry, size_t attempts, size_t initialized, float correction, bool directed);
   bool Matches(IdType crystal, const RaypathRecorder& word) const;
   bool MakePlan(const CrystalConfig& config, const Crystal& crystal, float index, float weight, size_t populations,
@@ -188,16 +196,10 @@ class SelectedLampCollector {
            const divergent::Placement& placement, divergent::LampPoint source, uint32_t reuse, uint32_t branch,
            size_t placement_index, size_t outgoing_index, float wavelength, size_t& optical_index);
   void CommitBatch(size_t roots, float wavelength, float emitted_energy);
-  void AbortBatch();
-  bool StopRequested() const;
-  std::shared_ptr<const SelectedLampResult> Finish();
-  const SceneConfig& Scene() const { return result_->scene_; }
-
- private:
-  friend class Simulator;
   void BeginRun(uint32_t seed);
   void EndRun(bool completed);
   void RequireWritable() const;
+  void RequireActiveBatch() const;
   std::unique_ptr<SelectedLampResult> result_;
   const std::atomic<bool>* cancel_;
   SelectedLampBatch pending_{};
