@@ -139,6 +139,8 @@ set(LUMICE_LAYER_analytic_FILES
   analytic/collapsed_rank1_continuation.cpp
   analytic/corridor_boundary.cpp
   analytic/corridor_boundary.hpp
+  analytic/lamp_outline.cpp
+  analytic/lamp_outline.hpp
   analytic/curve_profile.cpp
   analytic/curve_profile.hpp
   analytic/curve_refinement.cpp

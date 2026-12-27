@@ -286,6 +286,7 @@ add_executable(unit_correctness_test
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_path_fiber.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_entry_measure.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_corridor_boundary.cpp"
+  "${PROJ_TEST_DIR}/unit-correctness/analytic/test_lamp_outline.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_dp_boundary.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_dp_weight_kink.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_dp_field.cpp"

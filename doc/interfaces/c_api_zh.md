@@ -45,7 +45,8 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 507        // ABI 版本，编码为 major*100 + minor（v5.07）
+#define LUMICE_API_VERSION 508        // ABI 版本，编码为 major*100 + minor（v5.08）
+// v5.08 新增有限距离 Lamp 轮廓受控查询；已有布局不变。
 // v5.07 新增 AnalyzeTraceGrazingBoundariesControlled；已有符号和布局不变。
 // v5.06 将 LUMICE_MAX_CONFIG_RAYPATH_LEN 从 32 扩到 64（对齐 core kMaxHits）；须重新编译场景客户端。
 // v5.04 追加 SceneSetExclusiveColors、SetNaturalVisible、FrameGetColorAssignment
@@ -279,6 +280,40 @@ ProfileDefaults 的选项控制上下文校验、掠射提示及相对秩判据�
 独立求值的细化点及不同 feature 即使坐标重合也分别计数。因此未解析数可大于网格单元数，既不是唯一网格单元／Q 坐标数，也不是覆盖百分比。
 `degenerate_cells` 统计各 feature 的退化三角形判定次数，`failed_projections` 统计失败的根／细分／节点构造次数。
 这些只是采样诊断，`globally_complete` 始终为零。复用 admission 判定仍保留 BUDGET、CANCELLED 和 DEADLINE 状态的含义。
+
+### 有限距离 Lamp 轮廓（v5.08）
+
+新增 engine Analyze 符号：`LUMICE_AnalyzeLampDefaults`、
+`LUMICE_AnalyzeTraceLampOutlineControlled`、`LUMICE_AnalyzeGetLampOutline` 和
+按索引读取的 `LUMICE_AnalyzeGetLampLine`。已有布局及独立 analytic ABI 不变。
+输入 path、眼到灯单位向量、manifold、可选 options/control 仅在调用中借用；
+`*out` 初始必须为 NULL。结果独立拥有不可变节点数组，直至
+`LUMICE_AnalyzeResultDestroy(&result)`；销毁 path/control 或读取其他结果不影响借用。
+读取器拒绝错误结果类型及 [0,line_count) 之外的索引，失败时清空读取输出。
+空参数返回 NULL_ARG，不支持的上下文、非空输出槽和非法选项返回 INVALID_VALUE，且不发布结果。
+
+新增 `LUMICE_AnalyzeLampOptions`、`LampNode`、`LampLine` 和 `LampOutline` 类型，
+完整声明见 `lumice_analyze.h`。kind 区分折返、有限孔径壁、内部 TIR、入/出射掠射及角点；
+step 是从 0 开始的字面步骤，face 是物理面号，折返/壁/角点均为 -1。
+sky 从眼指向晶体，u 在晶体系从晶体指向灯，pose 为行主序晶体系到世界的旋转。
+distance 是眼到晶体距离除以眼到灯距离，仅返回 0 < distance < max_distance_ratio（1000）。
+
+默认 grid=160、budget=4,000,000、本体步长 0.25°、天空步长 0.5°；API 角度单位均为弧度。
+grid 范围 8–512，budget 为正，两个步长必须有限且严格处于 (1e-5,0.1) 弧度。
+evaluations 包含光学评估及距离放置，严格不超预算。取消沿用单向 control，返回 OK，
+结果 status 为 CANCELLED，可带已完成前缀。status 使用 `LUMICE_AnalyzeBoundaryStatus`，
+BUDGET 与 SAMPLED 不同。SAMPLED 且 collapsed=1 表示代数平板算子退化且采样发现可行状态，直通路径没有线；
+SAMPLED 且 collapsed=0、line_count=0 只表示本次搜索为空，不证明物理无光。
+globally_complete 始终为 0；unresolved 记录中止的追踪或已知非孤立折返集合，placement_continua 记录遇到且未输出的
+非孤立距离方程次数（不是物理分支数）。这些统计不构成完整性证明。
+
+晶体接近灯时，先算 `lamp-distance*sky` 再归一化会损失 O(epsilon L/a) 的相对方向精度。
+`pose*u` 保留局部光学极限方向；此处应检查绝对空间闭合，不能用相减后的单位方向充当精确参考。
+
+仅支持理想全向点灯及全圆周期的 1/2 自由度方位旋转族。拒绝 Random、部分自由轴、
+单面路径及 hypot(lamp.x,lamp.y)<1e-3 的近垂直灯。不包含光束、灯半径、晶层、射程裁切或贴眼 Sun 线。
+精确等高的重根仅解一次；附近的不同物理根不做距离聚类。
+使用前请阅读[几何推导、可行侧偏移及覆盖限制](../raypath/lamp-outline.md)。
 
 ### 留存能力的版本记录
 

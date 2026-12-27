@@ -1902,4 +1902,155 @@ TEST(AnalyzeCapi, BoundaryLowitzClippedPiecesAndStationaryProjection) {
   EXPECT_GT(clipped_ends, 0);
   EXPECT_GT(same_branch_pieces, 0);
 }
+
+TEST(AnalyzeCapi, LampOutlineOwnedViewsControlsKindsAndIndexedReads) {
+  static_assert(LUMICE_API_VERSION >= 508);
+  static_assert(LUMICE_ANALYZE_MAX_FACES == 64);
+  auto path = MakePath();
+  auto m = BoundaryManifold();
+  const auto lamp = Sun(10);
+  LUMICE_AnalyzeLampOptions options{};
+  ASSERT_EQ(LUMICE_AnalyzeLampDefaults(&options), LUMICE_OK);
+  EXPECT_EQ(LUMICE_AnalyzeLampDefaults(nullptr), LUMICE_ERR_NULL_ARG);
+  options.grid_n = 64;
+  LUMICE_AnalyzeResult* r = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), lamp.data(), &m, &options, nullptr, &r), LUMICE_OK);
+  Result result(r);
+  LUMICE_AnalyzeLampOutline info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetLampOutline(result.get(), &info), LUMICE_OK);
+  EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+  ASSERT_GT(info.line_count, 0);
+  EXPECT_FALSE(info.collapsed);
+  EXPECT_EQ(info.globally_complete, 0);
+  EXPECT_EQ(info.max_distance_ratio, 1000);
+  EXPECT_LE(info.evaluations, options.max_evaluations);
+  LUMICE_AnalyzeLampLine line{};
+  ASSERT_EQ(LUMICE_AnalyzeGetLampLine(result.get(), 0, &line), LUMICE_OK);
+  ASSERT_GT(line.node_count, 1);
+  const auto* nodes = line.nodes;
+  const double distance = nodes[0].distance;
+  EXPECT_EQ(LUMICE_AnalyzeGetLampLine(result.get(), -1, &line), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(line.nodes, nullptr);
+  EXPECT_EQ(LUMICE_AnalyzeGetLampLine(result.get(), info.line_count, &line), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_AnalyzeGetLampLine(result.get(), 0, nullptr), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_AnalyzeGetLampOutline(nullptr, &info), LUMICE_ERR_NULL_ARG);
+  LUMICE_AnalyzeBoundaryTrace boundary{};
+  EXPECT_EQ(LUMICE_AnalyzeGetBoundaryTrace(result.get(), &boundary), LUMICE_ERR_INVALID_VALUE);
+  LUMICE_AnalyzeFiberInfo fiber{};
+  EXPECT_EQ(LUMICE_AnalyzeGetFiberInfo(result.get(), &fiber), LUMICE_ERR_INVALID_VALUE);
+  auto other = BoundaryTrace(path, m);
+  EXPECT_EQ(LUMICE_AnalyzeGetLampOutline(other.get(), &info), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_AnalyzeGetLampLine(other.get(), 0, &line), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), lamp.data(), &m, &options, nullptr, &r),
+            LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(r, result.get());
+  r = nullptr;
+  LUMICE_AnalyzeControl* control = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeControlCreate(&control), LUMICE_OK);
+  LUMICE_AnalyzeControlCancel(control);
+  ASSERT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), lamp.data(), &m, nullptr, control, &r), LUMICE_OK);
+  Result cancelled(r);
+  LUMICE_AnalyzeControlDestroy(&control);
+  ASSERT_EQ(LUMICE_AnalyzeGetLampOutline(cancelled.get(), &info), LUMICE_OK);
+  EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_CANCELLED);
+  EXPECT_EQ(info.evaluations, 0);
+  EXPECT_EQ(info.line_count, 0);
+  r = nullptr;
+  options.max_evaluations = 1;
+  ASSERT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), lamp.data(), &m, &options, nullptr, &r), LUMICE_OK);
+  Result budget(r);
+  ASSERT_EQ(LUMICE_AnalyzeGetLampOutline(budget.get(), &info), LUMICE_OK);
+  EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_BUDGET);
+  EXPECT_EQ(info.evaluations, 1);
+  path.reset();
+  other.reset();
+  cancelled.reset();
+  budget.reset();
+  EXPECT_DOUBLE_EQ(nodes[0].distance, distance);
+  ASSERT_EQ(LUMICE_AnalyzeGetLampLine(result.get(), 0, &line), LUMICE_OK);
+  EXPECT_EQ(nodes, line.nodes);
+  result.reset();
+  r = nullptr;
+  LUMICE_AnalyzeResultDestroy(&r);
+  EXPECT_EQ(r, nullptr);
+}
+
+TEST(AnalyzeCapi, LampUnsupportedEmptyCollapsedAndSixtyFourHitPathsAreDistinct) {
+  auto path = MakePath();
+  auto m = BoundaryManifold();
+  const auto lamp = Sun(10);
+  LUMICE_AnalyzeResult* r = nullptr;
+  auto query = [&](const Path& p, const LUMICE_AnalyzeManifold& law) {
+    return LUMICE_AnalyzeTraceLampOutlineControlled(p.get(), lamp.data(), &law, nullptr, nullptr, &r);
+  };
+  EXPECT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(nullptr, lamp.data(), &m, nullptr, nullptr, &r),
+            LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), nullptr, &m, nullptr, nullptr, &r),
+            LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), lamp.data(), nullptr, nullptr, nullptr, &r),
+            LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), lamp.data(), &m, nullptr, nullptr, nullptr),
+            LUMICE_ERR_NULL_ARG);
+  const double vertical[]{ 0, 0, -1 }, invalid[]{ 2, 0, 0 };
+  for (const auto* direction : { vertical, invalid }) {
+    EXPECT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), direction, &m, nullptr, nullptr, &r),
+              LUMICE_ERR_INVALID_VALUE);
+  }
+  auto one = MakePath({ 3 });
+  EXPECT_EQ(query(one, m), LUMICE_ERR_INVALID_VALUE);
+  auto partial = m;
+  partial.axes[2].max_val = 1;
+  EXPECT_EQ(query(path, partial), LUMICE_ERR_INVALID_VALUE);
+  LUMICE_AnalyzeManifold random{};
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(0, 0, &random), LUMICE_OK);
+  EXPECT_EQ(query(path, random), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(r, nullptr);
+  LUMICE_AnalyzeLampOptions invalid_options{};
+  ASSERT_EQ(LUMICE_AnalyzeLampDefaults(&invalid_options), LUMICE_OK);
+  for (int grid : { 7, 513 }) {
+    invalid_options.grid_n = grid;
+    EXPECT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), lamp.data(), &m, &invalid_options, nullptr, &r),
+              LUMICE_ERR_INVALID_VALUE);
+  }
+  ASSERT_EQ(LUMICE_AnalyzeLampDefaults(&invalid_options), LUMICE_OK);
+  invalid_options.max_evaluations = 0;
+  EXPECT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), lamp.data(), &m, &invalid_options, nullptr, &r),
+            LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(r, nullptr);
+  auto straight = MakePath({ 1, 2 });
+  ASSERT_EQ(query(straight, m), LUMICE_OK);
+  Result collapsed(r);
+  LUMICE_AnalyzeLampOutline info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetLampOutline(r, &info), LUMICE_OK);
+  EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+  EXPECT_TRUE(info.collapsed);
+  EXPECT_EQ(info.line_count, 0);
+  r = nullptr;
+  auto dark = MakePath({ 3, 5, 6, 8 });
+  ASSERT_EQ(query(dark, BoundaryManifold(3)), LUMICE_OK);
+  Result empty(r);
+  ASSERT_EQ(LUMICE_AnalyzeGetLampOutline(r, &info), LUMICE_OK);
+  EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+  EXPECT_FALSE(info.collapsed);
+  EXPECT_EQ(info.line_count, 0);
+  r = nullptr;
+  std::array<int, 64> faces{};
+  for (size_t i = 0; i < faces.size(); ++i) {
+    faces[i] = i % 2 == 0 ? 1 : 2;
+  }
+  auto crystal = Prism();
+  LUMICE_AnalyzePath* raw_path = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzePathCreate(&crystal, faces.data(), 64, kN, &raw_path), LUMICE_OK);
+  Path long_path(raw_path);
+  LUMICE_AnalyzeLampOptions bounded{};
+  ASSERT_EQ(LUMICE_AnalyzeLampDefaults(&bounded), LUMICE_OK);
+  bounded.max_evaluations = 8;
+  ASSERT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(long_path.get(), lamp.data(), &m, &bounded, nullptr, &r),
+            LUMICE_OK);
+  Result long_result(r);
+  ASSERT_EQ(LUMICE_AnalyzeGetLampOutline(r, &info), LUMICE_OK);
+  EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_BUDGET);
+  EXPECT_EQ(info.evaluations, 8);
+}
+
 }  // namespace

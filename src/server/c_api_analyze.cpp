@@ -12,6 +12,7 @@
 #include "analytic/caustic_continuation.hpp"
 #include "analytic/curve_profile.hpp"
 #include "analytic/dp_critical.hpp"
+#include "analytic/lamp_outline.hpp"
 #include "analytic/random_radial.hpp"
 #include "analytic/sky_blur_field.hpp"
 #include "include/lumice_analyze.h"
@@ -19,6 +20,14 @@
 namespace a = lumice::analytic;
 
 static_assert(a::kMaxFaceCount == LUMICE_ANALYZE_MAX_FACES, "Analyze ABI face capacity must match the kernel");
+
+static_assert(static_cast<int>(a::LampLineKind::kFold) == LUMICE_ANALYZE_LAMP_FOLD &&
+                  static_cast<int>(a::LampLineKind::kCorridorWall) == LUMICE_ANALYZE_LAMP_CORRIDOR_WALL &&
+                  static_cast<int>(a::LampLineKind::kInternalTir) == LUMICE_ANALYZE_LAMP_INTERNAL_TIR &&
+                  static_cast<int>(a::LampLineKind::kEntryGrazing) == LUMICE_ANALYZE_LAMP_ENTRY_GRAZING &&
+                  static_cast<int>(a::LampLineKind::kExitGrazing) == LUMICE_ANALYZE_LAMP_EXIT_GRAZING &&
+                  static_cast<int>(a::LampLineKind::kCorner) == LUMICE_ANALYZE_LAMP_CORNER,
+              "Lamp line kinds are passed through as they are");
 
 struct LUMICE_AnalyzeControl_ {
   a::StopToken token;
@@ -248,6 +257,21 @@ struct BoundarySnapshot {
              Data(nodes), Count(nodes.size()) };
   }
 };
+struct LampLineSnapshot {
+  std::vector<LUMICE_AnalyzeLampNode> nodes;
+  LUMICE_AnalyzeLampLine view{};
+  explicit LampLineSnapshot(const a::LampLine& line) {
+    for (const auto& n : line.nodes) {
+      LUMICE_AnalyzeLampNode v{};
+      Copy(n.sky, v.sky);
+      v.distance = n.distance;
+      Copy(n.u, v.u);
+      Copy(n.pose, v.pose);
+      nodes.push_back(v);
+    }
+    view = { static_cast<int>(line.kind), line.step, line.face, Data(nodes), Count(nodes.size()) };
+  }
+};
 struct ProfileNodeSnapshot {
   OpticsSnapshot main;
   std::vector<OpticsSnapshot> wavelengths;
@@ -289,8 +313,11 @@ struct LUMICE_AnalyzeResult_ {
     kCollapsedFiber,
     kRandomRadial,
     kBoundaryTrace,
-    kTirProfile
+    kTirProfile,
+    kLampOutline
   };
+  LUMICE_AnalyzeLampOutline lamp_info{};
+  std::vector<LampLineSnapshot> lamp_lines;
   a::BoundaryTrace boundary_trace;
   std::unique_ptr<LUMICE_AnalyzePath> boundary_path;
   a::PoseManifold boundary_manifold;
@@ -1406,6 +1433,86 @@ LUMICE_ErrorCode LUMICE_AnalyzeGetBoundaryArc(const LUMICE_AnalyzeResult* result
     return LUMICE_ERR_INVALID_VALUE;
   }
   *out = result->boundary_arcs[static_cast<size_t>(piece_index)].view;
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeLampDefaults(LUMICE_AnalyzeLampOptions* out) {
+  if (!out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  const a::LampOutlineOptions p;
+  *out = { p.grid_n, p.max_evaluations, p.max_step, p.max_sky_step };
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeTraceLampOutlineControlled(const LUMICE_AnalyzePath* path, const double lamp[3],
+                                                          const LUMICE_AnalyzeManifold* manifold,
+                                                          const LUMICE_AnalyzeLampOptions* options,
+                                                          const LUMICE_AnalyzeControl* control,
+                                                          LUMICE_AnalyzeResult** out) {
+  if (!path || !lamp || !manifold || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out || !a::ValidateUnitVector(lamp)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    a::LampLaw law;
+    if (!a::LampLawOf(Manifold(*manifold), &law)) {
+      throw std::invalid_argument("expected a free azimuth and at most one more full circle");
+    }
+    a::LampOutlineOptions p;
+    if (options) {
+      p.grid_n = options->grid_n;
+      p.max_evaluations = options->max_evaluations;
+      p.max_step = options->max_step;
+      p.max_sky_step = options->max_sky_step;
+    }
+    a::DiscoveryStop stop;
+    stop.token = control ? &control->token : nullptr;
+    p.stop = control ? &stop : nullptr;
+    const auto outline =
+        a::TraceLampOutline(path->normals, path->polygons, path->slots.data(), Count(path->slots.size()),
+                            path->value.field().RefractiveIndex(), law, lamp, p);
+    if (outline.status == a::BoundaryStatus::kInvalidInput) {
+      throw std::invalid_argument("lamp outline options/context");
+    }
+    auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kLampOutline);
+    for (const auto& line : outline.lines) {
+      r->lamp_lines.emplace_back(line);
+    }
+    r->lamp_info = { static_cast<int>(outline.status),
+                     Count(outline.lines.size()),
+                     outline.collapsed,
+                     outline.evaluations,
+                     outline.unresolved,
+                     outline.placement_continua,
+                     outline.globally_complete,
+                     a::kLampMaxDistanceRatio,
+                     { p.grid_n, p.max_evaluations, p.max_step, p.max_sky_step } };
+    Publish(std::move(r), out);
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetLampOutline(const LUMICE_AnalyzeResult* result, LUMICE_AnalyzeLampOutline* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kLampOutline) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = result->lamp_info;
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetLampLine(const LUMICE_AnalyzeResult* result, int line_index,
+                                           LUMICE_AnalyzeLampLine* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kLampOutline || line_index < 0 ||
+      static_cast<size_t>(line_index) >= result->lamp_lines.size()) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = result->lamp_lines[static_cast<size_t>(line_index)].view;
   return LUMICE_OK;
 }
 LUMICE_ErrorCode LUMICE_AnalyzeTirProfileControlled(const LUMICE_AnalyzePath* path,
