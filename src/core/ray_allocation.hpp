@@ -90,25 +90,34 @@ class RayAllocationOnline {
 //    of its quota: floor remainders are [0, 1), deficit grants land in
 //    (−1, 0), clamped negative dues stay in (−1, 0).
 //  - The surplus branch fires only when entries ahead of their quota were
-//    clamped to zero and their mass exceeds the batch's fractional mass; it
-//    must then hand back a ray some entry had just floored, and since every
-//    candidate received at most its due, the target always lands one ray past
-//    the bound. It ranks candidates by ascending carry / (share · ray_num) —
-//    negative carry is cumulatively over quota and gives back first; the
-//    share scale keeps rare entries out of the line of fire — and takes at
-//    most one ray per candidate while candidates remain (multi-ray takes only
-//    if the surplus outlasts them). A reclaim target sits at carry ∈ [1, 2)
-//    for exactly one deal: carry > 1 raises the next deal's
-//    floor(carry + share·ray_num) to ≥ 1, so the floor pass repays the debt
-//    structurally. Per-entry carry therefore stays in (−1, 2) outside the
-//    multi-ray fallback, and cumulative counts track their quota to within
-//    one ray at every prefix except a reclaim target in its one-deal
-//    repayment window — the tightest contract that holds, since Σ_i(quota_i −
-//    cum_i) = 0 makes strictly keeping every entry inside one ray at every
-//    prefix impossible under exact batch totals with non-negative deals (the
-//    durable tests in test_simulator.cpp assert it, including the case where
-//    reclaiming by within-batch fractional part pushed a rare entry 1.005
-//    rays past its quota).
+//    clamped to zero and their clamped mass exceeds the batch's fractional
+//    mass; it must then hand rays back — possibly several, since the clamped
+//    mass is not capped at one ray. Rays are surrendered one at a time: after
+//    each surrender the candidates are re-ranked by the relative burden the
+//    surrender leaves behind, (carry + 1) / (share · ray_num) with carry the
+//    cumulative-deviation ledger (quota − dealt) as of that moment, and the
+//    next ray goes to the least-burdened candidate. A dominant entry
+//    therefore absorbs consecutive reclaims (each surrendered ray raises its
+//    burden by only 1/(share·ray_num)), while an entry dealt a fraction of a
+//    ray per batch jumps past burden 1 with the first ray it gives up and is
+//    not retaken while a larger-share entry remains less burdened. A reclaim
+//    books its ray as carry credit; the next deal's floor pass pays credits
+//    out (floor(carry + share·ray_num) rises one-for-one), but a later deal
+//    that overshoots again may reclaim the paid credit — always by the same
+//    least-burden rule. Repayment therefore follows the cumulative ledger,
+//    not a fixed one-deal deadline; what the ledger guarantees is that a
+//    surrendered ray is owed, never lost. Per-entry carry stays in
+//    [−1, entry_count + 2), and cumulative counts track quota to within one
+//    ray at every prefix on any batch whose floor pass does not overshoot;
+//    an overshooting batch moves the deviation of the reclaim's payer (and
+//    of an entry repaid-then-reclaimed by a same-batch surplus) past the
+//    one-ray bound by the surrendered-ray count — the tightest contract that
+//    holds, since Σ_i(quota_i − cum_i) = 0 makes strictly keeping every entry
+//    inside one ray at every prefix impossible under exact batch totals with
+//    non-negative deals (the durable tests in test_simulator.cpp assert it,
+//    including a multi-ray overshoot where taking one ray per candidate — or
+//    ranking by within-batch fractional part — pushed a rare entry 1.04 rays
+//    past its quota while the dominant entry could have paid both).
 std::unique_ptr<size_t[]> PartitionCrystalRayNum(const std::vector<float>& proportions, size_t ray_num,
                                                  std::vector<double>& carry);
 

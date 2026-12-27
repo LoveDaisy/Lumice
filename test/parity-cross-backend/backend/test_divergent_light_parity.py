@@ -797,6 +797,51 @@ def test_lamp_mixture_independent_energy(backend, entries, tmp_path):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("bright_index", [5, 6], ids=["bright-at-5", "bright-at-6"])
+def test_lamp_mixture_multi_ray_surplus_reclaim(backend, bright_index, tmp_path, monkeypatch):
+    """A multi-ray surplus must take every ray from the dominant entry.
+
+    Seed 1847 scene: fifteen entries, one dominant, 8x8192 roots. At batch 8
+    the clamped ahead-mass of the rare entries exceeds the batch's fractional
+    mass by two rays. A reclaim that caps each candidate at one surrendered
+    ray hands the second ray to the equal-weight entry sitting at the victim
+    index, so the bright entry's root count depends on which same-weight
+    sibling holds the filter (2 vs 3, deterministic) and its energy moves
+    with the swap. The per-ray post-surrender burden ranking makes the
+    dominant entry pay both rays; every ordering deals the bright entry
+    exactly 3 roots.
+    """
+    monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "8192")
+    n = 8 * 8192
+    entries = [(1, 819200, 5)] + [(1, 5, 5)] * 4
+    entries += [(2, 38, 2) if i + 5 == bright_index else (1, 38, 5) for i in range(10)]
+    doc = _mixture_scene(n, entries)
+    doc["crystal"][1]["axis"]["zenith"] = 0
+    result = _run(doc, tmp_path / "multi-surplus.json", backend, 1847,
+                  num_workers=1, preserve_dispatch_env=True)
+    expected = 3 * _parallel_side_y(height=2) / 6
+    y = result.flt_buf[:, :, 1].sum(dtype=float)
+    print(f"multi-ray surplus backend={backend} bright@{bright_index} Y={y:.12g} expected={expected:.12g}")
+    assert result.emitted_energy == n
+    assert y > 0
+    # Three integral roots: a distributional estimate. The exact count is
+    # pinned deterministically by the unit allocation test and, on native
+    # backends, by the per-entry roots log below — identical across the swap.
+    assert y == pytest.approx(expected, rel=.35)
+    assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=2e-4)
+    assert result.anchor_l99_sky == pytest.approx(y * 2048, rel=2e-4)
+    if backend != "legacy":
+        counts = [int(re.search(r"roots=(\d+)", line)[1]) for line in result.log_lines
+                  if "lamp transmission mask=" in line]
+        # Per-batch logging: the bright entry draws one root in each of
+        # exactly three batches (zero-root batches log no line) — three in
+        # total, identical across the swap. Capping each reclaim candidate at
+        # one surrendered ray dealt this entry only two.
+        assert counts == [1, 1, 1]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
 @pytest.mark.parametrize("n", [3, 8])
 def test_lamp_mixture_adaptive_moments(backend, n, tmp_path):
     # A cold uniform deal has corrections 1/2 and 3/2. Each positive

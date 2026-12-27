@@ -700,15 +700,20 @@ share this state within a scene generation, with independent remainders per
 discrete line index. GPU fallback reuses the reserved counts and corrections.
 A new run or scene generation starts with fresh remainders. Remainder mass is
 normalized and conserved in double precision, so it never accumulates into a
-whole-ray drift: every batch's dealt total is exact, and each entry's
-cumulative count tracks its share to within one ray at every point of a run —
-except for the rare deal whose floor pass overshoots the batch because entries
-ahead of their quota were clamped to zero for it. That deal hands the surplus
-ray back to the entry it burdens least relative to the entry's own share (never
-a rare entry while a large-share entry can pay), and the entry's remainder
-books the returned ray, so the next batch's floor pass repays it before the
-run can drift on. The weight ratio between entries therefore never turns into
-a lost contribution, whatever the run length.
+whole-ray drift: every batch's dealt total is exact, and on any batch whose
+floor pass does not overshoot, each entry's cumulative count tracks its share
+to within one ray. The overshoot is real and can take back more than one ray:
+when entries ahead of their quota are clamped to zero for the batch, their
+clamped mass can exceed the batch's fractional mass. Each reclaimed ray goes to
+the entry that stays least burdened relative to its own share after surrendering
+it, re-selected after every ray — a large-share entry absorbs consecutive
+reclaims, and a rare entry is not retaken while a larger-share entry remains
+less burdened. The surrendered ray is booked in the entry's remainder, and the
+next floor pass deals it out again; a later overshoot can reclaim it once more,
+always by the same least-burden rule, so repayment follows the cumulative
+ledger rather than a fixed one-batch deadline — the ray is owed, never lost.
+The weight ratio between entries therefore never turns into a lost
+contribution, whatever the run length.
 The exit-sampling optimizations below retain their single-entry restrictions.
 
 Adaptive logs count roots dealt and tally each actual placement or

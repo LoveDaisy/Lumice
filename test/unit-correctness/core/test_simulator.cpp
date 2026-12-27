@@ -2969,7 +2969,7 @@ TEST(LampRayAllocation, PendingDealKeepsItsAdaptiveSnapshotAndCharge) {
 // every batch's exact total and the telescoped identity
 //   cum_i = share_i · total − carry_i(final),
 // which bounds the cumulative deviation of every entry by one ray over any
-// batch count, except a surplus-reclaim target in its one-deal repayment
+// batch count, except entries inside a surplus reclaim's ledger-repayment
 // window (see PartitionCrystalRayNum.SurplusReclaimRanksByCumulativeBurden).
 
 namespace {
@@ -3091,12 +3091,17 @@ namespace {
 
 // Drives `batches` deals of `ray_num` rays on line 0, asserting each batch's
 // exact total and the cumulative-quota contract at every prefix: no entry may
-// fall more than one ray behind its running quota unless a surplus reclaim
-// moved it (at most one ray further, so the bound is two), none may run more
-// than one ray ahead, and any episode at or past one ray must be back inside
-// it within two further deals — structurally, because carry > 1 raises the
-// next deal's floor to >= 1. `cumulative` and `quota` carry across calls so a
-// continuation sees the run's real deviations.
+// run more than one ray ahead (the floor pass always lands the deviation back
+// in [0, 1) and deficit grants push it one ray into (−1, 0]), none but the
+// largest-share entry may fall more than one ray behind its running quota (a
+// surplus reclaim moves its payer at most one ray further, so the bound is
+// two), and any episode at or past one ray must be back inside it within two
+// further deals. The largest-share entry is exempt from the behind bound and
+// the episode window, bounded instead by the whole-batch surplus (k + 3): the
+// reclaim re-selects per ray by post-surrender burden, so the dominant entry
+// legitimately absorbs a multi-ray surplus in one deal and may keep the
+// ledger credit across repeated overshoots. `cumulative` and `quota` carry
+// across calls so a continuation sees the run's real deviations.
 void DealAndTrackQuotaContract(lumice::LampRayAllocation& allocation, const lumice::MsInfo& layer,
                                const std::vector<float>& dealt_weights, size_t ray_num, size_t batches,
                                std::vector<unsigned long long>& cumulative, std::vector<double>& quota) {
@@ -3106,6 +3111,15 @@ void DealAndTrackQuotaContract(lumice::LampRayAllocation& allocation, const lumi
     sum += static_cast<double>(std::max(0.0f, w));
   }
   ASSERT_GT(sum, 0.0);
+  size_t dominant = 0;
+  double dominant_share = -1.0;
+  for (size_t ci = 0; ci < k; ++ci) {
+    const double share = static_cast<double>(std::max(0.0f, dealt_weights[ci]));
+    if (share > dominant_share) {
+      dominant = ci;
+      dominant_share = share;
+    }
+  }
   std::vector<bool> in_episode(k, false);
   std::vector<size_t> episode_budget(k, 0);
   for (size_t ci = 0; ci < k; ++ci) {
@@ -3127,6 +3141,11 @@ void DealAndTrackQuotaContract(lumice::LampRayAllocation& allocation, const lumi
     for (size_t ci = 0; ci < k; ++ci) {
       const double deviation = quota[ci] - static_cast<double>(cumulative[ci]);
       EXPECT_GE(deviation, -1.0 - 1e-9) << "entry " << ci << " ahead of quota at batch " << batch;
+      if (ci == dominant) {
+        EXPECT_LT(deviation, static_cast<double>(k) + 3.0 + 1e-9)
+            << "dominant entry " << ci << " behind quota at batch " << batch;
+        continue;
+      }
       EXPECT_LT(deviation, 2.0 + 1e-9) << "entry " << ci << " behind quota at batch " << batch;
       if (std::abs(deviation) >= 1.0) {
         if (in_episode[ci]) {
@@ -3157,9 +3176,12 @@ TEST(PartitionCrystalRayNum, SurplusReclaimRanksByCumulativeBurdenNotBatchFracti
   // just floored up to its quota of 3.005 rays — leaving it 1.005 rays behind,
   // past the contract bound, and making the mixture's filtered energy depend
   // on which same-weight entry holds the pass filter (a [2, 3710] vs
-  // [3, 3709] deal difference). The cumulative-burden ranking gives the ray
-  // back to the dominant entry (relative burden ~0.03%, and its own quota is
-  // repaid by the next floor pass) and pins the whole deal outcome.
+  // [3, 3709] deal difference). The per-ray post-surrender burden ranking
+  // gives the ray back to the dominant entry (relative burden ~0.03%, and its
+  // own quota is repaid by the next deals) and pins the whole deal outcome;
+  // the surplus here is a single ray, so this scenario deals identically
+  // under every ranking the reclaim has ever used, which is what makes it the
+  // stable pin for the victim choice itself.
   lumice::MsInfo layer;
   layer.setting_.resize(7);
   const std::vector<float> proportions = { 20.f, 20.f, 4.f, 4.f, 1.f, 4.f, 24651.f };
@@ -3190,6 +3212,55 @@ TEST(PartitionCrystalRayNum, SurplusReclaimRanksByCumulativeBurdenNotBatchFracti
   DealAndTrackQuotaContract(allocation, layer, proportions, 128, 3, cumulative, quota);
   for (size_t ci = 0; ci < proportions.size(); ++ci) {
     const double final_quota = static_cast<double>(proportions[ci]) / sum * 4096.0;
+    EXPECT_LT(std::abs(final_quota - static_cast<double>(cumulative[ci])), 1.0 + 1e-9)
+        << "entry " << ci << " not healed after the reclaim";
+  }
+}
+
+TEST(PartitionCrystalRayNum, MultiRaySurplusReclaimsReSelectPerRayByPostSurrenderBurden) {
+  // Fifteen entries, one dominant, 8192 rays x 8 batches. At batch 8 the
+  // clamped ahead-mass of the rare entries exceeds the batch's fractional
+  // mass by TWO rays. A reclaim that caps each candidate at one surrendered
+  // ray forces the second ray out of the next-least-burdened candidate —
+  // rare entry 5, whose cumulative quota is 3.038516 rays: it ends at 2
+  // while the dominant entry, thousands of rays ahead of need, returns only
+  // one. That makes the mixture's bright-filtered energy depend on which
+  // same-weight entry happens to sit at the victim index (a [2, 3, ...] vs
+  // [3, 3, ...] deal split across the ten equal-weight entries). Re-selecting
+  // per ray by post-surrender burden hands BOTH rays to the dominant entry
+  // (its burden stays ~2/65504 after two surrenders, while one ray lifts a
+  // rare entry past burden 1) and every rare entry
+  // keeps its full accumulated count.
+  lumice::MsInfo layer;
+  layer.setting_.resize(15);
+  const std::vector<float> proportions = { 819200.f, 5.f,  5.f,  5.f,  5.f,  38.f, 38.f, 38.f,
+                                           38.f,     38.f, 38.f, 38.f, 38.f, 38.f, 38.f };
+  for (size_t ci = 0; ci < proportions.size(); ++ci) {
+    layer.setting_[ci].crystal_proportion_ = proportions[ci];
+  }
+  lumice::LampRayAllocation allocation;
+  std::vector<unsigned long long> cumulative(proportions.size(), 0ULL);
+  std::vector<double> quota(proportions.size(), 0.0);
+  // Exact totals and per-prefix bounds throughout, including the batch-8
+  // multi-ray reclaim and the dominant entry's ledger credit.
+  DealAndTrackQuotaContract(allocation, layer, proportions, 8192, 8, cumulative, quota);
+  const std::vector<unsigned long long> expected = { 65502, 1, 1, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3 };
+  EXPECT_EQ(cumulative, expected);
+  // The reclaim victim keeps its full quota: the bright-filtered entry's
+  // contribution no longer depends on which equal-weight sibling pays.
+  double sum = 0.0;
+  for (float p : proportions) {
+    sum += static_cast<double>(p);
+  }
+  for (size_t ci = 1; ci < proportions.size(); ++ci) {
+    const double rare_quota = static_cast<double>(proportions[ci]) / sum * 65536.0;
+    EXPECT_LT(std::abs(rare_quota - static_cast<double>(cumulative[ci])), 1.0 + 1e-9) << "rare entry " << ci;
+  }
+  // The ledger window closes: after three more deals every rare entry is back
+  // inside one ray and the dominant entry's credits are repaid.
+  DealAndTrackQuotaContract(allocation, layer, proportions, 8192, 3, cumulative, quota);
+  for (size_t ci = 0; ci < proportions.size(); ++ci) {
+    const double final_quota = static_cast<double>(proportions[ci]) / sum * 90112.0;
     EXPECT_LT(std::abs(final_quota - static_cast<double>(cumulative[ci])), 1.0 + 1e-9)
         << "entry " << ci << " not healed after the reclaim";
   }
@@ -3231,6 +3302,13 @@ TEST(LampRayAllocation, AdaptiveShareChangesKeepTheQuotaContract) {
     for (size_t ci = 0; ci < p.size(); ++ci) {
       const double deviation = quota[ci] - static_cast<double>(cumulative[ci]);
       EXPECT_GE(deviation, -1.0 - 1e-9) << "entry " << ci << " ahead at batch " << batch;
+      if (ci == 3) {
+        // The largest-share entry absorbs the surplus reclaim's consecutive
+        // rays, so its behind-deviation may reach the whole-batch surplus
+        // (see DealAndTrackQuotaContract for the bound derivation).
+        EXPECT_LT(deviation, static_cast<double>(p.size()) + 3.0 + 1e-9) << "dominant behind at batch " << batch;
+        continue;
+      }
       EXPECT_LT(deviation, 2.0 + 1e-9) << "entry " << ci << " behind at batch " << batch;
       if (std::abs(deviation) >= 1.0) {
         if (in_episode[ci]) {

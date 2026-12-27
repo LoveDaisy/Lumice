@@ -60,9 +60,6 @@ std::unique_ptr<size_t[]> PartitionCrystalRayNum(const std::vector<float>& propo
   // that ends short of ray_num loses rays and one that overshoots corrupts the
   // conserved carry mass by the difference.
   if (assigned != ray_num) {
-    std::vector<size_t> idx(crystal_cnt);
-    std::iota(idx.begin(), idx.end(), 0);
-
     if (assigned < ray_num) {
       // Deficit: give extra rays to crystals with largest carry (closest to rounding up).
       // Exact normalization keeps deficit <= crystal_cnt (each floor loses less
@@ -71,6 +68,8 @@ std::unique_ptr<size_t[]> PartitionCrystalRayNum(const std::vector<float>& propo
       // crystal_cnt-bounded partial_sort extent are the by-construction safety
       // net — no state, however drifted, can form an out-of-bounds iterator or
       // end the deal short of ray_num.
+      std::vector<size_t> idx(crystal_cnt);
+      std::iota(idx.begin(), idx.end(), 0);
       size_t deficit = ray_num - assigned;
       while (deficit > 0) {
         const size_t grant = std::min(deficit, crystal_cnt);
@@ -85,73 +84,52 @@ std::unique_ptr<size_t[]> PartitionCrystalRayNum(const std::vector<float>& propo
     } else {
       // Surplus: the floor pass over-issued because entries whose due was
       // negative (they are ahead of their cumulative quota) were clamped to
-      // zero, while ray_num must still be met exactly. Someone dealt this
-      // batch gives rays back, and every candidate received at most its due
-      // (base = floor(due)), so a reclaim always pushes its target one ray
-      // past the one-ray cumulative bound — the branch's only real freedom is
-      // who pays. Rank candidates by ascending carry_before / (share ·
-      // ray_num): negative carry means the entry is cumulatively over its
-      // quota and gives back first, and the share scale keeps rare entries
-      // out of the line of fire — a reclaimed ray is a many-batch burden for
-      // an entry dealt a fraction of a ray per batch, roughly one batch for
-      // an entry dealt most of the batch. Ranking by the within-batch
-      // fractional part instead (the pre-2026-12 behavior) handed the ray to
-      // a rare entry that had just floored up to its quota and left it more
-      // than one ray behind. Each candidate surrenders at most one ray while
-      // candidates remain; only if the surplus outlasts them does the walk
-      // take several rays from one entry in the same order, because the
-      // batch-total exactness is absolute. A single-take target lands at
-      // carry in [1, 2) and is repaid structurally: carry > 1 raises the next
-      // deal's floor(carry + share*ray_num) to >= 1, so the floor pass itself
-      // returns the ray with no grant luck involved.
+      // zero, while ray_num must still be met exactly. The clamped mass can
+      // exceed one ray, so the batch may have to take several rays back.
+      // Rays are surrendered one at a time; after every surrender the
+      // candidates are re-ranked by the relative burden the surrender leaves
+      // behind — (carry + 1) / (share · ray_num), where the +1 is the ray
+      // about to be taken and carry is the cumulative-deviation ledger
+      // (quota − dealt) as of now — and the next ray goes to the
+      // least-burdened candidate. Two properties fall out of re-selecting per
+      // ray instead of taking at most one ray per candidate in a single sort
+      // order (the pre-2026-12 behavior took by within-batch fractional part
+      // and the first cut of this fix sorted once by ascending pre-surrender
+      // burden — both handed a multi-ray surplus to a rare entry while the
+      // dominant entry had thousands of rays it could have returned):
+      //   - A dominant entry absorbs consecutive reclaims. Surrendering a ray
+      //     raises an entry's burden by 1/(share·ray_num) — after two rays
+      //     the dominant entry is still ~2/65504, while a rare entry
+      //     (share·ray_num < 1) jumps past 1 with the first ray it gives up,
+      //     so once a rare entry has paid one ray it is not selected again
+      //     while a larger-share entry remains less burdened.
+      //   - A zero-share entry that an early deficit grant left holding a
+      //     ray ranks first (burden 0.0) and pays it back immediately.
+      // A reclaim books its ray as carry credit. The next deal's floor pass
+      // pays credits out (floor(carry + share·ray_num) rises one-for-one),
+      // but a later deal that overshoots again may reclaim the paid credit —
+      // always by the same least-burden rule. Repayment therefore follows the
+      // cumulative ledger, not a fixed one-deal deadline; what is guaranteed
+      // is that a surrendered ray is owed, never lost.
       size_t surplus = assigned - ray_num;
-      // Rank by ascending pre-deal carry / (share · ray_num). The pre-deal
-      // carry (the cumulative-deviation ledger, quota − dealt) is recovered
-      // from the post-floor state by carry + alloc − share·ray_num — exact up
-      // to one double rounding for every reclaim candidate (alloc > 0), and
-      // recomputed here so the hot path allocates nothing extra. Negative
-      // carry means the entry is cumulatively over its quota and gives back
-      // first; the share scale keeps rare entries out of the line of fire — a
-      // reclaimed ray is a many-batch burden for an entry dealt a fraction of
-      // a ray per batch, roughly one batch for an entry dealt most of the
-      // batch. Ranking by the within-batch fractional part instead (the
-      // pre-2026-12 behavior) handed the ray to a rare entry that had just
-      // floored up to its quota and left it more than one ray behind. Each
-      // candidate surrenders at most one ray while candidates remain; only if
-      // the surplus outlasts them does the walk take several rays from one
-      // entry in the same order, because the batch-total exactness is
-      // absolute. A single-take target lands at carry in [1, 2) and is repaid
-      // structurally: carry > 1 raises the next deal's
-      // floor(carry + share*ray_num) to >= 1, so the floor pass itself returns
-      // the ray with no grant luck involved.
-      const auto burden_rank = [&](size_t a, size_t b) {
-        const auto burden = [&](size_t ci) {
-          const double weight = static_cast<double>(std::max(0.0f, proportions[ci]));
-          if (weight <= 0.0) {
-            return 0.0;
+      while (surplus > 0) {
+        size_t payer = crystal_cnt;
+        double payer_burden = 0.0;
+        for (size_t ci = 0; ci < crystal_cnt; ci++) {
+          if (c_num[ci] == 0) {
+            continue;
           }
-          const double batch_quota = weight / total_prop * static_cast<double>(ray_num);
-          return (carry[ci] + static_cast<double>(c_num[ci]) - batch_quota) / batch_quota;
-        };
-        const double burden_a = burden(a);
-        const double burden_b = burden(b);
-        return burden_a != burden_b ? burden_a < burden_b : a < b;
-      };
-      std::sort(idx.begin(), idx.end(), burden_rank);
-      for (size_t i = 0; i < crystal_cnt && surplus > 0; i++) {
-        const size_t take = std::min(surplus, std::min(c_num[idx[i]], size_t{ 1 }));
-        if (take == 0) {
-          continue;
+          const double weight = static_cast<double>(std::max(0.0f, proportions[ci]));
+          const double burden =
+              weight <= 0.0 ? 0.0 : (carry[ci] + 1.0) / (weight / total_prop * static_cast<double>(ray_num));
+          if (payer == crystal_cnt || burden < payer_burden) {
+            payer = ci;
+            payer_burden = burden;
+          }
         }
-        c_num[idx[i]] -= take;
-        carry[idx[i]] += static_cast<double>(take);
-        surplus -= take;
-      }
-      for (size_t i = 0; i < crystal_cnt && surplus > 0; i++) {
-        const size_t take = std::min(surplus, c_num[idx[i]]);
-        c_num[idx[i]] -= take;
-        carry[idx[i]] += static_cast<double>(take);
-        surplus -= take;
+        c_num[payer] -= 1;
+        carry[payer] += 1.0;
+        surplus -= 1;
       }
     }
   }
