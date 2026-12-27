@@ -1,56 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798377128981,
+  "lastUpdate": 1798379075756,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "d6b515ccc5a9c69ad0ce84ae32b347222d76fcf2",
-          "message": "Merge pull request #808 from LoveDaisy/goal/reconcile-user-docs-with-the-shipped-gui\n\nReconcile user docs with the shipped GUI",
-          "timestamp": "2026-12-18T11:00:00+08:00",
-          "tree_id": "3deb8292913c99d74e2709bba7cfdfd5c4c1aa5e",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/d6b515ccc5a9c69ad0ce84ae32b347222d76fcf2"
-        },
-        "date": 1797563135342,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 338679.8,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 534415.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-V3\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 502545.2,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6973P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 306754.3,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -4794,6 +4746,54 @@ window.BENCHMARK_DATA = {
             "value": 471729.9,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "08f9576ceaa5c9ebb96d737266228995bc7b6f7b",
+          "message": "Merge pull request #912 from LoveDaisy/goal/compute-linked-lamp-sky-and-observer-distance-st\n\nCompute linked Lamp sky and observer distance statistics",
+          "timestamp": "2026-12-27T21:40:24+08:00",
+          "tree_id": "3eb8160aa7576e0827923b06a2b5cc9d2b1b79ec",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/08f9576ceaa5c9ebb96d737266228995bc7b6f7b"
+        },
+        "date": 1798379072870,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 694642.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 680746.1,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 771729,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 639150.5,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
           }
         ]
       }
