@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798340089437,
+  "lastUpdate": 1798340092510,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "e3565529d924dc7200a152e9dae661843d6a6798",
-          "message": "Merge pull request #785 from LoveDaisy/goal/expose-q2-boundaries-and-tir-profiles-through-an\n\nExpose Q2 boundaries and TIR profiles through Analyze API",
-          "timestamp": "2026-12-12T21:10:59+08:00",
-          "tree_id": "6752481830974ab29844e151ef347437ea5134ec",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/e3565529d924dc7200a152e9dae661843d6a6798"
-        },
-        "date": 1797081273083,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 87.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.6,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 101.4,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "4fd96373dbabe5cd0cea9f845c01ca705a5dcad6",
           "message": "Merge pull request #786 from LoveDaisy/goal/integrate-tir-arcs-and-corridor-walls-into-analy\n\nIntegrate TIR arcs and corridor walls into Analyze Inspector",
           "timestamp": "2026-12-13T01:27:30+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7b20251f2676e87c5e3ab79a717a4c8b924a52a9",
+          "message": "Merge pull request #899 from LoveDaisy/goal/make-metal-throughput-checks-robust-to-cpu-gains\n\nMake Metal throughput checks robust to CPU gains",
+          "timestamp": "2026-12-27T10:49:05+08:00",
+          "tree_id": "09373f1e03346d1045cd875efdafca56454d482e",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/7b20251f2676e87c5e3ab79a717a4c8b924a52a9"
+        },
+        "date": 1798340091808,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 85.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.4,
             "unit": "%"
           }
         ]
