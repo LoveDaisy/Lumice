@@ -429,6 +429,7 @@ Valuable design/architecture docs live in `doc/` (tracked); most have a `_zh`/`.
   - `gpu-route-history.md` — systematic retrospective of the GPU migration (#250→268) + leftover-item ledger; §9 = single-engine arc high-point.
   - `trace-backend-frame-lifecycle.md` — Metal frame lifecycle, multi-MS transit, parity harness methodology.
   - `gpu-single-engine-implementation.md` — §0 as-built handover notes (read first when taking over the GPU route); §10 XYZ device-plane drain-window precision (read before `AccumXyzToPixel` / `FoldDeviceXyzBatch` / fold cadence / `LUMICE_XYZ_DRAIN_BATCHES` semantics); §8.1 CPU-side standard-light wavelengths (read before CPU wavelength sampling).
+  - `backends/cuda-session-storage.md` — CUDA per-batch allocation demand, retained capacities, host staging and continuation/probe lifetimes. Read before changing CUDA session-buffer reuse.
 - **Perf / testing**: `performance-testing.md`, `windows-remote-testing.md`, `xyz-stats-tool.md`
   - `doc/testing/mc-verification.md` — test-only exact display/full-sky anchor bridge and offline CUDA SASS/angular/support tools. Read before adding an offline MC verification script.
   - `geometry-randomization-value-and-measurement.md` — the two-axis framework (variance vs bias) + bias-axis measurement methodology. Read before designing randomization quality/throughput gates.

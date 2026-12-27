@@ -30,7 +30,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <numeric>
+#include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "config/crystal_config.hpp"
@@ -40,6 +44,7 @@
 #include "core/backend/cuda_trace_backend_test_hooks.hpp"
 #include "core/backend/trace_backend.hpp"
 #include "cuda_test_helpers.hpp"
+#include "support/env_var.hpp"
 
 namespace lumice {
 namespace {
@@ -353,6 +358,125 @@ TEST(CudaSessionLifecycle, FailedOpenReleasesStorageWithoutRewindingStreams) {
   const float peak = *std::max_element(expected_xyz.begin(), expected_xyz.end());
   for (size_t i = 0; i < actual_xyz.size(); ++i) {
     EXPECT_NEAR(actual_xyz[i], expected_xyz[i], 3e-4f * peak);
+  }
+}
+
+TEST(CudaSessionLifecycle, ReusedHitBudgetPreservesAllContinuationsAndProbes) {
+  if (ShouldSkipCudaTests()) {
+    GTEST_SKIP() << "no CUDA device enumerated";
+  }
+  // The replay below resets device streams; isolate it from the host-root knob.
+  const char* previous = std::getenv("LUMICE_DISABLE_DEVICE_GEN");
+  struct RestoreGeneration {
+    std::string previous;
+    bool existed;
+    ~RestoreGeneration() {
+      if (existed) {
+        test::SetEnvVar("LUMICE_DISABLE_DEVICE_GEN", previous.c_str());
+      } else {
+        test::UnsetEnvVar("LUMICE_DISABLE_DEVICE_GEN");
+      }
+    }
+  } restore{ previous != nullptr ? previous : "", previous != nullptr };
+  test::SetEnvVar("LUMICE_DISABLE_DEVICE_GEN", "0");
+
+  auto scene = cuda_test::MakeTwoLayerScene(2);
+  scene.light_source_.param_ = SunParam{ .5f, 0.f, 0.f };
+  scene.ms_[0].prob_ = 1.f;
+  auto& entry = scene.ms_[0].setting_[0];
+  auto prism = std::get<PrismCrystalParam>(entry.crystal_.param_);
+  // Grazing light repeatedly exits close parallel basal faces. At 64 hits
+  // the real continuation count exceeds the earlier two-hit storage bound.
+  prism.h_ = { DistributionType::kNoRandom, .001f, 0.f };
+  entry.crystal_.param_ = prism;
+  entry.crystal_.axis_.latitude_dist = { DistributionType::kNoRandom, 90.f, 0.f };
+  entry.crystal_.axis_.azimuth_dist = { DistributionType::kNoRandom, 0.f, 0.f };
+  entry.crystal_.axis_.roll_dist = { DistributionType::kNoRandom, 0.f, 0.f };
+  auto render = cuda_test::MakeFullViewRender();
+  SessionSpec spec{};
+  spec.scene = &scene;
+  spec.renders = { &render };
+  spec.wl = { 550.f, 1.f };
+  spec.seed = 42;
+  spec.ray_num = 512;
+  struct TraceResult {
+    size_t continuations;
+    std::vector<float> draws;
+    std::vector<int> attempts;
+  };
+  const auto trace = [&](CudaTraceBackend& backend) {
+    backend.BeginSession(spec);
+    CudaTraceBackendTestHooks hooks(backend);
+    hooks.SetInitialRayBase(0, 0, 0);
+    // These allocations precede the possible session-buffer growth.
+    hooks.EnableRngProbe(RngProbeStream::kGen, spec.ray_num);
+    hooks.EnableGenAttemptCount(spec.ray_num);
+    HostRayBatch roots{};
+    roots.count = spec.ray_num;
+    auto layer = backend.TraceLayer(RootRaySource::FromHost(roots));
+    TraceResult result{ layer->ContinuationCount(), {}, {} };
+    EXPECT_EQ(hooks.ReadbackRngProbe(result.draws, spec.ray_num), spec.ray_num);
+    EXPECT_EQ(hooks.ReadbackGenAttemptCount(result.attempts, spec.ray_num), spec.ray_num);
+    backend.EndSession();
+    return result;
+  };
+  CudaTraceBackend reused;
+  const auto prime = trace(reused);
+  const size_t previous_bound = spec.ray_num * (2 * scene.max_hits_ + 4);
+  EXPECT_LT(prime.continuations, previous_bound);
+  for (const auto& step : std::vector<std::pair<size_t, size_t>>{
+           { 512, 64 }, { 512, 64 }, { 17, 64 }, { 1024, 2 }, { 1024, 64 }, { 256, 64 } }) {
+    spec.ray_num = step.first;
+    scene.max_hits_ = step.second;
+    SCOPED_TRACE(spec.ray_num);
+    SCOPED_TRACE(scene.max_hits_);
+    const auto actual = trace(reused);
+    CudaTraceBackend fresh;
+    const auto expected = trace(fresh);
+    if (spec.ray_num == 512 && scene.max_hits_ == 64) {
+      EXPECT_GT(expected.continuations, previous_bound);
+    }
+    EXPECT_EQ(actual.continuations, expected.continuations);
+    EXPECT_EQ(actual.draws, expected.draws);
+    EXPECT_EQ(actual.attempts, expected.attempts);
+  }
+}
+
+TEST(CudaSessionLifecycle, TerminalHitBudgetChangesDoNotGrowUnusedContinuations) {
+  if (ShouldSkipCudaTests()) {
+    GTEST_SKIP() << "no CUDA device enumerated";
+  }
+  for (bool lamp : { false, true }) {
+    auto scene = MakePrismScene(2);
+    if (lamp) {
+      scene.light_source_.lamp_ = LampParam{};
+      scene.light_source_.lamp_->distance_ = 20.f;
+      scene.light_source_.lamp_->altitude_ = 12.f;
+      scene.ms_.resize(3, scene.ms_.front());
+    }
+    auto render = cuda_test::MakeFullViewRender();
+    CudaTraceBackend backend;
+    CudaTraceBackendTestHooks hooks(backend);
+    SessionSpec spec{};
+    spec.scene = &scene;
+    spec.renders = { &render };
+    spec.wl = { 550.f, 1.f };
+    spec.seed = 42;
+    const size_t n = 512;
+    spec.ray_num = n;
+    const size_t initial_capacity = n * (2 * scene.max_hits_ + 4);
+    for (size_t hits : { 2u, 64u }) {
+      scene.max_hits_ = hits;
+      backend.BeginSession(spec);
+      HostRayBatch roots{};
+      roots.count = n;
+      auto layer = backend.TraceLayer(RootRaySource::FromHost(roots));
+      EXPECT_EQ(layer->ContinuationCount(), 0u);
+      // The existing fail-hard readback boundary observes actual root capacity.
+      // Neither Sun's terminal layer nor inactive Lamp layers need a larger pool.
+      EXPECT_THROW(hooks.ReadbackRootPoolShape(initial_capacity + 1), std::out_of_range);
+      backend.EndSession();
+    }
   }
 }
 
