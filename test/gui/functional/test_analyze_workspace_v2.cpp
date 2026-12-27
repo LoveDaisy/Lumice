@@ -6,8 +6,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -70,6 +73,7 @@ void ToggleCanvasLayer(ImGuiTestContext* ctx, const char* id) {
 }
 
 struct WorkspaceProbe {
+  bool park_inspector = true;
   bool upload_picture = false;
   bool capture_text = false;
   bool picker_latch_on_release = false;
@@ -78,6 +82,17 @@ struct WorkspaceProbe {
 WorkspaceProbe g_probe;
 
 void DrawFixture(ImGuiTestContext*) {
+  // Floating geometry belongs to this scene. The input harness may move a tool
+  // aside to expose another item; that position must not clip later cases.
+  if (g_probe.park_inspector && gui::g_state.analysis.inspector_open && ImGui::FindWindowByName("Path Inspector")) {
+    const auto* viewport = ImGui::GetMainViewport();
+    const ImVec2 size(std::min(gui::UiPx(1100), viewport->WorkSize.x - 40),
+                      std::min(gui::UiPx(740), viewport->WorkSize.y - 80));
+    ImGui::SetWindowSize("Path Inspector", size);
+    ImGui::SetWindowPos("Path Inspector", ImVec2(viewport->WorkPos.x + (viewport->WorkSize.x - size.x) / 2,
+                                                 viewport->WorkPos.y + (viewport->WorkSize.y - size.y) / 2));
+    g_probe.park_inspector = false;
+  }
   if (g_probe.picker_latch_on_release && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
     // Submit a completed Render pick's release latch immediately before the real
     // toolbar processes the workspace-switch release. It must not outlive its host.
@@ -1072,6 +1087,10 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick(kInspect);
       ctx->Yield(3);
       ctx->SetRef("//Path Inspector");
+      IM_CHECK(CaptureWorkspace(ctx, "sun_spectral_before_ratio.png"));
+      ctx->LogInfo("spectral selected curve=%d profile=%d",
+                   runtime.Model().Selection().arc ? runtime.Model().Selection().arc->curve : -1,
+                   static_cast<int>(runtime.Display().profile));
       ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
       IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       ctx->Yield(2);
@@ -1304,6 +1323,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick(ImHashStr("Overlays", 0, sphere.Window->ID));
       ctx->SetRef("//$FOCUSED");
       IM_CHECK(!ctx->ItemExists("###tir_arcs"));
+      IM_CHECK(CaptureWorkspace(ctx, "sun_sphere_before_tir.png"));
       ctx->ItemClick("###tir");
       IM_CHECK(runtime.Display().sphere_tir == !sphere_tir);
       IM_CHECK(runtime.Model().LayerVisible(pres::CurveLayer::kTir) == sky_tir);
@@ -1524,6 +1544,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->MouseUp(0);
       ctx->Yield(2);
       IM_CHECK(camera.azimuth != azimuth);
+      IM_CHECK(CaptureWorkspace(ctx, "sun_sky_before_wheel.png"));
+      ctx->MouseMoveToPos(ImVec2(center.x + 35, center.y - 20));
       ctx->MouseWheelY(1);
       ctx->Yield(2);
       IM_CHECK(camera.fov < fov);
@@ -2936,6 +2958,291 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->SetRef(kList);
       IM_CHECK(Enabled(ctx, "analysis_export/csv/###command"));
       IM_CHECK(!gui::g_state.analysis.inspector_open);
+    };
+  }
+  {
+    auto* test = IM_REGISTER_TEST(engine, "lamp_discovery", "real_run_freeze_selection_restart_and_source_switch");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      auto& state = gui::g_state;
+      state.layers.push_back(gui::Layer{ 0, { gui::EntryCard{ 2 } } });
+      auto& asymmetric = state.crystals[2];
+      asymmetric.type = gui::CrystalType::kPyramid;
+      asymmetric.prism_h = 1;
+      asymmetric.upper_h = 0.4f;
+      asymmetric.lower_h = 0.2f;
+      asymmetric.upper_alpha = 28;
+      asymmetric.lower_alpha = 35;
+      asymmetric.face_distance[0] = 1.1f;
+      state.lamp.altitude = 12;
+      state.lamp.distance = 20;
+      state.lamp.radius = 0.15f;
+      state.lamp.range = 120;
+      state.lamp.has_z_min = state.lamp.has_z_max = true;
+      state.lamp.z_min = -1.6f;
+      state.lamp.z_max = 30;
+      state.sim.max_hits = 8;
+      state.sim.infinite = false;
+      state.sim.ray_num_millions = 0.03f;
+      state.renderer.elevation = 12;
+      state.renderer.azimuth = 0;
+      ctx->SetRef(kLeft);
+      ctx->ItemClick("**/light_source/lamp/###command");
+      ctx->Yield(2);
+      IM_CHECK(state.use_lamp);
+      IM_CHECK(state.workspace.mode == gui::GuiState::WorkspaceMode::kAnalyze);
+      IM_CHECK(StartServer(ctx));
+      ctx->SetRef("//##TopBar");
+      ctx->ItemClick(ICON_FA_PLAY " Run");
+      state.dirty = false;
+      IM_CHECK(WaitFor(ctx, [] { return gui::g_state.sim_state == gui::GuiState::SimState::kDone; }, 45));
+      IM_CHECK(WaitFor(ctx, [] { return gui::g_preview.HasTexture(); }, 20));
+      const auto serial = state.last_uploaded_texture_serial;
+      const auto picture_scale = gui::g_preview.GetXyzTextureScale();
+      const auto picture_width = gui::g_preview.GetTextureWidth();
+      const auto picture_height = gui::g_preview.GetTextureHeight();
+      IM_CHECK(serial != 0);
+      ctx->SetRef(kList);
+      ctx->ItemClick(kWhole);
+      state.analysis.list.SetBudget(0.05f, false);
+      const auto started = std::chrono::steady_clock::now();
+      ctx->ItemClick(kRun);
+      IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
+      auto& list = state.analysis.list;
+      IM_CHECK(list.Payload());
+      IM_CHECK(!list.Payload()->entries.empty());
+      IM_CHECK(!list.Payload()->literal_entries.empty());
+      IM_CHECK(!list.Selection());
+      IM_CHECK(!Enabled(ctx, kInspect));
+      IM_CHECK_EQ(state.last_uploaded_texture_serial, serial);
+      IM_CHECK_EQ(gui::g_preview.GetXyzTextureScale(), picture_scale);
+      IM_CHECK_EQ(gui::g_preview.GetTextureWidth(), picture_width);
+      IM_CHECK_EQ(gui::g_preview.GetTextureHeight(), picture_height);
+      const auto captured = state.analysis.capture;
+      IM_CHECK(captured && captured->submitted_scene);
+      IM_CHECK(captured->document.lamp == state.lamp);
+      IM_CHECK_EQ(captured->document.layers[0].entries.size(), 3u);
+      const auto check_members = [&] {
+        const auto& payload = *list.Payload();
+        std::set<std::string> seen;
+        std::map<std::pair<int, std::vector<int>>, const LUMICE_RaypathHistogramEntry*> literals;
+        for (const auto& literal : payload.literal_entries) {
+          if (literal.chain_len != 1)
+            return false;
+          const auto& word = literal.chain[0];
+          literals.emplace(
+              std::make_pair(word.crystal_id, std::vector<int>(word.segment, word.segment + word.segment_len)),
+              &literal);
+        }
+        double grouped_energy = 0, literal_energy = 0;
+        LUMICE_RayCount grouped_count = 0, literal_count = 0;
+        for (const auto& row : payload.entries) {
+          if (row.chain_len != 1)
+            return false;
+          const auto& segment = row.chain[0];
+          const auto pool = captured->core_to_pool.at(segment.crystal_id);
+          LUMICE_CrystalParam crystal{};
+          gui::FillCrystalParam(captured->document.crystals[pool], &crystal);
+          std::vector<std::vector<int>> members;
+          const std::vector<int> faces(segment.segment, segment.segment + segment.segment_len);
+          if (pres::ExpandPhysicalMembers(crystal, faces, payload.entries_symmetry, members) != LUMICE_OK)
+            return false;
+          double energy = 0;
+          LUMICE_RayCount count = 0;
+          for (const auto& member : members) {
+            const auto found = literals.find({ segment.crystal_id, member });
+            if (found == literals.end())
+              continue;
+            const auto& literal = *found->second;
+            if (!seen.insert(literal.display).second)
+              return false;
+            energy += literal.energy;
+            count += literal.count;
+          }
+          if (std::abs(energy - row.energy) > 1e-8 * std::max(1.0, row.energy) || count != row.count)
+            return false;
+          grouped_energy += row.energy;
+          grouped_count += row.count;
+        }
+        for (const auto& row : payload.literal_entries) {
+          literal_energy += row.energy;
+          literal_count += row.count;
+        }
+        ctx->LogInfo("Lamp members: symmetry=%u grouped=%zu literal=%zu energy=%.17g count=%lld other=%.17g",
+                     payload.entries_symmetry, payload.entries.size(), payload.literal_entries.size(), grouped_energy,
+                     static_cast<long long>(grouped_count), payload.info.other_energy);
+        ctx->LogInfo("Lamp record: generation=%llu max_row_error=%.17g truncated=%d", payload.info.snapshot_generation,
+                     payload.info.max_row_error, payload.info.truncated_chain_count);
+        return seen.size() == payload.literal_entries.size() && grouped_count == literal_count &&
+               std::abs(grouped_energy - literal_energy) <= 1e-8 * std::max(1.0, literal_energy);
+      };
+      IM_CHECK(check_members());
+      ctx->LogInfo("Lamp whole-sky seconds=%.6f",
+                   std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
+      const auto whole = list.Payload();
+      const auto row = whole->entries.front();
+      ctx->SetRef(kList);
+      ctx->ItemClick(RowRef(row.display).c_str());
+      IM_CHECK(list.SelectedEntry());
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      IM_CHECK(!state.analysis.inspector_open);
+      IM_CHECK(gui::AnalysisSelectionSummary(state).find("Wedge") != std::string::npos);
+      ctx->ItemDoubleClick(RowRef(row.display).c_str());
+      ctx->Yield(2);
+      IM_CHECK(!state.analysis.inspector_open);
+      IM_CHECK(!gui::OpenAnalysisInspector(state));
+      IM_CHECK(RenderedText(ctx).find("direct integration is bypassed") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_whole_selected.png"));
+      std::ofstream(GuiTestTempPath("lamp_whole.csv")) << list.Csv("interaction-evidence");
+      const auto toggle_and_check = [&](const char* bit) {
+        ctx->SetRef(kList);
+        ctx->ItemClick(bit);
+        ctx->Yield(2);
+        return !list.Selection() && check_members();
+      };
+      IM_CHECK(toggle_and_check("P"));
+      IM_CHECK(toggle_and_check("B"));
+      IM_CHECK(toggle_and_check("D"));
+      IM_CHECK_EQ(list.Payload()->entries_symmetry, 0);
+      const auto before_point = list.Payload();
+      ctx->ItemClick(kPoint);
+      ctx->Yield(3);
+      ctx->SetRef("//##AnalyzePanorama");
+      const auto picture = ctx->ItemInfo("mc_picture").RectFull;
+      const auto target = ImVec2(picture.GetCenter().x + 30, picture.GetCenter().y - 15);
+      ctx->KeyDown(ImGuiMod_Alt);
+      ctx->MouseMoveToPos(target);
+      ctx->MouseClick(0);
+      ctx->KeyUp(ImGuiMod_Alt);
+      ctx->Yield(2);
+      IM_CHECK(list.Parameters().cone_center_valid);
+      const auto center = list.Parameters().cone_center;
+      list.SetDisplayRadius(15);
+      list.SetBudget(0.05f, false);
+      ctx->ItemClick(kRun);
+      IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
+      IM_CHECK_EQ(list.Payload()->info.roi_mode, LUMICE_RAYPATH_ROI_CONE);
+      IM_CHECK(list.Payload()->analyzed_cone_center == center);
+      IM_CHECK(!list.Selection());
+      IM_CHECK(list.Payload() != before_point);
+      IM_CHECK(!gui::AdoptAnalysisSnapshot(state, before_point));
+      IM_CHECK(check_members());
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_point.png"));
+      std::ofstream(GuiTestTempPath("lamp_point.csv")) << list.Csv("interaction-evidence");
+      ctx->ItemClick(kWhole);
+      OpenOptions(ctx);
+      ctx->ItemClick("Until stopped");
+      ClosePopup(ctx);
+      ctx->ItemClick(kRun);
+      IM_CHECK(WaitFor(
+          ctx, [&] { return state.analysis_run_in_progress && list.Payload() && !list.Payload()->entries.empty(); },
+          45));
+      ctx->ItemClick(kStop);
+      gui::JoinPendingStop();
+      IM_CHECK(WaitFor(ctx, [&] { return !state.analysis_run_in_progress; }, 20));
+      IM_CHECK(list.Payload());
+      const auto stopped = list.Payload();
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_cancelled.png"));
+      list.SetBudget(0.03f, false);
+      ctx->ItemClick(kRun);
+      IM_CHECK(!gui::AdoptAnalysisSnapshot(state, stopped));
+      IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
+      IM_CHECK(list.Payload() != stopped);
+      IM_CHECK(!list.Selection());
+      ctx->SetRef(kList);
+      const auto selected = list.Payload()->entries.front().display;
+      ctx->ItemClick(RowRef(selected).c_str());
+      const auto frozen = state.analysis.capture;
+      const auto result = list.Payload();
+      state.lamp.radius += 0.1f;
+      ctx->Yield(3);
+      IM_CHECK(!list.Selection());
+      IM_CHECK(list.Payload() == result);
+      IM_CHECK(frozen->document.lamp.radius != state.lamp.radius);
+      IM_CHECK(StaleWarningVisible(ctx));
+      state.analysis.inspector_open = true;  // cached-window admission must reject Lamp too.
+      ctx->Yield(2);
+      IM_CHECK(!state.analysis.inspector_open);
+      IM_CHECK(!ActiveWindow("Path Inspector"));
+      ctx->SetRef(kLeft);
+      ctx->ItemClick("**/light_source/sun/###command");
+      ctx->Yield(2);
+      IM_CHECK(!state.use_lamp);
+      IM_CHECK(!gui::OpenAnalysisInspector(state));
+      ctx->ItemClick("**/light_source/lamp/###command");
+      ctx->Yield(2);
+      IM_CHECK(state.use_lamp);
+      IM_CHECK(state.workspace.mode == gui::GuiState::WorkspaceMode::kAnalyze);
+      IM_CHECK_EQ(state.last_uploaded_texture_serial, serial);
+    };
+  }
+  {
+    auto* test =
+        IM_REGISTER_TEST(engine, "lamp_discovery", "empty_overflow_search_and_failed_symmetry_read_are_honest");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      IM_CHECK(gui::AnalysisPathPreviewActive());
+      gui::g_state.analysis.inspector_open = true;
+      ctx->SetRef(kLeft);
+      ctx->ItemClick("**/light_source/lamp/###command");
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.use_lamp);
+      IM_CHECK(!gui::g_state.analysis.list.Selection());
+      IM_CHECK(!gui::g_state.analysis.inspector_open);
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      IM_CHECK(!gui::WorkspaceInspector().Busy());
+      IM_CHECK(gui::WorkspaceInspector().Model().Curves().curves.empty());
+      IM_CHECK(RenderedText(ctx).find("Captured source: Sun") != std::string::npos);
+      IM_CHECK(InstallPayload(ctx, Payload({})));
+      ctx->Yield(2);
+      IM_CHECK(!gui::g_state.analysis.list.Selection());
+      IM_CHECK(RenderedText(ctx).find("not evidence of physically zero light") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_empty.png"));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 40, 7) }, 20, 12)));
+      auto& list = gui::g_state.analysis.list;
+      ctx->Yield(2);
+      IM_CHECK(!list.Selection());
+      IM_CHECK(RenderedText(ctx).find("other (not recorded)") != std::string::npos);
+      ctx->SetRef(kList);
+      ctx->ItemClick(kSearch);
+      ctx->KeyChars("3-5");
+      ctx->Yield(2);
+      IM_CHECK(!list.Selection());
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(2);
+      IM_CHECK(list.SelectedEntry());
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      const auto before = list.Payload();
+      // No server: a requested symmetry cannot be read. The immutable table
+      // and CSV must keep the old physical identity while selection is withdrawn.
+      ctx->ItemClick("P");
+      ctx->Yield(2);
+      IM_CHECK(list.Payload() == before);
+      IM_CHECK_EQ(list.Payload()->entries_symmetry, 7);
+      IM_CHECK_EQ(list.Parameters().symmetry, 6);
+      IM_CHECK(!list.Selection());
+      IM_CHECK(RenderedText(ctx).find("Symmetry reread unavailable") != std::string::npos);
+      IM_CHECK(list.Csv("failure").find("# symmetry: P|B|D") != std::string::npos);
+      IM_CHECK(list.Csv("failure").find("correlated events") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_overflow_failed_read.png"));
+      IM_CHECK(!Enabled(ctx, kInspect));
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      IM_CHECK(Enabled(ctx, kExclude));
+      ctx->ItemClick(kExclude);
+      ctx->Yield(2);
+      IM_CHECK(!gui::g_state.filters.empty());
+      IM_CHECK(!list.Selection());
+      IM_CHECK(RenderedText(ctx).find("Run in the top bar") != std::string::npos);
     };
   }
 }

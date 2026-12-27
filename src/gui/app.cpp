@@ -48,8 +48,6 @@
 namespace lumice::gui {
 
 void RenderAppFrame(GLFWwindow* window, float window_width, float window_height, bool submit_log_panel) {
-  if (g_state.use_lamp)
-    g_state.workspace.mode = GuiState::WorkspaceMode::kRender;
   const auto escape = components::ReadFrameEscape();
   components::SetFrameEscapeLayer(
       RouteEscape(escape.pressed, escape.text_claim, escape.modal_claim, g_state.armed_mode));
@@ -60,8 +58,7 @@ void RenderAppFrame(GLFWwindow* window, float window_width, float window_height,
   }
   RenderColorWindow(g_state, g_server);
   RenderConfigSummaryWindow(g_state);
-  if (!g_state.use_lamp)
-    RenderAnalyzeInspectorWindow(g_state);
+  RenderAnalyzeInspectorWindow(g_state);
   RenderStatusBar(window_width, window_height);
   RenderEditModals(g_state, window);
   views::RenderLampScene(g_state);
@@ -2123,7 +2120,7 @@ std::string TextureLoadNotice(const LmcTexture& texture) {
 // Only the workspace mode crosses document boundaries. Everything else in the incoming
 // state belongs to the new document or follows ResetFrontendState's per-reason cleanup.
 static void ReplaceDocumentState(GuiState state) {
-  state.workspace.mode = state.use_lamp ? GuiState::WorkspaceMode::kRender : g_state.workspace.mode;
+  state.workspace.mode = g_state.workspace.mode;
   g_state = std::move(state);
 }
 
@@ -2869,10 +2866,6 @@ void DoStop() {
 }
 
 bool DoAnalyze() {
-  if (g_state.use_lamp) {
-    g_state.analysis.message = "Analyze is unavailable for Lamp scenes. Switch to Sun to use Analyze.";
-    return false;
-  }
   const auto& parameters = g_state.analysis.list.Parameters();
   const auto blocker =
       WhyCannotRunAnalyze(g_server != nullptr, g_state.sim_state, g_state.analysis_run_in_progress,
@@ -2899,10 +2892,30 @@ bool DoAnalyze() {
   // engine behind it are untouched).
   g_state.analysis.list.SeedBudget(g_state.sim.ray_num_millions, g_state.sim.infinite);
   const LUMICE_RaypathAnalysisRequest req = g_state.analysis.list.BuildRequest();
+  // Join the old publisher before retiring its generation. A delayed old poll
+  // cannot become a result of this capture, even after the list is reset.
+  g_server_poller.Stop();
+  LUMICE_SimLifecycleResult previous{};
+  LUMICE_GetSimLifecycle(g_server, &previous);
+  if (previous.session_kind == LUMICE_SESSION_ANALYSIS) {
+    LUMICE_StopServer(g_server);
+  }
+  unsigned long long generation_floor = 0;
+  LUMICE_ResultFrame* old_frame = nullptr;
+  if (LUMICE_AcquireResultFrame(g_server, &old_frame) == LUMICE_OK && old_frame) {
+    LUMICE_RaypathAnalysisInfo old_info{};
+    LUMICE_FrameGetRaypathAnalysisInfo(old_frame, 0, &old_info);
+    LUMICE_RawXyzResult old_xyz[2]{};
+    LUMICE_FrameGetRawXyz(old_frame, old_xyz, 1);
+    generation_floor = std::max(old_info.snapshot_generation, old_xyz[0].snapshot_generation);
+    LUMICE_ReleaseResultFrame(old_frame);
+  }
   const LUMICE_ErrorCode err = LUMICE_StartRaypathAnalysis(g_server, scene.get(), &req);
   if (err != LUMICE_OK) {
     GUI_LOG_WARNING("[GUI] DoAnalyze: LUMICE_StartRaypathAnalysis failed with error code {} (roi_mode={})",
                     static_cast<int>(err), req.roi_mode);
+    g_state.analysis.message = "Analyze could not start (error " + std::to_string(static_cast<int>(err)) + ").";
+    g_server_poller.WakeForRestart(g_server);
     return false;
   }
   // Retire display pushes before this frame's tail, without waiting for the
@@ -2910,7 +2923,7 @@ bool DoAnalyze() {
   LUMICE_SimLifecycleResult consumer{};
   if (LUMICE_GetSimLifecycle(g_server, &consumer) == LUMICE_OK)
     g_state.ObserveConsumer(consumer.epoch, consumer.session_kind);
-  CaptureAnalysisScene(g_state, req);
+  CaptureAnalysisScene(g_state, req, std::move(scene), consumer.epoch, generation_floor);
   // The poller's snapshot still carries the previous result forward, and with the view just
   // cleared (held generation 0) the next SyncFromPoller would adopt it as new. Drop it there too.
   g_server_poller.InvalidateAnalysisResult();
@@ -3248,7 +3261,11 @@ void SyncFromPoller() {
   {
     const bool prev_in_progress = g_state.analysis_run_in_progress;
     g_state.analysis_run_in_progress = presenter::AnalysisListInProgress(
-        g_state.analysis.started, snap && snap->valid ? std::optional<int>{ snap->lifecycle } : std::nullopt);
+        g_state.analysis.started, snap && snap->valid &&
+                                          (!g_state.analysis.capture || !g_state.analysis.capture->epoch ||
+                                           snap->epoch == g_state.analysis.capture->epoch) ?
+                                      std::optional<int>{ snap->lifecycle } :
+                                      std::nullopt);
     if (prev_in_progress && !g_state.analysis_run_in_progress) {
       GUI_LOG_INFO("[GUI] Raypath analysis finished");
     }

@@ -171,9 +171,15 @@ struct GuiState : SceneDocument, EntryEditorSession, RenderSessionPresenter {
   struct RaypathAnalysisSession {
     presenter::AnalysisList list;
     bool started = false;
-    StableIdPool<CrystalId, CrystalConfig> frozen_crystals;
-    std::map<int, int> frozen_core_to_pool;
-    float frozen_sun_altitude = 20.0f;
+    // The exact submitted scene and its document identities survive live edits.
+    struct Capture {
+      SceneDocument document;
+      std::map<int, int> core_to_pool;
+      std::shared_ptr<const LUMICE_Scene> submitted_scene;
+      LUMICE_RaypathAnalysisRequest request{};
+      unsigned long long epoch = 0;
+    };
+    std::shared_ptr<const Capture> capture;
     std::array<float, 3> analyzed_cone_center{};
     std::array<char, 256> search{};
     std::optional<std::string> scroll_to;

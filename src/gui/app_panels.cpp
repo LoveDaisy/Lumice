@@ -798,7 +798,6 @@ void RenderTopBar(float window_width) {
     }
     ImGui::SameLine(0.0f, 0.0f);
     {
-      const components::DisabledControls lamp_unavailable(g_state.use_lamp);
       const components::CurrentSegmentStyle selected_workspace(analyze);
       if (components::DrawAction("Analyze", ImVec2(cell_width, 0)) && !analyze) {
         g_state.workspace.mode = GuiState::WorkspaceMode::kAnalyze;
@@ -808,10 +807,9 @@ void RenderTopBar(float window_width) {
       }
     }
     if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
-      SetWrappedTooltip(
-          g_state.use_lamp ? "Analyze is unavailable for Lamp scenes. Switch to Sun to use Analyze." :
-          analyze          ? "The Analyze workspace is current." :
-                             "Which raypaths make the light in a region of the sky. Switches to the Analyze workspace.");
+      SetWrappedTooltip(analyze ?
+                            "The Analyze workspace is current." :
+                            "Which raypaths make the light in a region of the sky. Switches to the Analyze workspace.");
     }
   }
 

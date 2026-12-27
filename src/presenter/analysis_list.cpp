@@ -65,8 +65,8 @@ std::string FacesText(const int* faces, int count) {
   }
   return result;
 }
-std::vector<std::string> ClassMembers(const LUMICE_CrystalParam& crystal, const LUMICE_RaypathChainSegment& segment,
-                                      std::uint8_t symmetry, int semantics) {
+std::vector<std::vector<int>> ClassWords(const LUMICE_CrystalParam& crystal, const LUMICE_RaypathChainSegment& segment,
+                                         std::uint8_t symmetry, int semantics) {
   const int n = segment.segment_len;
   if (n <= 0 || n > LUMICE_MAX_RAYPATH_SEGMENT_LEN) {
     return {};
@@ -77,9 +77,17 @@ std::vector<std::string> ClassMembers(const LUMICE_CrystalParam& crystal, const 
       LUMICE_OK) {
     return {};
   }
-  std::vector<std::string> result;
+  std::vector<std::vector<int>> result;
   for (int i = 0; i < count; ++i) {
-    result.push_back(FacesText(expanded.data() + i * n, n));
+    result.emplace_back(expanded.begin() + i * n, expanded.begin() + (i + 1) * n);
+  }
+  return result;
+}
+std::vector<std::string> ClassMembers(const LUMICE_CrystalParam& crystal, const LUMICE_RaypathChainSegment& segment,
+                                      std::uint8_t symmetry, int semantics) {
+  std::vector<std::string> result;
+  for (const auto& word : ClassWords(crystal, segment, symmetry, semantics)) {
+    result.push_back(FacesText(word.data(), static_cast<int>(word.size())));
   }
   return result;
 }
@@ -90,11 +98,33 @@ bool AnalysisListInProgress(bool started, std::optional<int> observed_lifecycle)
   return started && (!observed_lifecycle || *observed_lifecycle == LUMICE_LIFECYCLE_RUNNING);
 }
 
+void AnalysisList::BeginCapture(bool lamp, unsigned long long generation_floor) {
+  lamp_capture_ = lamp;
+  generation_floor_ = generation_floor;
+}
+void AnalysisList::SetRegion(AnalysisRegion region) {
+  if (lamp_capture_ && region != parameters_.region) {
+    selected_.reset();
+  }
+  parameters_.region = region;
+}
+void AnalysisList::SetReadSymmetry(std::uint8_t symmetry) {
+  if (lamp_capture_ && symmetry != parameters_.symmetry) {
+    selected_.reset();
+  }
+  parameters_.symmetry = symmetry;
+}
 void AnalysisList::SetConeCenter(const std::array<float, 3>& direction, bool valid) {
+  if (lamp_capture_ && (parameters_.cone_center != direction || parameters_.cone_center_valid != valid)) {
+    selected_.reset();
+  }
   parameters_.cone_center = direction;
   parameters_.cone_center_valid = valid;
 }
 void AnalysisList::SetDisplayRadius(float radius_deg) {
+  if (lamp_capture_ && parameters_.display_radius_deg != radius_deg) {
+    selected_.reset();
+  }
   parameters_.display_radius_deg = radius_deg;
   RecomputeDisplay();
 }
@@ -129,7 +159,7 @@ void AnalysisList::ResetDocument(AnalysisDocumentReset reason) {
 
 bool AnalysisList::Adopt(const std::shared_ptr<const AnalysisListPayload>& payload) {
   const auto held = payload_ ? payload_->info.snapshot_generation : 0ULL;
-  if (!payload || payload->info.snapshot_generation <= held) {
+  if (!payload || payload->info.snapshot_generation <= generation_floor_ || payload->info.snapshot_generation <= held) {
     return false;
   }
   payload_ = payload;
@@ -156,10 +186,18 @@ void AnalysisList::RecordReadAttempt() {
   fetched_symmetry_ = parameters_.symmetry;
 }
 bool AnalysisList::ApplyRead(const std::shared_ptr<const AnalysisListPayload>& payload) {
-  if (!payload || !payload_ || payload->info.snapshot_generation < payload_->info.snapshot_generation) {
+  if (!payload || !payload_ || payload->info.snapshot_generation <= generation_floor_ ||
+      payload->info.snapshot_generation < payload_->info.snapshot_generation) {
     return false;
   }
+  if (lamp_capture_ && (payload->info.snapshot_generation != payload_->info.snapshot_generation ||
+                        payload->entries_symmetry != payload_->entries_symmetry)) {
+    selected_.reset();
+  }
   payload_ = payload;
+  if (lamp_capture_ && !SelectedEntry()) {
+    selected_.reset();
+  }
   fetched_once_ = true;
   fetched_generation_ = payload_->info.snapshot_generation;
   fetched_symmetry_ = payload_->entries_symmetry;
@@ -189,6 +227,21 @@ bool AnalysisList::RefreshEntries(LUMICE_Server* server) {
   const auto sentinel = std::find_if(next->entries.begin(), next->entries.end(),
                                      [](const LUMICE_RaypathHistogramEntry& entry) { return entry.count == 0; });
   next->entries.erase(sentinel, next->entries.end());
+  if (lamp_capture_) {
+    LUMICE_RaypathAnalysisInfo literal_info{};
+    if (LUMICE_FrameGetRaypathAnalysisInfo(frame.get(), 0, &literal_info) != LUMICE_OK ||
+        literal_info.snapshot_generation != next->info.snapshot_generation) {
+      return false;
+    }
+    next->literal_entries.resize(static_cast<size_t>(std::max(literal_info.entry_count, 0)) + 1);
+    if (LUMICE_FrameGetRaypathAnalysis(frame.get(), 0, next->literal_entries.data(), literal_info.entry_count) !=
+        LUMICE_OK) {
+      return false;
+    }
+    const auto end = std::find_if(next->literal_entries.begin(), next->literal_entries.end(),
+                                  [](const auto& entry) { return entry.count == 0; });
+    next->literal_entries.erase(end, next->literal_entries.end());
+  }
   next->entries_symmetry = symmetry;
   next->analyzed_cone_center = payload_->analyzed_cone_center;
   return ApplyRead(next);
@@ -282,7 +335,17 @@ std::string AnalysisList::Csv(std::string_view exported_at) const {
   for (const auto& entry : payload_->entries) {
     labels.push_back(RowLabel(entry));
   }
-  return BuildRaypathAnalysisCsv(payload_->entries, display_, in, exported_at, labels);
+  const auto csv = BuildRaypathAnalysisCsv(payload_->entries, display_, in, exported_at, labels);
+  if (!lamp_capture_) {
+    return csv;
+  }
+  return "# source: Lamp; independent CPU single-scattering discovery\n# snapshot_generation: " +
+         std::to_string(payload_->info.snapshot_generation) +
+         "\n# coverage: first scattering layer; ordinary chain tracing; direct integration bypassed; not "
+         "Render-equivalent"
+         "\n# uncertainty: counting heuristic only; weighted correlated events are not independent roots; zero hits do "
+         "not prove zero light\n" +
+         csv;
 }
 
 const char* AnalysisExcludeReason(AnalysisExcludeEligibility eligibility) {
@@ -298,6 +361,11 @@ const char* AnalysisExcludeReason(AnalysisExcludeEligibility eligibility) {
     case AnalysisExcludeEligibility::kEntryHasInFilter:
       return "An entry using this crystal already has an In filter (filter_in). Exclude can only add to an "
              "existing Out filter; edit that filter directly, or change its action to Out, to continue.";
+    case AnalysisExcludeEligibility::kPhysicalClassUnavailable:
+      return "Physical class expansion unavailable. No exclusion was written.";
+    case AnalysisExcludeEligibility::kFilterClassMismatch:
+      return "An existing Out filter's label symmetry would exclude additional physical members. "
+             "Use an Out filter without symmetry or edit it directly.";
     default:
       return "";
   }
@@ -314,8 +382,35 @@ AnalysisExcludeEligibility AnalysisList::ExcludeEligibility(const AnalysisDocume
   if (!pool) {
     return AnalysisExcludeEligibility::kCrystalNotInScene;
   }
-  return Census(document, *pool).any_in ? AnalysisExcludeEligibility::kEntryHasInFilter :
-                                          AnalysisExcludeEligibility::kOk;
+  const auto census = Census(document, *pool);
+  if (census.any_in) {
+    return AnalysisExcludeEligibility::kEntryHasInFilter;
+  }
+  if (lamp_capture_) {
+    const auto& crystal = document.crystals[static_cast<size_t>(*pool)];
+    auto physical =
+        ClassWords(crystal, entry->chain[0], payload_->entries_symmetry, LUMICE_SYMMETRY_SEMANTICS_PHYSICAL);
+    if (physical.empty()) {
+      return AnalysisExcludeEligibility::kPhysicalClassUnavailable;
+    }
+    std::sort(physical.begin(), physical.end());
+    for (const int slot : census.out_slots) {
+      // Each label orbit to be added must be a subset of the selected physical
+      // class. Otherwise the existing filter grammar cannot express the union.
+      for (const auto& member : physical) {
+        LUMICE_RaypathChainSegment segment = entry->chain[0];
+        std::copy(member.begin(), member.end(), segment.segment);
+        const auto labels = ClassWords(crystal, segment, document.filters[static_cast<size_t>(slot)].symmetry,
+                                       LUMICE_SYMMETRY_SEMANTICS_LABEL);
+        if (labels.empty() || std::any_of(labels.begin(), labels.end(), [&](const auto& label) {
+              return !std::binary_search(physical.begin(), physical.end(), label);
+            })) {
+          return AnalysisExcludeEligibility::kFilterClassMismatch;
+        }
+      }
+    }
+  }
+  return AnalysisExcludeEligibility::kOk;
 }
 bool AnalysisList::Exclude(AnalysisDocumentValue& document) const {
   if (ExcludeEligibility(document) != AnalysisExcludeEligibility::kOk) {
@@ -328,8 +423,14 @@ bool AnalysisList::Exclude(AnalysisDocumentValue& document) const {
   const std::string token = FacesText(segment.segment, segment.segment_len);
   for (const int slot : census.out_slots) {
     auto& filter = document.filters[static_cast<size_t>(slot)];
-    if (std::find(filter.rows.begin(), filter.rows.end(), token) == filter.rows.end()) {
-      filter.rows.push_back(token);
+    const auto additions = lamp_capture_ ?
+                               ClassMembers(document.crystals[static_cast<size_t>(pool)], segment,
+                                            payload_->entries_symmetry, LUMICE_SYMMETRY_SEMANTICS_PHYSICAL) :
+                               std::vector<std::string>{ token };
+    for (const auto& addition : additions) {
+      if (std::find(filter.rows.begin(), filter.rows.end(), addition) == filter.rows.end()) {
+        filter.rows.push_back(addition);
+      }
     }
   }
   if (census.unfiltered > 0) {

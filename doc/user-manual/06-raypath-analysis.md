@@ -4,7 +4,43 @@
 
 Analyze separates two questions: **which paths contribute light to this scene or sky
 region**, and **what one literal path does at a chosen pose or sky direction**.
-MC discovery answers the first; the Analyze v2 Inspector answers the second.
+MC discovery answers the first; the Analyze v2 Inspector answers the second for Sun scenes.
+
+## Lamp discovery
+
+Lamp supports the same **Run → Analyze → Run Analyze** flow, **Whole sky** and **Point**
+cone targeting, list selection, search, physical **P/B/D** grouping, CSV and applicable
+**Exclude**. The Render picture stays on screen. A row is selected only by an explicit
+click or search action. Selecting or double-clicking a Lamp row does not start a sky
+preview, resampling or Path Inspector. Lamp has no Sun Arc/Fiber/Profile/Blur/Sky Map
+or near-eye overlays, and no finite Outline in this workflow.
+
+The analysis freezes the complete submitted source, spectrum, crystals, entry proportions,
+filters, beam, sphere radius, range, crystal bounds, eye reference and extinction, together
+with the ROI and run identity. Live edits do not reinterpret old rows. Refresh with Run
+and then Run Analyze after scene edits. ROI or symmetry changes withdraw Lamp selection;
+a failed symmetry read retains the previous table and labels its actual reduction.
+The selected summary gives **nominal crystal** wedge/slab/orientation-family readouts at
+**n = 1.31**, not a Lamp sky position, broadband measurement or unique physical ray.
+
+**Coverage:** this is a separate CPU single-scattering discovery run over the first
+scattering layer, not a decomposition of the retained Render pixels. Ordinary chain
+tracing bypasses the Render direct-transmission integration and selected-exit optimizations.
+Direct paths can be missing or biased; source-height degeneracies and low-sample artifacts
+remain possible. Zero recorded paths do not establish physically zero light. The CSV
+records this provenance. Energy shares describe recorded discovery energy in the stated
+region. Entries sharing a crystal are aggregated; the list has no per-entry energy or
+joint distance/placement samples. **+/-** remains a counting heuristic, not a confidence interval for weighted,
+correlated events; the separate takeover bound and **other (not recorded)** bucket still
+report bounded-record loss.
+
+Physical P/B/D classes may differ from filter label orbits, especially for asymmetric
+crystals. Exclude writes literal members when label symmetry would enlarge a new filter.
+It refuses an existing Out filter whose symmetry cannot express exactly that physical
+class; use a filter without symmetry or edit it directly. In-filter and multi-layer
+exclusions retain their existing restrictions. Class expansion can include unobserved
+members; it does not certify that each member contributed measurable energy.
+
 
 ## Discover contributing paths
 

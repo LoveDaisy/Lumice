@@ -22,6 +22,9 @@ namespace lumice::presenter {
 struct AnalysisListPayload {
   LUMICE_RaypathAnalysisInfo info{};
   std::vector<LUMICE_RaypathHistogramEntry> entries;
+  // Lamp reads retain unreduced observed words from the SAME immutable frame.
+  // A physical class may also contain legal members never observed in this run.
+  std::vector<LUMICE_RaypathHistogramEntry> literal_entries;
   std::uint8_t entries_symmetry = 7;
   std::array<float, 3> analyzed_cone_center{};
 };
@@ -68,17 +71,26 @@ struct AnalysisDocumentValue {
   std::vector<std::vector<AnalysisDocumentEntry>> layers;
   std::vector<AnalysisFilterValue> filters;
 };
-enum class AnalysisExcludeEligibility { kOk, kNoSelection, kMultiSegment, kCrystalNotInScene, kEntryHasInFilter };
+enum class AnalysisExcludeEligibility {
+  kOk,
+  kNoSelection,
+  kMultiSegment,
+  kCrystalNotInScene,
+  kEntryHasInFilter,
+  kPhysicalClassUnavailable,
+  kFilterClassMismatch
+};
 const char* AnalysisExcludeReason(AnalysisExcludeEligibility eligibility);
 bool AnalysisListInProgress(bool started, std::optional<int> observed_lifecycle);
 
 class AnalysisList {
  public:
   const AnalysisListParameters& Parameters() const { return parameters_; }
-  void SetRegion(AnalysisRegion region) { parameters_.region = region; }
+  void BeginCapture(bool lamp, unsigned long long generation_floor = 0);
+  void SetRegion(AnalysisRegion region);
   void SetConeCenter(const std::array<float, 3>& direction, bool valid);
   void SetDisplayRadius(float radius_deg);
-  void SetReadSymmetry(std::uint8_t symmetry) { parameters_.symmetry = symmetry; }
+  void SetReadSymmetry(std::uint8_t symmetry);
   void SeedBudget(float millions, bool infinite);
   void SetBudget(float millions, bool infinite);
   LUMICE_RaypathAnalysisRequest BuildRequest() const;
@@ -95,8 +107,9 @@ class AnalysisList {
   // attempt is remembered, leaving the old immutable result and its symmetry intact.
   bool RefreshEntries(LUMICE_Server* server);
   // Value entry for a completed read (also usable by a future asynchronous adapter).
-  // Unlike poll adoption, this retains the text selection; absent text resolves to
-  // no selected row. A newer read moves the generation cursor ahead of the poller.
+  // Sun retains text selection; absent text resolves to no selected row. Lamp
+  // withdraws selection on generation/symmetry changes and removes absent keys.
+  // A newer read moves the generation cursor ahead of the poller.
   bool ApplyRead(const std::shared_ptr<const AnalysisListPayload>& payload);
 
   // Frozen at capture, never derived from the live document while displaying old rows.
@@ -118,6 +131,8 @@ class AnalysisList {
  private:
   void RecomputeDisplay();
   void RecordReadAttempt();
+  bool lamp_capture_ = false;
+  unsigned long long generation_floor_ = 0;
   AnalysisListParameters parameters_;
   std::shared_ptr<const AnalysisListPayload> payload_;
   RaypathDisplayOrder display_;
