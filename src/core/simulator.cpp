@@ -1063,12 +1063,12 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
         }
         const float refractive_index = curr_crystal.GetRefractiveIndex(wl_param.wl_);
         if (divergent_mode && cn == 0 && renders.size() == 1 && !chain_ids_on &&
-            (!alloc.adaptive || !color_cfg.exclusive_) && color_cfg.classes_.empty() && ms_crystal_cnt == 1 &&
-            std::holds_alternative<SimpleFilterParam>(s.filter_.param_)) {
+            (!alloc.adaptive || !color_cfg.exclusive_) && color_cfg.classes_.empty() && ms_crystal_cnt == 1) {
           const auto desc = detail::BuildDeviceFilterDesc(s.filter_, curr_crystal, s.crystal_.axis_);
           const bool initial = !workspace.transmission_stream;
           const std::vector<WlEntry> pool{ { refractive_index, wl_param.weight_, 0, 0, 0 } };
-          const auto direct = PlanTransmission(config, curr_crystal, desc, pool, crystal_ray_num[ci]);
+          const auto direct = PlanTransmission(config, curr_crystal, desc, pool, crystal_ray_num[ci],
+                                               std::get_if<ComplexFilterParam>(&s.filter_.param_));
           transmission_mask = direct.mask;
           if (transmission_mask) {
             if (initial) {

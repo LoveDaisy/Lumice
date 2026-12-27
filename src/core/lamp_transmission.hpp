@@ -16,6 +16,7 @@ struct ProjParams;
 namespace lumice {
 class Crystal;
 struct SceneConfig;
+struct ComplexFilterParam;
 struct DeviceFilterDesc;
 struct WlEntry;
 struct RayAllocationEntryTally;
@@ -24,9 +25,11 @@ struct RayAllocationEntryTally;
 // Its normalized p and q are both one, even on the cold adaptive deal.
 bool HasSingleLampEntry(const SceneConfig& scene);
 
-// Select complete directed exits among the eligible LampExitBit families.
-// The default tests only the eight straight pairs.
-uint32_t TransmissionMask(const Crystal& crystal, const DeviceFilterDesc& filter, uint32_t eligible = 255u);
+// Select directed exits using the complete face-only predicate, including its
+// action. The default tests the eight straight pairs. Direction/crystal terms
+// retain the residual estimator. A Complex descriptor needs its source config.
+uint32_t TransmissionMask(const Crystal& crystal, const DeviceFilterDesc& filter, uint32_t eligible = 255u,
+                          const ComplexFilterParam* compound = nullptr);
 
 struct TransmissionPlan {
   uint32_t mask = 0;
@@ -38,7 +41,8 @@ struct TransmissionPlan {
 };
 
 TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& crystal, const DeviceFilterDesc& filter,
-                                  const std::vector<WlEntry>& pool, size_t roots);
+                                  const std::vector<WlEntry>& pool, size_t roots,
+                                  const ComplexFilterParam* compound = nullptr);
 
 struct TransmissionSample {
   float x, y, z;

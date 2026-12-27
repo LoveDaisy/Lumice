@@ -2914,7 +2914,9 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
     if (spec.scene->light_source_.lamp_ && !params.capture_ray_mask &&
         params.num_renderers == 1 && !params.has_color_groups && !params.color_class_count && !params.assignment.enabled) {
       const auto* filters = static_cast<const DeviceFilterDesc*>([filter_desc_buf_ contents]);
-      transmission = PlanTransmission(*spec.scene, current_crystal, filters[0], wl_pool_host_, num_rays);
+      const auto& filter = spec.scene->ms_.front().setting_.front().filter_;
+      transmission = PlanTransmission(*spec.scene, current_crystal, filters[0], wl_pool_host_, num_rays,
+                                      std::get_if<ComplexFilterParam>(&filter.param_));
       params.divergent.transmission_mask = transmission.mask;
       if (params.divergent.transmission_mask) {
         ILOG_VERBOSE(EffectiveLogger(logger_), "Metal lamp transmission mask={} roots={}", params.divergent.transmission_mask,num_rays);

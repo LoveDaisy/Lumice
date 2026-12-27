@@ -116,10 +116,9 @@ double Segment(double d, double z, const dv::Medium& medium) {
 }
 }  // namespace
 
-uint32_t TransmissionMask(const Crystal& crystal, const DeviceFilterDesc& filter, uint32_t eligible) {
-  const bool all = filter.type == kDeviceFilterTypeNone;
-  if (filter.action != FilterConfig::kFilterIn || crystal.PolygonFaceCount() != 8 ||
-      (!all && (filter.type != kDeviceFilterTypeRaypath || filter.canonical_len < 1 || filter.canonical_len > 3))) {
+uint32_t TransmissionMask(const Crystal& crystal, const DeviceFilterDesc& filter, uint32_t eligible,
+                          const ComplexFilterParam* compound) {
+  if (crystal.PolygonFaceCount() != 8) {
     return 0;
   }
   uint8_t labels[8];
@@ -131,24 +130,35 @@ uint32_t TransmissionMask(const Crystal& crystal, const DeviceFilterDesc& filter
     labels[i] = static_cast<uint8_t>(label);
     seen |= 1u << (label - 1);
   }
-  if (all)
-    return eligible;
-  const auto length = filter.canonical_len;
-  if ((length == 2 && !(eligible & 255u)) || (length != 2 && !(eligible >> 8)))
+  auto top = filter;
+  std::vector<DeviceFilterDesc> terms;
+  std::vector<uint8_t> term_counts;
+  if (filter.type == kDeviceFilterTypeComplex && compound) {
+    top.sub_desc_start = top.and_terms_start = 0;
+    detail::BuildComplexSubDescs(*compound, crystal, top, terms, term_counts);
+  } else {
+    terms.push_back(filter);
+  }
+  // The integral knows an exit by its faces only.
+  if (!std::all_of(terms.begin(), terms.end(), [](const DeviceFilterDesc& term) {
+        return term.type == kDeviceFilterTypeNone || term.type == kDeviceFilterTypeRaypath ||
+               term.type == kDeviceFilterTypeEntryExit;
+      })) {
     return 0;
+  }
   uint32_t mask = 0;
-  for (uint8_t i = 0; i < 8; ++i) {
-    for (uint8_t j = 0; j < (length >= 2 ? 8 : 1); ++j) {
-      for (uint8_t k = 0; k < (length == 3 ? 8 : 1); ++k) {
-        // Prism rotations, mirrors and basal swaps all preserve these
-        // families. A complete positive raypath cannot span families.
-        const auto bit = dv::LampExitBit(length, labels[i], labels[j], labels[k]);
-        if (!(eligible & bit))
-          continue;
-        const uint8_t path[] = { i, j, k };
-        if (!lm_filter::DeviceFilterMatchRaypath(filter, path, length, labels, 0))
-          continue;
-        mask |= bit;
+  const float direction[3]{};
+  for (uint8_t length = 1; length <= 3; ++length) {
+    for (uint8_t i = 0; i < 8; ++i) {
+      for (uint8_t j = 0; j < (length >= 2 ? 8 : 1); ++j) {
+        for (uint8_t k = 0; k < (length == 3 ? 8 : 1); ++k) {
+          const auto bit = dv::LampExitBit(length, labels[i], labels[j], labels[k]);
+          const uint8_t path[] = { i, j, k };
+          if ((eligible & bit) && lm_filter::DeviceFilterCheck(top, terms.data(), term_counts.data(), path, length,
+                                                               labels, 0, direction, kInvalidId)) {
+            mask |= bit;
+          }
+        }
       }
     }
   }
@@ -161,7 +171,7 @@ bool HasSingleLampEntry(const SceneConfig& scene) {
 }
 
 TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& crystal, const DeviceFilterDesc& filter,
-                                  const std::vector<WlEntry>& pool, size_t roots) {
+                                  const std::vector<WlEntry>& pool, size_t roots, const ComplexFilterParam* compound) {
   if (!roots || scene.max_hits_ == 0 || !HasSingleLampEntry(scene))
     return {};
   const auto& light = *scene.light_source_.lamp_;
@@ -176,7 +186,7 @@ TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& cryst
   if (light.beam_ || !WithinTransmissionRadius(light) || !axis.IsAzRotationallySymmetric() ||
       !axis.IsRollRotationallySymmetric() || CheckRegularPrism(cfg.param_, crystal, pool, height))
     return {};
-  uint32_t eligible = scene.max_hits_ >= 2 && scene.max_hits_ <= 8 ? 255u : 0u;
+  uint32_t eligible = scene.max_hits_ >= 2 ? 255u : 0u;
   const auto& tilt = axis.latitude_dist;
   // Folding equivalent faces requires exact full turns, even when the
   // rotational symmetry checks above tolerate a small range error.
@@ -185,7 +195,7 @@ TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& cryst
       axis.roll_dist.spread == 360) {
     eligible |= scene.max_hits_ >= 3 ? 0xffff00u : 0x300u;
   }
-  const auto mask = TransmissionMask(crystal, filter, eligible);
+  const auto mask = TransmissionMask(crystal, filter, eligible, compound);
   if (!mask)
     return {};
   // Use more samples when this is the entire requested signal. The
