@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798384291117,
+  "lastUpdate": 1798384293510,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "ccb472dddc80beab50c7fe7ee87e6d54df928d0a",
-          "message": "Merge pull request #811 from LoveDaisy/goal/reconcile-the-manual-s-gui-chapters-with-the-shi\n\nReconcile the manual's GUI chapters with the shipped GUI",
-          "timestamp": "2026-12-18T12:00:38+08:00",
-          "tree_id": "2825865e23be21016431173f1d0d7dce184148bc",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/ccb472dddc80beab50c7fe7ee87e6d54df928d0a"
-        },
-        "date": 1797566609164,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 104.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.7,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.2,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "2a4c8ad8145c65235b702d6954636b4c5c797223",
           "message": "Merge pull request #812 from LoveDaisy/goal/cut-release-5-1-0\n\nCut release 5.1.0",
           "timestamp": "2026-12-18T12:17:45+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 91.3,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "385bad59b2fe29ae8a681cb4529516070a07a185",
+          "message": "Merge pull request #921 from LoveDaisy/goal/avoid-unused-cuda-continuation-and-staging-alloc\n\nAvoid unused CUDA continuation and staging allocations",
+          "timestamp": "2026-12-27T23:06:50+08:00",
+          "tree_id": "1ca81bc322d4c25baf0f50426c93c14ee403077f",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/385bad59b2fe29ae8a681cb4529516070a07a185"
+        },
+        "date": 1798384292989,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 89.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.6,
             "unit": "%"
           }
         ]
