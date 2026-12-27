@@ -15,6 +15,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <utility>
 #include <variant>
 
 #include "config/color_gate_table.hpp"
@@ -38,6 +39,7 @@
 #include "core/lamp_transmission.hpp"
 #include "core/math.hpp"
 #include "core/ray_allocation.hpp"
+#include "core/selected_lamp.hpp"
 #include "core/shared/lamp_path_shared.h"
 #include "core/shared/pcg_shared.h"
 #include "core/spectral_sampling.hpp"
@@ -65,12 +67,14 @@ namespace lumice {
 struct LampIncidence {
   std::vector<divergent::Vec3> directions;
   std::vector<uint32_t> literals;
+  std::vector<RaySeg> roots;
+  std::vector<size_t> attempts;
 };
 
 static LampIncidence InitDivergentRays(RandomNumberGenerator& rng, const WlParam& wavelength, size_t count,
                                        const Crystal& crystal, size_t crystal_id, RayBuffer buffer[2],
                                        SegmentHistory all_data, float correction, const prism::PathSet* plan,
-                                       float index, uint32_t seed, uint64_t& cursor) {
+                                       float index, uint32_t seed, uint64_t& cursor, bool capture) {
   LampIncidence incident;
   incident.directions.reserve(count);
   if (plan) {
@@ -102,6 +106,9 @@ static LampIncidence InitDivergentRays(RandomNumberGenerator& rng, const WlParam
       r.d_[2] = z;
     }
     incident.directions.push_back({ r.d_[0], r.d_[1], r.d_[2] });
+    if (capture) {
+      incident.attempts.push_back(attempt);
+    }
     ++buffer[0].size_;
     r.crystal_rot_ = Rotation();
     r.prev_ray_idx_ = kInfSize;
@@ -114,6 +121,11 @@ static LampIncidence InitDivergentRays(RandomNumberGenerator& rng, const WlParam
     InitRay_p_fid(crystal, buffer);
   }
   InitRay_other_info(crystal, crystal_id, all_data.Size(), buffer);
+  if (capture) {
+    for (size_t i = 0; i < buffer[0].size_; ++i) {
+      incident.roots.push_back(buffer[0][i]);
+    }
+  }
   all_data.EmplaceBack(buffer[0]);
   return incident;
 }
@@ -203,9 +215,10 @@ Simulator::Simulator(QueuePtrS<SimBatch> config_queue, QueuePtrS<SimData> data_q
                                              (std::hash<std::thread::id>{}(std::this_thread::get_id())))) {}
 
 Simulator::Simulator(Simulator&& other) noexcept
-    : config_queue_(std::move(other.config_queue_)), data_queue_(std::move(other.data_queue_)),
-      stop_(other.stop_.load()), idle_(other.idle_.load()), seed_(other.seed_), effective_seed_(other.effective_seed_),
-      session_seed_(other.session_seed_),
+    : selected_lamp_(std::exchange(other.selected_lamp_, nullptr)),
+      discard_selected_sim_data_(other.discard_selected_sim_data_), config_queue_(std::move(other.config_queue_)),
+      data_queue_(std::move(other.data_queue_)), stop_(other.stop_.load()), idle_(other.idle_.load()),
+      seed_(other.seed_), effective_seed_(other.effective_seed_), session_seed_(other.session_seed_),
       continuation_index_(other.continuation_index_.load(std::memory_order_acquire)),
       ordered_sun_roots_(other.ordered_sun_roots_), all_data_observer_(other.all_data_observer_),
       all_data_observer_ctx_(other.all_data_observer_ctx_), rng_(other.rng_), logger_(std::move(other.logger_)),
@@ -227,6 +240,8 @@ Simulator& Simulator::operator=(Simulator&& other) noexcept {
     return *this;
   }
 
+  selected_lamp_ = std::exchange(other.selected_lamp_, nullptr);
+  discard_selected_sim_data_ = other.discard_selected_sim_data_;
   config_queue_ = std::move(other.config_queue_);
   data_queue_ = std::move(other.data_queue_);
   stop_ = other.stop_.load();
@@ -433,6 +448,9 @@ bool CanUseBackend(const TraceBackend* backend, const SimBatch& batch, Logger& l
 }  // namespace
 
 void Simulator::Run() {
+  if (selected_lamp_ && selected_lamp_->StopRequested()) {
+    return;
+  }
   ordered_sun_roots_ = 0;
   stop_ = false;
   ILOG_DEBUG(logger_, "Simulator::Run: entry");
@@ -457,7 +475,35 @@ void Simulator::Run() {
   // seed themselves from what they are handed, so "do not re-seed" has nothing to say to them.
   const uint32_t continuation = continuation_index_.exchange(0, std::memory_order_acq_rel);
   session_seed_ = continuation == 0 ? effective_seed_ : DeriveContinuationSeed(effective_seed_, continuation);
-  if (seed_ != 0) {
+  struct SelectedRunScope {
+    SelectedLampCollector* collector;
+    std::optional<RandomNumberGenerator> saved_tls;
+    bool completed = false;
+    SelectedRunScope(SelectedLampCollector* c, uint32_t seed) : collector(c) {
+      if (collector) {
+        collector->BeginRun(seed);
+        auto& tls = RandomNumberGenerator::GetInstance();
+        saved_tls.emplace(tls);
+        // Domain-separate entry/pose sampling from the worker's direction and
+        // placement stream. Equal mt19937 seeds couple the first direction to
+        // the projected-face CDF and can remove an entire face's support.
+        const uint32_t mixed = DeriveContinuationSeed(seed, 0x4c414d50u);
+        const uint32_t tls_seed = mixed != seed ? mixed : (seed == 1 ? 2u : 1u);
+        tls = RandomNumberGenerator(tls_seed);
+      }
+    }
+    ~SelectedRunScope() {
+      if (collector) {
+        RandomNumberGenerator::GetInstance() = std::move(*saved_tls);
+        collector->EndRun(completed);
+      }
+    }
+  } selected_run(selected_lamp_, session_seed_);
+  if (selected_lamp_) {
+    // Fresh adapters also clear cached normal variates. Preserve the ordinary
+    // Render reseeding contract and restore the caller's TLS stream on exit.
+    rng_ = RandomNumberGenerator(session_seed_);
+  } else if (seed_ != 0) {
     // seed_ != 0 implies effective_seed_ == seed_, so a plain Run() re-seeds with seed_ exactly as before.
     RandomNumberGenerator::GetInstance().SetSeed(session_seed_);
     rng_.SetSeed(session_seed_);
@@ -473,8 +519,9 @@ void Simulator::Run() {
   // a backend pool, that gate's semantics must be revisited (cross-Run() PCG
   // determinism + counter rollover both depend on the per-Run() lifecycle here).
   BackendKind backend_kind = BackendKind::kCpu;
-  auto backend = CreateBackend(preferred_backend_.load(std::memory_order_acquire), logger_,
-                               analysis_force_cpu_.load(std::memory_order_acquire), &backend_kind);
+  auto backend =
+      CreateBackend(preferred_backend_.load(std::memory_order_acquire), logger_,
+                    selected_lamp_ != nullptr || analysis_force_cpu_.load(std::memory_order_acquire), &backend_kind);
   // Publish this Run()'s starting backend state. Covers both "GPU
   // preference honoured" (true, overwriting the ctor default) and "no backend at
   // all" (false — CPU preference, or a GPU preference CreateBackend could not
@@ -761,6 +808,7 @@ void Simulator::Run() {
   // scrum-312 third-clock: final flush on loop exit (ray_num==0 sentinel / stop /
   // null scene) so the last accumulation window is not lost on shutdown.
   DrainDeviceXyz(backend.get());
+  selected_run.completed = true;
 }
 
 
@@ -770,6 +818,14 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
                                       std::vector<std::vector<double>>& ray_alloc_carry,
                                       const RayAllocationSnapshot* ray_alloc, RayAllocationTally* tally_out,
                                       const std::vector<RenderConfig>& renders, std::optional<float> illuminant_unit) {
+  if (selected_lamp_) {
+    if (selected_lamp_->StopRequested()) {
+      stop_ = true;
+      return;
+    }
+    selected_lamp_->CheckScope(config, generation, session_seed_);
+    selected_lamp_->BeginBatch();
+  }
   size_t original_ray_num = ray_num;  // ray_num is overwritten in the ms loop; keep original for normalization.
 
   // Design 2 (task-engine-redirect-design2 Step 4): the CPU emit gate now
@@ -959,8 +1015,16 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
       // once. Isolating the geometry effect from the batching effect therefore
       // needs a deterministic-params control run, where resampling is a no-op and
       // only the batching effect remains.
+      if (selected_lamp_) {
+        selected_lamp_->Entry(ci, 0, 0, corrections[ci], false);
+      }
       for (size_t cn = 0; cn < crystal_ray_num[ci] && !stop_; cn += geom_clock_) {  // for a same crystal
+        if (selected_lamp_ && selected_lamp_->StopRequested()) {
+          stop_ = true;
+          break;
+        }
         size_t curr_ray_num = std::min(geom_clock_, crystal_ray_num[ci] - cn);
+        size_t selected_geometry = kInfSize;
 
         size_t curr_crystal_id = 0;
         if (deterministic && ci_crystal_id != kInfSize) {
@@ -1045,6 +1109,16 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
           if (reason) {
             lamp_plan.reset();
           }
+          if (selected_lamp_) {
+            single = false;
+            if (selected_lamp_->MakePlan(s.crystal_, curr_crystal, curr_crystal.GetRefractiveIndex(wl_param.wl_),
+                                         wl_param.weight_, ms_crystal_cnt, lamp_plan.emplace())) {
+              reason = nullptr;
+            } else {
+              lamp_plan.reset();
+              reason = "selected capture uses ordinary postselection";
+            }
+          }
           if (lamp_plan && !workspace.lamp_root) {
             // Draw once from the Run's worker RNG. Even workers initialized
             // on the same clock tick have distinct session seeds.
@@ -1062,7 +1136,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
           }
         }
         const float refractive_index = curr_crystal.GetRefractiveIndex(wl_param.wl_);
-        if (divergent_mode && cn == 0 && renders.size() == 1 && !chain_ids_on &&
+        if (divergent_mode && cn == 0 && renders.size() == 1 && !chain_ids_on && !selected_lamp_ &&
             (!alloc.adaptive || !color_cfg.exclusive_) && color_cfg.classes_.empty() && ms_crystal_cnt == 1) {
           const auto desc = detail::BuildDeviceFilterDesc(s.filter_, curr_crystal, s.crystal_.axis_);
           const bool initial = !workspace.transmission_stream;
@@ -1114,9 +1188,14 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
         LampIncidence divergent_incident;
         bool entry_misses = false;
         if (divergent_mode) {
-          divergent_incident = InitDivergentRays(
-              rng_, wl_param, curr_ray_num, curr_crystal, curr_crystal_id, buffer_data, all_data, corrections[ci],
-              lamp_plan ? &*lamp_plan : nullptr, refractive_index, workspace.lamp_seed, workspace.lamp_root);
+          divergent_incident =
+              InitDivergentRays(rng_, wl_param, curr_ray_num, curr_crystal, curr_crystal_id, buffer_data, all_data,
+                                corrections[ci], lamp_plan ? &*lamp_plan : nullptr, refractive_index,
+                                workspace.lamp_seed, workspace.lamp_root, selected_lamp_ != nullptr);
+          if (selected_lamp_) {
+            selected_lamp_->Entry(ci, curr_ray_num, divergent_incident.roots.size(), corrections[ci],
+                                  lamp_plan.has_value());
+          }
         } else if (first_ms) {
           entry_misses = InitRayFirstMs(rng_, config.light_source_.param_, wl_param, curr_ray_num,  // input
                                         curr_crystal, curr_crystal_id, s.crystal_.axis_,            // input
@@ -1159,10 +1238,38 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
 
         const auto place = [&](const divergent::Event& event, size_t j) {
           uint32_t chain_id = ChainIdInterningTable::kRootChainId;
-          const auto samples = divergent_sampler->Sample(event, rng_);
+          std::optional<DivergentEventSampler::Provenance> provenance;
+          if (selected_lamp_) {
+            provenance.emplace();
+          }
+          const auto samples = divergent_sampler->Sample(event, rng_, provenance ? &*provenance : nullptr);
           stochastic_orientation_sample_count += DivergentEventSampler::kReuse;
+          std::optional<SelectedLampOptical> captured;
+          size_t selected_optical = kInfSize;
+          const bool selected =
+              selected_lamp_ && j != kInfSize && selected_lamp_->Matches(s.crystal_.id_, buffer_data[1].RecorderAt(j));
+          if (selected) {
+            const auto& exit = buffer_data[1][j];
+            const size_t root = exit.root_ray_idx_ - divergent_root_base;
+            const auto& start = divergent_incident.roots.at(root);
+            captured.emplace();
+            captured->optical = event;
+            captured->entry_point = { start.p_[0], start.p_[1], start.p_[2] };
+            captured->exit_point = { exit.p_[0], exit.p_[1], exit.p_[2] };
+            captured->root_weight = start.w_;
+            captured->entry_polygon = start.to_face_;
+            captured->refractive_index = refractive_index;
+            captured->entry = ci;
+            captured->root_attempt = cn + divergent_incident.attempts.at(root);
+            captured->literal = buffer_data[1].RecorderAt(j);
+          }
           for (int sample = 0; sample < samples.count; ++sample) {
             const auto& p = samples.placements[sample];
+            if (selected) {
+              selected_lamp_->Add(curr_crystal, selected_geometry, *captured, p, provenance->sources[sample],
+                                  provenance->reuse[sample], provenance->branch[sample], sample, outgoing_w.size(),
+                                  wl_param.wl_, selected_optical);
+            }
             emit(j, -p.sky.x, -p.sky.y, -p.sky.z, p.weight, chain_id);
           }
         };
@@ -1182,6 +1289,10 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
 
         // 2. Start tracing
         for (size_t i = 0; i < config.max_hits_ && !stop_; i++) {
+          if (selected_lamp_ && selected_lamp_->StopRequested()) {
+            stop_ = true;
+            break;
+          }
           if (buffer_data[0].size_ == 0) {
             break;
           }
@@ -1255,6 +1366,9 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
     first_ms = false;
   }  // ms loop
   if (stop_) {
+    if (selected_lamp_) {
+      selected_lamp_->AbortBatch();
+    }
     return;
   }
   if (tally_out != nullptr) {
@@ -1307,6 +1421,9 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
   // charge what was actually emitted — see emitted_ray_equivalent above.
   // Identical to the old expression whenever every correction is 1.0f.
   sim_data.emitted_energy_ = emitted_weight * static_cast<float>(emitted_ray_equivalent);
+  if (selected_lamp_) {
+    selected_lamp_->CommitBatch(original_ray_num, wl_param.wl_, sim_data.emitted_energy_);
+  }
   // Newly DRAWN stochastic geometries, not materialised instances. `crystals_`
   // keeps every instance (the consumers index into it by per-ray crystal id and
   // need the reuse copies), but reporting its size made the stat a function of
@@ -1322,7 +1439,9 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
   sim_data.deterministic_orientation_count_ = deterministic_orientation_count_;
   // Not enqueued here: Run() hands a handoff's SimData over in one go (see
   // pending_sim_data_).
-  pending_sim_data_.push_back(std::move(sim_data));
+  if (!selected_lamp_ || !discard_selected_sim_data_) {
+    pending_sim_data_.push_back(std::move(sim_data));
+  }
 }
 
 // Backend-routed wavelength step (TraceBackend seam integration, scrum-258.1).

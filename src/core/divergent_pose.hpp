@@ -80,7 +80,7 @@ inline bool ResolvedPose(const PoseRoots& roots, Medium medium) {
 }
 
 inline PoseRoots PlaceCpuPose(Lamp lamp, Event event, Mat3 pose, float azimuth, Medium medium, bool allow_native,
-                              float disk = 0, float phi = 0, float height = 0) {
+                              float disk = 0, float phi = 0, float height = 0, LampPoint* used_source = nullptr) {
   const bool sphere = lamp.radius > 0;
   const float scale = NativePoseMath::LampScale(lamp);
   // Restrict the trial to ordinary scales and small, resolved lamps. This
@@ -88,18 +88,24 @@ inline PoseRoots PlaceCpuPose(Lamp lamp, Event event, Mat3 pose, float azimuth, 
   // away from exponent limits. Every other scale retains the original solve.
   if (allow_native && scale >= 1e-8f && scale <= 1e8f &&
       (!sphere || (lamp.radius >= 1e-4f * scale && lamp.radius <= .02f * scale))) {
-    const auto roots =
-        sphere ? ClosePoseLampT<NativePoseMath>(SamplePoseLampT<NativePoseMath>(lamp, event, pose, disk, phi, height),
-                                                event, pose, azimuth) :
-                 ClosePoseGeometryT<NativePoseMath>({ lamp.center, {} }, event, pose, azimuth, 0, false, 0);
+    const auto chord = sphere ? SamplePoseLampT<NativePoseMath>(lamp, event, pose, disk, phi, height) : LampChord{};
+    const auto roots = sphere ?
+                           ClosePoseLampT<NativePoseMath>(chord, event, pose, azimuth) :
+                           ClosePoseGeometryT<NativePoseMath>({ lamp.center, {} }, event, pose, azimuth, 0, false, 0);
     if (ResolvedPose(roots, medium)) {
+      if (used_source) {
+        *used_source = sphere ? chord.point : LampPoint{ lamp.center, {} };
+      }
       return roots;
     }
   }
   // Retry the whole draw before publishing either root. Never combine a
   // speculative phase, point or importance factor with compensated closure.
-  return sphere ? ClosePoseLamp(SamplePoseLamp(lamp, event, pose, disk, phi, height), event, pose, azimuth) :
-                  ClosePose(lamp.center, event, pose, azimuth, 0);
+  const auto chord = sphere ? SamplePoseLamp(lamp, event, pose, disk, phi, height) : LampChord{};
+  if (used_source) {
+    *used_source = sphere ? chord.point : LampPoint{ lamp.center, {} };
+  }
+  return sphere ? ClosePoseLamp(chord, event, pose, azimuth) : ClosePose(lamp.center, event, pose, azimuth, 0);
 }
 }  // namespace lumice::divergent
 #endif

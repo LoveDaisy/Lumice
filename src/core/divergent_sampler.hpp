@@ -20,9 +20,14 @@ class DivergentEventSampler {
     std::array<divergent::Placement, 2 * kReuse> placements{};
     int count = 0;
   };
+  struct Provenance {
+    std::array<divergent::LampPoint, 2 * kReuse> sources{};
+    std::array<int, 2 * kReuse> reuse{};
+    std::array<int, 2 * kReuse> branch{};
+  };
   DivergentEventSampler(const LampParam& lamp, const AxisDistribution& axis);
   // Pose draws also use RandomNumberGenerator::GetInstance(); seed both streams for replay.
-  Samples Sample(divergent::Event event, RandomNumberGenerator& rng) const;
+  Samples Sample(divergent::Event event, RandomNumberGenerator& rng, Provenance* provenance = nullptr) const;
   bool HasBeam() const { return beam_.enabled; }
   divergent::Sampler Kind() const { return kind_; }
 
