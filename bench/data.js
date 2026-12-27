@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798381588083,
+  "lastUpdate": 1798381592231,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "8b3efc5486566437c473b9afa6c0bdeca6a0139e",
-          "message": "Merge pull request #810 from LoveDaisy/goal/make-the-manual-s-output-commands-runnable-as-wr\n\nMake the manual's output commands runnable as written",
-          "timestamp": "2026-12-18T11:39:59+08:00",
-          "tree_id": "3066ad2ab342e2f6cb09631f58ff24a273145c57",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/8b3efc5486566437c473b9afa6c0bdeca6a0139e"
-        },
-        "date": 1797565410963,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 927092.8,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1074893.7,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-V3\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1034465.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 576233.9,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "ccb472dddc80beab50c7fe7ee87e6d54df928d0a",
           "message": "Merge pull request #811 from LoveDaisy/goal/reconcile-the-manual-s-gui-chapters-with-the-shi\n\nReconcile the manual's GUI chapters with the shipped GUI",
           "timestamp": "2026-12-18T12:00:38+08:00",
@@ -9588,6 +9540,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 790574.8,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "deace04887b9b607d76a2338761e0c26e89a39f7",
+          "message": "Merge pull request #913 from LoveDaisy/goal/recover-direct-lamp-energy-in-crystal-mixtures\n\nRecover direct Lamp energy in crystal mixtures",
+          "timestamp": "2026-12-27T22:20:16+08:00",
+          "tree_id": "97174f3e0ef704f67f446266ac4f5e6db31bda17",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/deace04887b9b607d76a2338761e0c26e89a39f7"
+        },
+        "date": 1798381591770,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1711828,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1476427.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1361376.6,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 780760.1,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
