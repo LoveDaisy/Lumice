@@ -10,6 +10,9 @@ context is GalliumBoride/Lumice `feature/analyze-lines` at
 The current `MakeLampPlan` at `fbf009f5a76406d5045a583a437cd1b981dc5fa4`
 remains the geometry and proposal authority.
 
+Linked reductions, distance bins, spatial selections, uncertainty and query lifetimes
+are documented in [lamp-query.md](lamp-query.md).
+
 The entry point is `RunSelectedLamp` in `core/selected_lamp.hpp`. Pass the actual
 submitted frozen `SceneConfig`, the selected crystal id, representative literal,
 actual discovery read symmetry, capture identity and discovery generation. The
