@@ -110,12 +110,71 @@ The pose maps crystal body coordinates to world coordinates. Internal crystal
 dimensions use the simulator's normalized shape scale; do not interpret a body
 vertex offset as an independently specified physical crystal size in metres.
 
-`Replay(id)` starts from the saved actual entry point and incident direction,
-follows the saved literal through production `CrystalPlanes::Split` and
-`PropagateOne`, and returns at most 64 actual body-frame interface points.
-It allocates no heap storage and consumes no random numbers. `valid` checks the
-literal against the actual encountered polygons and final exit. No average pose,
-representative entry point or synthetic direct ray is substituted.
+`InspectSelectedLamp` in `core/selected_lamp_detail.hpp` takes a weak result
+owner, the producer's `{RunId,event_index}`, and the **submitting** capture id
+and discovery generation. It pins the immutable backing for the duration of the
+call. A replaced view can still inspect an explicitly retained old owner; an
+expired owner returns `kUnavailable`. Another run's id or an out-of-range index
+returns `kStaleIdentity`; mismatched capture/generation returns `kScopeMismatch`.
+These identities are not portable across process restarts or recreated runs.
+No caller-provided pose, crystal or representative word can override the record.
+`RecoverSelectedLampDetail` is the same operation for an already pinned result.
+
+A successful `SelectedLampDetail` owns bounded copies of the event, optical
+record, sampled geometry, original entry metadata and batch provenance. It
+includes the original observer, double world position/source, original incident
+and outgoing propagation directions, and the ordered body-frame crossings.
+Each crossing records the actual polygon index and literal label, outward normal,
+incident/outgoing direction, reflection/transmission choice and optical weights.
+It starts from the **saved sampled entry point**, follows the literal through
+production `CrystalPlanes::Split`/`PropagateOne`, and checks the result against
+the saved exit point, direction and weight. Pose orthogonality/handedness,
+incident/outgoing transforms, source closure, batch ownership and all encountered
+face intersections are checked with float-roundoff bounds scaled to their
+coordinates. `kInconsistent` means recovery could not certify these invariants;
+it is never repaired by a ray through the centre. This is a reconstruction of
+this producer's convex-crystal trace, not a general nonconvex path solver.
+
+`Replay(id)` delegates to the same recovery and returns its points, final
+direction and weight. There is one replay implementation. Aborted, overflowed
+or unsupported runs cannot produce a ready inspection, even if some earlier
+complete diagnostic blocks remain. Cancellation, missing data and inconsistencies
+publish no partial polyline. Ready detail is a self-contained value that survives
+backing eviction. It is not an independent sample or a new brightness estimator.
+
+World coordinates remain observer-relative in the original scene length unit:
+**X = O + b sky**, **L = X - a incident**, **outgoing = -sky**. The current engine
+fixes O = (0,0,0); document eye-height metadata is not an engine observer offset.
+Changing a viewing camera must not change these values or this identity. Moving
+the physical observer requires another solve. The source is the saved sampled
+`center + offset`, summed in double, rather than the reconstructed L expression.
+
+The body mesh and crossings use normalized simulator shape units, with body to
+world orientation `event.placement.pose`. No physical particle size in metres is
+specified by this model. A future drawing may use
+`X + drawing_scale * pose * body_point`, **explicitly labelling the chosen scale**
+in scene length units per normalized body unit. No default scale or metric
+crystal polyline is supplied here. The sampler places the optical event at X;
+adding a visible-size crystal cannot produce an exact finite-size L→entry→exit→O
+world path. Preserve the real internal path and the macroscopic L→X→O geometry
+as distinct model scales.
+
+Inspection performs direct event/optical/geometry lookups, binary search within
+one batch's original entry records, and at most 64 hits × 20 planes. It performs
+no RNG draws, heap allocation, whole-run scan, result cache or Simulator rerun.
+The returned value is fixed size (measure with `sizeof(SelectedLampDetail)`);
+per-call stack/caller-held values add to memory independently of retained backing.
+Cancellation is polled at entry, each hit and before publication; current plane
+work is bounded but scheduling latency is not a hard real-time guarantee.
+
+```cpp
+const lumice::SelectedLampScope scope{frozen_capture_id, frozen_generation};
+const auto detail = lumice::InspectSelectedLamp(result, picked_id, scope, &cancel);
+if (detail.status == lumice::SelectedLampDetailStatus::kReady) {
+  // detail.position/source/observer: original world units.
+  // detail.geometry/crossings: normalized body units; pose: body -> world.
+}
+```
 
 ## Bounds and publication
 

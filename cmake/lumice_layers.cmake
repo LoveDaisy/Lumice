@@ -298,6 +298,8 @@ set(LUMICE_LAYER_sim_FILES
   core/ray_allocation.hpp
   core/selected_lamp.cpp
   core/selected_lamp.hpp
+  core/selected_lamp_detail.cpp
+  core/selected_lamp_detail.hpp
   core/simulator.cpp
   core/simulator.hpp
   core/trace_ops.cpp
