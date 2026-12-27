@@ -181,6 +181,7 @@ class SelectedLampCollector {
   bool BeginReplication(size_t replication, uint32_t seed);
   void BeginBatch();
   void AbortBatch();
+  // Producer-thread poll: latches any observed cancellation, even after reset.
   bool StopRequested() const;
   std::shared_ptr<const SelectedLampResult> Finish();
   const SceneConfig& Scene() const;

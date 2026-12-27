@@ -1063,3 +1063,75 @@ TEST(SelectedLamp, CancellationBetweenLoopCheckAndReplicationAdmissionIsTerminal
     }
   }
 }
+
+TEST(SelectedLamp, ObservedCancellationPulseCannotBeClearedBeforePublication) {
+  const auto scene = Scene();
+  const auto request = Request();
+  std::atomic<bool> cancel{ false };
+  lumice::SelectedLampCollector collector(scene, request, &cancel);
+  collector.BeginReplication(0, request.seed);
+  collector.BeginBatch();
+  cancel = true;
+  EXPECT_TRUE(collector.StopRequested());
+  cancel = false;
+  EXPECT_TRUE(collector.StopRequested());
+  const auto result = collector.Finish();
+  EXPECT_EQ(result->Status(), lumice::SelectedLampStatus::kCancelled);
+  EXPECT_FALSE(result->HasEstimate());
+  EXPECT_EQ(result->BatchCount(), 0u);
+}
+
+TEST(SelectedLamp, CompleteResultsAfterCancellationPulsesExactlyMatchControl) {
+  auto scene = Scene();
+  scene.ms_[0].setting_.resize(1);
+  scene.light_source_.spectrum_ = std::vector<lumice::WlParam>{ { 550.2f, 1 } };
+  auto request = Request();
+  request.sampling = lumice::SelectedLampSampling::kOrdinary;
+  request.memory_bytes = 4 * 1024 * 1024;
+  const auto control = lumice::RunSelectedLamp(scene, request);
+  ASSERT_TRUE(control->HasEstimate());
+  ASSERT_GT(control->EventCount(), 0u);
+  size_t complete = 0, cancelled = 0;
+  for (int i = 0; i < 96; ++i) {
+    std::atomic<bool> cancel{ false }, start{ false };
+    std::thread pulse([&]() {
+      while (!start.load()) {
+        std::this_thread::yield();
+      }
+      std::this_thread::sleep_for(std::chrono::microseconds(100 + 18 * i));
+      cancel = true;
+      std::this_thread::sleep_for(std::chrono::microseconds(50));
+      cancel = false;
+    });
+    start = true;
+    const auto result = lumice::RunSelectedLamp(scene, request, &cancel);
+    pulse.join();
+    if (!result->HasEstimate()) {
+      ++cancelled;
+      EXPECT_EQ(result->Status(), lumice::SelectedLampStatus::kCancelled);
+      EXPECT_TRUE(std::isnan(result->EstimateY()));
+      continue;
+    }
+    ++complete;
+    EXPECT_EQ(result->EventCount(), control->EventCount()) << i;
+    EXPECT_EQ(result->OpticalCount(), control->OpticalCount()) << i;
+    EXPECT_DOUBLE_EQ(result->SumY(), control->SumY()) << i;
+    EXPECT_DOUBLE_EQ(result->Exposure(), control->Exposure()) << i;
+    for (size_t j = 0; j < std::min(result->EventCount(), control->EventCount()); ++j) {
+      const auto& a = result->EventAt(j);
+      const auto& b = control->EventAt(j);
+      EXPECT_EQ(a.placement.a, b.placement.a);
+      EXPECT_EQ(a.placement.b, b.placement.b);
+      EXPECT_EQ(a.placement.weight, b.placement.weight);
+      EXPECT_EQ(a.placement.sky.x, b.placement.sky.x);
+      EXPECT_EQ(a.placement.sky.y, b.placement.sky.y);
+      EXPECT_EQ(a.placement.sky.z, b.placement.sky.z);
+      EXPECT_EQ(a.y, b.y);
+    }
+  }
+  // Scheduling decides whether a 50us pulse overlaps a poll; the deterministic
+  // observation/reset test above guarantees that the latch itself is exercised.
+  EXPECT_EQ(complete + cancelled, 96u);
+  RecordProperty("complete_pulses", complete);
+  RecordProperty("cancelled_pulses", cancelled);
+}

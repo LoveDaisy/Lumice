@@ -491,8 +491,15 @@ void SelectedLampCollector::AbortBatch() {
   active_ = false;
 }
 bool SelectedLampCollector::StopRequested() const {
-  return sealed_ || result_->status_ != SelectedLampStatus::kComplete ||
-         (cancel_ && cancel_->load(std::memory_order_relaxed));
+  if (sealed_) {
+    return true;
+  }
+  // Every observation is terminal, including a pulse seen while Add suppresses
+  // a placement. Clearing the owner's flag cannot make that batch complete.
+  if (result_->status_ == SelectedLampStatus::kComplete && cancel_ && cancel_->load(std::memory_order_relaxed)) {
+    result_->status_ = SelectedLampStatus::kCancelled;
+  }
+  return result_->status_ != SelectedLampStatus::kComplete;
 }
 std::shared_ptr<const SelectedLampResult> SelectedLampCollector::Finish() {
   RequireWritable();

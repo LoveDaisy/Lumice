@@ -148,8 +148,12 @@ evidence. The **whole run** then has no valid estimator: `HasEstimate()` is fals
 `EstimateY()` and `ReplicationY()` return NaN. This prevents outcome-dependent
 capacity stopping from masquerading as an unbiased estimate. `SumY()` and
 `Exposure()` on such a result describe only its retained diagnostic blocks.
-Cancellation is checked between geometry chunks and hits; allocation and the
-currently executing placement are not preempted. Publication transfers sole
+Cancellation is checked between geometry chunks and hits and when collecting
+placements; allocation and the currently executing placement are not preempted.
+Every observed cancellation is latched on the producer thread. Clearing the
+external flag cannot revive a run or commit a wavelength with suppressed events.
+A pulse missed by every poll leaves the complete fixed-seed result unchanged.
+Publication transfers sole
 ownership and seals the collector; no partially built generation is published.
 Aborting an active batch is terminal; restart requires a new collector.
 The collector is neither copyable nor movable. It uniquely owns writable storage
