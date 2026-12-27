@@ -1332,6 +1332,134 @@ TEST(AnalyzeCapi, GrazingContoursAreOptInOwnedAndCancellable) {
   EXPECT_TRUE(exit);
 }
 
+Path JointGrazingPath() {
+  auto crystal = Prism();
+  crystal.kind = 1;
+  crystal.upper_h = crystal.lower_h = .25;
+  crystal.upper_wedge_deg = 28;
+  crystal.lower_wedge_deg = std::atan(1 / std::sqrt(kN * kN - 1)) * 180 / kPi;
+  const int faces[] = { 1, 23, 6 };
+  LUMICE_AnalyzePath* raw_path = nullptr;
+  EXPECT_EQ(LUMICE_AnalyzePathCreate(&crystal, faces, 3, kN, &raw_path), LUMICE_OK);
+  return Path(raw_path);
+}
+
+TEST(AnalyzeCapi, GrazingUnresolvedCountsRefinedAdmissionsOnce) {
+  auto path = JointGrazingPath();
+  auto m = BoundaryManifold(4, 0);
+  m.axes[1].periodic = 0;
+  m.axes[1].min_val = (90 - 1e-6) * kPi / 180;
+  m.axes[1].max_val = (90 + 1e-6) * kPi / 180;
+  const double sun[] = { 0, 0, 1 };
+  LUMICE_AnalyzeBoundaryOptions options{};
+  ASSERT_EQ(LUMICE_AnalyzeBoundaryDefaults(&options), LUMICE_OK);
+  options.max_step = 10;  // One midpoint per mesh edge, without further subdivision.
+  for (int grid_n : { 3, 4, 5, 12 }) {
+    SCOPED_TRACE(grid_n);
+    options.grid_n = grid_n;
+    LUMICE_AnalyzeResult* raw = nullptr;
+    const auto error = LUMICE_AnalyzeTraceGrazingBoundariesControlled(path.get(), sun, &m, &options, nullptr, &raw);
+    Result result(raw);
+    EXPECT_EQ(error, LUMICE_OK);
+    LUMICE_AnalyzeBoundaryTrace info{};
+    if (LUMICE_AnalyzeGetBoundaryTrace(result.get(), &info) != LUMICE_OK) {
+      ADD_FAILURE() << "Missing boundary trace";
+      continue;
+    }
+    EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+    EXPECT_EQ(info.piece_count, 0);
+    // The equator crosses two triangle edges per periodic column for even n,
+    // one for odd n (aligned vertices). Each edge adds one refined midpoint.
+    // All these distinct sites have a quadratic witness below the roundoff
+    // floor. The repeated origin and clipping's previous sample add no sites.
+    const int sites = 2 * grid_n * (grid_n % 2 == 0 ? 2 : 1);
+    EXPECT_EQ(info.coverage.unresolved_cells, sites);
+    EXPECT_EQ(info.coverage.failed_projections, 0);
+    EXPECT_EQ(info.coverage.corridor_evaluations, 0);
+    EXPECT_EQ(info.coverage.globally_complete, 0);
+  }
+  // Every raw edge fails refinement here. The loop origin is also the last
+  // restarted prefix, so its unresolved admission must survive branch splits.
+  LUMICE_AnalyzeBoundaryOptions split = options;
+  split.grid_n = 12;
+  split.max_step = .5 * kPi / 180;
+  split.max_refinement = 0;
+  LUMICE_AnalyzeResult* split_raw = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeTraceGrazingBoundariesControlled(path.get(), sun, &m, &split, nullptr, &split_raw),
+            LUMICE_OK);
+  Result split_result(split_raw);
+  LUMICE_AnalyzeBoundaryTrace split_info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryTrace(split_result.get(), &split_info), LUMICE_OK);
+  EXPECT_EQ(split_info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+  EXPECT_EQ(split_info.piece_count, 0);
+  EXPECT_EQ(split_info.coverage.unresolved_cells, 24);
+  EXPECT_EQ(split_info.coverage.failed_projections, 24);
+  // An open chart much narrower than q_tolerance still has distinct sites.
+  // Its two edges and three roots give five admissions, with no loop seam.
+  m.axes[0].periodic = 0;
+  m.axes[0].min_val = .3;
+  m.axes[0].max_val = .3 + 1e-10;
+  options.grid_n = 3;
+  LUMICE_AnalyzeResult* open_raw = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeTraceGrazingBoundariesControlled(path.get(), sun, &m, &options, nullptr, &open_raw),
+            LUMICE_OK);
+  Result open(open_raw);
+  LUMICE_AnalyzeBoundaryTrace open_info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryTrace(open.get(), &open_info), LUMICE_OK);
+  EXPECT_EQ(open_info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+  EXPECT_EQ(open_info.piece_count, 0);
+  EXPECT_EQ(open_info.coverage.unresolved_cells, 5);
+}
+
+TEST(AnalyzeCapi, GrazingAdmissionReuseCompletesAConstrainedBudget) {
+  auto path = JointGrazingPath();
+  auto m = BoundaryManifold(4, 0);
+  m.axes[1].periodic = 0;
+  const double sun[] = { 0, 0, 1 };
+  LUMICE_AnalyzeBoundaryOptions options{};
+  // A resolved joint side needs three shrinking witnesses at each site.
+  // Reusing their decisions leaves enough budget to emit the entire circle.
+  ASSERT_EQ(LUMICE_AnalyzeBoundaryDefaults(&options), LUMICE_OK);
+  options.grid_n = 12;
+  m.axes[1].min_val = 0;
+  m.axes[1].max_val = kPi;
+  Result traces[2];
+  for (int i = 0; i < 2; ++i) {
+    options.max_evaluations = i == 0 ? 20000 : 1000000;
+    LUMICE_AnalyzeResult* raw = nullptr;
+    EXPECT_EQ(LUMICE_AnalyzeTraceGrazingBoundariesControlled(path.get(), sun, &m, &options, nullptr, &raw), LUMICE_OK);
+    traces[i].reset(raw);
+  }
+  LUMICE_AnalyzeBoundaryTrace limited{}, full{};
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryTrace(traces[0].get(), &limited), LUMICE_OK);
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryTrace(traces[1].get(), &full), LUMICE_OK);
+  ASSERT_EQ(limited.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+  EXPECT_EQ(limited.coverage.evaluations, full.coverage.evaluations);
+  EXPECT_LT(limited.coverage.evaluations, 20000);
+  EXPECT_EQ(limited.coverage.unresolved_cells, 0);
+  ASSERT_EQ(limited.piece_count, 1);
+  ASSERT_EQ(full.piece_count, 1);
+  LUMICE_AnalyzeBoundaryArc a{}, b{};
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryArc(traces[0].get(), 0, &a), LUMICE_OK);
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryArc(traces[1].get(), 0, &b), LUMICE_OK);
+  EXPECT_EQ(a.ends[0], LUMICE_ANALYZE_BOUNDARY_CLOSED);
+  EXPECT_EQ(a.ends[1], LUMICE_ANALYZE_BOUNDARY_CLOSED);
+  EXPECT_EQ(a.branch, b.branch);
+  ASSERT_EQ(a.node_count, b.node_count);
+  for (int j = 0; j < a.node_count; ++j) {
+    const auto& x = a.nodes[j];
+    const auto& y = b.nodes[j];
+    EXPECT_DOUBLE_EQ(x.q[0], y.q[0]);
+    EXPECT_DOUBLE_EQ(x.q[1], y.q[1]);
+    EXPECT_DOUBLE_EQ(x.residual, y.residual);
+    EXPECT_DOUBLE_EQ(x.geometry.arclength, y.geometry.arclength);
+    EXPECT_TRUE(std::equal(x.geometry.param, x.geometry.param + 3, y.geometry.param));
+    EXPECT_TRUE(std::equal(x.geometry.pose, x.geometry.pose + 9, y.geometry.pose));
+    EXPECT_TRUE(std::equal(x.geometry.u, x.geometry.u + 3, y.geometry.u));
+    EXPECT_TRUE(std::equal(x.geometry.sky, x.geometry.sky + 3, y.geometry.sky));
+  }
+}
+
 TEST(AnalyzeCapi, GrazingValidityBudgetsKindsAndStableNestedViews) {
   static_assert(LUMICE_ANALYZE_MAX_FACES == 64);
   static_assert(LUMICE_ANALYZE_CORRIDOR_WALL == 0 && LUMICE_ANALYZE_INTERNAL_TIR == 1);

@@ -379,8 +379,25 @@ pose, u, sky and arclength. Corridor margin and sky Jacobian are unavailable
 These geometry samples carry no flux or TIR profile. Check coverage even
 when the status is SAMPLED. The finite search can miss subcell components.
 Joint gate witnesses use the available inward chart distance. If roundoff
-prevents resolving a strict feasible side, coverage.unresolved_cells increases;
-an empty trace with unresolved cells does not establish an infeasible limit.
+prevents resolving a strict feasible side, `coverage.unresolved_cells` increases;
+an empty trace with unresolved evidence does not establish an infeasible limit.
+
+Boundary coverage counters measure work and uncertainty, not a fraction of the mesh:
+`evaluations` counts charged scalar/optical samples and derivative sweeps, including
+root corrections, refinement, clipping and joint-side witnesses. `corridor_evaluations`
+counts overlap-margin solves (zero for grazing). `unresolved_cells` retains its ABI
+name but counts unresolved mesh tests (triangles or ambiguous quadrilaterals, per
+feature) **plus** unresolved refined admission sites, including clipping probes.
+Each grazing site's decision is reused for its feature through loop search,
+rotation, clipping and branch splits; the topological loop's repeated origin
+adds no admission. Separately evaluated refinement sites and different features
+remain separate even if their coordinates coincide. Thus unresolved counts can
+exceed the number of grid cells; they are neither unique mesh-cell/Q-coordinate
+counts nor a coverage percentage.
+`degenerate_cells` counts per-feature degenerate triangle tests;
+`failed_projections` counts failed root/refinement/node constructions. These are
+sampled diagnostics, and `globally_complete` remains zero. BUDGET, CANCELLED and
+DEADLINE retain their meanings even when some admission decisions are reused.
 
 ### Retained capability version history
 

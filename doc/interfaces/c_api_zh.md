@@ -268,7 +268,17 @@ ProfileDefaults 的选项控制上下文校验、掠射提示及相对秩判据�
 走廊余量和天空雅可比为 NaN，regular 为假，不使用导数和侧探针字段。
 这些点仅供几何参考，无亮度或 TIR Profile。有限采样可能漏掉小环和相切点，需查看覆盖统计。
 联合 gate 的可行侧探测使用向内方向的可用角距离。舍入误差使严格可行侧无法解析时，
-coverage.unresolved_cells 会增加；带未解析单元的空结果不代表掠射极限不可行。
+`coverage.unresolved_cells` 会增加；带未解析证据的空结果不代表掠射极限不可行。
+
+边界覆盖计数衡量工作量和不确定性，不能用来计算网格覆盖率。
+`evaluations` 统计实际计费的标量／光学采样和导数求值，包括根校正、细分、裁剪及联合可行侧 witness。
+`corridor_evaluations` 统计走廊重叠余量求解次数（掠射查询为零）。
+`unresolved_cells` 保留既有 ABI 字段名，统计各 feature 的未解析网格判定
+（三角形或有连接歧义的四边形），再加上未解析的细化 admission 点，包括裁剪探针。
+同一 feature 内，掠射点的判定在闭环搜索、旋转、裁剪及分支拆分之间复用；拓扑闭环的重复起点不新增 admission。
+独立求值的细化点及不同 feature 即使坐标重合也分别计数。因此未解析数可大于网格单元数，既不是唯一网格单元／Q 坐标数，也不是覆盖百分比。
+`degenerate_cells` 统计各 feature 的退化三角形判定次数，`failed_projections` 统计失败的根／细分／节点构造次数。
+这些只是采样诊断，`globally_complete` 始终为零。复用 admission 判定仍保留 BUDGET、CANCELLED 和 DEADLINE 状态的含义。
 
 ### 留存能力的版本记录
 

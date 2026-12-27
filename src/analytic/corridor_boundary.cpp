@@ -3,6 +3,7 @@
 #include <array>
 #include <map>
 #include <set>
+#include <unordered_map>
 #include <utility>
 
 #include "analytic/caustic_internal.hpp"
@@ -16,6 +17,7 @@ using caustic_detail::WrapAxis;
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 
 struct Sample {
+  int admission_id = -1;
   double q[2]{};
   double u[3]{};
   double g = kNan;
@@ -86,6 +88,7 @@ class Tracer {
       return s;
     }
     ++output_.coverage.evaluations;
+    s.admission_id = next_sample_id_++;
     double param[3];
     for (int i = 0; i < 3; ++i) {
       param[i] = manifold_.axes[i].value;
@@ -320,6 +323,24 @@ class Tracer {
   }
 
   bool Admitted(const Sample& s, int feature) {
+    if (!grazing_) {
+      return ComputeAdmission(s, feature);
+    }
+    if (!Running() || !s.available) {
+      return false;
+    }
+    const auto found = admissions_.find(s.admission_id);
+    if (found != admissions_.end()) {
+      return found->second;
+    }
+    const bool inside = ComputeAdmission(s, feature);
+    if (Running()) {
+      admissions_.emplace(s.admission_id, inside);
+    }
+    return inside;
+  }
+
+  bool ComputeAdmission(const Sample& s, int feature) {
     if (grazing_) {
       // For n>1 the entry Snell discriminant is positive. On a certified slab
       // exit is the inverse of entry; their grazing loci coincide.
@@ -645,13 +666,21 @@ class Tracer {
 
   void EmitClipped(const std::vector<Sample>& fine, int feature, int branch, BoundaryEnd start, BoundaryEnd end) {
     std::vector<Sample> piece;
+    bool previous_inside = false;
     for (size_t i = 0; i < fine.size() && Running(); ++i) {
       const auto& s = fine[i];
       const bool inside = Admitted(s, feature);
-      if (i > 0 && inside != Admitted(fine[i - 1], feature)) {
+      if (!Running()) {
+        break;
+      }
+      if (i > 0 && inside != previous_inside) {
         Sample endpoint;
         const bool ok =
             inside ? ClipEnd(s, fine[i - 1], feature, &endpoint) : ClipEnd(fine[i - 1], s, feature, &endpoint);
+        if (!Running()) {
+          Publish(piece, feature, branch, start, Halt());
+          return;
+        }
         const auto why = Rejection(inside ? fine[i - 1] : s, feature);
         if (!inside) {
           if (ok) {
@@ -669,6 +698,7 @@ class Tracer {
       if (inside) {
         piece.push_back(s);
       }
+      previous_inside = inside;
     }
     Publish(piece, feature, branch, start, Running() ? end : Halt());
   }
@@ -694,6 +724,12 @@ class Tracer {
     const int features = grazing_ ? (exact_slab_ ? 1 : 2) : field_.SlotCount() - 1;
     for (int i_feature = 0; i_feature < features && Running(); ++i_feature) {
       const int feature = grazing_ && i_feature == 1 ? field_.SlotCount() - 1 : i_feature;
+      // A copied root keeps its identity across rotation, the loop seam and
+      // failed-refinement splits. New evaluations always get new identities,
+      // even at nearby/equal Q. Different features never share decisions.
+      // The cache lives for one feature of one query; its entries are bounded
+      // by the evaluated samples, hence by max_evaluations. No spatial merging.
+      admissions_.clear();
       std::vector<Vertex> vertices;
       std::vector<Edge> edges;
       std::map<std::pair<int, int>, int> roots;
@@ -845,6 +881,8 @@ class Tracer {
   bool exact_slab_ = false;
   bool opposed_gates_ = false;
   int axes_[3]{};
+  int next_sample_id_ = 0;
+  std::unordered_map<int, bool> admissions_;
 };
 
 BoundaryTrace TraceBoundaries(const FaceNormalTable& normals, const FacePolygonTable& polygons, const int* slots,
