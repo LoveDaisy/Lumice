@@ -573,7 +573,10 @@ class Outline {
           gap = std::asin(std::min(1.0, std::fabs(height)));
         }
       }
-      if (gap < kSameLine) {
+      // Seed capture is coarse; deleting an interval requires near-coincident
+      // body arcs. Nearby contours can have different admissible placements.
+      const double tolerance = tangent == nullptr ? kSameLine : 1e-8;
+      if (gap < tolerance) {
         if (tangent == nullptr) {
           return true;
         }

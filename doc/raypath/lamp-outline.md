@@ -223,7 +223,10 @@ carry ownership before placement. Both endpoints and three interior body
 positions must match one previous curve with the same field-oriented tangent
 before that interval is suppressed. This tangent is independent of walking direction;
 opposite domain sides remain distinct even when their arcs are nearby. The same spherical-arc distance ruler is
-used for seed coverage and interval comparison. Unmatched intervals, including
+used for seed coverage and interval comparison, with conservative 1e-8 rad
+position agreement for interval deletion versus 2e-4 rad seed capture. Seed
+proximity alone cannot justify deleting a nearby, physically different contour.
+Unmatched intervals, including
 novel ends of a partially overlapping walk, remain. Drawing lifts the pen across
 owned intervals, so it cannot bridge across the removed stretch. Vertical sides
 and algebraic distance roots are expanded afterwards; neither sky proximity nor
