@@ -189,3 +189,15 @@ still apply; this identity is not a global completeness certificate.
 The separate nonzero-height distance quadratic still has a limitation when a
 vertical projection is exactly zero and normalized h^2 underflows. That branch
 is distinct from the equal-height slab covector and is not changed here.
+
+When the spin axis a equals +/-n, the boundary envelope has
+its transverse vertical perpendicular to u's transverse part: K is parallel
+to that part and projecting K cross (M tangent) transverse to a preserves
+this perpendicularity. Therefore s=cosine*(a.u) and z=-s, without cancellation
+of two order-one transverse products. Envelope placement uses these identities
+only on this exact axis match, never for corners or approximate axis matches.
+For h=0 and nonzero s the unique physical root is k=1 for either sign of s;
+for s=0 the distance equation is a continuum. Both FMA paths now evaluate the
+same small product, rather than independent noisy transverse dot products.
+The existing unresolved floor still omits ill-conditioned tiny projections;
+it no longer divides unrelated rounding residuals or recursively traces their sky jitter.

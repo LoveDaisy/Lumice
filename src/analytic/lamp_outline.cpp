@@ -644,7 +644,7 @@ class Outline {
   // Finds the crystal on the sight line. In units of the way from lamp to crystal, the lamp is at
   // u + k v from the eye, and that has to come out at the lamp's altitude: a quadratic for k.
   // `signs` changes wherever a solution can appear or be lost: two of them meet, or k is 0 or infinite.
-  bool Place(const Reading& at, const double e[3], int root, LampNode* out, int* signs) {
+  bool Place(const Reading& at, const double e[3], int root, LampNode* out, int* signs, bool envelope = false) {
     if (!Running()) {
       return false;
     }
@@ -652,8 +652,22 @@ class Outline {
     if (!at.open || !(at.overlap > 0)) {
       return false;
     }
-    const double s = Dot3(e, at.u);
+    double s = Dot3(e, at.u);
     double z = Dot3(e, at.v);
+    if (envelope && exact_slab_ && last_ == 2 && law_.spins) {
+      const double* normal = normals_.normal[slots_[1]];
+      bool same = true, opposite = true;
+      for (int i = 0; i < 3; ++i) {
+        same = same && law_.axis[i] == normal[i];
+        opposite = opposite && law_.axis[i] == -normal[i];
+      }
+      if (same || opposite) {
+        // K is parallel to u transverse to the spin axis. The envelope
+        // vertical's transverse part is perpendicular to u, exactly.
+        s = law_.cosine * Dot3(law_.axis, at.u);
+        z = -s;
+      }
+    }
     // For v=M u, M^T e=e makes s=z algebraically. At equal height there
     // is no isolated positive k: s(1+k)=0. Never divide roundoff by roundoff.
     if (fixed_verticals_) {
@@ -769,7 +783,7 @@ class Outline {
         };
         const auto show = [&](const Node& n, LampNode* out, int* signs) {
           double e[3];
-          return Admitted(f, n) && Vertical(f, n, side, e) && Place(n.at, e, root, out, signs);
+          return Admitted(f, n) && Vertical(f, n, side, e) && Place(n.at, e, root, out, signs, true);
         };
         for (size_t k = 1; k < curve.nodes.size() && Running(); ++k) {
           Draw(curve.nodes[k - 1], curve.nodes[k], halve, show, 0);
