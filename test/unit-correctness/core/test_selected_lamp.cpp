@@ -1145,6 +1145,85 @@ TEST(SelectedLamp, ExceptionAfterACompleteWavelengthTerminatesTheReplication) {
   EXPECT_EQ(result->EventCount(), result->BatchAt(0).event_count);
 }
 
+TEST(SimulatorSeededReplay, OrdinaryLampReplaysAfterGaussianHistoryOnTheSameThread) {
+  auto& tls = lumice::RandomNumberGenerator::GetInstance();
+  struct RestoreTls {
+    lumice::RandomNumberGenerator saved = lumice::RandomNumberGenerator::GetInstance();
+    ~RestoreTls() { lumice::RandomNumberGenerator::GetInstance() = saved; }
+  } restore;
+  auto scene = Scene();
+  scene.ms_[0].setting_.resize(1);
+  auto& axis = scene.ms_[0].setting_[0].crystal_.axis_;
+  axis.latitude_dist = { lumice::DistributionType::kNoRandom, 0, 0 };
+  axis.roll_dist = { lumice::DistributionType::kGaussian, 0, 20 };
+  scene.light_source_.spectrum_ = std::vector<lumice::WlParam>{ { 550.2f, 1 } };
+  // Drive ordinary Render and chain-recording analysis, without a selected collector.
+  // Calling Run synchronously keeps the deliberately dirty TLS on the actual worker.
+  for (bool analysis : { false, true }) {
+    auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
+    auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
+    lumice::Simulator simulator(input, output, 73);
+    simulator.SetPreferredBackend(lumice::BackendKind::kCpu);
+    simulator.SetAnalysisChainId(analysis, 0);
+    const auto run = [&] {
+      lumice::SimBatch batch;
+      batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
+      batch.generation_ = 31;
+      batch.ray_num_ = 65;
+      input->Emplace(std::move(batch));
+      input->Emplace(lumice::SimBatch{});
+      simulator.Run();
+      return output->Get();
+    };
+    tls = lumice::RandomNumberGenerator(73);
+    const auto cold = run();
+    if (cold.outgoing_w_.empty()) {
+      ADD_FAILURE() << "ordinary Lamp cold run produced no contributions; analysis=" << analysis;
+      continue;
+    }
+    // Persist a same-build cold-run fingerprint for before/after verification.
+    uint64_t fingerprint = 14695981039346656037ull;
+    for (const auto* values : { &cold.outgoing_d_, &cold.outgoing_w_ }) {
+      for (float value : *values) {
+        uint32_t bits;
+        std::memcpy(&bits, &value, sizeof(bits));
+        fingerprint = (fingerprint ^ bits) * 1099511628211ull;
+      }
+    }
+    RecordProperty(analysis ? "cold_analysis" : "cold_render", std::to_string(fingerprint));
+    for (int history : { 1, 2 }) {
+      SCOPED_TRACE(::testing::Message() << "analysis=" << analysis << " history=" << history);
+      tls = lumice::RandomNumberGenerator(917);
+      for (int i = 0; i < history; ++i) {
+        (void)tls.GetGaussian();
+      }
+      const auto replay = run();
+      EXPECT_EQ(replay.root_ray_count_, cold.root_ray_count_);
+      EXPECT_EQ(replay.ray_seg_count_, cold.ray_seg_count_);
+      EXPECT_EQ(replay.emitted_energy_, cold.emitted_energy_);
+      EXPECT_EQ(replay.curr_wl_, cold.curr_wl_);
+      EXPECT_EQ(replay.outgoing_d_, cold.outgoing_d_);
+      EXPECT_EQ(replay.outgoing_w_, cold.outgoing_w_);
+      EXPECT_EQ(replay.outgoing_component_, cold.outgoing_component_);
+      EXPECT_EQ(replay.stochastic_orientation_sample_count_, cold.stochastic_orientation_sample_count_);
+      EXPECT_TRUE(output->Empty());
+    }
+    simulator.SetContinuationIndex(1);
+    const auto continued = run();
+    EXPECT_NE(continued.outgoing_d_, cold.outgoing_d_);
+    simulator.SetContinuationIndex(1);
+    const auto continued_replay = run();
+    EXPECT_EQ(continued_replay.outgoing_d_, continued.outgoing_d_);
+    EXPECT_EQ(continued_replay.outgoing_w_, continued.outgoing_w_);
+    simulator.SetContinuationIndex(2);
+    EXPECT_NE(run().outgoing_d_, continued.outgoing_d_);
+    // The continuation index is one-shot; the next ordinary Run replays the base seed.
+    const auto plain = run();
+    EXPECT_EQ(plain.outgoing_d_, cold.outgoing_d_);
+    EXPECT_EQ(plain.outgoing_w_, cold.outgoing_w_);
+  }
+}
+
 TEST(SelectedLamp, GaussianCaptureIgnoresCachedTlsSamplesAndRestoresCallerState) {
   auto& tls = lumice::RandomNumberGenerator::GetInstance();
   struct RestoreTls {
@@ -1163,11 +1242,14 @@ TEST(SelectedLamp, GaussianCaptureIgnoresCachedTlsSamplesAndRestoresCallerState)
   ASSERT_TRUE(clean->HasEstimate());
   ASSERT_GT(clean->EventCount(), 0u);
   tls = lumice::RandomNumberGenerator(917);
-  (void)tls.GetGaussian();  // Leave a cached variate in the standard adapter.
+  (void)tls.GetGaussian();  // Leave a cached variate in the standard adapter when it caches pairs.
+  (void)tls.GetEntryBits();
   auto expected_tls = tls;
   const auto dirty = lumice::RunSelectedLamp(scene, request);
   EXPECT_EQ(tls.GetGaussian(), expected_tls.GetGaussian());
   EXPECT_EQ(tls.GetUniform(), expected_tls.GetUniform());
+  EXPECT_EQ(tls.GetRawBits(), expected_tls.GetRawBits());
+  EXPECT_EQ(tls.GetEntryBits(), expected_tls.GetEntryBits());
   EXPECT_TRUE(dirty->HasEstimate());
   ASSERT_EQ(dirty->EventCount(), clean->EventCount());
   EXPECT_DOUBLE_EQ(dirty->SumY(), clean->SumY());

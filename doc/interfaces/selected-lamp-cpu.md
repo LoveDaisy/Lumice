@@ -88,6 +88,11 @@ correlated. Placements sharing an optical index are reused observations;
 `reuse` and `branch` retain their placement provenance. Neither placement count
 nor successful-root count is an independent sample size. Fixed-seed exact replay
 is local to the same platform, standard library, ISA and backend.
+Each selected replication starts fresh worker and thread-local RNG adapters in distinct
+seed domains, and restores the caller's complete thread-local state on exit, including any
+saved Gaussian and entry-engine state. Shared host RNG reset/reseed also clears adapter
+state, so ordinary fixed-seed Render and analysis replay does not depend on earlier Gaussian
+sampling. This does not change the selected-run save/restore or seed derivation.
 Each replication is consumed by exactly one uninterrupted `Simulator::Run`.
 An early return, stop or exception invalidates that replication and the whole
 estimate; another Simulator or a restarted Run cannot supply the missing blocks.

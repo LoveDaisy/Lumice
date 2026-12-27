@@ -122,6 +122,8 @@ TEST(SampleTransform, ProductionDrawScheduleMatchesExplicitReplay) {
                                       ns::DistributionType::kGaussian, ns::DistributionType::kGaussianLegacy,
                                       ns::DistributionType::kZigzag,   ns::DistributionType::kLaplacian };
   auto& production = ns::RandomNumberGenerator::GetInstance();
+  production = ns::RandomNumberGenerator(917);
+  (void)production.GetGaussian();  // Deliberately contaminate this thread before reseeding.
   production.SetSeed(9873);
   ns::RandomNumberGenerator replay(9873);
   for (auto type : types) {
@@ -152,6 +154,39 @@ TEST(SampleTransform, ProductionDrawScheduleMatchesExplicitReplay) {
     }
   }
   EXPECT_EQ(production.GetUniform(), replay.GetUniform());
+}
+
+TEST(SampleTransform, ReseededGaussianPosesMatchFreshSampling) {
+  // Gaussian azimuth/roll and legacy Gaussian latitude reach the host normal
+  // adapter; current Gaussian latitude instead uses the inverse-CDF LUT.
+  for (auto latitude_type : { ns::DistributionType::kGaussian, ns::DistributionType::kGaussianLegacy }) {
+    ns::AxisDistribution axis;
+    axis.latitude_dist = { latitude_type, 80.f, 20.f };
+    axis.azimuth_dist = { ns::DistributionType::kGaussian, 0.f, 30.f };
+    axis.roll_dist = { ns::DistributionType::kGaussian, 0.f, 15.f };
+    const auto* lut = ns::GetSharedLatLut(axis.latitude_dist);
+    for (int history : { 0, 1, 2, 3 }) {
+      SCOPED_TRACE(::testing::Message() << "latitude_type=" << int(latitude_type) << " history=" << history);
+      ns::RandomNumberGenerator reused(917), fresh(73);
+      for (int i = 0; i < history; ++i) {
+        (void)reused.GetGaussian();
+      }
+      reused.SetSeed(73);
+      for (int i = 0; i < 3; ++i) {
+        float actual[3], expected[3];
+        bool actual_flip = false, expected_flip = false;
+        ns::RandomSampler::SampleSphericalPointsSph(axis, actual, 1, lut, &actual_flip, reused);
+        ns::RandomSampler::SampleSphericalPointsSph(axis, expected, 1, lut, &expected_flip, fresh);
+        for (int j = 0; j < 3; ++j) {
+          EXPECT_EQ(FloatBits(actual[j]), FloatBits(expected[j]));
+        }
+        EXPECT_EQ(actual_flip, expected_flip);
+      }
+      EXPECT_EQ(reused.GetRawBits(), fresh.GetRawBits());
+      EXPECT_EQ(reused.GetUniform(), fresh.GetUniform());
+      EXPECT_EQ(reused.GetEntryBits(), fresh.GetEntryBits());
+    }
+  }
 }
 
 TEST(SampleTransform, SphereAndFiniteCapKeepTwoDrawsEvenAtZeroRadius) {

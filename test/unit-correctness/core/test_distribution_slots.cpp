@@ -37,10 +37,8 @@
 // single toolchain, where bit-equality is a meaningful claim. That experiment belongs to the
 // refactor, not to the permanent test suite.
 //
-// Why a locally constructed generator and not RandomNumberGenerator::GetInstance(): SetSeed()
-// reseeds the Mersenne twister but does NOT reset gauss_dist_, whose std::normal_distribution
-// caches a second Box-Muller value. On the shared instance the Gaussian rows would therefore
-// depend on whatever ran before in the same binary. A fresh local generator is order-independent.
+// Local generators keep these formula checks independent of shared sampling history.
+// Reset/reseed replay, including stateful standard-library adapters, is checked below.
 //
 // The distributions are built with positional aggregate initialization
 // (`Distribution{ type, anchor, spread }`) on purpose: the slot order is stable across the
@@ -179,5 +177,75 @@ TEST(DistributionSlots, AnchorAndSpreadSlotsAreNotSwapped) {
   Distribution gauss{ DistributionType::kGaussian, 33.0f, 0.0f };
   for (int i = 0; i < 64; i++) {
     EXPECT_FLOAT_EQ(rng.Get(gauss), 33.0f);
+  }
+}
+
+namespace {
+// Compare Gaussian values through the same production TU: test targets can use
+// different ISA/contraction flags. Independent standard adapters check the draw
+// clock without assuming a Gaussian algorithm or a cached pair.
+void ExpectStandardStream(lumice::RandomNumberGenerator& rng, lumice::RandomNumberGenerator& fresh,
+                          std::mt19937& engine, std::normal_distribution<float>& normal,
+                          std::uniform_real_distribution<float>& uniform, std::mt19937& entry) {
+  for (int i = 0; i < 7; ++i) {
+    SCOPED_TRACE(i);
+    (void)normal(engine);
+    EXPECT_EQ(FloatBits(rng.GetGaussian()), FloatBits(fresh.GetGaussian()));
+    const auto raw = engine();
+    EXPECT_EQ(rng.GetRawBits(), raw);
+    EXPECT_EQ(fresh.GetRawBits(), raw);
+    const auto unit = FloatBits(uniform(engine));
+    EXPECT_EQ(FloatBits(rng.GetUniform()), unit);
+    EXPECT_EQ(FloatBits(fresh.GetUniform()), unit);
+    const auto entry_bits = entry();
+    EXPECT_EQ(rng.GetEntryBits(), entry_bits);
+    EXPECT_EQ(fresh.GetEntryBits(), entry_bits);
+  }
+}
+}  // namespace
+
+TEST(RandomReplay, FreshAndUnresetStreamsMatchStandardLibrary) {
+  for (uint32_t seed : { 0u, 73u, 917u }) {
+    SCOPED_TRACE(seed);
+    lumice::RandomNumberGenerator rng(seed), fresh(seed);
+    std::mt19937 engine(seed);
+    std::normal_distribution<float> normal;
+    std::uniform_real_distribution<float> uniform;
+    std::seed_seq entry_seed{ seed, 0x4cf5ad43u };
+    std::mt19937 entry(entry_seed);
+    ExpectStandardStream(rng, fresh, engine, normal, uniform, entry);
+    // Continue with the same adapters, including any saved Gaussian.
+    ExpectStandardStream(rng, fresh, engine, normal, uniform, entry);
+  }
+}
+
+TEST(RandomReplay, ResetAndSetSeedDiscardPriorAdapterHistory) {
+  for (int history : { 0, 1, 2, 3, 4 }) {
+    for (int operation : { 0, 1, 2 }) {
+      for (uint32_t original_seed : { 0u, 73u }) {
+        SCOPED_TRACE(::testing::Message()
+                     << "history=" << history << " operation=" << operation << " original_seed=" << original_seed);
+        lumice::RandomNumberGenerator rng(original_seed);
+        for (int i = 0; i < history; ++i) {
+          (void)rng.GetGaussian();
+        }
+        (void)rng.GetRawBits();
+        (void)rng.GetUniform();
+        (void)rng.GetEntryBits();  // Exercise the lazily initialized entry engine too.
+        const uint32_t seed = operation == 2 ? 917u : original_seed;
+        if (operation == 0) {
+          rng.Reset();
+        } else {
+          rng.SetSeed(seed);
+        }
+        lumice::RandomNumberGenerator fresh(seed);
+        std::mt19937 engine(seed);
+        std::normal_distribution<float> normal;
+        std::uniform_real_distribution<float> uniform;
+        std::seed_seq entry_seed{ seed, 0x4cf5ad43u };
+        std::mt19937 entry(entry_seed);
+        ExpectStandardStream(rng, fresh, engine, normal, uniform, entry);
+      }
+    }
   }
 }
