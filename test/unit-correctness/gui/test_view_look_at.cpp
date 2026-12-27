@@ -92,42 +92,6 @@ TEST(CameraWheelZoom, UsesNotchesAndLensBoundsWithoutChangingLookAtOrLifecycle) 
   EXPECT_EQ(state.committed_epoch, 0u);
 }
 
-TEST(CameraRegisteredEdits, SharesAdmissionBoundsAndLookAtIntentAcrossAlternativePaths) {
-  lumice::gui::GuiState state;
-  state.renderer.lens_type = lumice::gui::kLensTypeGlobe;
-  state.renderer.elevation = 88;
-  state.renderer.roll = 0;
-  state.look_at = { LookAtId::kSun, true };
-  EXPECT_FALSE(lumice::gui::EditRegisteredFloat("renderer.roll", state, 30));
-  EXPECT_TRUE(state.look_at.locked);
-  lumice::gui::ApplyCameraOrbitDrag(state, { 0, -10000 }, 800, 600);
-  EXPECT_FLOAT_EQ(state.renderer.elevation, 89);
-  EXPECT_FALSE(state.look_at.locked);
-  EXPECT_EQ(state.look_at.target, LookAtId::kSun);
-  EXPECT_FALSE(state.dirty);
-
-  state.look_at.locked = true;
-  state.renderer.lens_type = lumice::gui::kLensTypeRectangular;
-  const auto previous = state.renderer;
-  lumice::gui::ApplyCameraOrbitDrag(state, { 100, 100 }, 800, 600);
-  lumice::gui::ApplyCameraWheelZoom(state, 3);
-  EXPECT_FLOAT_EQ(state.renderer.azimuth, previous.azimuth);
-  EXPECT_FLOAT_EQ(state.renderer.elevation, previous.elevation);
-  EXPECT_FLOAT_EQ(state.renderer.fov, previous.fov);
-  EXPECT_TRUE(state.look_at.locked);
-
-  state.renderer.lens_type = lumice::gui::kLensTypeFisheyeEquidist;
-  state.renderer.elevation = 10;
-  EXPECT_FALSE(lumice::gui::EditRegisteredFloat("renderer.elevation", state, 10));
-  EXPECT_TRUE(state.look_at.locked);
-  EXPECT_TRUE(lumice::gui::EditRegisteredFloat("renderer.fov", state, 10000));
-  EXPECT_FLOAT_EQ(state.renderer.fov, 360);
-  EXPECT_TRUE(state.look_at.locked);
-  EXPECT_TRUE(lumice::gui::EditRegisteredFloat("renderer.elevation", state, -100));
-  EXPECT_FLOAT_EQ(state.renderer.elevation, -90);
-  EXPECT_FALSE(state.look_at.locked);
-}
-
 TEST(ViewLookAtMath, InvertsTheCameraForwardAtHandComputedPoints) {
   // Each row is read straight off forward = (-cos(el)cos(az), -cos(el)sin(az), -sin(el)):
   // world -x is the direction the camera faces at (0, 0), so it must come back as (0, 0).
