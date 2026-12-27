@@ -215,7 +215,8 @@ Simulator::Simulator(QueuePtrS<SimBatch> config_queue, QueuePtrS<SimData> data_q
                                              (std::hash<std::thread::id>{}(std::this_thread::get_id())))) {}
 
 Simulator::Simulator(Simulator&& other) noexcept
-    : selected_lamp_(std::exchange(other.selected_lamp_, nullptr)), config_queue_(std::move(other.config_queue_)),
+    : selected_lamp_(std::exchange(other.selected_lamp_, nullptr)),
+      discard_selected_sim_data_(other.discard_selected_sim_data_), config_queue_(std::move(other.config_queue_)),
       data_queue_(std::move(other.data_queue_)), stop_(other.stop_.load()), idle_(other.idle_.load()),
       seed_(other.seed_), effective_seed_(other.effective_seed_), session_seed_(other.session_seed_),
       continuation_index_(other.continuation_index_.load(std::memory_order_acquire)),
@@ -240,6 +241,7 @@ Simulator& Simulator::operator=(Simulator&& other) noexcept {
   }
 
   selected_lamp_ = std::exchange(other.selected_lamp_, nullptr);
+  discard_selected_sim_data_ = other.discard_selected_sim_data_;
   config_queue_ = std::move(other.config_queue_);
   data_queue_ = std::move(other.data_queue_);
   stop_ = other.stop_.load();
@@ -446,6 +448,9 @@ bool CanUseBackend(const TraceBackend* backend, const SimBatch& batch, Logger& l
 }  // namespace
 
 void Simulator::Run() {
+  if (selected_lamp_ && selected_lamp_->StopRequested()) {
+    return;
+  }
   ordered_sun_roots_ = 0;
   stop_ = false;
   ILOG_DEBUG(logger_, "Simulator::Run: entry");
@@ -470,7 +475,30 @@ void Simulator::Run() {
   // seed themselves from what they are handed, so "do not re-seed" has nothing to say to them.
   const uint32_t continuation = continuation_index_.exchange(0, std::memory_order_acq_rel);
   session_seed_ = continuation == 0 ? effective_seed_ : DeriveContinuationSeed(effective_seed_, continuation);
-  if (seed_ != 0) {
+  struct SelectedRunScope {
+    SelectedLampCollector* collector;
+    std::optional<RandomNumberGenerator> saved_tls;
+    bool completed = false;
+    SelectedRunScope(SelectedLampCollector* c, uint32_t seed) : collector(c) {
+      if (collector) {
+        collector->BeginRun(seed);
+        auto& tls = RandomNumberGenerator::GetInstance();
+        saved_tls.emplace(tls);
+        tls = RandomNumberGenerator(seed);
+      }
+    }
+    ~SelectedRunScope() {
+      if (collector) {
+        RandomNumberGenerator::GetInstance() = std::move(*saved_tls);
+        collector->EndRun(completed);
+      }
+    }
+  } selected_run(selected_lamp_, session_seed_);
+  if (selected_lamp_) {
+    // Fresh adapters also clear cached normal variates. Preserve the ordinary
+    // Render reseeding contract and restore the caller's TLS stream on exit.
+    rng_ = RandomNumberGenerator(session_seed_);
+  } else if (seed_ != 0) {
     // seed_ != 0 implies effective_seed_ == seed_, so a plain Run() re-seeds with seed_ exactly as before.
     RandomNumberGenerator::GetInstance().SetSeed(session_seed_);
     rng_.SetSeed(session_seed_);
@@ -775,6 +803,7 @@ void Simulator::Run() {
   // scrum-312 third-clock: final flush on loop exit (ray_num==0 sentinel / stop /
   // null scene) so the last accumulation window is not lost on shutdown.
   DrainDeviceXyz(backend.get());
+  selected_run.completed = true;
 }
 
 
@@ -1405,7 +1434,9 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
   sim_data.deterministic_orientation_count_ = deterministic_orientation_count_;
   // Not enqueued here: Run() hands a handoff's SimData over in one go (see
   // pending_sim_data_).
-  pending_sim_data_.push_back(std::move(sim_data));
+  if (!selected_lamp_ || !discard_selected_sim_data_) {
+    pending_sim_data_.push_back(std::move(sim_data));
+  }
 }
 
 // Backend-routed wavelength step (TraceBackend seam integration, scrum-258.1).

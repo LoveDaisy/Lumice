@@ -3,6 +3,7 @@
 #include <chrono>
 #include <set>
 #include <thread>
+#include <type_traits>
 
 #include "core/color_util.hpp"
 #include "core/ray_allocation.hpp"
@@ -15,6 +16,11 @@ namespace {
 namespace ref = lumice::test::lamp_reference;
 namespace dv = lumice::divergent;
 using Json = nlohmann::json;
+
+static_assert(!std::is_copy_constructible_v<lumice::SelectedLampCollector>);
+static_assert(!std::is_copy_assignable_v<lumice::SelectedLampCollector>);
+static_assert(!std::is_move_constructible_v<lumice::SelectedLampCollector>);
+static_assert(!std::is_move_assignable_v<lumice::SelectedLampCollector>);
 
 lumice::SceneConfig Scene() {
   return Json::parse(R"({"crystal":[{"id":7,"type":"prism","shape":{"height":1},
@@ -536,12 +542,12 @@ TEST(SelectedLamp, StaleScopeAndUnfinishedWavelengthAreRejected) {
   const auto request = Request();
   lumice::SelectedLampCollector collector(scene, request);
   collector.BeginReplication(0, request.seed);
-  EXPECT_NO_THROW(collector.CheckScope(scene, request.discovery_generation, request.seed));
+  EXPECT_THROW(collector.CheckScope(scene, request.discovery_generation, request.seed), std::invalid_argument);
   EXPECT_THROW(collector.CheckScope(scene, request.discovery_generation, request.seed + 1), std::invalid_argument);
   EXPECT_THROW(collector.CheckScope(scene, request.discovery_generation + 1, request.seed), std::invalid_argument);
   scene.light_source_.lamp_->distance_ = 21;
   EXPECT_THROW(collector.CheckScope(scene, request.discovery_generation, request.seed), std::invalid_argument);
-  collector.BeginReplication(0, request.seed);
+  EXPECT_THROW(collector.BeginReplication(0, request.seed), std::invalid_argument);
   collector.BeginBatch();
   const auto incomplete = collector.Finish();
   EXPECT_EQ(incomplete->Status(), lumice::SelectedLampStatus::kCancelled);
@@ -768,4 +774,182 @@ TEST(SelectedLamp, RealBackscatterKeepsTheUnboundedDistanceTail) {
   EXPECT_GT(tail_y, 0);
   EXPECT_GT(rest_y, 0);
   EXPECT_NEAR(tail_y + rest_y, result->SumY(), result->SumY() * 3e-13);
+}
+
+TEST(SelectedLamp, ReplicationCannotSpliceFreshOrRestartedSimulatorRuns) {
+  for (const bool fresh_simulator : { false, true }) {
+    auto scene = Scene();
+    scene.ms_[0].setting_.resize(1);
+    scene.light_source_.spectrum_ = std::vector<lumice::WlParam>{ { 550.2f, 1 } };
+    auto request = Request();
+    request.roots_per_replication = 2048;
+    lumice::SelectedLampCollector collector(scene, request);
+    collector.BeginReplication(0, request.seed);
+    auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
+    auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
+    auto simulator = std::make_unique<lumice::Simulator>(input, output, request.seed);
+    auto enqueue_half = [&]() {
+      lumice::SimBatch batch;
+      batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
+      batch.generation_ = request.discovery_generation;
+      batch.ray_num_ = request.batch_roots;
+      batch.physics_ray_num_ = request.batch_roots;
+      input->Emplace(std::move(batch));
+      input->Emplace(lumice::SimBatch{});
+    };
+    simulator->SetSelectedLampCollector(&collector);
+    enqueue_half();
+    simulator->Run();
+    EXPECT_TRUE(collector.StopRequested());
+    if (fresh_simulator) {
+      simulator = std::make_unique<lumice::Simulator>(input, output, request.seed);
+      simulator->SetSelectedLampCollector(&collector);
+    }
+    enqueue_half();
+    simulator->Run();
+    const auto result = collector.Finish();
+    EXPECT_EQ(result->Status(), lumice::SelectedLampStatus::kCancelled);
+    EXPECT_FALSE(result->HasEstimate());
+    EXPECT_EQ(result->BatchCount(), 1u);
+    EXPECT_EQ(result->Exposure(), 1024);
+  }
+}
+
+TEST(SelectedLamp, FinishedReplicationCannotReplayWithoutTheNextIndependentSeed) {
+  auto scene = Scene();
+  scene.light_source_.spectrum_ = std::vector<lumice::WlParam>{ { 550.2f, 1 } };
+  auto request = Request();
+  request.replications = 2;
+  lumice::SelectedLampCollector collector(scene, request);
+  collector.BeginReplication(0, request.seed);
+  auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
+  auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
+  lumice::Simulator simulator(input, output, request.seed);
+  simulator.SetSelectedLampCollector(&collector);
+  lumice::SimBatch batch;
+  batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
+  batch.generation_ = request.discovery_generation;
+  batch.ray_num_ = request.roots_per_replication;
+  batch.physics_ray_num_ = request.batch_roots;
+  input->Emplace(std::move(batch));
+  input->Emplace(lumice::SimBatch{});
+  simulator.Run();
+  EXPECT_THROW(simulator.Run(), std::invalid_argument);
+  EXPECT_THROW(collector.BeginReplication(0, request.seed), std::invalid_argument);
+  collector.BeginReplication(1, request.seed + 1);
+  EXPECT_THROW(simulator.Run(), std::invalid_argument);
+  const auto result = collector.Finish();
+  EXPECT_FALSE(result->HasEstimate());
+  EXPECT_EQ(result->BatchCount(), 1u);
+}
+
+TEST(SelectedLamp, ExceptionAfterACompleteWavelengthTerminatesTheReplication) {
+  auto scene = Scene();
+  auto request = Request();
+  request.roots_per_replication = 2048;
+  lumice::SelectedLampCollector collector(scene, request);
+  collector.BeginReplication(0, request.seed);
+  auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
+  auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
+  lumice::Simulator simulator(input, output, request.seed);
+  simulator.SetSelectedLampCollector(&collector);
+  size_t wavelengths = 0;
+  simulator.SetAllDataObserverForTest(
+      [](void* context, const lumice::RayBuffer&) {
+        if (++*static_cast<size_t*>(context) == 2) {
+          throw std::runtime_error("interrupted second wavelength");
+        }
+      },
+      &wavelengths);
+  lumice::SimBatch batch;
+  batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
+  batch.generation_ = request.discovery_generation;
+  batch.ray_num_ = request.roots_per_replication;
+  batch.physics_ray_num_ = request.batch_roots;
+  input->Emplace(std::move(batch));
+  input->Emplace(lumice::SimBatch{});
+  EXPECT_THROW(simulator.Run(), std::runtime_error);
+  EXPECT_TRUE(collector.StopRequested());
+  const auto result = collector.Finish();
+  EXPECT_EQ(result->BatchCount(), 1u);
+  EXPECT_FALSE(result->HasEstimate());
+  EXPECT_EQ(result->EventCount(), result->BatchAt(0).event_count);
+}
+
+TEST(SelectedLamp, GaussianCaptureIgnoresCachedTlsSamplesAndRestoresCallerState) {
+  auto& tls = lumice::RandomNumberGenerator::GetInstance();
+  struct RestoreTls {
+    lumice::RandomNumberGenerator saved = lumice::RandomNumberGenerator::GetInstance();
+    ~RestoreTls() { lumice::RandomNumberGenerator::GetInstance() = saved; }
+  } restore;
+  auto scene = Scene();
+  scene.ms_[0].setting_.resize(1);
+  auto& axis = scene.ms_[0].setting_[0].crystal_.axis_;
+  axis.latitude_dist = { lumice::DistributionType::kNoRandom, 0, 0 };
+  axis.roll_dist = { lumice::DistributionType::kGaussian, 0, 20 };
+  scene.light_source_.spectrum_ = std::vector<lumice::WlParam>{ { 550.2f, 1 } };
+  auto request = Request();
+  request.replications = 2;
+  const auto clean = lumice::RunSelectedLamp(scene, request);
+  ASSERT_TRUE(clean->HasEstimate());
+  ASSERT_GT(clean->EventCount(), 0u);
+  tls = lumice::RandomNumberGenerator(917);
+  (void)tls.GetGaussian();  // Leave a cached variate in the standard adapter.
+  auto expected_tls = tls;
+  const auto dirty = lumice::RunSelectedLamp(scene, request);
+  EXPECT_EQ(tls.GetGaussian(), expected_tls.GetGaussian());
+  EXPECT_EQ(tls.GetUniform(), expected_tls.GetUniform());
+  EXPECT_TRUE(dirty->HasEstimate());
+  ASSERT_EQ(dirty->EventCount(), clean->EventCount());
+  EXPECT_DOUBLE_EQ(dirty->SumY(), clean->SumY());
+  EXPECT_DOUBLE_EQ(dirty->Exposure(), clean->Exposure());
+  EXPECT_NE(dirty->RunId(), clean->RunId());
+  for (size_t i = 0; i < clean->EventCount(); ++i) {
+    const auto& a = clean->EventAt(i);
+    const auto& b = dirty->EventAt(i);
+    EXPECT_EQ(a.placement.b, b.placement.b);
+    EXPECT_EQ(a.placement.a, b.placement.a);
+    EXPECT_EQ(a.placement.weight, b.placement.weight);
+    EXPECT_EQ(a.placement.sky.x, b.placement.sky.x);
+    EXPECT_EQ(a.placement.sky.y, b.placement.sky.y);
+    EXPECT_EQ(a.placement.sky.z, b.placement.sky.z);
+    EXPECT_EQ(clean->Source({ clean->RunId(), i }), dirty->Source({ dirty->RunId(), i }));
+  }
+}
+
+TEST(SelectedLamp, StandaloneOutputDisposalKeepsRealObserverAndSelectedEvents) {
+  auto scene = Scene();
+  scene.light_source_.spectrum_ = std::vector<lumice::WlParam>(64, { 550.2f, 1 });
+  auto request = Request();
+  request.roots_per_replication = 64;
+  request.batch_roots = 32;
+  const auto attached = SameRun(scene, request);
+  lumice::SelectedLampCollector collector(scene, request);
+  collector.BeginReplication(0, request.seed);
+  auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
+  auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
+  lumice::Simulator simulator(input, output, request.seed);
+  simulator.SetSelectedLampCollector(&collector, true);
+  size_t observed = 0;
+  simulator.SetAllDataObserverForTest([](void* context, const lumice::RayBuffer&) { ++*static_cast<size_t*>(context); },
+                                      &observed);
+  lumice::SimBatch batch;
+  batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
+  batch.generation_ = request.discovery_generation;
+  batch.ray_num_ = request.roots_per_replication;
+  batch.physics_ray_num_ = request.batch_roots;
+  input->Emplace(std::move(batch));
+  input->Emplace(lumice::SimBatch{});
+  simulator.Run();
+  const auto discarded = collector.Finish();
+  const auto standalone = lumice::RunSelectedLamp(scene, request);
+  EXPECT_TRUE(discarded->HasEstimate());
+  EXPECT_EQ(observed, 128u);
+  EXPECT_TRUE(output->Empty());
+  EXPECT_EQ(attached.emitted.batches.size(), 128u);
+  EXPECT_EQ(discarded->BatchCount(), attached.selected->BatchCount());
+  EXPECT_EQ(discarded->EventCount(), attached.selected->EventCount());
+  EXPECT_DOUBLE_EQ(discarded->SumY(), attached.selected->SumY());
+  EXPECT_DOUBLE_EQ(discarded->SumY(), standalone->SumY());
+  EXPECT_DOUBLE_EQ(discarded->Exposure(), standalone->Exposure());
 }

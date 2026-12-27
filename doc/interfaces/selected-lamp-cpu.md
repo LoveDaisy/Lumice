@@ -83,6 +83,13 @@ correlated. Placements sharing an optical index are reused observations;
 `reuse` and `branch` retain their placement provenance. Neither placement count
 nor successful-root count is an independent sample size. Fixed-seed exact replay
 is local to the same platform, standard library, ISA and backend.
+Each replication is consumed by exactly one uninterrupted `Simulator::Run`.
+An early return, stop or exception invalidates that replication and the whole
+estimate; another Simulator or a restarted Run cannot supply the missing blocks.
+Only after a complete Run may the next replication begin with its distinct seed.
+Selected runs start both CPU generators with fresh distribution adapters, so a
+cached Gaussian sample from an earlier task cannot alter replay. The caller's
+thread-local generator, including cached samples, is restored on every exit.
 
 ## Identity and real-ray recovery
 
@@ -123,6 +130,10 @@ unused capacity; `UsedBytes()` includes live records and frozen metadata.
 Allocator overhead, the submitting copy, Simulator workspace, temporary outgoing
 arrays and an older retained result add to process peak RSS. Holding two default
 results therefore retains approximately 64 MiB before those additional costs.
+The standalone runner destroys the ordinary full-sky `SimData` after each
+wavelength; tracing workspace and outgoing arrays therefore cover one wavelength,
+regardless of discrete spectrum length. Attaching a collector to a Simulator
+preserves its ordinary output handoff by default for same-run observation.
 A budget too small even for the fixed result envelope returns `kMemoryLimit`
 with no sampling arrays; the small failure envelope itself cannot fit a one-byte
 budget. A scene rejected before admission is not retained in that failure result.
@@ -138,6 +149,8 @@ Cancellation is checked between geometry chunks and hits; allocation and the
 currently executing placement are not preempted. Publication transfers sole
 ownership and seals the collector; no partially built generation is published.
 Aborting an active batch is terminal; restart requires a new collector.
+The collector is neither copyable nor movable. It uniquely owns writable storage
+until `Finish()` transfers it to shared const ownership, with no writable alias.
 
 ## Consumer example
 

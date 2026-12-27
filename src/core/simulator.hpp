@@ -118,7 +118,12 @@ class Simulator {
   Simulator& operator=(Simulator&& other) noexcept;
 
   // Bind only between Run calls; the producer owns this internal observation seat.
-  void SetSelectedLampCollector(SelectedLampCollector* collector) { selected_lamp_ = collector; }
+  // Standalone capture discards each wavelength's sky; attached observers keep
+  // the ordinary handoff by default for same-run comparisons and consumers.
+  void SetSelectedLampCollector(SelectedLampCollector* collector, bool discard_sim_data = false) {
+    selected_lamp_ = collector;
+    discard_selected_sim_data_ = discard_sim_data;
+  }
 
   void Run();
   void Stop();
@@ -224,6 +229,7 @@ class Simulator {
 
  private:
   SelectedLampCollector* selected_lamp_ = nullptr;
+  bool discard_selected_sim_data_ = false;
   using CrystalCache = std::vector<std::pair<const CrystalParam*, Crystal>>;
   struct SimWorkspace {
     RayBuffer buffer_data[2]{};

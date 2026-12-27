@@ -173,6 +173,10 @@ class SelectedLampCollector {
  public:
   SelectedLampCollector(const SceneConfig& scene, SelectedLampRequest request,
                         const std::atomic<bool>* cancel = nullptr);
+  SelectedLampCollector(const SelectedLampCollector&) = delete;
+  SelectedLampCollector& operator=(const SelectedLampCollector&) = delete;
+  SelectedLampCollector(SelectedLampCollector&&) = delete;
+  SelectedLampCollector& operator=(SelectedLampCollector&&) = delete;
   void CheckScope(const SceneConfig& scene, uint64_t generation, uint32_t session_seed) const;
   void BeginReplication(size_t replication, uint32_t seed);
   void BeginBatch();
@@ -190,11 +194,16 @@ class SelectedLampCollector {
   const SceneConfig& Scene() const { return result_->scene_; }
 
  private:
+  friend class Simulator;
+  void BeginRun(uint32_t seed);
+  void EndRun(bool completed);
   void RequireWritable() const;
-  std::shared_ptr<SelectedLampResult> result_;
+  std::unique_ptr<SelectedLampResult> result_;
   const std::atomic<bool>* cancel_;
   SelectedLampBatch pending_{};
   bool active_ = false, sealed_ = false;
+  bool replication_ready_ = false, run_active_ = false;
+  size_t next_replication_ = 0;
 };
 
 // Synchronous, bounded CPU run. Call from a worker and flip cancel from its owner.

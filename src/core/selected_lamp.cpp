@@ -186,7 +186,7 @@ size_t SelectedLampResult::UsedBytes() const {
 
 SelectedLampCollector::SelectedLampCollector(const SceneConfig& scene, SelectedLampRequest request,
                                              const std::atomic<bool>* cancel)
-    : result_(std::make_shared<SelectedLampResult>()), cancel_(cancel) {
+    : result_(std::make_unique<SelectedLampResult>()), cancel_(cancel) {
   auto& r = *result_;
   r.run_id_ = next_run.fetch_add(1);
   request.roi.Normalize();
@@ -289,7 +289,7 @@ void SelectedLampCollector::RequireWritable() const {
 }
 void SelectedLampCollector::CheckScope(const SceneConfig& scene, uint64_t generation, uint32_t session_seed) const {
   RequireWritable();
-  if (!(scene == result_->scene_) || generation != result_->request_.discovery_generation ||
+  if (!run_active_ || !(scene == result_->scene_) || generation != result_->request_.discovery_generation ||
       session_seed != pending_.seed) {
     throw std::invalid_argument("selected Lamp batch does not match the frozen scene and generation");
   }
@@ -298,12 +298,33 @@ void SelectedLampCollector::BeginReplication(size_t replication, uint32_t seed) 
   RequireWritable();
   const auto& r = *result_;
   const size_t per_replication = r.batch_capacity_ / r.request_.replications;
-  if (active_ || replication >= r.request_.replications || seed != r.request_.seed + replication ||
+  if (active_ || run_active_ || replication_ready_ || StopRequested() || replication != next_replication_ ||
+      replication >= r.request_.replications || seed != r.request_.seed + replication ||
       r.batch_count_ != replication * per_replication) {
     throw std::invalid_argument("invalid selected Lamp replication boundary");
   }
   pending_.replication = replication;
   pending_.seed = seed;
+  replication_ready_ = true;
+}
+void SelectedLampCollector::BeginRun(uint32_t seed) {
+  RequireWritable();
+  if (!replication_ready_ || run_active_ || seed != pending_.seed) {
+    throw std::invalid_argument("selected Lamp replication requires one uninterrupted Simulator Run");
+  }
+  replication_ready_ = false;
+  run_active_ = true;
+}
+void SelectedLampCollector::EndRun(bool completed) {
+  RequireWritable();
+  AbortBatch();
+  auto& r = *result_;
+  const size_t expected = (pending_.replication + 1) * (r.batch_capacity_ / r.request_.replications);
+  if (r.status_ == SelectedLampStatus::kComplete && (!completed || r.batch_count_ != expected)) {
+    r.status_ = SelectedLampStatus::kCancelled;
+  }
+  run_active_ = false;
+  ++next_replication_;
 }
 void SelectedLampCollector::BeginBatch() {
   RequireWritable();
@@ -425,7 +446,7 @@ void SelectedLampCollector::CommitBatch(size_t roots, float wavelength, float em
   const size_t chunk = within_replication / wavelengths;
   const size_t expected_roots =
       std::min(r.request_.batch_roots, r.request_.roots_per_replication - chunk * r.request_.batch_roots);
-  if (roots != expected_roots) {
+  if (!run_active_ || within_replication >= r.batch_capacity_ / r.request_.replications || roots != expected_roots) {
     throw std::invalid_argument("selected Lamp batch root budget does not match the frozen request");
   }
   pending_.roots = roots;
@@ -459,6 +480,9 @@ bool SelectedLampCollector::StopRequested() const {
 }
 std::shared_ptr<const SelectedLampResult> SelectedLampCollector::Finish() {
   RequireWritable();
+  if (run_active_) {
+    throw std::logic_error("selected Lamp publication requires a finished Simulator Run");
+  }
   if (active_) {
     AbortBatch();
   }
@@ -469,7 +493,7 @@ std::shared_ptr<const SelectedLampResult> SelectedLampCollector::Finish() {
     result_->status_ = SelectedLampStatus::kCancelled;
   }
   sealed_ = true;
-  return std::move(result_);
+  return std::shared_ptr<const SelectedLampResult>(std::move(result_));
 }
 
 std::shared_ptr<const SelectedLampResult> RunSelectedLamp(const SceneConfig& scene, SelectedLampRequest request,
@@ -479,16 +503,13 @@ std::shared_ptr<const SelectedLampResult> RunSelectedLamp(const SceneConfig& sce
   for (size_t replication = 0; replication < request.replications && !collector.StopRequested(); ++replication) {
     auto input = std::make_shared<Queue<SimBatch>>();
     auto output = std::make_shared<Queue<SimData>>();
-    // The observation seam owns its output. Discard the ordinary SimData handoff
-    // immediately rather than queueing an unbounded second copy of the sky.
-    output->Shutdown();
     const uint32_t seed = request.seed + static_cast<uint32_t>(replication);
     if (seed == 0) {
       throw std::invalid_argument("selected Lamp replication seed overflow");
     }
     Simulator simulator(input, output, seed);
     simulator.SetAnalysisForceCpu(true);
-    simulator.SetSelectedLampCollector(&collector);
+    simulator.SetSelectedLampCollector(&collector, true);
     collector.BeginReplication(replication, seed);
     SimBatch batch;
     batch.scene_ = frozen;
