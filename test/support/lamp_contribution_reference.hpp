@@ -34,31 +34,23 @@ struct Event {
   divergent::Event optical;
   Word word;
   size_t root;
-  size_t root_ordinal;
+  size_t crystal_idx;
   float root_weight;
 };
 struct Run {
   std::vector<std::vector<Event>> events;
-  std::vector<std::vector<size_t>> root_groups;
+  std::vector<std::map<size_t, size_t>> roots_by_crystal;
   std::vector<SimData> batches;
 };
 inline void Observe(void* context, const RayBuffer& history) {
   auto& result = *static_cast<Run*>(context);
   auto& events = result.events.emplace_back();
-  auto& groups = result.root_groups.emplace_back();
-  bool preceding_root = false;
-  std::map<size_t, size_t> root_ordinals;
+  auto& roots = result.roots_by_crystal.emplace_back();
   for (size_t i = 0; i < history.size_; ++i) {
     const auto& exit = history[i];
-    const bool root = exit.prev_ray_idx_ == kInfSize;
-    if (root) {
-      root_ordinals.emplace(i, root_ordinals.size());
-      if (!preceding_root) {
-        groups.push_back(0);
-      }
-      ++groups.back();
+    if (exit.prev_ray_idx_ == kInfSize) {
+      ++roots[exit.crystal_idx_];
     }
-    preceding_root = root;
     if (!exit.IsOutgoing()) {
       continue;
     }
@@ -68,7 +60,7 @@ inline void Observe(void* context, const RayBuffer& history) {
         { { { incident.d_[0], incident.d_[1], incident.d_[2] }, { exit.d_[0], exit.d_[1], exit.d_[2] }, exit.w_ },
           Word(path.data_, path.data_ + path.size_),
           exit.root_ray_idx_,
-          root_ordinals.at(exit.root_ray_idx_),
+          incident.crystal_idx_,
           incident.w_ });
   }
 }
@@ -111,6 +103,38 @@ inline double Y(float wavelength) {
 }
 inline bool Contains(const std::vector<Word>& members, const Word& word) {
   return std::find(members.begin(), members.end(), word) != members.end();
+}
+struct Emission {
+  Vec direction;
+  float weight;
+  float wavelength;
+  Word word;
+};
+// Preserve delivery order and literal identity, including chain-table deltas
+// carried across wavelengths. No geometry or direction is inferred here.
+inline std::vector<Emission> SelectedEmissions(const Run& run, const std::vector<Word>& members) {
+  std::map<uint32_t, Word> words;
+  std::vector<Emission> result;
+  for (const auto& data : run.batches) {
+    for (const auto& entry : data.chain_id_table_delta_) {
+      words[entry.id] = entry.segment;
+    }
+    for (size_t i = 0; i < data.outgoing_w_.size(); ++i) {
+      const auto& word = words.at(data.outgoing_chain_id_[i]);
+      if (Contains(members, word)) {
+        result.push_back({ { data.outgoing_d_[3 * i], data.outgoing_d_[3 * i + 1], data.outgoing_d_[3 * i + 2] },
+                           data.outgoing_w_[i],
+                           data.curr_wl_,
+                           word });
+      }
+    }
+  }
+  return result;
+}
+// Independent rigid rotation of world propagation vectors. With an isotropic
+// point lamp and no clipping, rotating the source must rotate its selected sky.
+inline Vec RotateZ(Vec v, double angle) {
+  return { std::cos(angle) * v[0] - std::sin(angle) * v[1], std::sin(angle) * v[0] + std::cos(angle) * v[1], v[2] };
 }
 // A literal P/D orbit for a regular side-face 22-degree path. B leaves these
 // face labels unchanged. This enumeration does not call the symmetry engine.

@@ -1,8 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <numeric>
-#include <set>
-
 #include "server/raypath_histogram_consumer.hpp"
 #include "support/lamp_contribution_reference.hpp"
 
@@ -94,8 +91,11 @@ TEST(LampSelectedContributions, RealLiteralBandIntegralReconcilesPhysicalGroupsA
   const auto run = ref::Trace(frozen, 7341);
   ASSERT_EQ(run.batches.size(), 3u);
   ASSERT_EQ(run.events.size(), run.batches.size());
-  for (const auto& groups : run.root_groups) {
-    EXPECT_EQ(std::accumulate(groups.begin(), groups.end(), size_t{}), 1024u);
+  ASSERT_EQ(run.roots_by_crystal.size(), run.batches.size());
+  for (const auto& roots : run.roots_by_crystal) {
+    // Each deterministic entry owns one crystal instance, even though both
+    // instances have public id C7. History is chunked; ordinals are not identity.
+    EXPECT_EQ(roots, (std::map<size_t, size_t>{ { 0, 256 }, { 1, 768 } }));
   }
   const auto histogram = Histogram(run, frozen, {});
   EXPECT_EQ(histogram.truncated_chain_count_, 0u);
@@ -103,13 +103,16 @@ TEST(LampSelectedContributions, RealLiteralBandIntegralReconcilesPhysicalGroupsA
   const auto members = ref::SideMembers();
   std::map<Word, double> expected;
   size_t real_exits = 0;
-  std::array<size_t, 2> entry_exits{};
   for (size_t batch = 0; batch < run.events.size(); ++batch) {
     const auto& data = run.batches[batch];
     EXPECT_EQ(data.root_ray_count_, frozen.ray_num_);
+    std::map<size_t, size_t> entry_exits, selected_exits;
     for (const auto& event : run.events[batch]) {
-      const size_t entry = event.root_ordinal < 256 ? 0 : 1;
+      const size_t entry = event.crystal_idx;
       ++entry_exits[entry];
+      if (event.word == Word{ 3, 5 }) {
+        ++selected_exits[entry];
+      }
       if (entry == 1) {
         EXPECT_NE(event.word, (Word{ 3, 5 }));
       }
@@ -131,10 +134,13 @@ TEST(LampSelectedContributions, RealLiteralBandIntegralReconcilesPhysicalGroupsA
         ++real_exits;
       }
     }
+    EXPECT_GT(entry_exits[0], 40u);
+    EXPECT_GT(entry_exits[1], 40u);
+    EXPECT_GT(selected_exits[0], 0u) << "wavelength " << data.curr_wl_;
+    EXPECT_EQ(selected_exits[1], 0u) << "wavelength " << data.curr_wl_;
   }
   EXPECT_GT(real_exits, 40u);
-  EXPECT_GT(entry_exits[0], 40u);
-  EXPECT_GT(entry_exits[1], 40u);
+  EXPECT_GT(expected[Word({ 3, 5 })], 0);
   for (const auto& [word, energy] : expected) {
     EXPECT_NEAR(Selected(histogram, { word }), energy, energy * 8e-5) << word.front() << "->" << word.back();
   }
@@ -166,26 +172,55 @@ TEST(LampSelectedContributions, RealLiteralBandIntegralReconcilesPhysicalGroupsA
   roi.cone_ring_count_ = 7;
   const auto cone = Histogram(run, frozen, roi);
   double reference = 0;
-  for (const auto& data : run.batches) {
-    std::map<uint32_t, Word> words;
-    for (const auto& entry : data.chain_id_table_delta_) {
-      words[entry.id] = entry.segment;
-    }
-    // Chain ids persist across wavelengths; populate from all delivered deltas.
-    for (const auto& prior : run.batches) {
-      for (const auto& entry : prior.chain_id_table_delta_) {
-        words[entry.id] = entry.segment;
-      }
-    }
-    for (size_t i = 0; i < data.outgoing_w_.size(); ++i) {
-      if (ref::Contains(members, words.at(data.outgoing_chain_id_[i])) &&
-          -double(data.outgoing_d_[3 * i]) >= std::cos(double(roi.cone_radius_rad_))) {
-        reference += ref::Y(data.curr_wl_) * data.outgoing_w_[i];
-      }
+  for (const auto& row : ref::SelectedEmissions(run, members)) {
+    if (-row.direction[0] >= std::cos(double(roi.cone_radius_rad_))) {
+      reference += ref::Y(row.wavelength) * row.weight;
     }
   }
   EXPECT_GT(reference, 0);
   EXPECT_NEAR(Selected(cone, members), reference, reference * 2e-7);
+}
+
+TEST(LampSelectedContributions, PointLampSelectedEmissionFollowsOffAxisSourceRotation) {
+  const auto scene = Scene();
+  auto rotated_scene = scene;
+  rotated_scene.light_source_.lamp_->azimuth_ += 56;
+  const auto original = ref::Trace(scene, 7341), rotated = ref::Trace(rotated_scene, 7341);
+  const auto members = ref::SideMembers();
+  const auto before = ref::SelectedEmissions(original, members), after = ref::SelectedEmissions(rotated, members);
+  ASSERT_GT(before.size(), 100u);
+  ASSERT_EQ(after.size(), before.size());
+  // Same roots and body-frame optics; isotropic point-source geometry has a
+  // rigid azimuth covariance. This reaches the emitted stream, after place().
+  // A y-only emission reflection reverses the rotation and fails this oracle.
+  const double angle = 56 * std::acos(-1.0) / 180;
+  lumice::RaypathRoiSpec roi;
+  roi.mode_ = lumice::RaypathRoiMode::kCone;
+  roi.cone_center_[0] = -.3f;
+  roi.cone_center_[1] = -.8f;
+  roi.cone_center_[2] = -std::sqrt(1 - .3f * .3f - .8f * .8f);
+  roi.cone_radius_rad_ = .35f;
+  roi.cone_ring_count_ = 7;
+  const ref::Vec center{ roi.cone_center_[0], roi.cone_center_[1], roi.cone_center_[2] };
+  double expected_y = 0;
+  size_t hits = 0;
+  for (size_t i = 0; i < before.size(); ++i) {
+    EXPECT_EQ(after[i].word, before[i].word);
+    EXPECT_EQ(after[i].wavelength, before[i].wavelength);
+    EXPECT_NEAR(after[i].weight, before[i].weight, before[i].weight * 2e-5);
+    const auto expected = ref::RotateZ(before[i].direction, angle);
+    for (size_t k = 0; k < 3; ++k) {
+      EXPECT_NEAR(after[i].direction[k], expected[k], 3e-6) << "emission " << i << ", component " << k;
+    }
+    if (ref::Dot(center, expected) >= std::cos(double(roi.cone_radius_rad_))) {
+      expected_y += ref::Y(before[i].wavelength) * before[i].weight;
+      ++hits;
+    }
+  }
+  EXPECT_GT(hits, 0u);
+  EXPECT_LT(hits, before.size());
+  const auto histogram = Histogram(rotated, rotated_scene, roi);
+  EXPECT_NEAR(Selected(histogram, members), expected_y, expected_y * 3e-5);
 }
 
 TEST(LampSelectedContributions, RealPlacementsCloseGeometryAndConserveDistanceDensityIncludingTails) {
