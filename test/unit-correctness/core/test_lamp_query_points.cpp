@@ -20,6 +20,11 @@ using lumice::SelectedLampResult;
 
 static_assert(std::is_trivially_copyable_v<lumice::LampQueryPoint>);
 static_assert(!std::is_copy_constructible_v<LampQueryPointStream>);
+static_assert(std::is_default_constructible_v<LampQueryResult>);
+static_assert(!std::is_copy_constructible_v<LampQueryResult>);
+static_assert(!std::is_copy_assignable_v<LampQueryResult>);
+static_assert(!std::is_move_constructible_v<LampQueryResult>);
+static_assert(!std::is_move_assignable_v<LampQueryResult>);
 
 lumice::SceneConfig Scene(int kind = 0) {
   auto j = nlohmann::json::parse(R"({"crystal":[{"id":7,"type":"prism","shape":{"height":0.3},

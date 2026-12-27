@@ -78,6 +78,13 @@ class LampQueryJob;
 class LampQuerySession;
 class LampQueryPointStream;
 struct LampQueryResult {
+  LampQueryResult() = default;
+  // Job provenance belongs to this object; never transfer it to a mutable copy.
+  LampQueryResult(const LampQueryResult&) = delete;
+  LampQueryResult& operator=(const LampQueryResult&) = delete;
+  LampQueryResult(LampQueryResult&&) = delete;
+  LampQueryResult& operator=(LampQueryResult&&) = delete;
+
   std::shared_ptr<const SelectedLampResult> source;
   LampQueryRequest request;
   uint64_t revision = 0;

@@ -206,6 +206,9 @@ not already-complete immutable views. Consumers cancel the old **stream** when
 withdrawing a view. The constructor takes a weak query owner and locks it once;
 expired, fabricated or unsuccessful queries return `kUnavailable`, never a
 successful empty stream. Inspect `query->status` for the original failure reason.
+`LampQueryResult` is default-constructible but cannot be copied, moved or assigned:
+job provenance stays on the original object, exposed by the job only through a
+const shared owner. A mutable fabricated result cannot inherit that provenance.
 
 `Cancel()` is the stream's sole cross-thread operation; `Read` is single-reader
 and callers must finish it before destroying the stream. A caller-owned atomic
