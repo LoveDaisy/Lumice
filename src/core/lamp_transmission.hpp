@@ -37,12 +37,14 @@ struct TransmissionPlan {
   size_t roots = 0;
   size_t attempts = 0;
   size_t equator_attempts = 0;
+  size_t entry = 0;
+  double correction = 1;
   size_t TotalAttempts() const { return attempts + equator_attempts; }
 };
 
 TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& crystal, const DeviceFilterDesc& filter,
-                                  const std::vector<WlEntry>& pool, size_t roots,
-                                  const ComplexFilterParam* compound = nullptr);
+                                  const std::vector<WlEntry>& pool, size_t roots, size_t entry = 0,
+                                  double correction = 1, const ComplexFilterParam* compound = nullptr);
 
 struct TransmissionSample {
   float x, y, z;

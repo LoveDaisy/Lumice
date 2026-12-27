@@ -2914,8 +2914,9 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
     if (spec.scene->light_source_.lamp_ && !params.capture_ray_mask &&
         params.num_renderers == 1 && !params.has_color_groups && !params.color_class_count && !params.assignment.enabled) {
       const auto* filters = static_cast<const DeviceFilterDesc*>([filter_desc_buf_ contents]);
-      const auto& filter = spec.scene->ms_.front().setting_.front().filter_;
-      transmission = PlanTransmission(*spec.scene, current_crystal, filters[0], wl_pool_host_, num_rays,
+      const auto& filter = spec.scene->ms_.front().setting_.at(crystal_id).filter_;
+      transmission = PlanTransmission(*spec.scene, current_crystal, filters[crystal_id], wl_pool_host_, num_rays,
+                                      crystal_id, pending_gen_params_->params.alloc_correction,
                                       std::get_if<ComplexFilterParam>(&filter.param_));
       params.divergent.transmission_mask = transmission.mask;
       if (params.divergent.transmission_mask) {
@@ -3019,10 +3020,10 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   // Integrate while the device traces the complementary exits.
   if (transmission.mask) {
     const auto& view = planes_[0].desc;
-    assert(!alloc_tally_on_ || (ray_alloc_tally_.size() == 1 && ray_alloc_tally_[0].size() == 1));
+    assert(!alloc_tally_on_ || ray_alloc_tally_.at(0).size() > transmission.entry);
     const auto direct = transmission_.Accumulate(*spec.scene, transmission, wl_pool_host_, gen_seed_,
                                                  view.proj, view.far_off != kNoFarPlane,
-                                                 alloc_tally_on_ ? &ray_alloc_tally_[0][0] : nullptr);
+                                                 alloc_tally_on_ ? &ray_alloc_tally_[0][transmission.entry] : nullptr);
     orientation_count_this_batch_ += transmission.TotalAttempts();
     last_stats.exit_count += direct.count;
     last_stats.exit_w_sum += static_cast<float>(direct.weight);

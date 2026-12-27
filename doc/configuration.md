@@ -685,10 +685,16 @@ This adds no direct view of the bare source.
 
 Both `adaptive` (the GUI default) and `proportional` support straight
 transmission, the equal-height paths and exit sampling described below.
-Use exactly one layer with one positive entry. Even a second entry with
-zero proportion disables these paths. The sole entry receives every root
-and its weight correction is one. This setting controls allocation across
-entries, independently of how incident directions are sampled.
+Use one configured layer. Straight transmission and the equal-height integral
+are decided independently for each entry, using its own fixed shape, axis and
+complete filter. A zero-share or unsupported sibling does not disable an eligible
+entry. Each integral uses the roots actually dealt to that entry and its allocation
+correction `p/q`; moments exclude that correction, just like traced placements.
+Attempts add no roots to the emitted-energy denominator. These contributions add
+in linear XYZ before exposure and join the image, landed energy and sky anchor
+once across CPU batches and native CUDA/Metal drain windows. This setting controls
+allocation across entries, independently of how incident directions are sampled.
+The exit-sampling optimizations below retain their single-entry restrictions.
 
 Adaptive logs count roots dealt and tally each actual placement or
 independent integral sample before projection, including those outside the
@@ -697,7 +703,7 @@ selection correction. It can differ from the all-exit sum. Neither
 extra placements nor integration attempts add roots. A camera edit can
 reuse the tally. Changing entries or proportions starts a new tally.
 
-Use one layer and one fixed regular hexagonal prism with six unit face
+Each integrated entry must be a fixed regular hexagonal prism with six unit face
 distances and no synchronized scalars. Any finite nonzero absolute height
 that produces eight faces qualifies. All sampled refractive indices must
 lie strictly between 1.2 and 1.4. Use free azimuth and roll, fixed,
@@ -728,7 +734,7 @@ planes. A batch still contributes to the image and exposure anchor
 when none of its roots generate a traced ray segment.
 
 Grouping, capture, analysis, direction/crystal predicates (including those in
-compound filters), multiple entries, other crystal families, beams and other
+compound filters), multiple configured layers, other crystal families, beams and other
 unsupported combinations retain the previous estimator, which can miss
 parallel transmission or produce large weights. These restrictions apply to
 CPU, CUDA and Metal alike. A missing integration mask alone does not prove an
