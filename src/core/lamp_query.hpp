@@ -21,6 +21,8 @@ struct LampRatio {
   double value = std::numeric_limits<double>::quiet_NaN();
   double standard_error = std::numeric_limits<double>::quiet_NaN();
   size_t replications = 0, useful_replications = 0;
+  // Conditional fractions only: positive replication support outside numerator.
+  size_t complement_useful_replications = 0;
   LampPrecision precision = LampPrecision::kUnavailable;
 };
 LampRatio EstimateLampRatio(const std::vector<LampRatioBlock>& blocks);
@@ -112,6 +114,7 @@ class LampQueryJob {
   friend class LampQuerySession;
   std::shared_ptr<const SelectedLampResult> source_;
   LampQueryRequest request_;
+  SelectedLampRoi roi_;  // Derived once; never written back into the retained request.
   uint64_t revision_;
   mutable std::atomic<bool> cancelled_{ false };
   std::shared_ptr<const uint8_t> token_ = std::make_shared<const uint8_t>(0);

@@ -1,4 +1,5 @@
-# ===========================================================================================# Google Test
+# ==================================================================================================
+# Google Test
 # gtest_force_shared_crt drives GoogleTest's own pre-CMP0091 mechanism: it rewrites the
 # dynamic-CRT flag into the static one in the inherited compiler flags itself, and knows
 # nothing about CMAKE_MSVC_RUNTIME_LIBRARY. It has to agree with the CRT this build
@@ -21,7 +22,8 @@ CPMAddPackage(
   EXCLUDE_FROM_ALL YES
 )
 
-# ===========================================================================================# Test layout (270.3 — purpose-primary, layer × subsystem):
+# ==================================================================================================
+# Test layout (270.3 — purpose-primary, layer × subsystem):
 #   - unit_correctness_test (LABEL unit-correctness)
 #   - gui_unit_test         (LABEL unit-correctness — same layer, second target; see below)
 #   - parity_test           (LABEL parity, abbreviated; full layer name is parity-cross-backend)

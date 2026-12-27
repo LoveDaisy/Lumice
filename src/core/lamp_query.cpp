@@ -22,17 +22,20 @@ bool Covered(const SelectedLampRoi& sampled, const SelectedLampRoi& query) {
   return !sampled.cone || SameCone(sampled, query) ||
          (query.cone && sampled.outgoing_center == query.outgoing_center && query.radius_rad <= sampled.radius_rad);
 }
-void Validate(LampQueryRequest& q, const SelectedLampResult& source) {
-  if (!SameCone(q.roi, source.Request().roi)) {
-    const auto& sampled = source.Request().roi;
-    const bool stored_center = q.roi.cone && sampled.cone && q.roi.outgoing_center == sampled.outgoing_center;
-    q.roi.Normalize();
+SelectedLampRoi QueryRoi(const SelectedLampRoi& submitted, const SelectedLampRoi& sampled) {
+  auto roi = submitted;
+  if (!SameCone(roi, sampled)) {
+    const bool stored_center = roi.cone && sampled.cone && roi.outgoing_center == sampled.outgoing_center;
+    roi.Normalize();
     // Normalization is not idempotent for every float vector. Preserve the
     // producer's exact stored centre when only the requested radius changes.
     if (stored_center) {
-      q.roi.outgoing_center = sampled.outgoing_center;
+      roi.outgoing_center = sampled.outgoing_center;
     }
   }
+  return roi;
+}
+void Validate(const LampQueryRequest& q, const SelectedLampResult& source) {
   if (!std::isfinite(q.lower_m) || q.lower_m < 0 || !(q.upper_m > q.lower_m) || q.planes.size() > 32 ||
       q.distance_edges_m.empty() || q.distance_edges_m.size() > kMaxEdges || q.sky.columns == 0 || q.sky.rows == 0 ||
       q.sky.columns > kMaxCells || q.sky.rows > kMaxCells / q.sky.columns || q.identity_limit > kMaxIdentities ||
@@ -152,6 +155,7 @@ LampQueryJob::LampQueryJob(std::shared_ptr<const SelectedLampResult> source, Lam
     throw std::invalid_argument("Lamp query requires a retained source");
   }
   Validate(request_, *source_);
+  roi_ = QueryRoi(request_.roi, source_->Request().roi);
 }
 std::shared_ptr<const LampQueryResult> LampQueryJob::Run() const {
   auto result = std::make_shared<LampQueryResult>();
@@ -176,7 +180,7 @@ std::shared_ptr<const LampQueryResult> LampQueryJob::Run() const {
     r.status = LampQueryStatus::kSourceIncomplete;
     return result;
   }
-  if (!Covered(source.Request().roi, request_.roi)) {
+  if (!Covered(source.Request().roi, roi_)) {
     r.status = LampQueryStatus::kCoverageUnavailable;
     return result;
   }
@@ -187,16 +191,17 @@ std::shared_ptr<const LampQueryResult> LampQueryJob::Run() const {
   const size_t ids = std::min(request_.identity_limit, source.EventCount());
   // Charge retained capacities plus peak reduction scratch and ratio workspace.
   r.payload_bytes = sizeof(LampQueryResult) + request_.distance_edges_m.capacity() * sizeof(double) +
-                    request_.planes.capacity() * sizeof(LampSelectionPlane) + count * reps * sizeof(double) +
-                    count * sizeof(size_t) + nsky * (sizeof(LampMass) + sizeof(double)) +
-                    ndistance * sizeof(LampDistanceMass) + ids * sizeof(SelectedLampIdentity) +
-                    reps * (sizeof(LampRatioBlock) + sizeof(double));
+                    request_.planes.capacity() * sizeof(LampSelectionPlane) +
+                    count * reps * (sizeof(double) + sizeof(size_t)) + count * sizeof(size_t) +
+                    nsky * (sizeof(LampMass) + sizeof(double)) + ndistance * sizeof(LampDistanceMass) +
+                    ids * sizeof(SelectedLampIdentity) + reps * (sizeof(LampRatioBlock) + sizeof(double));
   if (r.payload_bytes > request_.memory_bytes) {
     r.status = LampQueryStatus::kMemoryLimit;
     return result;
   }
   std::vector<double> sums(count * reps, 0);
   std::vector<size_t> counts(count, 0);
+  std::vector<size_t> positive_counts(count * reps, 0);
   std::vector<LampRatioBlock> blocks(reps);
   std::vector<double> exposure(reps, 0);
   for (size_t i = 0; i < source.BatchCount(); ++i) {
@@ -207,6 +212,7 @@ std::shared_ptr<const LampQueryResult> LampQueryJob::Run() const {
   auto add = [&](size_t cell, size_t rep, double y) {
     sums[cell * reps + rep] += y;
     ++counts[cell];
+    positive_counts[cell * reps + rep] += y > 0;
   };
   for (size_t i = 0; i < source.BatchCount(); ++i) {
     const auto& batch = source.BatchAt(i);
@@ -217,7 +223,7 @@ std::shared_ptr<const LampQueryResult> LampQueryJob::Run() const {
         return result;
       }
       const auto& e = source.EventAt(j);
-      if (!request_.roi.Contains({ -e.placement.sky.x, -e.placement.sky.y, -e.placement.sky.z })) {
+      if (!roi_.Contains({ -e.placement.sky.x, -e.placement.sky.y, -e.placement.sky.z })) {
         continue;
       }
       add(0, batch.replication, e.y);
@@ -250,6 +256,24 @@ std::shared_ptr<const LampQueryResult> LampQueryJob::Run() const {
       blocks[rep].denominator = sums[denominator_cell * reps + rep];
     }
     out.fraction = EstimateLampRatio(blocks);
+    if (cell != denominator_cell) {
+      // Integer support counts avoid erasing a weak complement when its Y is
+      // too small to survive subtraction from a rounded denominator mass.
+      for (size_t rep = 0; rep < reps; ++rep) {
+        out.fraction.complement_useful_replications +=
+            positive_counts[denominator_cell * reps + rep] > positive_counts[cell * reps + rep];
+      }
+      if (out.fraction.precision != LampPrecision::kUnavailable) {
+        if (out.fraction.useful_replications == 0 || out.fraction.complement_useful_replications == 0) {
+          out.fraction.precision = LampPrecision::kNoUsefulSamples;
+        } else if (out.fraction.useful_replications < 4 || out.fraction.complement_useful_replications < 4) {
+          out.fraction.precision = LampPrecision::kFewReplications;
+        }
+        if (out.fraction.precision != LampPrecision::kEstimated) {
+          out.fraction.standard_error = std::numeric_limits<double>::quiet_NaN();
+        }
+      }
+    }
     return out;
   };
   r.roi = mass(0, 0);

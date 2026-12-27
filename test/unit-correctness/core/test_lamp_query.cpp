@@ -57,8 +57,20 @@ lumice::SelectedLampRoi Cone(double altitude, double azimuth, double radius) {
   return roi;
 }
 // Independent raw-event oracle: no query cells or reduction helpers used.
-void Reconcile(const SelectedLampResult& source, const lumice::LampQueryResult& r) {
-  const auto& q = r.request;
+void Reconcile(const SelectedLampResult& source, const lumice::LampQueryResult& r,
+               const LampQueryRequest& submitted = {}) {
+  // Normalize the submitted input independently, never the returned request.
+  auto q = submitted;
+  EXPECT_EQ(r.request.roi.outgoing_center, submitted.roi.outgoing_center);
+  EXPECT_EQ(r.request.roi.radius_rad, submitted.roi.radius_rad);
+  const auto& sampled = source.Request().roi;
+  if (q.roi.cone && !(sampled.cone && q.roi.outgoing_center == sampled.outgoing_center)) {
+    auto& c = q.roi.outgoing_center;
+    const float length = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+    for (auto& component : c) {
+      component /= length;
+    }
+  }
   std::vector<size_t> ids;
   std::vector<long double> distance(q.distance_edges_m.size() + 1, 0);
   long double selected = 0, complement = 0, roi = 0;
@@ -149,10 +161,10 @@ TEST(LampQuery, RealSamplesLinkSkyUnequalMetreBinsTailsAndBrushComplement) {
   q.upper_m = 15;
   const auto brush = Query(source, q);
   ASSERT_TRUE(brush->HasEstimate());
-  Reconcile(*source, *brush);
+  Reconcile(*source, *brush, q);
   q.complement = true;
   const auto complement = Query(source, q);
-  Reconcile(*source, *complement);
+  Reconcile(*source, *complement, q);
   EXPECT_NEAR(brush->selected.y + complement->selected.y, brush->roi.y, brush->roi.y * 2e-12);
   EXPECT_NEAR(brush->selected.fraction.value + complement->selected.fraction.value, 1, 2e-12);
   EXPECT_GT(brush->selected.y, 0);
@@ -180,10 +192,10 @@ TEST(LampQuery, NearFarOneAngleAndSpatialSelectionsSurviveDisplayRotation) {
   q.lower_m = 0;
   q.planes = { { { 0, 0, 1 }, 3 }, { { -1, 0, 0 }, -2 } };
   auto front = Query(source, q);
-  Reconcile(*source, *front);
+  Reconcile(*source, *front, q);
   q.sky.rotation = { 0, -1, 0, 1, 0, 0, 0, 0, 1 };
   auto rotated = Query(source, q);
-  Reconcile(*source, *rotated);
+  Reconcile(*source, *rotated, q);
   EXPECT_DOUBLE_EQ(front->selected.y, rotated->selected.y);
   EXPECT_GT(rotated->selected.y, 0);
   ASSERT_EQ(front->identities.size(), rotated->identities.size());
@@ -209,13 +221,13 @@ TEST(LampQuery, ExactMetreBoundariesNarrowWeakEmptyAndLongDistance) {
   q.upper_m = std::nextafter(boundary, INFINITY);
   q.planes = { { { 0, 0, 1 }, source->Position({ source->RunId(), 100 }).z } };
   const auto exact = Query(source, q);
-  Reconcile(*source, *exact);
+  Reconcile(*source, *exact, q);
   EXPECT_GT(exact->distance[1].mass.y, 0);
   EXPECT_DOUBLE_EQ(exact->distance[0].mass.y, 0);
   q = {};
   q.roi = Cone(15, 50, 2);
   auto narrow = Query(source, q);
-  Reconcile(*source, *narrow);
+  Reconcile(*source, *narrow, q);
   EXPECT_GT(narrow->selected.y, 0);
   auto request = Request();
   request.representative = { 3, 1, 5, 8, 2 };
@@ -223,11 +235,11 @@ TEST(LampQuery, ExactMetreBoundariesNarrowWeakEmptyAndLongDistance) {
   q.roi = Cone(15, 50, 5);
   auto weak_query = Query(weak, q);
   ASSERT_TRUE(weak_query->HasEstimate());
-  Reconcile(*weak, *weak_query);
+  Reconcile(*weak, *weak_query, q);
   EXPECT_GT(weak_query->selected.y, 0);
   q.lower_m = 100000;
   auto empty = Query(source, q);
-  Reconcile(*source, *empty);
+  Reconcile(*source, *empty, q);
   EXPECT_EQ(empty->selected.events, 0u);
   EXPECT_EQ(empty->selected.contribution.precision, lumice::LampPrecision::kNoUsefulSamples);
   EXPECT_TRUE(std::isnan(empty->selected.contribution.standard_error));
@@ -236,7 +248,7 @@ TEST(LampQuery, ExactMetreBoundariesNarrowWeakEmptyAndLongDistance) {
   q.distance_edges_m = { 1, 20.14, 64, 128 };
   auto long_query = Query(distant, q);
   ASSERT_TRUE(long_query->HasEstimate());
-  Reconcile(*distant, *long_query);
+  Reconcile(*distant, *long_query, q);
   EXPECT_GT(long_query->distance.back().mass.y, 0);
   double clipped = 0;
   for (size_t i = 1; i + 1 < long_query->distance.size(); ++i) {
@@ -262,7 +274,7 @@ TEST(LampQuery, CoverageCapsIncompleteAndDiscoveryDiagnosticsAreDistinct) {
   q.roi.radius_rad *= .2f;
   auto subset = Query(source, q);
   ASSERT_TRUE(subset->HasEstimate());
-  Reconcile(*source, *subset);
+  Reconcile(*source, *subset, q);
   q = {};
   q.identity_limit = 3;
   auto capped = Query(Side(), q);
@@ -447,7 +459,7 @@ TEST(LampQuery, FloatConeTiesUsePropagationAndNeverChordDistance) {
   LampQueryRequest q;
   q.roi = { true, { -1, 0, 0 }, radius };
   const auto tie = Query(source, q);
-  Reconcile(*source, *tie);
+  Reconcile(*source, *tie, q);
   auto includes = [&](const auto& result) {
     return std::any_of(result->identities.begin(), result->identities.end(),
                        [&](const auto& id) { return id.event == event_index; });
@@ -458,6 +470,119 @@ TEST(LampQuery, FloatConeTiesUsePropagationAndNeverChordDistance) {
     q.roi.radius_rad = std::nextafter(q.roi.radius_rad, 0.0f);
   } while (std::cos(q.roi.radius_rad) == x);
   const auto outside = Query(source, q);
-  Reconcile(*source, *outside);
+  Reconcile(*source, *outside, q);
   EXPECT_FALSE(includes(outside));
+}
+
+TEST(LampQuery, RetainedSubmittedConeSurvivesNonAxisAlignedTieRoundTrip) {
+  const auto source = Side();
+  LampQueryRequest submitted;
+  submitted.roi = Cone(15, 34, 10);
+  auto predicate = submitted.roi;
+  predicate.Normalize();
+  const auto& sky = source->EventAt(0).placement.sky;
+  const auto& c = predicate.outgoing_center;
+  const float dot = c[0] * -sky.x + c[1] * -sky.y + c[2] * -sky.z;
+  submitted.roi.radius_rad = std::acos(dot);
+  ASSERT_EQ(std::cos(submitted.roi.radius_rad), dot);
+  auto twice = predicate;
+  twice.Normalize();
+  ASSERT_NE(predicate.outgoing_center, twice.outgoing_center);
+  LampQuerySession session;
+  auto job = session.Replace(source, submitted);
+  const auto original = job->Run();
+  ASSERT_TRUE(original->HasEstimate());
+  ASSERT_TRUE(session.Publish(job, original));
+  Reconcile(*source, *original, submitted);
+  EXPECT_TRUE(std::any_of(original->identities.begin(), original->identities.end(),
+                          [](const auto& id) { return id.event == 0; }));
+  auto retained_request = session.Retained()->request;
+  retained_request.sky.rotation = { 0, -1, 0, 1, 0, 0, 0, 0, 1 };
+  const auto rotated = session.Replace(source, retained_request)->Run();
+  ASSERT_TRUE(rotated->HasEstimate());
+  Reconcile(*source, *rotated, retained_request);
+  EXPECT_DOUBLE_EQ(original->selected.y, rotated->selected.y);
+  EXPECT_DOUBLE_EQ(original->roi.y, rotated->roi.y);
+  ASSERT_EQ(original->identities.size(), rotated->identities.size());
+  for (size_t i = 0; i < original->identities.size(); ++i) {
+    EXPECT_EQ(original->identities[i].run, rotated->identities[i].run);
+    EXPECT_EQ(original->identities[i].event, rotated->identities[i].event);
+  }
+}
+
+TEST(LampQuery, ConditionalPrecisionRequiresBothSidesIncludingBins) {
+  const auto source = Side();
+  double maximum = 0;
+  for (size_t i = 0; i < source->EventCount(); ++i) {
+    maximum = std::max(maximum, double(source->EventAt(i).placement.b));
+  }
+  auto check_split = [&](double upper, lumice::LampPrecision precision) {
+    LampQueryRequest q;
+    q.upper_m = upper;
+    const auto brush = Query(source, q);
+    q.complement = true;
+    const auto inverted = Query(source, q);
+    EXPECT_EQ(brush->selected.fraction.precision, precision);
+    EXPECT_EQ(brush->complement.fraction.precision, precision);
+    EXPECT_EQ(inverted->selected.fraction.precision, precision);
+    EXPECT_EQ(inverted->complement.fraction.precision, precision);
+    std::vector<bool> selected_support(source->Request().replications), other_support(source->Request().replications);
+    for (size_t i = 0; i < source->BatchCount(); ++i) {
+      const auto& batch = source->BatchAt(i);
+      for (size_t j = batch.event_begin; j < batch.event_begin + batch.event_count; ++j) {
+        const auto& e = source->EventAt(j);
+        if (e.y > 0) {
+          (e.placement.b < upper ? selected_support : other_support)[batch.replication] = true;
+        }
+      }
+    }
+    const auto selected_reps = std::count(selected_support.begin(), selected_support.end(), true);
+    const auto other_reps = std::count(other_support.begin(), other_support.end(), true);
+    EXPECT_EQ(brush->selected.fraction.useful_replications, selected_reps);
+    EXPECT_EQ(brush->selected.fraction.complement_useful_replications, other_reps);
+    EXPECT_EQ(inverted->selected.fraction.useful_replications, other_reps);
+    EXPECT_EQ(inverted->selected.fraction.complement_useful_replications, selected_reps);
+    if (precision == lumice::LampPrecision::kEstimated) {
+      EXPECT_TRUE(std::isfinite(brush->selected.fraction.standard_error));
+      EXPECT_NEAR(brush->selected.fraction.standard_error, inverted->selected.fraction.standard_error, 1e-14);
+    } else {
+      EXPECT_TRUE(std::isnan(brush->selected.fraction.standard_error));
+      EXPECT_TRUE(std::isnan(inverted->selected.fraction.standard_error));
+    }
+    EXPECT_DOUBLE_EQ(brush->selected.y, inverted->complement.y);
+    EXPECT_DOUBLE_EQ(brush->complement.y, inverted->selected.y);
+    EXPECT_NEAR(brush->selected.fraction.value + inverted->selected.fraction.value, 1, 1e-14);
+    // The identical split as a histogram must make the same precision decision.
+    q = {};
+    q.distance_edges_m = { upper };
+    q.sky.columns = q.sky.rows = 1;
+    const auto bins = Query(source, q);
+    EXPECT_EQ(bins->distance[0].mass.fraction.precision, precision);
+    EXPECT_EQ(bins->distance[1].mass.fraction.precision, precision);
+    EXPECT_EQ(bins->distance[0].mass.fraction.useful_replications, selected_reps);
+    EXPECT_EQ(bins->distance[0].mass.fraction.complement_useful_replications, other_reps);
+    EXPECT_EQ(bins->distance[1].mass.fraction.useful_replications, other_reps);
+    EXPECT_EQ(bins->distance[1].mass.fraction.complement_useful_replications, selected_reps);
+    if (precision == lumice::LampPrecision::kEstimated) {
+      EXPECT_NEAR(bins->distance[0].mass.fraction.standard_error, bins->distance[1].mass.fraction.standard_error,
+                  1e-14);
+    } else {
+      EXPECT_TRUE(std::isnan(bins->distance[0].mass.fraction.standard_error));
+      EXPECT_TRUE(std::isnan(bins->distance[1].mass.fraction.standard_error));
+    }
+    EXPECT_DOUBLE_EQ(bins->distance[0].mass.y, brush->selected.y);
+    EXPECT_DOUBLE_EQ(bins->distance[1].mass.y, brush->complement.y);
+    EXPECT_EQ(bins->sky[0].fraction.precision, lumice::LampPrecision::kNoUsefulSamples);
+    EXPECT_TRUE(std::isnan(bins->sky[0].fraction.standard_error));
+    EXPECT_EQ(bins->roi.fraction.precision, lumice::LampPrecision::kEstimated);
+    EXPECT_DOUBLE_EQ(bins->roi.fraction.standard_error, 0);
+    return brush;
+  };
+  const auto zero = check_split(std::nextafter(maximum, INFINITY), lumice::LampPrecision::kNoUsefulSamples);
+  EXPECT_DOUBLE_EQ(zero->selected.fraction.value, 1);
+  EXPECT_EQ(zero->complement.events, 0u);
+  const auto few = check_split(maximum, lumice::LampPrecision::kFewReplications);
+  EXPECT_GT(few->complement.events, 0u);
+  EXPECT_LT(few->complement.fraction.useful_replications, 4u);
+  check_split(15, lumice::LampPrecision::kEstimated);
 }

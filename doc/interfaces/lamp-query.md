@@ -16,14 +16,19 @@ job on a caller-owned worker. `Run()` is synchronous and does no optical samplin
 ray lookup or replay. `Publish(job, result)` accepts only the current uncancelled
 job's completed result. An invalid replacement leaves the previous job intact.
 Replacing, cancelling or destroying the session cancels its current job. Query
-results retain the exact `shared_ptr<const SelectedLampResult>` and request;
+results retain the exact `shared_ptr<const SelectedLampResult>` and submitted request;
 an older retained result and its event identities remain usable after replacement.
 The session retains its last successful result until a new one is published.
 Callers must label it with its source and revision while a replacement is pending.
 
 Angular ROI always uses outgoing propagation **minus sky**, through the producer's
-`SelectedLampRoi::Contains` float dot/cosine predicate. Direction normalization
-for display binning has no effect on inclusion. Distance is the sampled `b` in
+`SelectedLampRoi::Contains` float dot/cosine predicate. The job derives a separate
+normalized ROI once from the submitted request;
+resubmitting a retained result's request therefore preserves the original float
+predicate, including non-axis-aligned boundary ties. When the request uses a
+sampled cone's exact stored centre, that centre is preserved without another
+normalization. Direction normalization for display binning has no effect on
+inclusion. Distance is the sampled `b` in
 metres from the fixed physical observer O=(0,0,0). The interval is `[lower,upper)`.
 World planes use `normal dot X <= offset`, including boundary ties, with X equal
 to the producer's float `Position(id)`. Planes intersect. An orthographic screen
@@ -100,10 +105,19 @@ SE per metre divides by the same width. No Gaussian confidence bound is invented
 
 `LampPrecision` distinguishes unavailable denominator, no positive replication,
 fewer than four positive independent replications (or fewer than four total),
-and an estimated SE. Four is a conservative reporting floor, not convergence
-certification. Sparse cases retain their point estimate and report NaN SE rather
-than zero precision. Report both total and useful replication counts. A zero
-observation does not establish physical zero or support exclusion.
+and an estimated SE. Conditional selected/complement and bin fractions require
+at least four positive independent replications on **each** side of the split. The opposite
+side's support is counted from positive events, never inferred by subtracting
+rounded masses. If either side has zero support, precision is `kNoUsefulSamples`;
+if either side has fewer than four, it is `kFewReplications`. `useful_replications`
+reports numerator support and `complement_useful_replications` reports the other
+side for fractions. This rule also applies when all observed events happen to
+land in one bin or on one side of a finite brush. The structural ROI/ROI identity
+has no other side and retains its exact unit fraction and zero SE when supported
+by at least four replications. Exposure contributions use numerator support only.
+Four is a conservative reporting floor, not convergence certification. Sparse
+cases retain their point estimate and report NaN SE rather than zero precision.
+Report total and both useful replication counts. A zero observation does not establish physical zero or support exclusion.
 
 `kSourceIncomplete` preserves the producer's exact status: cancelled, capped
 storage or unsupported source. Its diagnostic retained exposure and root counts
@@ -123,8 +137,8 @@ producer's optical/geometry backing. At most 32 world planes and 1,048,576 IDs
 are accepted. Defaults retain at most 262,144 IDs with a 16 MiB query payload
 budget; the configurable maximum is 64 MiB. Exceeding the calculated peak managed
 payload refuses the query before reduction allocation. `payload_bytes` includes
-result arrays, ID capacity, request metadata and temporary replication sums.
-It excludes shared producer backing, allocator overhead, submitting job/request,
+result arrays, ID capacity, request metadata, temporary replication sums and
+integer positive-event support counts. It excludes shared producer backing, allocator overhead, submitting job/request,
 older retained queries and thread stack. These add to actual process peak RSS.
 The maximum is a safety bound, not a latency promise.
 
