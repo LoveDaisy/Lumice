@@ -1,0 +1,65 @@
+#ifndef LUMICE_TEST_PREVIEW_PRESENTATION_HPP
+#define LUMICE_TEST_PREVIEW_PRESENTATION_HPP
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace lumice::test {
+
+// Spatial RGB means tolerate desktop scaling without confusing a UI redraw with a new picture.
+// Retain the full captures as well: this signature is an association instrument, not a visual
+// parity ruler. All inputs are top-down RGBA; alpha is deliberately excluded.
+using PreviewSignature = std::array<double, 32 * 24 * 3>;
+
+inline PreviewSignature SignPreview(const std::vector<unsigned char>& rgba, int width, int height) {
+  PreviewSignature out{};
+  if (width < 32 || height < 24 || rgba.size() != static_cast<size_t>(width) * height * 4) {
+    return out;
+  }
+  for (int y = 0; y < 24; ++y) {
+    for (int x = 0; x < 32; ++x) {
+      const int x0 = x * width / 32, x1 = (x + 1) * width / 32;
+      const int y0 = y * height / 24, y1 = (y + 1) * height / 24;
+      for (int py = y0; py < y1; ++py) {
+        for (int px = x0; px < x1; ++px) {
+          for (int c = 0; c < 3; ++c) {
+            out[(y * 32 + x) * 3 + c] += rgba[(static_cast<size_t>(py) * width + px) * 4 + c];
+          }
+        }
+      }
+      for (int c = 0; c < 3; ++c) {
+        out[(y * 32 + x) * 3 + c] /= (x1 - x0) * (y1 - y0);
+      }
+    }
+  }
+  return out;
+}
+
+inline double PreviewDistance(const PreviewSignature& a, const PreviewSignature& b) {
+  double sum = 0;
+  for (size_t i = 0; i < a.size(); ++i) {
+    sum += (a[i] - b[i]) * (a[i] - b[i]);
+  }
+  return std::sqrt(sum / a.size());
+}
+
+// A uniform clear colour, including opaque grey or white, is not simulation evidence.
+inline bool PreviewHasSignal(const PreviewSignature& s) {
+  const auto limits = std::minmax_element(s.begin(), s.end());
+  return *limits.second - *limits.first > 8.0;
+}
+
+inline bool IsNewPresentedPreview(uint64_t expected_epoch, uint64_t wanted_epoch, const PreviewSignature& expected,
+                                  const PreviewSignature& observed, const PreviewSignature& old_picture,
+                                  double tolerance) {
+  return expected_epoch == wanted_epoch && PreviewHasSignal(expected) && PreviewHasSignal(observed) &&
+         PreviewDistance(expected, old_picture) > 2 * tolerance &&
+         PreviewDistance(observed, old_picture) > 2 * tolerance && PreviewDistance(expected, observed) <= tolerance;
+}
+
+}  // namespace lumice::test
+
+#endif

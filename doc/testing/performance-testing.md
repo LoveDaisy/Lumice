@@ -1849,3 +1849,100 @@ Key features:
 - Per-cycle metrics: first upload delay, upload rays, commit latency
 - First upload split: commit latency + gate wait decomposition
 - Comparison table and CDF plots when multiple files are provided
+
+## Scene input to observed desktop preview (opt-in)
+
+GalliumBoride's [71a5a06d09](https://github.com/GalliumBoride/Lumice/commit/71a5a06d097a9b2c6d805d368140994140c7d684)
+proposes block conversion and packing for XYZ uploads. A strip conversion speedup alone does
+not establish picture delivery. `presented_preview` measures that missing boundary without
+adding production instrumentation or a default CI timing gate.
+
+Run a Release `gui_test` in an existing, unobscured native desktop session with capture
+permission already granted. On Windows use the physical-session watcher and the shared-host
+lease in [the Windows guide](windows-remote-testing.md) and [machine registry](machines.md).
+SSH, a hidden window, software rasterization, fixed dt and a GPU fallback are not valid
+presentation evidence. The probe fails if its active trace backend is CPU or has fallen back.
+macOS uses an on-screen CoreGraphics desktop capture; Windows uses the composed desktop DC.
+Neither reads a window's backing image or `GL_FRONT` as a substitute for composition.
+
+```bash
+# CONFIG must name an ordinary, mono-XYZ Sun or Lamp scene with infinite rays and a
+# GPU-supported source lens (for Metal: dual_fisheye_equal_area or rectangular).
+# Use a fresh absolute OUTPUT directory for every process. Preserve CONFIG with the results.
+LUMICE_PRESENTED_PREVIEW=1 LUMICE_PERF_METAL=1 LUMICE_PERF_CONFIG="$CONFIG" \
+  ./build/Release/static/bin/gui_test --filter presented_preview \
+  --visible --vsync --main-loop-commit --export-dir "$OUTPUT"
+python3 scripts/analyze_presented_preview.py "$OUTPUT/presented-preview.jsonl"
+```
+
+The case drives the product text input and slider through ImGui Test Engine IO. Sun uses
+altitude; Lamp uses ground distance over its ordinary 0–100 m track. A smooth three-second
+sweep ends with one distinct pointer position, then button release. This measures synthesized
+GUI input admission, not mouse hardware or OS event-queue latency. The optional test-only
+`LUMICE_PRESENTED_INPUT` / `LUMICE_PRESENTED_TRACK` override item paths for another editor.
+On Windows use a CUDA-enabled binary and set `LUMICE_TRACE_BACKEND=cuda` for the benchmark
+process. Use the same paths, configuration, window geometry, binary build flags and observer in each
+arm. Alternate Release arms and retain repetitions; report host load throughout each run,
+actual GL renderer, actual trace backend, executable hash, revision, patch and exit status.
+An instrumented observation on a contended host is diagnostic evidence, not an optimization
+claim. Repeat representative 1024×512 and 2048×1024 source sizes for both light sources.
+
+The raw JSONL separates these facts:
+
+- `input_consumed` (character queue and button state), input/drag/release events and `commit_begin` / `commit_end` bracket GUI
+  input and successful scene commits; deferred commit attempts have their own event. Response
+  clocks start at admitted text/button IO; automation-helper gesture times are reported separately.
+- An independent renderer uploads the retained source pixels and projects the expected
+  picture. The probe compares this against the default framebuffer after the shared product
+  render pass. A stale live texture or skipped canvas draw cannot become its own reference.
+- `draw` carries the source epoch/serial, expected and actual RGB signatures and instrument
+  cost. `desktop` records swap return separately from native capture begin/end and associates
+  the observed pixels against the entire earlier draw history. Blank/old pictures, unmatched
+  pixels and ambiguous epochs cannot acknowledge a new scene. Nearly identical serials are
+  explicitly unidentifiable, rather than attributed to the newest upload.
+- `upload_bench` alternates seven staged and seven client-memory uploads of real retained
+  scene data. Scale scan and contiguous quantization are timed separately; complete upload
+  includes a signalled GPU fence after the call, with an untimed drain before each sample.
+  Both paths are warmed first, use one fixed retained frame and a separate renderer, and cannot
+  overwrite the live preview. Contiguous quantization is a kernel measurement, not a timing of
+  the production per-pixel strip packing loop.
+  Failed upload/fence boundaries invalidate the sample. The submit cost already includes
+  scale, strip conversion, packing and staging; do not add the separate conversion timings
+  to it. This isolated phase is excluded from interaction timings.
+- The sensitivity arm retains the old canvas for at least 400 ms **after a new source uploads**.
+  Production simulation, commit and upload counters keep advancing. No observation during
+  that hold may acknowledge the new picture; the changed desktop must be recognized after
+  the hold ends. Pure oracle tests also cover blank frames, wrong epochs and delayed pixels.
+
+The image witness is the central 65% of each canvas dimension, inside the source lens and
+away from panel chrome. It uses 32×24 spatial RGB means, with a 4-code-value RMS association
+tolerance and a change exceeding twice that tolerance. These are picture-association checks,
+not byte-exact visual parity. Full ROI PNGs accompany initial and changed observations; the
+JSONL retains every signature, including rejected captures. An occluding window, colour
+management or content too similar to identify must yield missing/ambiguous evidence. The
+existing preview/export and `.lmc` parity tests remain the byte-level rulers.
+
+A normal scene-change phase precedes the independent stale-canvas injection. Injected-delay
+commits are retained in the raw coverage table and excluded from ordinary latency percentiles.
+The analyzer independently rechecks the held desktop signatures against the old reference and
+newly drawn source, rather than trusting the C++ verdict or upload counter.
+
+The analyzer reports commit coverage, unobserved epochs, distributions for observed commits,
+meaningfully changed picture throughput, scene input response and release-to-final response.
+It refuses incomplete runs, GPU fallback, failed fences and ineffective stale-display probes.
+Unobserved/coalesced drag epochs stay visible beside latency distributions; an observed-only
+percentile is not a guarantee for every input. Desktop capture completion is an **upper bound
+on observed composition**, not an exact presentation timestamp, swap completion, display
+refresh timestamp or physical scanout. A final picture already observed before button-up reports zero release delay
+and an explicit flag. Independent reference uploads/export rendering, readbacks, native capture, association
+and evidence writing perturb timing. Inspect their recorded cost; this instrument must be
+identical in comparative runs. Initial context/window creation is outside the probe, so its
+initial-commit events do not measure cold application launch.
+
+This measurement change retains the production codec and upload implementation. The complete
+upstream proposal is not bit-equivalent to the existing scale computation on Apple Clang 16
+at `-O3`: `[2,0,0,0,0,0,0, signaling-NaN(0x7f800001)]` produces scale 1 with the existing
+`std::fmax` reduction and 2^-14 with the proposed lane reduction. Quiet NaN behaves differently
+from signaling NaN here. A future optimization must explicitly resolve this platform-dependent
+numeric contract and demonstrate complete-upload/presentation benefit; local MSVC conversion
+gains alone do not authorize adoption.
