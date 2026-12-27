@@ -17,6 +17,9 @@ Four checks per renderer, and the reason the fourth exists:
       Never to the sum over renderers: a plane that received another renderer's
       energy and a plane that lost it cancel in a sum and pass a pooled energy
       check.
+      Exception — the dual scene (``multi_renderer_parity_dual``), the one D65
+      scene here: its energy gate is the pooled three-seed estimator below,
+      not the single-run (c).
   (d) the two-ledger ratio ``R[i] = sum(Y plane i) / snapshot_intensity[i]``,
       compared across backends per renderer. ``snapshot_intensity`` is the
       renderer's ``landed_weight`` slot; the plane is its per-pixel accumulation.
@@ -32,6 +35,31 @@ Four checks per renderer, and the reason the fourth exists:
 
 Failures are collected across renderers and raised once, so a red on renderer
 0 never hides renderer 1's reading — which is where a misrouted plane shows.
+
+The dual scene's pooled estimator (pre-committed; see
+``test_metal_multi_renderer_parity.py`` for the calibration record): the D65
+wavelength draw makes one run's plane energy a distributional estimate whose
+seed-to-seed spread at this scene's 20M budget straddles the ±5% band
+(renderer[0] measured 1.0589 / 0.9735 / 1.0361 at seeds 42 / 43 / 44), so a
+single-run (c) on this scene gated which seed was drawn, not the backend. The
+gate is now the ratio of LINEAR Y POOLED over three pre-committed seeds,
+computed per renderer and per backend and only then divided —
+
+  ratio[i] = (Σ_seeds Y_native[s][i]) / (Σ_seeds Y_legacy[s][i])
+
+with the seeds (42, 43, 44) each at the scene's own 20M budget, all three
+unconditionally run and counted (no pass-conditioned seed choice, retries or
+removal). The band stays ``T_ENERGY_TOL``. Per-seed energy ratios are printed
+as evidence on every run; they are not gated. Pooling averages three
+independent realizations of the same estimator on each side; it does not mix
+renderers (each renderer's ratio gates separately), and it never averages away
+a per-run failure: (a), (b), (d), the plane-shape guards and the routing /
+no-fallback proofs stay hard asserts on EVERY seed's EVERY renderer, and any
+single-seed structural failure fails the test outright. The defect signatures
+the gate exists for stay far outside the band on either form: a misrouted
+plane reads ~4.0 and a lost plane ~0 (both measured end-to-end, see the Metal
+file's probe record), a merged slot reads ~0.39 on the ledger and leaves
+energy green — which is why (d) stays per-run while (c) pools.
 """
 
 from __future__ import annotations
@@ -62,6 +90,13 @@ def lens_types(configs_dir: Path, config_name: str) -> List[str]:
         return [r["lens"]["type"] for r in json.load(f)["render"]]
 
 
+# The dual scene's pre-committed estimator seeds, each run at the scene's own
+# 20M budget. Part of the calibration contract the two backend files pin (see
+# test_multi_renderer_parity_estimator.py); changing them is a calibration act,
+# not a test edit.
+DUAL_ENERGY_SEEDS = (42, 43, 44)
+
+
 def _y_sum(plane: np.ndarray) -> float:
     return float(plane[..., 1].sum())
 
@@ -73,10 +108,16 @@ def _ledger_ratio(plane: np.ndarray, snapshot_intensity: float) -> float:
     return _y_sum(plane) / snapshot_intensity
 
 
-def check_multi_renderer_parity(
+def _structural_failures(
     scene: Scene, lens: List[str], legacy: BufferedSimResult, gpu: BufferedSimResult, gpu_name: str
-) -> None:
-    """Assert checks (a)–(d) for every renderer of `scene`; prints one line per renderer."""
+) -> List[str]:
+    """Per-run guards (a), (b), (d) plus the shape/positivity asserts, for every renderer.
+
+    The single-seed (c) energy check lives in its callers: the non-dual path
+    gates it per run, the dual path prints it per seed and gates the pooled
+    ratio instead. Returns the failure strings; asserts the hard shape and
+    signal-presence guards directly.
+    """
     assert len(lens) == scene.num_renderers, (
         f"{scene.config}: fixture has {len(lens)} renderers, test expects {scene.num_renderers}"
     )
@@ -120,16 +161,87 @@ def check_multi_renderer_parity(
             )
         if psnr < T_PSNR_DB:
             failures.append(f"renderer[{i}] {lens_type}: PSNR {psnr:.2f} dB < {T_PSNR_DB}")
-        if abs(energy_ratio - 1.0) > T_ENERGY_TOL:
-            failures.append(
-                f"renderer[{i}] {lens_type}: energy_ratio {energy_ratio:.4f} outside "
-                f"[1 +/- {T_ENERGY_TOL}]"
-            )
         if not (ledger_ratio == ledger_ratio) or abs(ledger_ratio - 1.0) > scene.ledger_tol:
             failures.append(
                 f"renderer[{i}] {lens_type}: R_{gpu_name}/R_legacy {ledger_ratio:.6f} outside "
                 f"[1 +/- {scene.ledger_tol}] - this renderer's landed-weight slot and its plane "
                 f"disagree (a merged or misrouted slot; the planes alone cannot show it)"
             )
+    return failures
+
+
+def pooled_energy_failures(
+    pooled_native_y: List[float], pooled_legacy_y: List[float], gpu_name: str, tol: float = T_ENERGY_TOL
+) -> List[str]:
+    """The dual scene's (c): per-renderer ratio of pooled linear Y, gated at ``tol``.
+
+    Pure gate over already-pooled sums so the sensitivity controls can drive it
+    with synthetic inputs (see ``test_multi_renderer_parity_estimator.py``).
+    Never sums over renderers: each renderer's ratio is its own gate.
+    """
+    failures = []
+    for i, (native_y, legacy_y) in enumerate(zip(pooled_native_y, pooled_legacy_y)):
+        ratio = native_y / legacy_y
+        print(
+            f"[multi-renderer-parity] pooled energy renderer[{i}] {gpu_name}/legacy: "
+            f"{native_y:.6g} / {legacy_y:.6g} = {ratio:.4f} (gate [1 +/- {tol}])"
+        )
+        if abs(ratio - 1.0) > tol:
+            failures.append(
+                f"renderer[{i}]: pooled energy_ratio {ratio:.4f} outside [1 +/- {tol}] - the native "
+                f"plane's pooled linear Y over the pre-committed seeds diverges from its legacy oracle"
+            )
+    return failures
+
+
+def check_multi_renderer_parity(
+    scene: Scene, lens: List[str], legacy: BufferedSimResult, gpu: BufferedSimResult, gpu_name: str
+) -> None:
+    """Assert checks (a)–(d) for every renderer of `scene`; prints one line per renderer."""
+    failures = _structural_failures(scene, lens, legacy, gpu, gpu_name)
+    for i, lens_type in enumerate(lens):
+        legacy_y = _y_sum(legacy.flt_bufs[i])
+        energy_ratio = _y_sum(gpu.flt_bufs[i]) / legacy_y
+        if abs(energy_ratio - 1.0) > T_ENERGY_TOL:
+            failures.append(
+                f"renderer[{i}] {lens_type}: energy_ratio {energy_ratio:.4f} outside "
+                f"[1 +/- {T_ENERGY_TOL}]"
+            )
 
     assert not failures, f"{scene.config}: per-renderer parity failed:\n  " + "\n  ".join(failures)
+
+
+def check_dual_scene_pooled_parity(
+    scene: Scene, lens: List[str], run_arm, gpu_name: str
+) -> None:
+    """The dual scene's checks: (a)/(b)/(d) hard per seed, (c) pooled over ``DUAL_ENERGY_SEEDS``.
+
+    ``run_arm(seed, backend)`` runs one arm and must prove its own routing
+    (routed backend + no silent fallback) before returning — that proof is a
+    per-run guard and stays with the backend file that owns the mode. A
+    structural failure on any seed fails the test immediately; the pooled
+    energy gate runs only after every seed's structure has passed.
+    """
+    pooled_native_y = [0.0] * scene.num_renderers
+    pooled_legacy_y = [0.0] * scene.num_renderers
+    for seed in DUAL_ENERGY_SEEDS:
+        legacy = run_arm(seed, "legacy")
+        gpu = run_arm(seed, gpu_name)
+        seed_failures = _structural_failures(scene, lens, legacy, gpu, gpu_name)
+        assert not seed_failures, (
+            f"{scene.config} seed {seed}: per-renderer parity failed:\n  " + "\n  ".join(seed_failures)
+        )
+        for i in range(scene.num_renderers):
+            legacy_y = _y_sum(legacy.flt_bufs[i])
+            pooled_legacy_y[i] += legacy_y
+            pooled_native_y[i] += _y_sum(gpu.flt_bufs[i])
+            # Per-seed evidence, not gated: the pooled ratio below is the gate.
+            print(
+                f"[multi-renderer-parity] {scene.config} seed {seed} renderer[{i}] "
+                f"energy_ratio={_y_sum(gpu.flt_bufs[i]) / legacy_y:.4f} (evidence only)"
+            )
+
+    failures = pooled_energy_failures(pooled_native_y, pooled_legacy_y, gpu_name)
+    assert not failures, (
+        f"{scene.config}: pooled three-seed energy gate failed:\n  " + "\n  ".join(failures)
+    )

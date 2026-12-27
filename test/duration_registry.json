@@ -142,8 +142,8 @@
     {
       "id": "test/parity-cross-backend/backend/test_metal_multi_renderer_parity.py::test_metal_multi_renderer_parity[multi_renderer_parity_dual]",
       "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 60,
-      "reason": "Per-renderer Metal-vs-legacy-CPU parity when one session serves several renderers (N device planes); the only coverage of the N-plane path, and each renderer's plane has to be compared against its own legacy oracle run."
+      "ci_seconds": 55,
+      "reason": "Per-renderer Metal-vs-legacy-CPU parity when one session serves several renderers (N device planes); the only coverage of the N-plane path. The dual scene's D65 energy gate is the pooled three-seed estimator (seeds 42/43/44, each 20M, six full arm runs; per-seed corr/PSNR/ledger stay hard), so the case costs three of its previous single-seed shape; hosted single-seed measured 17.81 s on main run 52062461961, 58.6 s locally for the three-seed form."
     },
     {
       "id": "test/parity-cross-backend/backend/test_metal_batch_invariance.py::test_metal_batch_invariance[parity_ms_prob05]",

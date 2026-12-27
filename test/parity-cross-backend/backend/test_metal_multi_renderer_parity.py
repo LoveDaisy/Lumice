@@ -34,6 +34,10 @@ Two scenes, chosen for what they reach rather than for symmetry:
     with it. The quarter-resolution, 20M-ray derivative is where a statement
     becomes possible, and it is a separate fixture so the throughput numbers
     keep the document they were measured on.
+    Its energy bar is the projection battery's ``T_ENERGY_TOL`` (``[1 +/- 0.05]``)
+    carried by ``_multi_renderer_parity.py`` — the same bar the single-run
+    check (c) uses — but on THIS scene it gates a pooled three-seed estimator
+    instead of one run (calibration record below).
 
 Bars (the checks are the shared module's (a)–(d)):
 
@@ -89,6 +93,39 @@ Bars (the checks are the shared module's (a)–(d)):
         legacy per batch), and the cross-backend ratio spreads ±1.8% over
         three seeds on the dual scene (0.987 / 1.018 / 0.995 and 0.990 /
         1.012 / 0.996). 5% is above that spread and 10× below a merge (0.39).
+
+The dual scene's pooled energy estimator (calibration record). Until this
+scene's ray allocation was reworked to deal every entry its exact share, the
+single-run (c) read 0.9977 / 0.9979 at seed 42. That rework (mandated by a
+confirmed float-share-sum defect: the float sum of the proportions drifted the
+conserved allocation remainder until a legal mixture overran its index vector
+and starved a rare entry) re-realizes this scene's legacy stream by
+construction — the corrected partition deals the same cumulative totals per
+crystal to the ray, but 1–2 rays of marginal-grant placement move per batch,
+which shifts the order the legacy arm consumes its RNG in. An equivalent,
+unbiased re-realization; any correct partition change does it. The re-energized
+stream measured, renderer[0] plane energy at seed 42: 1.0459 on the
+intermediate stream, then 1.0589 / 0.9735 / 1.0361 across seeds 42 / 43 / 44 —
+an 8.5-point spread that crosses the ±5% bar's upper edge, i.e. a single-run
+bar on this scene was a seed lottery: ~1 seed in 3 reds a backend that agrees
+with its oracle, while the factor defects (c) exists for — wrong-plane 4.00,
+lost plane ~0, merged slot 0.39 on the ledger — sit far outside any band.
+Pool, don't widen: the gate is now the ratio of linear Y pooled over the
+pre-committed seeds (42, 43, 44), each at this scene's own 20M budget, all
+three unconditionally run and counted (no pass-conditioned seed choice,
+retries or removal), computed per renderer after pooling and only then
+compared against the UNCHANGED ``T_ENERGY_TOL``. Every seed's every renderer
+keeps the hard per-run guards: plane shapes, corr floor, PSNR, ledger ratio,
+routing and no-fallback proofs; a failure on any one seed fails the test
+outright. Per-seed energy ratios print on every run as evidence; they are not
+gated. Held-out seeds 45 / 46 / 47 (same estimator, measured off-CI on both
+backends, not part of the gate) pool to 1.0090 / 1.0046 per renderer on the
+Metal arm and 1.0093 / 0.9959 on the CUDA arm — a family that
+scatters inside the band rather than sitting outside it, i.e. realization
+variance, not a systematic physics difference between either backend and the
+legacy oracle. The seeds/band tuple is pinned by
+``test_multi_renderer_parity_estimator.py``; moving either is a calibration
+act that updates that file and the CUDA mirror's ``_SCENES`` together.
 
 Post-fix residual of the single-wavelength gap (informational; the bars above
 are unchanged by it). The 0.27–0.47% figures were read before PR #380 moved
@@ -161,7 +198,12 @@ import pytest
 
 from test.e2e.capi_runner import BufferedSimResult, run_scene_capi_buffered
 from test.e2e._config_overrides import write_config_with_ray_num
-from test.e2e._multi_renderer_parity import Scene, check_multi_renderer_parity, lens_types
+from test.e2e._multi_renderer_parity import (
+    Scene,
+    check_dual_scene_pooled_parity,
+    check_multi_renderer_parity,
+    lens_types,
+)
 from test.e2e._parity_metrics import _DS_BH, _DS_BW
 from test.e2e._projection_battery import T_RAW_CORR_DS
 from test.e2e.runner import get_project_root
@@ -194,10 +236,33 @@ def _config(config_name: str, tmp_path: Path) -> Path:
     return write_config_with_ray_num(src, tmp_path, _RAY_NUM[config_name])
 
 
-def _run(cfg: Path, backend: str, num_renderers: int) -> BufferedSimResult:
+def _run(cfg: Path, backend: str, seed: int, num_renderers: int) -> BufferedSimResult:
     return run_scene_capi_buffered(
-        str(cfg), sim_seed=_SEED, backend=backend, timeout_sec=_TIMEOUT, num_renderers=num_renderers
+        str(cfg), sim_seed=seed, backend=backend, timeout_sec=_TIMEOUT, num_renderers=num_renderers
     )
+
+
+def _assert_routing(scene: Scene, result: BufferedSimResult, backend: str) -> BufferedSimResult:
+    """The per-run routing proof for one arm; the pooled driver calls it for every arm.
+
+    Returns the result so a run_arm closure can be one routing-proven expression.
+    """
+    if backend == "legacy":
+        assert result.routed_backend == "legacy" and not result.fell_back, (
+            f"{scene.config}: legacy oracle routed={result.routed_backend!r} "
+            f"fell_back={result.fell_back} - env pollution suspected."
+        )
+        return result
+    assert result.routed_backend == backend, (
+        f"{scene.config}: routed={result.routed_backend!r} (expected {backend!r}); "
+        f"LUMICE_GetActiveBackend did not report {backend.title()}. log tail: {result.log_lines[-5:]}"
+    )
+    assert not result.fell_back, (
+        f"{scene.config}: {backend.title()} was requested for a {scene.num_renderers}-renderer config and "
+        f"fell back to legacy CPU - the multi-renderer session is NOT on device. "
+        f"log tail: {result.log_lines[-5:]}"
+    )
+    return result
 
 
 @pytest.mark.slow
@@ -206,22 +271,23 @@ def test_metal_multi_renderer_parity(scene: Scene, tmp_path):
     """Each renderer's Metal plane matches its legacy plane; each ledger pair agrees."""
     lens = lens_types(_CONFIGS_DIR, scene.config)
     cfg = _config(scene.config, tmp_path)
-    legacy = _run(cfg, "legacy", scene.num_renderers)
-    metal = _run(cfg, "metal", scene.num_renderers)
-
-    assert legacy.routed_backend == "legacy" and not legacy.fell_back, (
-        f"{scene.config}: legacy oracle routed={legacy.routed_backend!r} "
-        f"fell_back={legacy.fell_back} - env pollution suspected."
-    )
-    assert metal.routed_backend == "metal", (
-        f"{scene.config}: routed={metal.routed_backend!r} (expected 'metal'); "
-        f"LUMICE_GetActiveBackend did not report Metal. log tail: {metal.log_lines[-5:]}"
-    )
-    assert not metal.fell_back, (
-        f"{scene.config}: Metal was requested for a {scene.num_renderers}-renderer config and "
-        f"fell back to legacy CPU - the multi-renderer session is NOT on device. "
-        f"log tail: {metal.log_lines[-5:]}"
-    )
+    if scene.config == "multi_renderer_parity_dual":
+        # The dual scene's D65 energy gate is the shared pooled three-seed
+        # estimator (test/e2e/_multi_renderer_parity.py); per-seed structural
+        # guards and routing proofs below are unchanged hard asserts.
+        check_dual_scene_pooled_parity(
+            scene,
+            lens,
+            lambda seed, backend: _assert_routing(
+                scene, _run(cfg, backend, seed, scene.num_renderers), backend
+            ),
+            "metal",
+        )
+        return
+    legacy = _run(cfg, "legacy", _SEED, scene.num_renderers)
+    metal = _run(cfg, "metal", _SEED, scene.num_renderers)
+    _assert_routing(scene, legacy, "legacy")
+    _assert_routing(scene, metal, "metal")
     check_multi_renderer_parity(scene, lens, legacy, metal, "metal")
 
 
@@ -235,7 +301,7 @@ def test_metal_dual_renderer_functional_smoke(tmp_path):
         renderer["resolution"] = [64, 64]
     cfg = tmp_path / "dual_smoke.json"
     cfg.write_text(json.dumps(doc))
-    result = _run(cfg, "metal", 2)
+    result = _run(cfg, "metal", _SEED, 2)
     assert result.routed_backend == "metal" and not result.fell_back
     assert len(result.flt_bufs) == len(result.rgb_bufs) == 2
     assert all(float(plane[..., 1].sum()) > 0 for plane in result.flt_bufs)

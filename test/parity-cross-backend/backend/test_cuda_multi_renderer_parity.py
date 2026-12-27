@@ -25,6 +25,17 @@ this backend's own:
   * D65: 5%, as in the Metal file: the wavelength draw enters ``R``, and the
     bar sits above the seed-to-seed spread and 10× below a merged slot.
 
+The dual scene's ENERGY bar is the projection battery's ``T_ENERGY_TOL``
+carried by ``_multi_renderer_parity.py``, gated on this scene by the Metal
+file's pooled three-seed estimator (42 / 43 / 44, each 20M, all counted;
+per-renderer pooled linear-Y ratio against the unchanged band; per-seed
+readings printed as evidence only; every per-run structural and routing guard
+still hard per seed). The calibration record, the held-out-seed readings and
+the seed/band pin live in the Metal file and
+``test_multi_renderer_parity_estimator.py``; the estimator implementation is
+shared verbatim here, and this file's ``_SCENES`` moves with the Metal
+file's when a bar moves.
+
 Measured on the CUDA reference machine (RTX 5090 D, seed 42 both arms):
   multi_lens                 corr(4×4) 0.9995 / 1.0000 / 1.0000, PSNR 40.1 /
                              40.8 / 47.3 dB, energy 1.0018 / 1.0047 / 1.0055,
@@ -58,7 +69,12 @@ import platform
 import pytest
 
 from test.e2e.capi_runner import BufferedSimResult, run_scene_capi_buffered
-from test.e2e._multi_renderer_parity import Scene, check_multi_renderer_parity, lens_types
+from test.e2e._multi_renderer_parity import (
+    Scene,
+    check_dual_scene_pooled_parity,
+    check_multi_renderer_parity,
+    lens_types,
+)
 from test.e2e._parity_metrics import _DS_BH, _DS_BW
 from test.e2e._projection_battery import T_RAW_CORR_DS
 from test.e2e.runner import get_project_root
@@ -87,11 +103,34 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _run(config_name: str, backend: str, num_renderers: int) -> BufferedSimResult:
+def _run(config_name: str, backend: str, seed: int, num_renderers: int) -> BufferedSimResult:
     cfg = _CONFIGS_DIR / f"{config_name}.json"
     return run_scene_capi_buffered(
-        str(cfg), sim_seed=_SEED, backend=backend, timeout_sec=_TIMEOUT, num_renderers=num_renderers
+        str(cfg), sim_seed=seed, backend=backend, timeout_sec=_TIMEOUT, num_renderers=num_renderers
     )
+
+
+def _assert_routing(scene: Scene, result: BufferedSimResult, backend: str) -> BufferedSimResult:
+    """The per-run routing proof for one arm; the pooled driver calls it for every arm.
+
+    Returns the result so a run_arm closure can be one routing-proven expression.
+    """
+    if backend == "legacy":
+        assert result.routed_backend == "legacy" and not result.fell_back, (
+            f"{scene.config}: legacy oracle routed={result.routed_backend!r} "
+            f"fell_back={result.fell_back} - env pollution suspected."
+        )
+        return result
+    assert result.routed_backend == backend, (
+        f"{scene.config}: routed={result.routed_backend!r} (expected {backend!r}); "
+        f"LUMICE_GetActiveBackend did not report CUDA. log tail: {result.log_lines[-5:]}"
+    )
+    assert not result.fell_back, (
+        f"{scene.config}: CUDA was requested for a {scene.num_renderers}-renderer config and "
+        f"fell back to legacy CPU - the multi-renderer session is NOT on device. "
+        f"log tail: {result.log_lines[-5:]}"
+    )
+    return result
 
 
 @pytest.mark.slow
@@ -99,20 +138,21 @@ def _run(config_name: str, backend: str, num_renderers: int) -> BufferedSimResul
 def test_cuda_multi_renderer_parity(scene: Scene):
     """Each renderer's CUDA plane matches its legacy plane; each ledger pair agrees."""
     lens = lens_types(_CONFIGS_DIR, scene.config)
-    legacy = _run(scene.config, "legacy", scene.num_renderers)
-    cuda = _run(scene.config, "cuda", scene.num_renderers)
-
-    assert legacy.routed_backend == "legacy" and not legacy.fell_back, (
-        f"{scene.config}: legacy oracle routed={legacy.routed_backend!r} "
-        f"fell_back={legacy.fell_back} - env pollution suspected."
-    )
-    assert cuda.routed_backend == "cuda", (
-        f"{scene.config}: routed={cuda.routed_backend!r} (expected 'cuda'); "
-        f"LUMICE_GetActiveBackend did not report CUDA. log tail: {cuda.log_lines[-5:]}"
-    )
-    assert not cuda.fell_back, (
-        f"{scene.config}: CUDA was requested for a {scene.num_renderers}-renderer config and "
-        f"fell back to legacy CPU - the multi-renderer session is NOT on device. "
-        f"log tail: {cuda.log_lines[-5:]}"
-    )
+    if scene.config == "multi_renderer_parity_dual":
+        # The dual scene's D65 energy gate is the Metal file's pooled three-seed
+        # estimator, shared verbatim (test/e2e/_multi_renderer_parity.py); the
+        # per-seed structural guards and routing proofs are unchanged hard asserts.
+        check_dual_scene_pooled_parity(
+            scene,
+            lens,
+            lambda seed, backend: _assert_routing(
+                scene, _run(scene.config, backend, seed, scene.num_renderers), backend
+            ),
+            "cuda",
+        )
+        return
+    legacy = _run(scene.config, "legacy", _SEED, scene.num_renderers)
+    cuda = _run(scene.config, "cuda", _SEED, scene.num_renderers)
+    _assert_routing(scene, legacy, "legacy")
+    _assert_routing(scene, cuda, "cuda")
     check_multi_renderer_parity(scene, lens, legacy, cuda, "cuda")
