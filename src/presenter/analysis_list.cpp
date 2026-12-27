@@ -208,7 +208,7 @@ void AnalysisList::RecordReadAttempt() {
   fetched_symmetry_ = parameters_.symmetry;
 }
 bool AnalysisList::ApplyRead(const std::shared_ptr<const AnalysisListPayload>& payload) {
-  if (!payload || !payload_ || payload->info.snapshot_generation <= generation_floor_ ||
+  if (!payload || !payload->info.present || !payload_ || payload->info.snapshot_generation <= generation_floor_ ||
       payload->info.snapshot_generation < payload_->info.snapshot_generation) {
     return false;
   }
@@ -245,8 +245,11 @@ std::shared_ptr<const AnalysisListPayload> AnalysisList::ReadEntries(LUMICE_Serv
   ResultFramePtr frame(raw_frame);
   auto next = std::make_shared<AnalysisListPayload>();
   const auto symmetry = parameters_.symmetry;
-  if (LUMICE_FrameGetRaypathAnalysisInfo(frame.get(), symmetry, &next->info) != LUMICE_OK || !next->info.present) {
+  if (LUMICE_FrameGetRaypathAnalysisInfo(frame.get(), symmetry, &next->info) != LUMICE_OK) {
     return {};
+  }
+  if (!next->info.present) {
+    return next;
   }
   next->entries.resize(static_cast<size_t>(std::max(next->info.entry_count, 0)) + 1);
   if (LUMICE_FrameGetRaypathAnalysis(frame.get(), symmetry, next->entries.data(), next->info.entry_count) !=

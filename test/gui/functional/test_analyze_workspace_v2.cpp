@@ -658,9 +658,64 @@ bool CheckStoppedAnalysis(ImGuiTestContext* ctx) {
          csv.find("# total_rays: " + std::to_string(total) + "\n") != std::string::npos &&
          RenderedText(ctx).find("Analyze stopped: partial results.") != std::string::npos;
 }
+void CheckStopWithoutPayload(ImGuiTestContext* ctx, bool read_error) {
+  StartWorkspace(ctx);
+  const WorkspaceCleanup cleanup{ ctx };
+  SeedMappedScene();
+  auto& state = gui::g_state;
+  state.use_lamp = true;
+  state.sim.infinite = false;
+  state.sim.ray_num_millions = 0.01f;
+  IM_CHECK(StartServer(ctx, true));
+  gui::CaptureAnalysisScene(state, state.analysis.list.BuildRequest(), {}, 41, 10);
+  state.analysis.started = false;
+  state.analysis.list.SetRunStatus(pres::AnalysisRunStatus::kStopping);
+  const char* top_run = "//##TopBar/" ICON_FA_PLAY " Run";
+  ctx->Yield(3);
+  IM_CHECK(!Enabled(ctx, top_run));
+  IM_CHECK(!gui::DoRun(true));
+  // Control the Stop barrier's final read, independent of worker scheduling.
+  // The empty server supplies a real successful present=0 API read.
+  const auto absent = state.analysis.list.ReadEntries(gui::g_server, {});
+  IM_CHECK(absent);
+  IM_CHECK(!absent->info.present);
+  gui::FinishAnalysisRun(state, read_error ? nullptr : absent, true);
+  ctx->Yield(3);
+  const char* status =
+      read_error ? "Analyze final read failed: no result available." : "Analyze stopped: no result available.";
+  IM_CHECK(state.analysis.list.RunStatus() ==
+           (read_error ? pres::AnalysisRunStatus::kFailed : pres::AnalysisRunStatus::kStopped));
+  IM_CHECK(!state.analysis.started);
+  IM_CHECK(!state.analysis_run_in_progress);
+  IM_CHECK(!state.analysis.list.Payload());
+  IM_CHECK(Enabled(ctx, top_run));
+  IM_CHECK(RenderedText(ctx).find(status) != std::string::npos);
+  const auto csv = state.analysis.list.Csv("stopped-before-first-result");
+  IM_CHECK(csv.find(std::string("# run_status: ") + status) != std::string::npos);
+  IM_CHECK(csv.find("# region: none (no result)") != std::string::npos);
+  IM_CHECK(
+      gui::ExportAnalysisResultsCsv(GuiTestTempPath(read_error ? "stop_read_error.csv" : "stop_no_result.csv"), csv));
+  IM_CHECK(CaptureWorkspace(ctx, read_error ? "stop_read_error.png" : "stop_no_result.png"));
+  ctx->ItemClick(top_run);
+  state.dirty = false;
+  IM_CHECK(WaitFor(ctx, [] { return gui::g_state.sim_state == gui::GuiState::SimState::kDone; }, 45));
+  IM_CHECK_EQ(state.analysis.list.Csv("stopped-before-first-result"), csv);
+}
+
 }  // namespace
 
 void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
+  {
+    auto* test =
+        IM_REGISTER_TEST(engine, "analysis_settlement", "stop_without_first_result_releases_run_with_no_result");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) { CheckStopWithoutPayload(ctx, false); };
+  }
+  {
+    auto* test = IM_REGISTER_TEST(engine, "analysis_settlement", "stop_read_error_releases_run_with_failed_status");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) { CheckStopWithoutPayload(ctx, true); };
+  }
   {
     auto* test =
         IM_REGISTER_TEST(engine, "analysis_settlement", "drain_and_final_read_release_actual_run_and_preserve_export");
@@ -803,7 +858,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick(kStop);
       IM_CHECK(WaitFor(ctx, [] { return !gui::g_state.analysis_run_in_progress; }));
       IM_CHECK(gui::g_state.analysis.list.RunStatus() == pres::AnalysisRunStatus::kStopped);
-      IM_CHECK(Enabled(ctx, "//##TopBar/" ICON_FA_PLAY " Run"));
+      // The Render presenter paints its terminal Stop state on the next frame.
+      // Observe the submitted Run item as well as the settled Analyze state.
+      IM_CHECK(WaitFor(ctx, [&] { return Enabled(ctx, "//##TopBar/" ICON_FA_PLAY " Run"); }));
       IM_CHECK(CaptureWorkspace(ctx, "settlement_stopped.png"));
     };
   }

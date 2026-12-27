@@ -33,6 +33,8 @@ coverage and uncertainty limits.
   an explicit failed/interrupted label, preserving the last successful partial
   table. Table and CSV share that status, including when no result arrived. Stop
   stays asynchronous and settles its final partial read before releasing the gate.
+  A successful Stop before the first result says stopped with no result available;
+  a read error or natural completion without a result still says failed.
   Display changes, row selection and Inspector opening are not Run.
 - The main canvas has independent MC Image (default on), Path Density (on-demand
   BandSum), Arc Curves, Blur Band and Dispersion layers. MC and Density together

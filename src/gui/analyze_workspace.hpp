@@ -23,6 +23,7 @@ class AnalysisRunSource {
   virtual ~AnalysisRunSource() = default;
   virtual std::optional<LUMICE_DrainResult> Drain() = 0;
   // Complete rows under the requested symmetry, with the frozen capture centre.
+  // Null means failure; non-null with info.present=0 is a successful absent read.
   virtual std::shared_ptr<const presenter::AnalysisListPayload> Read() = 0;
 };
 void SyncAnalysisRun(GuiState& state, const PreviewSnapshot* snapshot, AnalysisRunSource& source);

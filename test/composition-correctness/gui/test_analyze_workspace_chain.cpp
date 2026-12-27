@@ -392,12 +392,93 @@ TEST_F(AnalyzeWorkspaceChain, StoppingKeepsAdmissionClosedAndSettlesOnlyTheExpli
   gui::FinishAnalysisRun(state, source.Read(), true);
   EXPECT_FALSE(state.analysis_run_in_progress);
   EXPECT_EQ(state.analysis.list.RunStatus(), pres::AnalysisRunStatus::kStopped);
+  EXPECT_STREQ(state.analysis.list.RunStatusText(), "Analyze stopped: partial results.");
+  EXPECT_TRUE(gui::CanRunFromModal(true, gui::GuiState::SimState::kDone, state.analysis_run_in_progress));
   EXPECT_NE(state.analysis.list.Csv("stopped").find("# run_status: Analyze stopped: partial results."),
             std::string::npos);
   const auto held = state.analysis.list.Payload();
   observation.analysis = SettlementRows(99);
   gui::SyncAnalysisRun(state, &observation, source);
   EXPECT_EQ(state.analysis.list.Payload(), held);
+}
+
+TEST_F(AnalyzeWorkspaceChain, SuccessfulAbsentReadIsDistinctFromReadFailure) {
+  const auto destroy = [](LUMICE_Server* server) { LUMICE_DestroyServer(server); };
+  const std::unique_ptr<LUMICE_Server, decltype(destroy)> server(LUMICE_CreateServer(), destroy);
+  ASSERT_TRUE(server);
+  for (const bool lamp : { false, true }) {
+    const auto check = [&] {
+      auto state = Scene();
+      BeginSettlement(state, lamp);
+      auto& list = state.analysis.list;
+      // A new server exposes the same present=0 frame contract as a run stopped
+      // before its first consumed batch, without relying on thread scheduling.
+      const auto absent = list.ReadEntries(server.get(), {});
+      ASSERT_TRUE(absent);
+      EXPECT_FALSE(absent->info.present);
+      EXPECT_TRUE(absent->entries.empty());
+      EXPECT_TRUE(absent->literal_entries.empty());
+      EXPECT_FALSE(list.ReadEntries(nullptr, {}));
+      ASSERT_TRUE(list.Adopt(SettlementRows(12)));
+      const auto held = list.Payload();
+      EXPECT_FALSE(list.ApplyRead(absent));
+      EXPECT_FALSE(list.RefreshEntries(server.get()));
+      EXPECT_EQ(list.Payload(), held);
+    };
+    check();
+  }
+}
+
+TEST_F(AnalyzeWorkspaceChain, StopWithoutFirstPayloadDistinguishesAbsentResultFromReadError) {
+  for (const bool lamp : { false, true }) {
+    for (const bool stopped : { false, true }) {
+      for (const bool prior : { false, true }) {
+        for (const bool read_error : { false, true }) {
+          const auto check = [&] {
+            auto state = Scene();
+            BeginSettlement(state, lamp);
+            auto& list = state.analysis.list;
+            if (prior) {
+              ASSERT_TRUE(gui::AdoptAnalysisSnapshot(state, SettlementRows(12)));
+              list.Select("C0:3-5");
+            }
+            const auto held = list.Payload();
+            const auto absent = std::make_shared<pres::AnalysisListPayload>();
+            ControlledAnalysisSource source;
+            source.result = read_error ? nullptr : absent;
+            if (stopped) {
+              state.analysis.started = false;
+              list.SetRunStatus(pres::AnalysisRunStatus::kStopping);
+              gui::FinishAnalysisRun(state, source.Read(), true);
+            } else {
+              source.drain = LUMICE_DrainResult{ 41, 41 };
+              const auto observation = CompletedAnalysisObservation();
+              gui::SyncAnalysisRun(state, &observation, source);
+            }
+            const bool cancelled_without_result = stopped && !prior && !read_error;
+            const char* status = cancelled_without_result ? "Analyze stopped: no result available." :
+                                 prior ? "Analyze final read failed: last partial results retained." :
+                                         "Analyze final read failed: no result available.";
+            EXPECT_EQ(list.RunStatus(),
+                      cancelled_without_result ? pres::AnalysisRunStatus::kStopped : pres::AnalysisRunStatus::kFailed);
+            EXPECT_STREQ(list.RunStatusText(), status);
+            EXPECT_NE(list.Csv("settled").find(std::string("# run_status: ") + status), std::string::npos);
+            EXPECT_EQ(list.Payload(), held);
+            EXPECT_EQ(list.Selection().has_value(), prior);
+            EXPECT_FALSE(state.analysis.started);
+            EXPECT_FALSE(state.analysis_run_in_progress);
+            EXPECT_TRUE(gui::CanRunFromModal(true, gui::GuiState::SimState::kDone, state.analysis_run_in_progress));
+            EXPECT_EQ(source.reads, 1);
+            const auto observation = CompletedAnalysisObservation();
+            gui::SyncAnalysisRun(state, &observation, source);
+            EXPECT_EQ(source.reads, 1);
+            EXPECT_EQ(list.Payload(), held);
+          };
+          check();
+        }
+      }
+    }
+  }
 }
 
 TEST_F(AnalyzeWorkspaceChain, InspectorInputResolvesFrozenCoreIdAndNominalShapeNotLivePoolSlot) {

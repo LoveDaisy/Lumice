@@ -990,7 +990,10 @@ void FinishAnalysisRun(GuiState& state, const std::shared_ptr<const presenter::A
     list.Adopt(payload);
   }
   const bool read = payload && payload->info.present && list.ApplyRead(payload);
-  list.SetRunStatus(read ?
+  // Stop may precede the first consumed batch. Absence is only expected then;
+  // losing an existing result or completing naturally without one is a failure.
+  const bool stopped_without_result = stopped && payload && !payload->info.present && !list.Payload();
+  list.SetRunStatus(read || stopped_without_result ?
                         (stopped ? presenter::AnalysisRunStatus::kStopped : presenter::AnalysisRunStatus::kCompleted) :
                         presenter::AnalysisRunStatus::kFailed);
   state.analysis.started = false;
