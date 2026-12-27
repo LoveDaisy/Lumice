@@ -296,6 +296,8 @@ set(LUMICE_LAYER_sim_FILES
   core/shared/filter_shared.h
   core/ray_allocation.cpp
   core/ray_allocation.hpp
+  core/selected_lamp.cpp
+  core/selected_lamp.hpp
   core/simulator.cpp
   core/simulator.hpp
   core/trace_ops.cpp

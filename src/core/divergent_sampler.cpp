@@ -42,7 +42,8 @@ DivergentEventSampler::DivergentEventSampler(const LampParam& lamp, const AxisDi
   }
 }
 
-DivergentEventSampler::Samples DivergentEventSampler::Sample(divergent::Event event, RandomNumberGenerator& rng) const {
+DivergentEventSampler::Samples DivergentEventSampler::Sample(divergent::Event event, RandomNumberGenerator& rng,
+                                                             Provenance* provenance) const {
   Samples result;
   // Keep angular support boundaries on the compensated path.
   const bool allow_native = !beam_.enabled && !density_.ReadsAzimuth();
@@ -62,6 +63,11 @@ DivergentEventSampler::Samples DivergentEventSampler::Sample(divergent::Event ev
       p.weight *=
           static_cast<float>(density_.EvaluateAngles(std::atan2(r[5], r[2]), latitude, std::atan2(-r[7], r[6])).value);
       if (p.weight > 0) {
+        if (provenance) {
+          provenance->sources[result.count] = { point, {} };
+          provenance->reuse[result.count] = reuse;
+          provenance->branch[result.count] = 0;
+        }
         result.placements[result.count++] = p;
       }
     } else {
@@ -72,16 +78,24 @@ DivergentEventSampler::Samples DivergentEventSampler::Sample(divergent::Event ev
       divergent::Mat3 pose{};
       std::copy_n(rotation.GetMat(), 9, pose.m);
       // Preserve the three draws in the same argument positions, even on retry.
-      const auto roots = lamp_.radius > 0 ?
-                             divergent::PlaceCpuPose(lamp_, event, pose, angles[0], medium_, allow_native,
-                                                     OpenUniform(rng), OpenUniform(rng), OpenUniform(rng)) :
-                             divergent::PlaceCpuPose(lamp_, event, pose, angles[0], medium_, allow_native);
+      divergent::LampPoint source{};
+      const auto roots =
+          lamp_.radius > 0 ?
+              divergent::PlaceCpuPose(lamp_, event, pose, angles[0], medium_, allow_native, OpenUniform(rng),
+                                      OpenUniform(rng), OpenUniform(rng), provenance ? &source : nullptr) :
+              divergent::PlaceCpuPose(lamp_, event, pose, angles[0], medium_, allow_native, 0, 0, 0,
+                                      provenance ? &source : nullptr);
       for (int i = 0; i < roots.count; ++i) {
         auto p = roots.roots[i];
         const float az_density =
             static_cast<float>(density_.AzimuthFactor(roots.azimuth[i], flip).value / math::kTwoPi);
         p.weight = divergent::PoseWeight(lamp_, beam_, medium_, p, az_density);
         if (p.weight > 0) {
+          if (provenance) {
+            provenance->sources[result.count] = source;
+            provenance->reuse[result.count] = reuse;
+            provenance->branch[result.count] = i;
+          }
           result.placements[result.count++] = p;
         }
       }

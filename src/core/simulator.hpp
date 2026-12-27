@@ -24,6 +24,7 @@
 namespace lumice {
 
 class FilterSpec;
+class SelectedLampCollector;
 class RayAllocationOnline;
 
 template <class T>
@@ -115,6 +116,9 @@ class Simulator {
 
   Simulator& operator=(const Simulator& other) = delete;
   Simulator& operator=(Simulator&& other) noexcept;
+
+  // Bind only between Run calls; the producer owns this internal observation seat.
+  void SetSelectedLampCollector(SelectedLampCollector* collector) { selected_lamp_ = collector; }
 
   void Run();
   void Stop();
@@ -219,6 +223,7 @@ class Simulator {
 
 
  private:
+  SelectedLampCollector* selected_lamp_ = nullptr;
   using CrystalCache = std::vector<std::pair<const CrystalParam*, Crystal>>;
   struct SimWorkspace {
     RayBuffer buffer_data[2]{};

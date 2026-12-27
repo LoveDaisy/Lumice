@@ -251,6 +251,7 @@ TEST(LampSelectedContributions, RealPlacementsCloseGeometryAndConserveDistanceDe
     ref::DistanceBudget budget;
     double independent_y = 0;
     size_t accepted = 0;
+    double maximum_source_offset = 0;
     const double pi = std::acos(-1.0), altitude = lamp.altitude_ * pi / 180, azimuth = lamp.azimuth_ * pi / 180;
     const ref::Vec center{ lamp.distance_ * std::cos(altitude) * std::cos(azimuth),
                            lamp.distance_ * std::cos(altitude) * std::sin(azimuth),
@@ -270,6 +271,7 @@ TEST(LampSelectedContributions, RealPlacementsCloseGeometryAndConserveDistanceDe
         for (size_t k = 0; k < 3; ++k) {
           offset[k] = closure.source[k] - center[k];
         }
+        maximum_source_offset = std::max(maximum_source_offset, ref::Norm(offset));
         EXPECT_LE(ref::Norm(offset), lamp.radius_ + 1e-4);
         EXPECT_GT(p.a, 0);
         EXPECT_GT(p.b, 0);
@@ -292,6 +294,7 @@ TEST(LampSelectedContributions, RealPlacementsCloseGeometryAndConserveDistanceDe
       }
     }
     EXPECT_GT(accepted, 100u);
+    EXPECT_EQ(maximum_source_offset > .15, finite);
     EXPECT_NEAR(budget.total, independent_y, independent_y * 5e-5);
     double integrated = budget.mass.front() + budget.mass.back();
     for (size_t i = 1; i < budget.edges.size(); ++i) {
