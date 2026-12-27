@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798357913150,
+  "lastUpdate": 1798357915570,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "bea8c88927a869fa9a6e0b1248f2d0a3da581fd7",
-          "message": "Merge pull request #795 from LoveDaisy/goal/align-lamp-controls-and-beam-editing-with-render\n\nAlign Lamp controls and beam editing with Render",
-          "timestamp": "2026-12-16T23:19:03+08:00",
-          "tree_id": "a100c53ba0d0084b88445aac8627eb3095709bd7",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/bea8c88927a869fa9a6e0b1248f2d0a3da581fd7"
-        },
-        "date": 1797434546229,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 99.7,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.5,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 92.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "20dcbdef12b7ca3b3867af6d686cc3dc6afb7e4b",
           "message": "Merge pull request #796 from LoveDaisy/goal/unify-lamp-orbit-and-compass-with-inspector\n\nUnify Lamp orbit and compass with Inspector",
           "timestamp": "2026-12-17T01:04:20+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c9c18d3cb786db4a6c5e7ce4220e13a522367ab1",
+          "message": "Merge pull request #904 from LoveDaisy/goal/measure-presented-preview-frames-and-accelerate\n\nMeasure presented preview frames and accelerate XYZ uploads",
+          "timestamp": "2026-12-27T15:48:57+08:00",
+          "tree_id": "5bcb9eec0ccb3dd6cc9a95b9f6466d8c831d6bac",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/c9c18d3cb786db4a6c5e7ce4220e13a522367ab1"
+        },
+        "date": 1798357914850,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 63.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.4,
             "unit": "%"
           }
         ]
