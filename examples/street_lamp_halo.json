@@ -16,7 +16,7 @@
     "light_source": {
       "type": "lamp", "altitude": 12, "azimuth": 0,
       "distance": 20, "radius": 0.15,
-      "range": 0, "z_min": -1.6, "extinction": 0,
+      "range": 0, "z_min": -1.6, "extinction": 0.001,
       "spectrum": "D65"
     },
     "ray_num": 500000,

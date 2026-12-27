@@ -1537,4 +1537,7 @@ inline std::string FormatCrystalIdentity(const SceneDocument& state, int pool_id
   return out;
 }
 
+// Advisory only: shared by both Lamp editors and field applicability. No document mutation.
+const char* LampMediumNotice(const SceneDocument& scene);
+
 }  // namespace lumice::gui

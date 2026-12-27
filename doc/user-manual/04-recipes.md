@@ -202,7 +202,7 @@ A finite-distance lamp illuminates nearly horizontal plate crystals. Unlike the 
 - `light_source.type: "lamp"`, `altitude: 12`, `azimuth: 0`: a lamp 12° above the observer's horizon at azimuth 0°.
 - `distance: 20` is the eye-to-lamp slant distance in meters, not horizontal distance; `radius: 0.15` is the emitting sphere's radius in meters, not angular diameter.
 - `range: 0` leaves crystal-to-eye distance unlimited; `z_min: -1.6` sets the lower crystal bound 1.6 m below the eye. Omitted `z_max` leaves the upper height unbounded.
-- `extinction: 0` means no attenuation; omitted `beam` means omnidirectional emission; `spectrum: "D65"` selects that standard illuminant.
+- `extinction: 0.001` is **0.001 /m = 1 /km**, matching a fresh GUI Lamp scene. It gradually attenuates the full lamp–crystal–eye path: about 98% transmission over 20 m, 37% over 1 km. Omitted `beam` means omnidirectional emission; `spectrum: "D65"` selects that standard illuminant.
 - `ray_num: 500000` is the total ray budget; `max_hits: 8` caps face interactions per ray; `ray_allocation: "adaptive"` selects variance-based allocation among crystals.
 - `render[0].id: 1` identifies the output; `lens.type: "linear"`, `fov: 90` uses a rectilinear projection spanning 90° across the short edge of the `resolution: [1024, 768]` image.
 - `view` points at elevation 12°, azimuth 0°, roll 0°; `visible: "full"` includes both hemispheres; `background: [0, 0, 0]` is black.
@@ -215,6 +215,10 @@ Run from the repository root (the output directory is created if missing):
 ```
 
 The image is `/tmp/lamp-halo/img_01.jpg`. In the GUI, **Open** the same JSON and press **Run**; **Light Source → Lamp** selects this source in a new scene. **Lamp Scene (3D)...** edits lamp, eye, beam and crystal-layer geometry. GUI heights are above ground; JSON heights are eye-relative.
+
+The modest extinction suppresses very long paths without adding a hard distance cutoff. It changes physical brightness: paired CPU renders at 500,000 rays (seeds 7, 19, 43), compared in linear XYZ per emitted energy, reduced total image Y by about 5–8% relative to extinction 0. The preview remains noisy; this is not a promise of an unchanged halo or a universally clean image. Choose attenuation to represent your atmosphere.
+
+Setting both Range and Extinction to 0 with an open height side may admit sparse, bright distant contributions. Both editors show advice for that case. In **Lamp Scene**, a finite **Range** (e.g. 100 m), realistic **Extinction**, or suitable layer/beam geometry can help. A strict down cone plus a lower bound (or up cone plus an upper bound) already bounds illumination; a beam alone is not a distance limit, and a slab remains horizontally open. These choices change the physical scene. More rays can reduce sampling noise, but do not choose the medium for you. Loading an existing zero-extinction config retains its values and remains runnable.
 
 **Try first**: add a 3–5 raypath filter to the scattering entry to isolate refracted light (fewer rays will be accepted). Change lamp altitude or distance and Run again after a finite run; in the GUI, choose **Position → Eye** under Light Source or in Lamp Scene to edit both quantities. Start with Omni if a narrow downward beam makes the image black. The 22° overlay is a measuring reference, not a promised lamp-halo position.
 

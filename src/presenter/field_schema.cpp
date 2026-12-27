@@ -731,9 +731,8 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
         }
         if ((key == "lamp.radius" || key == "lamp.distance") && s.lamp.distance <= s.lamp.radius)
           c.inactive_note = "Invalid geometry: eye distance must exceed lamp radius. Values kept; correct before Run.";
-        if ((key == "lamp.z_min" || key == "lamp.z_max") && s.lamp.has_z_min && s.lamp.has_z_max &&
-            s.lamp.z_min > s.lamp.z_max)
-          c.inactive_note = "Invalid layer order: lower height exceeds upper height. Values kept; correct before Run.";
+        if (key == "lamp.z_min" || key == "lamp.z_max" || key == "lamp.range" || key == "lamp.extinction_per_km")
+          c.inactive_note = LampMediumNotice(s);
         return c;
       };
     }

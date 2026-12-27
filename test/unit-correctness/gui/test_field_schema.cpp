@@ -110,6 +110,68 @@ TEST(FieldSchema, LampGroundEditsKeepTheIndependentWorldCoordinateAndRetainedBou
   EXPECT_NEAR(ReadLampGroundCoordinates(scene.lamp).height, -6, 1e-6);
   EXPECT_EQ(ReadLampGroundCoordinates(scene.lamp).distance, 0);
 }
+TEST(FieldSchema, LampMediumNoticeIsAdvisoryAndRespectsDirectionalReach) {
+  SceneDocument scene;
+  scene.use_lamp = true;
+  EXPECT_EQ(LampMediumNotice(scene), nullptr);  // Fresh GUI attenuation remains 1 /km.
+  scene.lamp.extinction_per_km = 0;
+  const auto check = [&](bool expected) {
+    const auto before = scene.lamp;
+    const char* notice = LampMediumNotice(scene);
+    EXPECT_EQ(notice != nullptr, expected);
+    const auto range = SchemaConstraintFor("lamp.range", scene);
+    const auto extinction = SchemaConstraintFor("lamp.extinction_per_km", scene);
+    EXPECT_TRUE(range.enabled);
+    EXPECT_TRUE(extinction.enabled);
+    EXPECT_EQ(range.inactive_note, notice);
+    EXPECT_EQ(extinction.inactive_note, notice);
+    EXPECT_EQ(scene.lamp, before);
+  };
+  for (const auto bounds : { 0, 1, 2, 3 }) {
+    scene.lamp.has_z_min = (bounds & 1) != 0;
+    scene.lamp.has_z_max = (bounds & 2) != 0;
+    check(bounds != 3);
+  }
+  scene.lamp.z_min = 30;
+  scene.lamp.z_max = 20;
+  EXPECT_STREQ(LampMediumNotice(scene),
+               "Invalid layer order: lower height exceeds upper height. Values kept; correct before Run.");
+  EXPECT_EQ(SchemaConstraintFor("lamp.range", scene).inactive_note, LampMediumNotice(scene));
+  scene.lamp.has_z_max = false;
+  scene.lamp.range = 100;
+  check(false);
+  scene.lamp.range = std::numeric_limits<float>::denorm_min();
+  check(false);
+  scene.lamp.range = 0;
+  scene.lamp.extinction_per_km = std::numeric_limits<float>::denorm_min();
+  check(false);  // Positive attenuation is not treated as zero by an arbitrary epsilon.
+  scene.lamp.extinction_per_km = 0;
+  scene.lamp.beam_enabled = true;
+  scene.lamp.beam_half_angle = 70;
+  scene.lamp.beam_tilt = 0;
+  check(false);  // Strict down cone plus lower plane bounds the illuminated volume.
+  scene.lamp.beam_azimuth = 137;
+  scene.lamp.radius = 0;
+  check(false);
+  scene.lamp.beam_half_angle = 90;
+  check(true);  // Tangency is conservative; nearly horizontal rays can reach far away.
+  scene.lamp.beam_half_angle = 70;
+  scene.lamp.beam_tilt = 180;
+  check(true);
+  scene.lamp.has_z_min = false;
+  scene.lamp.has_z_max = true;
+  check(false);  // Strict up cone plus upper plane.
+  scene.lamp.beam_tilt = 90;
+  check(true);
+  scene.lamp.has_z_max = false;
+  scene.lamp.beam_tilt = 0;
+  check(true);  // A beam alone imposes no distance cutoff.
+  scene.use_lamp = false;
+  EXPECT_EQ(LampMediumNotice(scene), nullptr);
+  EXPECT_FALSE(SchemaConstraintFor("lamp.range", scene).enabled);
+  EXPECT_EQ(SchemaConstraintFor("lamp.range", scene).inactive_note, nullptr);
+}
+
 TEST(FieldSchema, LampPolesPointSourceInvalidAndReadOnlyRoundTrips) {
   SceneDocument scene;
   scene.use_lamp = true;

@@ -248,10 +248,7 @@ void Parameters(GuiState& state) {
   scalar("lamp.z_max", ls::Object::kLayerUpper);
   scalar("lamp.range", ls::Object::kRange);
   scalar("lamp.extinction_per_km", ls::Object::kNone);
-  if (state.lamp.has_z_min && state.lamp.has_z_max && state.lamp.z_min > state.lamp.z_max) {
-    const comp::ControlColors warning{ ImGuiCol_Text, WarningTextColor() };
-    ImGui::TextWrapped("Invalid layer order: lower height exceeds upper height. Values kept; correct before Run.");
-  }
+  DrawLampMediumNotice(state);
 }
 std::vector<ls::Handle> SceneHandles(const ls::Scene& scene, bool following) {
   return ls::Handles(scene, session.camera, Viewport(), UiPx(1), following ? ls::Object::kBeamAxis : ls::Object::kNone);
@@ -581,6 +578,17 @@ std::string LampSceneSummary(const LampConfig& l) {
   std::snprintf(text, sizeof(text), "%s\nLayer (ground): %s to %s / range %s", beam.c_str(), lower.c_str(),
                 upper.c_str(), range.c_str());
   return text;
+}
+void DrawLampMediumNotice(const SceneDocument& scene) {
+  if (const auto* notice = LampMediumNotice(scene)) {
+    const comp::ControlColors warning{ ImGuiCol_Text, WarningTextColor() };
+    // Leave the normal item gap for glyph overhang at the child window's wrap edge.
+    const comp::TextWrap wrap{ comp::ReadLayout().cursor_x +
+                               std::max(1.0f, ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) };
+    ImGui::TextUnformatted(notice);
+    // The notice is the last item in the scrollable form; keep descenders above its bottom clip.
+    ImGui::Dummy({ 0, ImGui::GetStyle().ItemSpacing.y });
+  }
 }
 void RenderLampScene(GuiState& state) {
   if (!state.use_lamp || !session.open) {

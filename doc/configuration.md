@@ -625,6 +625,22 @@ are present require `z_min <= z_max`. `extinction >= 0` attenuates both legs by
 `exp(-extinction * (lamp_to_crystal + crystal_to_observer))`. Lengths use one common
 unit and extinction uses its inverse.
 
+With `range: 0`, `extinction: 0` and an open height side, distant crystals may
+produce sparse, bright contributions, depending on the beam, crystal orientations
+and accepted paths. This alone does not imply divergent energy or inevitable dots.
+For a more local scene, choose a physically appropriate finite range (e.g. 100 m),
+extinction, or crystal height bounds. These change the physical scene; extra rays
+can reduce sampling noise but are not a substitute for choosing the medium.
+Two height bounds still allow horizontal reach. A cone strictly downward combined
+with a lower bound, or strictly upward with an upper bound, can bound the illuminated
+region even with the opposite side open; a beam alone imposes no distance cutoff.
+The GUI gives a non-blocking advisory for zero range/extinction and an open side,
+except for these strictly bounded cones. It is not a convergence test.
+For meter-based scenes, `extinction: 0.001` equals the GUI's 1 /km and transmits
+`exp(-0.001*(a+b))`: about 98% over a 20 m total path, 37% over 1 km.
+Positive attenuation is a gradual reduction, not a finite range; even tiny positive
+values are retained as entered, and an absent advisory does not guarantee low noise.
+
 Omit `beam` for omnidirectional emission. When present all three angles are required:
 `half_angle` strictly in (0,180), `tilt` in [0,180] from downward vertical, and `azimuth`
 relative to the lamp/observer plane (0 towards the observer, +90 to their right).

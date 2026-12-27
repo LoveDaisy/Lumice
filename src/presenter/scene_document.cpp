@@ -23,6 +23,26 @@ void UpdateLampAim(LampConfig& lamp) {
     lamp.beam_azimuth = 0;
   }
 }
+
+const char* LampMediumNotice(const SceneDocument& scene) {
+  if (!scene.use_lamp)
+    return nullptr;
+  const auto& lamp = scene.lamp;
+  if (lamp.has_z_min && lamp.has_z_max && lamp.z_min > lamp.z_max)
+    return "Invalid layer order: lower height exceeds upper height. Values kept; correct before Run.";
+  if (lamp.range != 0 || lamp.extinction_per_km != 0 || (lamp.has_z_min && lamp.has_z_max))
+    return nullptr;
+  // BeamAxis.z = -cos(tilt). A cone strictly below/above the horizontal, together with
+  // the opposing height bound, encloses a finite illuminated region even for a finite ball lamp.
+  // Keep tangency conservative. This advisory is not an exhaustive support or convergence test:
+  // two height bounds still permit horizontal reach, and crystal paths may exclude the far field.
+  if (lamp.beam_enabled && ((lamp.has_z_min && lamp.beam_tilt + lamp.beam_half_angle < 90) ||
+                            (lamp.has_z_max && lamp.beam_tilt - lamp.beam_half_angle > 90)))
+    return nullptr;
+  return "Unlimited reach without extinction: distant crystals may produce sparse, bright contributions. "
+         "In Lamp Scene, try Range 100 m or realistic Extinction (e.g. 1 /km); height bounds or beam direction "
+         "can also help. These change the physical scene.";
+}
 bool EditLampCoordinate(LampConfig& lamp, LampCoordinate coordinate, double value) {
   const auto representable = [](double v) {
     return std::isfinite(v) && std::abs(v) <= std::numeric_limits<float>::max();
