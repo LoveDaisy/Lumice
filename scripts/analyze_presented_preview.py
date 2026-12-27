@@ -240,8 +240,6 @@ def summarize(rows):
     seen_sources = set()
     steady_frames = {r["frame"] for r in steady}
     for r in desktop:
-        if not (r["phase"] == "steady" and events["steady_begin"]["ms"] <= r["ms"] <= events["steady_end"]["ms"]):
-            continue
         if r["frame"] in steady_frames:
             source, serial, _ = matches[r["frame"]]
             identity = (source["epoch"], source["serial"])
@@ -251,8 +249,8 @@ def summarize(rows):
                   and distance(source["reference"], matches[useful[-1]["frame"]][0]["reference"]) > 8
                   and distance(r["signature"], useful[-1]["signature"]) > 8):
                 useful.append(r)
-        # An ambiguous observation may already contain ANY of its candidate sources.
-        # Later resolving one of those identities cannot establish a new source.
+        # Preserve history across ALL phases, including observations without a match.
+        # Any possible source may already have appeared; later resolving it is not new.
         seen_sources.update(possible_sources_by_frame.get(r["frame"], set()))
     uploads = [r for r in rows if r["event"] == "upload_bench"]
     if len(uploads) != 14 or any(not r["valid"] for r in uploads):
