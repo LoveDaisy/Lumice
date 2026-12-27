@@ -38,6 +38,11 @@ struct LampSkyGrid {
   // Proper orthonormal world-to-display rotation. Does not change the observer.
   std::array<double, 9> rotation{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
 };
+namespace detail {
+// Internal atlas binning, shared by the reduction and its geometric regression.
+size_t LampSkyCell(const LampSkyGrid& grid, divergent::Vec3 sky);
+}  // namespace detail
+
 struct LampDiscoveryDiagnostics {
   bool available = false;
   uint64_t capture = 0, generation = 0;
