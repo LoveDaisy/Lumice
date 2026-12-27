@@ -2657,7 +2657,7 @@ struct CudaTraceBackend::Impl {
   void PrepareExitBindings(const SessionSpec& spec, const Crystal& crystal_for_geom, bool refresh_plan);
   void PrepareRenderers(const SessionSpec& spec);
   void EnsureSubmissionResources();
-  void EnsureSessionBuffers(size_t n);
+  void EnsureSessionBuffers(size_t n, bool needs_continuations);
   void EnsureFilterBuffers(const SessionSpec& spec);
   // Grow ONLY the exit buffer for a device-roots continuation layer, leaving the
   // root buffers (d_dirs_/d_pos_/d_ws_/d_from_poly_/d_rot_c2w_) untouched so the
@@ -3401,7 +3401,9 @@ void CudaTraceBackend::Impl::BuildGeomPool(const SceneConfig& scene, size_t ray_
   geom_pool_built_ = true;
 }
 
-void CudaTraceBackend::Impl::EnsureSessionBuffers(size_t n) {
+void CudaTraceBackend::Impl::EnsureSessionBuffers(size_t n, bool needs_continuations) {
+  const size_t cont_need = needs_continuations ? ComputeContCap(n, scene_ != nullptr ? scene_->max_hits_ : kMaxHits) : 0u;
+  const size_t root_need = std::max(n, cont_need);
   // Grow-only fast-path (mirrors EnsureLandedWeightBuf / EnsureContCapacity /
   // every other capacity-keyed Ensure* in this file): n_roots_ is a
   // high-water mark, not an exact-match key. A trailing partial batch (the
@@ -3413,7 +3415,10 @@ void CudaTraceBackend::Impl::EnsureSessionBuffers(size_t n) {
   // the fast path too — TraceLayer's host-side copies write at most `n`
   // elements, and an oversized pinned buffer left over from a bigger prior
   // batch is inert for the unused tail.
-  if (buffers_allocated_ && n <= n_roots_) {
+  // A later active continuation layer may need a larger hit budget at the same
+  // n. Terminal layers keep reusing storage without growing unused payloads.
+  if (buffers_allocated_ && n <= n_roots_ && root_need <= root_cap_ && cont_need <= cont_cap_[0] &&
+      cont_need <= cont_cap_[1]) {
     return;
   }
   // Guard against UAF: if a prior kernel is still writing to d_exit_, freeing
@@ -4586,7 +4591,7 @@ CudaTraceBackend::Impl::LayerExecution CudaTraceBackend::Impl::PrepareLayer(size
   // cause). Only the exit pool may grow. (3+ layer cont-out growth: see
   // EnsureContCapacity follow-up; canonical 2-layer multi-CI fits cont_cap_.)
   if (first_ms) {
-    EnsureSessionBuffers(n);
+    EnsureSessionBuffers(n, ms_mode == 1u);
   } else {
     EnsureContCapacity(n, out_slot);
   }
