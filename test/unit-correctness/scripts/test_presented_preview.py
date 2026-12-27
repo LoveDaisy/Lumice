@@ -13,14 +13,18 @@ _MODULE = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_MODULE)
 
 
+def picture(rgb):
+    return [value + x for _ in range(24) for x in range(32) for value in rgb]
+
+
 def evidence():
-    blue = [20, 20, 140] * (32 * 24)
-    green = [20, 140, 20] * (32 * 24)
-    yellow = [140, 140, 20] * (32 * 24)
+    blue = picture([20, 20, 140])
+    green = picture([20, 140, 20])
+    yellow = picture([140, 140, 20])
 
     def draw(frame, ms, epoch, picture):
-        return dict(event="draw", ms=ms, frame=frame, epoch=epoch, uploads=epoch,
-                    instrument_ms=1, reference=picture, drawn=picture)
+        return dict(event="draw", ms=ms, frame=frame, serial=frame + 1, epoch=epoch, uploads=epoch,
+                    instrument_ms=1, reference=picture, drawn=picture, hold_until_ms=20 if epoch == 3 else 0)
 
     def capture(frame, ms, epoch, picture, phase, holding=False):
         return dict(event="desktop", ms=ms, frame=frame, ok=True, fallback=0, backend=1,
@@ -30,18 +34,27 @@ def evidence():
 
     rows = [dict(event="start", ms=0, epoch=1, uploads=0),
             dict(event="context", ms=0.1, gl_vendor="test", gl_renderer="Native GPU"),
-            draw(-1, 0.5, 1, [140, 20, 20] * (32 * 24)),
+            draw(-1, 0.5, 1, picture([140, 20, 20])),
             dict(event="input_begin", ms=1, uploads=0, epoch=1),
             dict(event="input_consumed", ms=1.5, phase="scene_change", characters=[53], mouse_down=False),
             dict(event="commit_end", ms=2, epoch=2, phase="scene_change"),
             draw(0, 3, 2, blue), capture(0, 4, 2, blue, "scene_change"),
             dict(event="input_return", ms=4.5, target_epoch=2),
+            dict(event="scene_presented", ms=4.6),
             dict(event="delay_input_begin", ms=5, epoch=2, uploads=2),
             dict(event="commit_end", ms=6, epoch=3, phase="delayed_scene_change"),
             draw(1, 7, 3, green), capture(1, 8, 2, blue, "delayed_scene_change", True),
             draw(2, 9, 3, green), capture(2, 10, 2, blue, "delayed_scene_change", True),
+            dict(event="delay_input_return", ms=10.5, target_epoch=3),
             draw(3, 21, 3, green), capture(3, 22, 3, green, "delayed_scene_change"),
+            dict(event="delay_presented", ms=22.5),
             dict(event="steady_begin", ms=23), dict(event="steady_end", ms=24),
+            draw(5, 23.1, 3, green), capture(5, 23.9, 3, green, "steady"),
+            draw(6, 23.15, 3, green), capture(6, 23.95, 3, green, "steady"),
+            dict(event="drag_begin", ms=24.1),
+            dict(event="input_consumed", ms=24.2, phase="drag", mouse_down=True, mouse_x=10, mouse_y=20),
+            dict(event="input_consumed", ms=24.3, phase="drag", mouse_down=True, mouse_x=20, mouse_y=20),
+            dict(event="drag_input", ms=24.4),
             dict(event="commit_end", ms=25, epoch=4, phase="drag"),
             dict(event="final_pointer_begin", ms=25.5, epoch=4),
             dict(event="release_begin", ms=26),
@@ -126,4 +139,135 @@ def test_invalid_gpu_evidence_is_refused_independently(failure):
     else:
         next(r for r in rows if r["event"] == "context")["gl_renderer"] = "llvmpipe"
     with pytest.raises(ValueError, match="backend|context|renderer"):
+        _MODULE.summarize(rows)
+
+
+@pytest.mark.parametrize("phase", ["scene_change", "release"])
+@pytest.mark.parametrize("failure", ["blank", "coloured_clear", "old", "undrawn", "wrong_source", "ambiguous"])
+def test_pixel_verdicts_cannot_override_raw_witnesses(phase, failure):
+    rows = evidence()
+    sample = next(r for r in rows if r["event"] == "desktop" and r["phase"] == phase)
+    draw = next(r for r in rows if r["event"] == "draw" and r["frame"] == sample["frame"])
+    old = next(r for r in rows if r["event"] == "draw" and r["frame"] == (-1 if phase == "scene_change" else 3))
+    if failure == "blank":
+        sample["signature"] = [26] * (32 * 24 * 3)
+    elif failure == "coloured_clear":
+        draw["reference"] = draw["drawn"] = sample["signature"] = [20, 140, 20] * (32 * 24)
+    elif failure == "old":
+        sample["signature"] = old["reference"]
+    elif failure == "undrawn":
+        draw["drawn"] = old["reference"]
+    elif failure == "wrong_source":
+        draw["reference"] = old["reference"]
+    else:
+        old["reference"] = old["drawn"] = sample["signature"]
+    # All reported epoch/serial/new_picture verdicts still claim a successful new frame.
+    with pytest.raises(ValueError, match="changed/final picture|sensitivity pixels"):
+        _MODULE.summarize(rows)
+
+
+@pytest.mark.parametrize("phase", ["scene_change", "release"])
+@pytest.mark.parametrize("weak_boundary", ["reference", "desktop"])
+def test_early_weak_change_is_skipped_before_genuine_picture(phase, weak_boundary):
+    rows = evidence()
+    sample = next(r for r in rows if r["event"] == "desktop" and r["phase"] == phase)
+    draw = next(r for r in rows if r["event"] == "draw" and r["frame"] == sample["frame"])
+    old = next(r for r in rows if r["event"] == "draw" and r["frame"] == (-1 if phase == "scene_change" else 3))
+    # Either the source or the observation fails the change threshold; both remain
+    # within the 4 RMS association tolerance. Identity alone is insufficient.
+    draw["reference"] = draw["drawn"] = [v + (6 if weak_boundary == "reference" else 10) for v in old["reference"]]
+    sample["signature"] = [v + (9 if weak_boundary == "reference" else 7) for v in old["reference"]]
+    sample["new_picture"] = False
+    later_draw = dict(draw, frame=20, serial=21, ms=draw["ms"] + 0.2,
+                      reference=[v + 20 for v in old["reference"]], drawn=[v + 20 for v in old["reference"]])
+    later = dict(sample, frame=20, matched_serial=21, ms=sample["ms"] + 0.4,
+                 signature=later_draw["reference"], new_picture=True,
+                 capture_begin_ms=sample["capture_begin_ms"] + 0.4,
+                 swap_return_ms=sample["swap_return_ms"] + 0.4)
+    rows.extend([later_draw, later, dict(event="observer_end", frame=20, ms=later["ms"] + 0.1)])
+    if phase == "scene_change":
+        for r in rows:
+            if r.get("holding_old"):
+                r["signature"] = later_draw["reference"]
+    rows.sort(key=lambda r: r["ms"])
+    result = _MODULE.summarize(rows)
+    metric = "scene_input_to_observed_upper_ms" if phase == "scene_change" else "release_to_final_observed_upper_ms"
+    assert result[metric] == pytest.approx(2.9)
+    assert result["final_visible_before_release"] is False
+
+
+def test_future_draw_cannot_retroactively_match_or_obscure_a_sample():
+    rows = evidence()
+    scene = next(r for r in rows if r["event"] == "draw" and r["frame"] == 0)
+    # A future epoch repeats these pixels. It cannot make the earlier sample ambiguous.
+    rows.append(dict(scene, frame=20, serial=21, epoch=9, ms=50))
+    assert _MODULE.summarize(rows)["scene_input_to_observed_upper_ms"] == 2.5
+    # Conversely the future draw cannot rescue a scene lacking any actual earlier draw.
+    scene["ms"] = 49
+    rows.sort(key=lambda r: r["ms"])
+    with pytest.raises(ValueError, match="causal draw"):
+        _MODULE.summarize(rows)
+
+
+@pytest.mark.parametrize("phase", ["scene_change", "release"])
+def test_another_prior_epoch_makes_otherwise_new_pixels_ambiguous(phase):
+    rows = evidence()
+    sample = next(r for r in rows if r["event"] == "desktop" and r["phase"] == phase)
+    draw = next(r for r in rows if r["event"] == "draw" and r["frame"] == sample["frame"])
+    # The pre-input/pre-drag image remains distinct. Only the historical identity
+    # collision makes these new pixels unusable as an acknowledgement.
+    rows.append(dict(draw, frame=20, serial=21, epoch=99, ms=draw["ms"] - 0.1))
+    rows.sort(key=lambda r: r["ms"])
+    with pytest.raises(ValueError, match="changed/final picture"):
+        _MODULE.summarize(rows)
+
+
+def test_qualified_final_before_button_up_is_retained():
+    rows = evidence()
+    release = next(r for r in rows if r["event"] == "input_consumed" and r["phase"] == "release")
+    release["ms"] = 29.2
+    rows.sort(key=lambda r: r["ms"])
+    result = _MODULE.summarize(rows)
+    assert result["release_to_final_observed_upper_ms"] == 0
+    assert result["final_visible_before_release"] is True
+
+
+@pytest.mark.parametrize("failure, message", [
+    ("recovery", "recovery"), ("steady", "steady"), ("steady_unmatched", "steady"), ("steady_stale", "steady"),
+    ("steady_duration", "steady"), ("drag", "incomplete"), ("drag_io", "drag input"),
+    ("drag_unpressed", "drag input"), ("drag_stationary", "drag input"),
+    ("one_path", "interleaved"), ("unbalanced", "interleaved"), ("grouped", "interleaved"),
+])
+def test_incomplete_experiment_refuses_summary(failure, message):
+    rows = evidence()
+    if failure == "recovery":
+        rows = [r for r in rows if r.get("frame") != 3]
+    elif failure in ("steady", "steady_unmatched", "steady_stale"):
+        for r in rows:
+            if r["event"] == "desktop" and r["phase"] == "steady":
+                if failure == "steady_unmatched":
+                    r["signature"] = [26] * (32 * 24 * 3)
+                elif failure == "steady_stale":
+                    r["signature"] = picture([20, 20, 140])
+        if failure == "steady":
+            rows = [r for r in rows if not (r["event"] == "desktop" and r["phase"] == "steady")]
+    elif failure == "steady_duration":
+        next(r for r in rows if r["event"] == "steady_end")["ms"] = 23
+        rows.sort(key=lambda r: r["ms"])
+    elif failure == "drag":
+        rows = [r for r in rows if not (r.get("phase") == "drag" or r["event"].startswith("drag"))]
+    elif failure.startswith("drag_"):
+        for r in rows:
+            if r["event"] == "input_consumed" and r["phase"] == "drag":
+                if failure == "drag_unpressed":
+                    r["mouse_down"] = False
+                elif failure == "drag_stationary":
+                    r["mouse_x"] = 10
+        if failure == "drag_io":
+            rows = [r for r in rows if not (r["event"] == "input_consumed" and r["phase"] == "drag")]
+    else:
+        uploads = [r for r in rows if r["event"] == "upload_bench"]
+        for i, r in enumerate(uploads):
+            r["staged"] = True if failure == "one_path" else (i < 7 if failure == "grouped" else i != 13)
+    with pytest.raises(ValueError, match=message):
         _MODULE.summarize(rows)

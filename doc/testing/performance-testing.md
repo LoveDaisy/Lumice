@@ -1917,15 +1917,25 @@ The raw JSONL separates these facts:
 The image witness is the central 65% of each canvas dimension, inside the source lens and
 away from panel chrome. It uses 32×24 spatial RGB means, with a 4-code-value RMS association
 tolerance and a change exceeding twice that tolerance. These are picture-association checks,
-not byte-exact visual parity. Full ROI PNGs accompany initial and changed observations; the
+not byte-exact visual parity. Signal requires spatial variation within an RGB channel, so a
+uniform coloured clear is rejected too. Full ROI PNGs accompany initial and changed observations; the
 JSONL retains every signature, including rejected captures. An occluding window, colour
 management or content too similar to identify must yield missing/ambiguous evidence. The
 existing preview/export and `.lmc` parity tests remain the byte-level rulers.
 
 A normal scene-change phase precedes the independent stale-canvas injection. Injected-delay
 commits are retained in the raw coverage table and excluded from ordinary latency percentiles.
-The analyzer independently rechecks the held desktop signatures against the old reference and
-newly drawn source, rather than trusting the C++ verdict or upload counter.
+The analyzer independently associates each desktop sample against only the draw history
+available at capture time, checking source/actual-draw agreement, spatial signal and cross-epoch
+ambiguity. Scene and final response require both reference and observed pixels to differ from
+the respective pre-input/pre-drag picture by more than twice the association tolerance. An
+early identifiable but weakly changed frame cannot start the response clock. Qualifying pixels
+captured before an input helper returns still count. Held desktop signatures are checked against
+the old reference and newly drawn source independently of the recorded verdict or upload counter.
+The run also requires a matched delayed-target picture after the hold expires, multiple matched
+steady observations over a positive interval, admitted pointer movement with the button down and
+a drag commit, plus seven alternating fenced uploads through each upload path. Missing stages
+refuse the summary; individual unobserved drag epochs remain in the coverage table.
 
 The analyzer reports commit coverage, unobserved epochs, distributions for observed commits,
 meaningfully changed picture throughput, scene input response and release-to-final response.

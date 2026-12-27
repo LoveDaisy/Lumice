@@ -27,7 +27,44 @@ def distribution(values):
 def distance(a, b):
     if len(a) != 32 * 24 * 3 or len(b) != len(a):
         raise ValueError("invalid RGB signature dimensions")
-    return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)) / len(a))
+    return math.dist(a, b) / math.sqrt(len(a))
+
+
+def has_signal(signature):
+    """Match PreviewHasSignal: spatial variation in at least one RGB channel."""
+    if len(signature) != 32 * 24 * 3 or any(not math.isfinite(x) for x in signature):
+        raise ValueError("invalid RGB signature")
+    return any(max(signature[c::3]) - min(signature[c::3]) > 8 for c in range(3))
+
+
+def associate_desktop(rows):
+    """Replay only draws available at capture time, independently of recorded verdicts."""
+    history = []
+    matches = {}
+    for row in rows:
+        if row["event"] == "draw":
+            signal = has_signal(row["reference"])
+            valid = has_signal(row["drawn"]) and distance(row["reference"], row["drawn"]) <= 4
+            history.append((row, signal and valid))
+        elif row["event"] == "desktop":
+            if not has_signal(row["signature"]):
+                continue
+            available = [(d, valid) for d, valid in history if d["ms"] <= row["capture_begin_ms"]]
+            current = next((d for d, _ in available if d["frame"] == row["frame"]), None)
+            if current is None or not current["ms"] <= row["swap_return_ms"] <= row["capture_begin_ms"] <= row["ms"]:
+                raise ValueError("missing causal draw/swap boundary")
+            # Include invalid draws in the ambiguity check, as the live probe does. A bad
+            # render cannot supply a match, but its reference can still obscure identity.
+            close = [(d, valid, distance(d["reference"], row["signature"])) for d, valid in available]
+            close = [(d, valid, delta) for d, valid, delta in close if delta <= 4]
+            candidates = [(d, delta) for d, valid, delta in close if valid]
+            if not candidates or len({d["epoch"] for d, _, _ in close}) != 1:
+                continue
+            # Reverse history preserves the live probe's newest-first tie breaking.
+            matched, _ = min(reversed(candidates), key=lambda pair: pair[1])
+            serial = matched["serial"] if len({d["serial"] for d, _, _ in close}) == 1 else 0
+            matches[row["frame"]] = (matched, serial)
+    return matches
 
 
 def summarize(rows):
@@ -45,6 +82,7 @@ def summarize(rows):
     if any(name in renderer for name in ("software", "llvmpipe", "softpipe", "gdi generic")):
         raise ValueError("software GL renderer is not native GPU evidence")
     draws = {r["frame"]: r for r in rows if r["event"] == "draw"}
+    matches = associate_desktop(rows)
     delay_input = next((r for r in rows if r["event"] == "delay_input_begin"), None)
     if delay_input is None:
         raise ValueError("incomplete sensitivity experiment")
@@ -69,10 +107,14 @@ def summarize(rows):
     events = {r["event"]: r for r in rows if r["event"] not in {"draw", "desktop", "input_consumed", "observer_end"}}
     if "final_presented" not in events or "input_begin" not in events or not events.get("artifacts", {}).get("ok"):
         raise ValueError("incomplete scene/drag/final experiment")
+    required = {"input_return", "scene_presented", "delay_input_return", "delay_presented", "steady_begin", "steady_end",
+                "drag_begin", "drag_input", "final_pointer_begin", "release_begin", "release_return"}
+    if not required <= events.keys():
+        raise ValueError("incomplete scene/drag/final experiment")
     commits = [r for r in rows if r["event"] == "commit_end"]
     observed = {}
     for r in desktop:
-        epoch = r["matched_epoch"]
+        epoch = matches[r["frame"]][0]["epoch"] if r["frame"] in matches else 0
         if epoch and epoch not in observed:
             observed[epoch] = r
     per_commit = [
@@ -92,22 +134,58 @@ def summarize(rows):
             final_epoch <= events["final_pointer_begin"]["epoch"] or
             not all(any(c["epoch"] == epoch for c in commits) for epoch in (scene_epoch, final_epoch))):
         raise ValueError("input did not establish distinct committed scene identities")
-    scene_old = [r for r in draws.values() if r["ms"] < events["input_begin"]["ms"]][-1]["reference"]
-    scene = [r for r in desktop if r["phase"] == "scene_change" and r["matched_epoch"] == scene_epoch
-             and distance(r["signature"], scene_old) > 8]
-    final = [r for r in desktop if r["ms"] >= events["final_pointer_begin"]["ms"]
-             and r["matched_epoch"] == final_epoch]
+    def old_before(event):
+        earlier = [r for r in draws.values() if r["ms"] < events[event]["ms"]]
+        if not earlier:
+            raise ValueError("missing old canvas reference")
+        return earlier[-1]["reference"]
+
+    def is_new(r, epoch, old):
+        match = matches.get(r["frame"])
+        return (match is not None and match[0]["epoch"] == epoch
+                and distance(match[0]["reference"], old) > 8
+                and distance(r["signature"], old) > 8)
+
+    scene_old = old_before("input_begin")
+    final_old = old_before("drag_begin")
+    scene = [r for r in desktop if r["phase"] == "scene_change"
+             and events["input_begin"]["ms"] <= r["ms"] <= events["scene_presented"]["ms"]
+             and is_new(r, scene_epoch, scene_old)]
+    final = [r for r in desktop if events["final_pointer_begin"]["ms"] <= r["ms"] <= events["final_presented"]["ms"]
+             and is_new(r, final_epoch, final_old)]
     if not scene or not final:
         raise ValueError("no independently matched changed/final picture")
-    steady = [r for r in desktop if r["phase"] == "steady"]
+    delay_epoch = events["delay_input_return"]["target_epoch"]
+    hold_until = max(draws[r["frame"]]["hold_until_ms"] for r in held)
+    recovered = [r for r in desktop if r["phase"] == "delayed_scene_change" and not r["holding_old"]
+                 and r["capture_begin_ms"] >= hold_until
+                 and held[-1]["ms"] < r["ms"] <= events["delay_presented"]["ms"]
+                 and is_new(r, delay_epoch, old_picture)]
+    if delay_epoch <= input_epoch or not any(c["epoch"] == delay_epoch for c in commits) or not recovered:
+        raise ValueError("missing delayed-target recovery after sensitivity hold")
+    steady = [r for r in desktop if r["phase"] == "steady" and r["frame"] in matches
+              and matches[r["frame"]][0]["epoch"] == delay_epoch
+              and events["steady_begin"]["ms"] <= r["ms"] <= events["steady_end"]["ms"]]
+    duration = (events["steady_end"]["ms"] - events["steady_begin"]["ms"]) / 1000
+    if duration <= 0 or len(steady) < 2 or steady[-1]["ms"] <= steady[0]["ms"]:
+        raise ValueError("missing valid steady observation interval")
+    drag_io = [r for r in rows if r["event"] == "input_consumed" and r["phase"] == "drag"
+               and r["mouse_down"] and events["drag_begin"]["ms"] <= r["ms"] < events["final_pointer_begin"]["ms"]]
+    if (len({(r["mouse_x"], r["mouse_y"]) for r in drag_io}) < 2
+            or not any(c["phase"] == "drag" and drag_io[0]["ms"] <= c["ms"] < events["final_pointer_begin"]["ms"]
+                       for c in commits)):
+        raise ValueError("missing admitted pressed-and-moving drag input/commit")
     useful = []
     for r in steady:
-        if r["matched_epoch"] and (not useful or distance(r["signature"], useful[-1]["signature"]) > 4):
+        if not useful or distance(r["signature"], useful[-1]["signature"]) > 4:
             useful.append(r)
-    duration = (events["steady_end"]["ms"] - events["steady_begin"]["ms"]) / 1000
     uploads = [r for r in rows if r["event"] == "upload_bench"]
     if len(uploads) != 14 or any(not r["valid"] for r in uploads):
         raise ValueError("incomplete or invalid fenced full-upload experiment")
+    if (any(type(r["staged"]) is not bool for r in uploads)
+            or sum(r["staged"] for r in uploads) != 7
+            or any(a["staged"] == b["staged"] for a, b in zip(uploads, uploads[1:]))):
+        raise ValueError("upload experiment requires seven interleaved samples per path")
     if len({(r["epoch"], r["checksum"], r["width"], r["height"]) for r in uploads}) != 1:
         raise ValueError("upload comparison did not retain the same source frame")
     text_events = [r for r in rows if r["event"] == "input_consumed" and r["phase"] == "scene_change"
@@ -119,7 +197,9 @@ def summarize(rows):
     input_ms = text_events[0]["ms"]
     release_ms = release_events[0]["ms"]
     first_draws = [r for r in draws.values() if r["epoch"] == scene_epoch and
-                   distance(r["reference"], r["drawn"]) <= 4 and distance(r["reference"], scene_old) > 8]
+                   has_signal(r["reference"]) and has_signal(r["drawn"]) and
+                   distance(r["reference"], r["drawn"]) <= 4 and
+                   distance(r["reference"], scene_old) > 8 and distance(r["drawn"], scene_old) > 8]
     if not first_draws:
         raise ValueError("missing independently matched canvas draw")
     first_draw = first_draws[0]
@@ -128,7 +208,8 @@ def summarize(rows):
     if any(r["frame"] not in observer_ends for r in desktop):
         raise ValueError("missing observer cost boundary")
     initial = events.get("initial_commit_end")
-    initial_observations = [r for r in desktop if initial and r["matched_epoch"] == initial["epoch"]]
+    initial_observations = [r for r in desktop if initial and r["frame"] in matches
+                            and matches[r["frame"]][0]["epoch"] == initial["epoch"]]
     return {
         "post_initial_commit_first_observed_upper_ms": (initial_observations[0]["ms"] - initial["ms"]
                                                         if initial_observations else None),
@@ -143,9 +224,9 @@ def summarize(rows):
         "unobserved_epochs": [c["epoch"] for c in per_commit if c["observed_upper_ms"] is None],
         "observed_commit_upper_ms": distribution([c["observed_upper_ms"] for c in per_commit if c["observed_upper_ms"] is not None and not c["injected_delay"]]),
         "desktop_observations": len(desktop),
-        "matched_observations": sum(bool(r["matched_epoch"]) for r in desktop),
+        "matched_observations": len(matches),
         "frozen_observations_with_new_source": len(held),
-        "steady_distinct_matched_sources": len({(r["matched_epoch"], r["matched_serial"]) for r in steady if r["matched_epoch"] and r["matched_serial"]}),
+        "steady_distinct_matched_sources": len({(matches[r["frame"]][0]["epoch"], matches[r["frame"]][1]) for r in steady if matches[r["frame"]][1]}),
         "steady_meaningfully_changed_pictures_per_second": max(0, len(useful) - 1) / duration,
         "reference_and_readback_instrument_ms": distribution([r["instrument_ms"] for r in draws.values()]),
         "desktop_capture_instrument_ms": distribution([r["ms"] - r["capture_begin_ms"] for r in desktop]),

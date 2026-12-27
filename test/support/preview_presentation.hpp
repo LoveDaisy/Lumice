@@ -46,10 +46,20 @@ inline double PreviewDistance(const PreviewSignature& a, const PreviewSignature&
   return std::sqrt(sum / a.size());
 }
 
-// A uniform clear colour, including opaque grey or white, is not simulation evidence.
+// A uniform clear colour, including a saturated RGB colour, is not simulation evidence.
 inline bool PreviewHasSignal(const PreviewSignature& s) {
-  const auto limits = std::minmax_element(s.begin(), s.end());
-  return *limits.second - *limits.first > 8.0;
+  bool signal = false;
+  for (size_t c = 0; c < 3; ++c) {
+    double low = s[c], high = s[c];
+    for (size_t i = c; i < s.size(); i += 3) {
+      if (!std::isfinite(s[i]))
+        return false;
+      low = std::min(low, s[i]);
+      high = std::max(high, s[i]);
+    }
+    signal = signal || high - low > 8.0;
+  }
+  return signal;
 }
 
 inline bool IsNewPresentedPreview(uint64_t expected_epoch, uint64_t wanted_epoch, const PreviewSignature& expected,
