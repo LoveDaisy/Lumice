@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798366306195,
+  "lastUpdate": 1798366309316,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "3826eec51a59037d3f3440bbfeca3be7c803f155",
-          "message": "Merge pull request #802 from LoveDaisy/goal/polish-lamp-readouts-observer-geometry-and-extin\n\nPolish Lamp readouts observer geometry and extinction defaults",
-          "timestamp": "2026-12-17T13:47:38+08:00",
-          "tree_id": "e42e57b2a31bbc286df9f18f033a971be85af822",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/3826eec51a59037d3f3440bbfeca3be7c803f155"
-        },
-        "date": 1797486657857,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 92.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.5,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "7f63f0932b042dd49a91a6dfc29fba4dd060c752",
           "message": "Merge pull request #803 from LoveDaisy/goal/keep-floating-tools-above-lumice-within-the-acti\n\nKeep floating tools above Lumice within the active app",
           "timestamp": "2026-12-17T14:21:10+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "61d6f2faf71d6e63a0e7bc530f2a88f0c0d8f5a2",
+          "message": "Merge pull request #907 from LoveDaisy/goal/prevent-repeated-sun-grazing-probes-and-inflated\n\nPrevent repeated Sun grazing probes and inflated coverage counts",
+          "timestamp": "2026-12-27T18:08:19+08:00",
+          "tree_id": "c9c85bc3b450ae4c42b4828143848d34bd64a0d3",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/61d6f2faf71d6e63a0e7bc530f2a88f0c0d8f5a2"
+        },
+        "date": 1798366308304,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 75.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.8,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 86.3,
             "unit": "%"
           }
         ]
