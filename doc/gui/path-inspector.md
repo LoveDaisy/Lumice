@@ -320,6 +320,40 @@ frame-local `InspectorStepInteraction` owns only hover feedback, and the runtime
 pin/preview edits never schedule work. Selected TIR-piece profiles use these same
 reference-step interactions, retaining repeated-face step identity.
 
+### Sun Entry Grazing and Exit Grazing
+
+**Entry Grazing** and **Exit Grazing** are separate, default-off toggles in the
+main Analyze **Layers** and Inspector profile **Overlays** menus. Both project the
+same runtime preferences and eligibility. They require a Sun path with at least
+entry and exit faces and an actual Q² reference manifold with exactly two free
+axes (Column or Lowitz). Other skeletons, missing/multiple-scattering selections,
+Lamp discovery and stale main-picture paths show disabled items with reasons.
+The u-Sphere and Crystal menus omit these sky-only commands.
+
+Entry uses solid green ink; Exit uses orange dash-dot ink. Point images use a
+circle and square respectively. The legend identifies each enabled layer and its
+pending, unsearched/stopped, incomplete/refused, sampled or none-sampled state.
+They are independent of **Arc Curves**, TIR Arcs, Corridor Walls and TIR Markers.
+These are **read-only optical limits: finite aperture is ignored**, and partial
+reflections are allowed. They do not imply a valid ray, flux, finite corridor or
+Profile. Parallel slab entry and exit coincide; the capability reports that limit
+as Entry only. Zero sampled pieces does not prove that a limit is absent.
+
+The controlled grazing job starts only when an eligible visible host requests a
+layer. The two toggles share one immutable per-path/skeleton/generation payload,
+traced for each literal sky-distinct member without changing ordinary curves,
+profiles or selections. Cursor/member/ROI edits cannot adopt an old cursor from
+the result. Withdrawing both toggles or closing the last host stops the job and
+rejects its completion; reopening can request it again. Path, skeleton and
+generation replacement reject superseded results. Stop remains latched until an
+explicit retry. Closing Inspector keeps work needed by the visible main canvas.
+
+Hover explains optical scope; ink adds no hit target, Arc entry or independent
+cursor. Ordinary point/arc picks, Point-cone marker drags and Alt/Option placement
+retain their existing routes even over the reference lines. Diagnostics records
+each member's API error, trace status, grid, work counters and unresolved cells;
+small loops or tangencies can escape this finite sampled search.
+
 ### Q² TIR Arcs and Corridor Walls
 
 For two-free-axis reference manifolds (including Column and Lowitz), the worker

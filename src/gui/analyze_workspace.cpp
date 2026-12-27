@@ -201,6 +201,8 @@ void DrawPathControls(bool quick_toggles) {
     ImGui::SameLine();
   }
   const auto& display = g_inspector.Display();
+  const auto grazing =
+      inspector_overlays::Grazing(display, g_inspector.Model(), g_inspector.Input(), g_path_active, reason);
   const components::Command layers[]{
     { "mc", "MC Image", nullptr, true, nullptr, components::Command::Role::kToggle, g_canvas_layers.show_mc,
       "Show or hide the Monte Carlo image." },
@@ -218,6 +220,8 @@ void DrawPathControls(bool quick_toggles) {
                                  "Dashed critical-angle curves, by literal step and piece.", g_path_active, reason),
     inspector_overlays::Describe(InspectorEdit::Kind::kCorridorWalls, display, g_inspector.Model(),
                                  "Dotted geometric references only; never intercept a pick.", g_path_active, reason),
+    grazing[0],
+    grazing[1],
     inspector_overlays::Describe(InspectorEdit::Kind::kOpticalBounds, display, g_inspector.Model(),
                                  "Show optical bounds and closed radial critical rings.", g_path_active, reason),
   };
@@ -1232,6 +1236,7 @@ bool ExcludeAnalysisSelection(GuiState& state) {
 void RenderAnalyzeInspectorWindow(GuiState& state) {
   SyncPathPreview(state);
   g_inspector.SetInspectorOpen(state.analysis.inspector_open);
+  g_inspector.SetMainSkyOpen(g_path_active && state.workspace.mode == GuiState::WorkspaceMode::kAnalyze);
   g_inspector.Poll();
   if (!state.analysis.inspector_open) {
     g_inspector.Apply({ InspectorEdit::Kind::kHoveredEvent, -1 });
@@ -1251,6 +1256,7 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
 
 void RenderAnalyzeWorkspace(GLFWwindow* window, float width, float height) {
   SyncPathPreview(g_state);
+  g_inspector.SetMainSkyOpen(g_path_active);
   g_inspector.Poll();
   // Store only the user's preferred design width; the shell owns all collapse geometry.
   static float list_width = 330;

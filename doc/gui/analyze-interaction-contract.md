@@ -48,6 +48,15 @@ coverage and uncertainty limits.
   manifolds. **Corridor Walls** defaults off: dotted geometry only, no hit targets,
   list entries or profiles. Both obey Arc Curves; neither is TIR Markers. Wall
   toggles preserve selection, and wall-only clicks follow the empty-sky Fiber rule.
+  **Entry Grazing** and **Exit Grazing** are independent default-off Sun overlays,
+  shared with Inspector Overlays. They require an entry/exit path on an actual Q²
+  reference (Column or Lowitz); disabled items explain missing eligibility. Green
+  solid entry and orange dash-dot exit are read-only optical limits, ignoring
+  finite aperture and allowing partial reflections. They remain independent of
+  Arc Curves, never supply picks or Profile/flux, and never enter Lamp discovery.
+  Computation is lazy and controlled; withdrawing both toggles or the last host
+  cancels and rejects completion. Path/skeleton/generation epochs reject stale
+  payloads; cursor, member and ROI changes retain their own selection owners.
   Point selection and cone-radius visualization refer to sky directions, not
   window pixels. Camera/layout changes do not silently redefine the ROI.
 - Three columns retain Render's spatial roles: scene crystals, Sun and View/Display

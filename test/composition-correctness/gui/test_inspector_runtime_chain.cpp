@@ -3,6 +3,7 @@
 #include <chrono>
 
 #include "analytic/path_intrinsic.hpp"
+#include "gui/inspector_overlay_commands.hpp"
 #include "gui/views/inspector_drawing.hpp"
 #include "support/inspector_fixture.hpp"
 
@@ -11,6 +12,192 @@ namespace gui = lumice::gui;
 namespace vm = lumice::presenter;
 namespace fixture = lumice::test;
 using Kind = gui::InspectorEdit::Kind;
+
+TEST(InspectorRuntimeChain, GrazingEligibilityAndStoppedCoverageUseTheMergedCapability) {
+  auto input = fixture::InspectorPrism();
+  vm::AnalyzeViewModel model;
+  model.SetRecommendation(input.law);
+  EXPECT_NE(vm::InspectorGrazingUnavailable(input, model), nullptr);
+  model.ChooseSkeleton(vm::Skeleton::kColumn);
+  EXPECT_EQ(vm::InspectorGrazingUnavailable(input, model), nullptr);
+  auto commands = gui::inspector_overlays::Grazing({}, model, input);
+  EXPECT_TRUE(commands[0].available && commands[1].available);
+  EXPECT_FALSE(commands[0].selected || commands[1].selected);
+  EXPECT_NE(std::string(commands[0].notice).find("finite aperture ignored"), std::string::npos);
+  commands = gui::inspector_overlays::Grazing({}, model, input, false, "Lamp discovery only");
+  EXPECT_FALSE(commands[0].available || commands[1].available);
+  EXPECT_STREQ(commands[0].reason, "Lamp discovery only");
+  input.faces = { 3 };
+  EXPECT_NE(vm::InspectorGrazingUnavailable(input, model), nullptr);
+  input.faces = { 3, 5 };
+  for (auto family : { vm::Skeleton::kRandom, vm::Skeleton::kPlate, vm::Skeleton::kParry }) {
+    model.ChooseSkeleton(family);
+    EXPECT_NE(vm::InspectorGrazingUnavailable(input, model), nullptr);
+  }
+  model.ChooseSkeleton(vm::Skeleton::kLowitz);
+  LUMICE_AnalyzeManifold manifold{};
+  ASSERT_EQ(model.Manifold(manifold), LUMICE_OK);
+  EXPECT_EQ(vm::InspectorGrazingUnavailable(input, model), nullptr);
+  vm::CurveSet curves;
+  vm::MemberTrace member;
+  member.faces = input.faces;
+  curves.members.push_back(member);
+  vm::QueryTicket stopped;
+  stopped.RequestStop();
+  const auto result = vm::QueryInspectorGrazing(input, manifold, curves, &stopped);
+  ASSERT_EQ(result.reports.size(), 1u);
+  EXPECT_TRUE(result.incomplete);
+  EXPECT_EQ(result.reports[0].error, LUMICE_OK);
+  EXPECT_EQ(result.reports[0].info.status, LUMICE_ANALYZE_BOUNDARY_CANCELLED);
+  EXPECT_EQ(result.reports[0].info.coverage.evaluations, 0);
+  EXPECT_EQ(result.reports[0].info.coverage.globally_complete, 0);
+}
+
+TEST(InspectorRuntimeChain, GrazingIsLazyReadOnlyAndIndependentOfSelectionMemberAndProfile) {
+  auto input = fixture::InspectorPrism();
+  input.law.roll = { 1, 0, 360 };
+  input.ensemble.roll = { 1, 0, 360 };
+  input.symmetry = 6;
+  gui::AnalyzeRuntime runtime;
+  runtime.SetInspectorOpen(false);
+  runtime.SetMainSkyOpen(true);
+  runtime.Open(input, 11);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_FALSE(runtime.Snapshot().grazing);
+  ASSERT_TRUE(runtime.Model().Selection().arc);
+  const auto count = runtime.Model().Curves().curves.size();
+  const auto source = runtime.Model().Curves().members.front().source;
+  auto selection = *runtime.Model().Selection().arc;
+  selection.node = (selection.node + 1) % runtime.Model().Curves().curves[selection.curve].nodes.size();
+  const auto detail = runtime.Snapshot().profiles.at(selection.curve).nodes.size();
+  const auto revision = runtime.Revision();
+  runtime.Apply({ Kind::kEntryGrazing, 0, 0, true });
+  ASSERT_TRUE(runtime.Busy());
+  runtime.Apply({ Kind::kExitGrazing, 0, 0, true });
+  runtime.Apply({ Kind::kArcNode, selection.curve, selection.node });
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Snapshot().grazing);
+  EXPECT_FALSE(runtime.Snapshot().grazing->incomplete);
+  EXPECT_EQ(runtime.Model().Curves().curves.size(), count);
+  EXPECT_EQ(runtime.Model().Curves().members.front().source, source);
+  EXPECT_EQ(runtime.Snapshot().profiles.at(selection.curve).nodes.size(), detail);
+  EXPECT_EQ(runtime.Model().Selection().arc->curve, selection.curve);
+  EXPECT_EQ(runtime.Model().Selection().arc->node, selection.node);
+  EXPECT_EQ(runtime.Revision(), revision + 1);
+  const auto overlay = runtime.Snapshot().grazing;
+  int entry_count = 0, exit_count = 0;
+  for (const auto& report : overlay->reports) {
+    EXPECT_EQ(report.error, LUMICE_OK);
+    EXPECT_EQ(report.info.coverage.globally_complete, 0);
+    const auto& faces = runtime.Model().Curves().members[report.member_index].faces;
+    vm::Path path;
+    LUMICE_AnalyzePath* raw_path = nullptr;
+    if (LUMICE_AnalyzePathCreate(&input.shape, faces.data(), static_cast<int>(faces.size()), input.refractive_index,
+                                 &raw_path) != LUMICE_OK) {
+      ADD_FAILURE() << "Failed to create the literal member path";
+      continue;
+    }
+    path.reset(raw_path);
+    LUMICE_AnalyzeDensity* raw_density = nullptr;
+    if (LUMICE_AnalyzeDensityCreate(&input.law, &raw_density) != LUMICE_OK) {
+      ADD_FAILURE() << "Failed to create the captured density";
+      continue;
+    }
+    vm::Density density(raw_density);
+    for (const auto& piece : report.pieces) {
+      EXPECT_EQ(piece->member_index, report.member_index);
+      EXPECT_EQ(piece->arc.nodes, nullptr);
+      entry_count += piece->arc.kind == LUMICE_ANALYZE_ENTRY_GRAZING;
+      exit_count += piece->arc.kind == LUMICE_ANALYZE_EXIT_GRAZING;
+      LUMICE_AnalyzeBoundaryArc direct{};
+      if (LUMICE_AnalyzeGetBoundaryArc(piece->source.get(), piece->arc.piece_index, &direct) != LUMICE_OK ||
+          piece->nodes.empty() || piece->nodes.size() != static_cast<size_t>(direct.node_count)) {
+        ADD_FAILURE() << "Owned grazing piece does not match its immutable C result";
+        continue;
+      }
+      EXPECT_DOUBLE_EQ(piece->nodes.front().q[0], direct.nodes[0].q[0]);
+      EXPECT_DOUBLE_EQ(piece->nodes.front().geometry.sky[2], direct.nodes[0].geometry.sky[2]);
+      LUMICE_AnalyzeResult* raw = nullptr;
+      EXPECT_EQ(LUMICE_AnalyzeTirProfileControlled(path.get(), piece->source.get(), piece->arc.piece_index,
+                                                   density.get(), nullptr, nullptr, &raw),
+                LUMICE_ERR_INVALID_VALUE);
+      EXPECT_EQ(raw, nullptr);
+    }
+  }
+  EXPECT_GT(entry_count, 0);
+  EXPECT_GT(exit_count, 0);
+  if (runtime.Model().Curves().members.size() > 1) {
+    runtime.Apply({ Kind::kMember, 1 });
+    ASSERT_TRUE(fixture::DrainInspector(runtime));
+    EXPECT_EQ(runtime.Snapshot().active_member, 1);
+    EXPECT_EQ(runtime.Snapshot().grazing, overlay);
+  }
+  runtime.Apply({ Kind::kEntryGrazing });
+  EXPECT_TRUE(runtime.Display().exit_grazing);
+  runtime.Apply({ Kind::kExitGrazing });
+  EXPECT_EQ(runtime.Snapshot().grazing, overlay);
+  EXPECT_FALSE(runtime.Busy());
+}
+
+TEST(InspectorRuntimeChain, GrazingWithdrawalReplacementGenerationAndClosureRejectStaleCompletion) {
+  auto input = fixture::InspectorPrism();
+  input.faces = { 4, 1 };
+  input.law.latitude = input.law.roll = { 2, 0, 2 };
+  input.ensemble.zenith = { 2, 90, 2 };
+  input.ensemble.roll = { 2, 0, 2 };
+  input.symmetry = 6;
+  gui::AnalyzeRuntime runtime;
+  runtime.SetInspectorOpen(false);
+  runtime.Apply({ Kind::kSkyMap });  // Closure exercises grazing demand, without an unrelated BandSum raster.
+  runtime.SetMainSkyOpen(true);
+  runtime.Open(input, 21);
+  runtime.Apply({ Kind::kSkeleton, static_cast<int>(vm::Skeleton::kLowitz) });
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_GT(runtime.Model().Curves().members.size(), 1u);
+  runtime.Apply({ Kind::kEntryGrazing, 0, 0, true });
+  ASSERT_TRUE(runtime.Busy());
+  runtime.Apply({ Kind::kMember, 1 });
+  runtime.Apply({ Kind::kEntryGrazing });
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_FALSE(runtime.Snapshot().grazing);
+  EXPECT_EQ(runtime.Snapshot().active_member, 1);
+  runtime.Apply({ Kind::kExitGrazing, 0, 0, true });
+  ASSERT_TRUE(runtime.Busy());
+  runtime.SetMainSkyOpen(false);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_FALSE(runtime.Snapshot().grazing);
+  runtime.SetMainSkyOpen(true);
+  ASSERT_TRUE(runtime.Busy());
+  runtime.Open(input, 22);
+  runtime.SetMainSkyOpen(false);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_FALSE(runtime.Snapshot().grazing);
+  runtime.SetMainSkyOpen(true);
+  ASSERT_TRUE(runtime.Busy());
+  input.faces = { 3, 6 };
+  runtime.Open(input, 22);
+  runtime.Apply({ Kind::kExitGrazing });
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Input().faces, input.faces);
+  EXPECT_FALSE(runtime.Snapshot().grazing);
+  runtime.SetMainSkyOpen(false);
+  runtime.Apply({ Kind::kEntryGrazing, 0, 0, true });
+  EXPECT_FALSE(runtime.Busy());
+  runtime.SetInspectorOpen(true);  // Grazing demand wins before sphere/raster work.
+  ASSERT_TRUE(runtime.Busy());
+  runtime.SetInspectorOpen(false);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_FALSE(runtime.Snapshot().grazing);
+  runtime.SetInspectorOpen(true);
+  ASSERT_TRUE(runtime.Busy());
+  runtime.Cancel();
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_FALSE(runtime.Snapshot().grazing);
+  runtime.Open(input, 22);
+  runtime.Reset();
+  EXPECT_FALSE(runtime.Busy());
+  EXPECT_FALSE(runtime.Snapshot().grazing);
+}
 
 TEST(InspectorRuntimeChain, TirPiecesKeepLiteralNativeProfilesRefusalsAndDisplayOnlyWalls) {
   auto input = fixture::InspectorPrism();

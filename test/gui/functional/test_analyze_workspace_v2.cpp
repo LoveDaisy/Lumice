@@ -150,6 +150,8 @@ void StartWorkspace(ImGuiTestContext* ctx) {
   gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kSkyMap, 0, 0, true });
   gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kTirMarkers });
   gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kRgb });
+  gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kEntryGrazing });
+  gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kExitGrazing });
   g_probe = {};
   gui::g_state.workspace.mode = gui::GuiState::WorkspaceMode::kAnalyze;
   ctx->Yield(3);
@@ -705,6 +707,208 @@ void CheckStopWithoutPayload(ImGuiTestContext* ctx, bool read_error) {
 }  // namespace
 
 void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
+  {
+    auto* test = IM_REGISTER_TEST(engine, "sun_grazing", "shared_hosts_keep_readonly_limits_and_sun_controls");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      IM_CHECK(StartServer(ctx, true));
+      SeedMappedScene();
+      gui::g_state.crystals[1].height = 1;
+      gui::g_state.crystals[1].zenith = { gui::AxisDistType::kGauss, 90, .1f };
+      gui::g_state.crystals[1].axis_preset = gui::AxisPreset::kColumn;
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
+      gui::g_state.renderer.lens_type = gui::kLensTypeDualFisheyeEqualArea;
+      g_probe.upload_picture = true;
+      ctx->Yield(3);
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(!runtime.Display().entry_grazing && !runtime.Display().exit_grazing);
+      IM_CHECK(!runtime.Snapshot().grazing);
+      ctx->LogInfo("Grazing fixture: %s; members=%zu curves=%zu", runtime.Status().c_str(),
+                   runtime.Model().Curves().members.size(), runtime.Model().Curves().curves.size());
+      IM_CHECK(!runtime.Model().Curves().members.empty());
+      IM_CHECK(runtime.Model().Selection().arc);
+      const auto selection = runtime.Model().Selection();
+      const auto revision = runtime.Revision();
+      const auto source = runtime.Model().Curves().members.front().source;
+      bool roi_before_publication = false;
+      g_frame_observer.before_swap = [&] {
+        if (!roi_before_publication && runtime.Display().entry_grazing && runtime.Busy() &&
+            !runtime.Snapshot().grazing) {
+          // Record the pending edge. A later Busy sample could miss an already-finished worker.
+          gui::g_state.analysis.list.SetConeCenter({ 0, 1, 0 }, true);
+          roi_before_publication = true;
+        }
+      };
+      ToggleCanvasLayer(ctx, "entry_grazing");
+      IM_CHECK(runtime.Display().entry_grazing && !runtime.Display().exit_grazing);
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      g_frame_observer = {};
+      IM_CHECK(roi_before_publication);
+      IM_CHECK(runtime.Snapshot().grazing && !runtime.Snapshot().grazing->incomplete);
+      IM_CHECK(CaptureWorkspace(ctx, "grazing_entry_only_main.png"));
+      ToggleCanvasLayer(ctx, "exit_grazing");
+      IM_CHECK(runtime.Display().entry_grazing && runtime.Display().exit_grazing);
+      IM_CHECK_EQ(runtime.Revision(), revision);
+      IM_CHECK(runtime.Model().Selection().sky == selection.sky);
+      IM_CHECK_EQ(runtime.Model().Selection().arc->curve, selection.arc->curve);
+      IM_CHECK_EQ(runtime.Model().Selection().arc->node, selection.arc->node);
+      IM_CHECK(runtime.Model().Curves().members.front().source == source);
+      IM_CHECK(CaptureWorkspace(ctx, "grazing_sun_both_main.png"));
+      ctx->SetRef(kList);
+      ctx->ItemClick(kInspect);
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      ctx->SetRef("//Path Inspector");
+      const auto menu = ctx->ItemInfo("**/###profile_overlays");
+      IM_CHECK(menu.Window);
+      ctx->ItemClick(menu.ID);
+      ctx->SetRef("//$FOCUSED");
+      IM_CHECK((ctx->ItemInfo("###entry_grazing").StatusFlags & ImGuiItemStatusFlags_Checked) != 0);
+      IM_CHECK((ctx->ItemInfo("###exit_grazing").StatusFlags & ImGuiItemStatusFlags_Checked) != 0);
+      ctx->MouseMove("###exit_grazing");
+      ctx->Yield(3);
+      IM_CHECK(RenderedText(ctx).find("finite aperture ignored") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "grazing_inspector_overlays.png"));
+      ctx->ItemClick("###exit_grazing");
+      ClosePopup(ctx);
+      IM_CHECK(runtime.Display().entry_grazing && !runtime.Display().exit_grazing);
+      ctx->ItemClick(kLayers);
+      ctx->SetRef("//$FOCUSED");
+      IM_CHECK((ctx->ItemInfo("###exit_grazing").StatusFlags & ImGuiItemStatusFlags_Checked) == 0);
+      IM_CHECK((ctx->ItemInfo("###entry_grazing").StatusFlags & ImGuiItemStatusFlags_Checked) != 0);
+      ctx->ItemClick("###exit_grazing");
+      ClosePopup(ctx);
+      IM_CHECK(runtime.Display().exit_grazing);
+      IM_CHECK(CaptureWorkspace(ctx, "grazing_inspector_sky_and_stable_profile.png"));
+      const auto overlay = runtime.Snapshot().grazing;
+      gui::g_state.analysis.inspector_open = false;
+      ctx->Yield(3);
+      // Place the Point ROI exactly on real grazing ink: the read-only layer cannot own the gesture.
+      const auto sky_position = [&](const double* sky) {
+        const auto canvas = ctx->ItemInfo("//##AnalyzePanorama/mc_picture").RectFull;
+        const auto& vp = gui::g_panorama_vp;
+        const auto view = gui::PreviewAnnotationView(gui::g_state, vp.vp_w, vp.vp_h);
+        const float direction[]{ -static_cast<float>(sky[0]), -static_cast<float>(sky[1]),
+                                 -static_cast<float>(sky[2]) };
+        float x = 0, y = 0;
+        int valid = 0;
+        LUMICE_ProjectDirection(&view, direction, &x, &y, &valid);
+        return valid ? ImVec2(canvas.Min.x + x / vp.dpi_scale_x, canvas.Min.y + y / vp.dpi_scale_y) :
+                       ImVec2(-100, -100);
+      };
+      std::optional<ImVec2> target;
+      for (const auto& report : overlay->reports) {
+        for (const auto& piece : report.pieces) {
+          for (const auto& node : piece->nodes) {
+            const auto point = sky_position(node.geometry.sky);
+            auto area = ctx->ItemInfo("//##AnalyzePanorama/mc_picture").RectFull;
+            area.Expand(-gui::UiPx(40));
+            // The disc seam has two screen images; use an interior direction for marker ownership.
+            if (area.Contains(point) && std::abs(node.geometry.sky[2]) > .1) {
+              target = point;
+              break;
+            }
+          }
+          if (target)
+            break;
+        }
+        if (target)
+          break;
+      }
+      IM_CHECK(target);
+      ctx->ItemClick(kPoint);
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().region == pres::AnalysisRegion::kPoint);
+      ctx->MouseMoveToPos(*target);
+      ctx->KeyDown(ImGuiMod_Alt);
+      ctx->MouseClick(0);
+      ctx->KeyUp(ImGuiMod_Alt);
+      ctx->Yield(3);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center_valid);
+      const auto roi = gui::g_state.analysis.list.Parameters().cone_center;
+      ctx->MouseDown(0);
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.armed_mode.Is<gui::AnalyzePointPick>());
+      const auto picture = ctx->ItemInfo("//##AnalyzePanorama/mc_picture").RectFull;
+      const float disc_x = picture.Min.x + picture.GetWidth() * (target->x < picture.GetCenter().x ? .25f : .75f);
+      // Move inward within the same disc; a drag into black space has no sky direction.
+      ctx->MouseMoveToPos(
+          ImVec2(target->x + .15f * (disc_x - target->x), target->y + .15f * (picture.GetCenter().y - target->y)));
+      ctx->Yield(2);
+      ctx->MouseUp(0);
+      ctx->Yield(3);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center != roi);
+      IM_CHECK_EQ(runtime.Revision(), revision);
+      IM_CHECK(runtime.Snapshot().grazing == overlay);
+      IM_CHECK(runtime.Model().Selection().sky == selection.sky);
+      IM_CHECK(CaptureWorkspace(ctx, "grazing_roi_crossing.png"));
+      // A regular click on the same ink follows the existing sky/arc route, never a grazing selection.
+      ctx->MouseMoveToPos(*target);
+      ctx->MouseClick(0);
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(runtime.Model().Selection().sky);
+      if (runtime.Model().Selection().arc) {
+        const auto& curve = runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve];
+        IM_CHECK(curve.layer == pres::CurveLayer::kFiber || curve.tir || curve.kind >= 0);
+      }
+      IM_CHECK(runtime.Snapshot().grazing == overlay);
+    };
+  }
+  {
+    auto* test =
+        IM_REGISTER_TEST(engine, "sun_grazing", "unavailable_contexts_explain_and_lamp_keeps_discovery_boundary");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      ctx->ItemClick(kLayers);
+      ctx->SetRef("//$FOCUSED");
+      IM_CHECK(!Enabled(ctx, "###entry_grazing") && !Enabled(ctx, "###exit_grazing"));
+      ctx->MouseMove("###entry_grazing");
+      ctx->Yield(3);
+      IM_CHECK(RenderedText(ctx).find("Select an inspectable single-crystal path first") != std::string::npos);
+      ClosePopup(ctx);
+      SeedMappedScene();
+      // The plate recommendation has one free axis. Both hosts must use that same eligibility.
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      ctx->ItemClick(kLayers);
+      ctx->SetRef("//$FOCUSED");
+      IM_CHECK(!Enabled(ctx, "###entry_grazing") && !Enabled(ctx, "###exit_grazing"));
+      ctx->MouseMove("###entry_grazing");
+      ctx->Yield(3);
+      IM_CHECK(RenderedText(ctx).find("exactly two free axes") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "grazing_disabled_plate.png"));
+      ClosePopup(ctx);
+      ctx->SetRef(kList);
+      ctx->ItemClick(kInspect);
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      ctx->SetRef("//Path Inspector");
+      ctx->ItemClick("**/###profile_overlays");
+      ctx->SetRef("//$FOCUSED");
+      IM_CHECK(!Enabled(ctx, "###entry_grazing") && !Enabled(ctx, "###exit_grazing"));
+      ClosePopup(ctx);
+      gui::g_state.use_lamp = true;
+      ctx->Yield(3);
+      IM_CHECK(!ActiveWindow("Path Inspector"));
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      IM_CHECK(!runtime.Snapshot().grazing);
+      ctx->ItemClick(kLayers);
+      ctx->SetRef("//$FOCUSED");
+      IM_CHECK(!Enabled(ctx, "###entry_grazing") && !Enabled(ctx, "###exit_grazing"));
+      ctx->MouseMove("###exit_grazing");
+      ctx->Yield(3);
+      IM_CHECK(RenderedText(ctx).find("Lamp discovery has no Sun path overlays") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "grazing_disabled_lamp.png"));
+      ClosePopup(ctx);
+    };
+  }
+
   {
     auto* test =
         IM_REGISTER_TEST(engine, "analysis_settlement", "stop_without_first_result_releases_run_with_no_result");
@@ -1599,6 +1803,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->SetRef("//$FOCUSED");
       IM_CHECK(!ctx->ItemExists("###tir_markers"));
       IM_CHECK(!ctx->ItemExists("###tir_arcs"));
+      IM_CHECK(!Enabled(ctx, "###entry_grazing") && !Enabled(ctx, "###exit_grazing"));
       const auto optical = ctx->ItemInfo("###optical_bounds");
       IM_CHECK(((optical.StatusFlags & ImGuiItemStatusFlags_Checked) != 0) == !before);
       ctx->ItemClick("###optical_bounds");
@@ -1616,6 +1821,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick(ImHashStr("Overlays", 0, sphere.Window->ID));
       ctx->SetRef("//$FOCUSED");
       IM_CHECK(!ctx->ItemExists("###tir_arcs"));
+      IM_CHECK(!ctx->ItemExists("###entry_grazing") && !ctx->ItemExists("###exit_grazing"));
       IM_CHECK(CaptureWorkspace(ctx, "sun_sphere_before_tir.png"));
       ctx->ItemClick("###tir");
       IM_CHECK(runtime.Display().sphere_tir == !sphere_tir);

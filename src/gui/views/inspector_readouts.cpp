@@ -390,6 +390,32 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
     ImGui::TextWrapped(
         "Finite sampled search, not complete; zero pieces means no sampled segments, not absent support.");
   }
+  if (frame.display.ShowGrazing()) {
+    ImGui::TextUnformatted("Q^2 grazing optical limits (read-only)");
+    ImGui::TextWrapped("Finite aperture ignored; partial reflections allowed. No ray, flux or Profile is implied.");
+    if (const auto reason = presenter::InspectorGrazingUnavailable(frame.input, frame.model)) {
+      ImGui::TextWrapped("%s", reason);
+    } else {
+      ImGui::TextWrapped(
+          "Entry Grazing: %s. Exit Grazing: %s.",
+          presenter::InspectorGrazingStatus(frame.data.grazing.get(), LUMICE_ANALYZE_ENTRY_GRAZING, frame.busy).c_str(),
+          presenter::InspectorGrazingStatus(frame.data.grazing.get(), LUMICE_ANALYZE_EXIT_GRAZING, frame.busy).c_str());
+    }
+    if (frame.data.grazing) {
+      for (const auto& trace : frame.data.grazing->reports) {
+        const auto& c = trace.info.coverage;
+        ImGui::TextWrapped(
+            "Member %d: %s; C API error %d; %d pieces; axes %d/%d; grid %d, eval %d; "
+            "unresolved %d, degenerate %d, failed projections %d.",
+            trace.member_index, presenter::BoundaryStatusName(trace.info.status), trace.error, trace.info.piece_count,
+            trace.info.free_axes[0], trace.info.free_axes[1], c.grid_n, c.evaluations, c.unresolved_cells,
+            c.degenerate_cells, c.failed_projections);
+      }
+    }
+    ImGui::TextWrapped(
+        "Finite sampled search; small loops and tangencies may be missed. "
+        "Parallel slab entry/exit limits coincide and are reported as Entry Grazing only.");
+  }
   ImGui::TextUnformatted("u-Sphere coverage");
   if (frame.data.sphere) {
     const auto& data = *frame.data.sphere;

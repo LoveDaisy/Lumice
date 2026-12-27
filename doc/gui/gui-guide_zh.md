@@ -244,6 +244,12 @@ Analyze v2 在 MC 主图上发现光路、选择 ROI。AnalysisList 选中光路
 独立 Inspector。旧类级地图窗及其耦合相机已退役；见[现役交互边界](analyze-interaction-contract.md)
 与 [Inspector 模块](path-inspector.md)。
 
+Sun 的 **Layers** 与 Inspector 的 **Overlays** 共用默认关闭的 **Entry Grazing** 和
+**Exit Grazing**。它们要求有入射、出射面的路径以及恰有两个自由轴的参考流形（Column 或 Lowitz）。
+绿色实线为入射极限，橙色点划线为出射极限；都是只读光学参考，**忽略有限孔径**，允许部分反射，
+不代表有效光线、通量或 Profile。不支持的上下文显示禁用原因；Lamp 保留仅发现的边界。
+计算按需启动、可取消，Diagnostics 保留逐成员的有限采样覆盖说明。
+
 ## Popup Editor（编辑弹窗）
 
 点击晶体卡片会打开一个非模态 **Edit Entry** 窗口，包含 Crystal / Axis / Filter 与实时晶体预览。合法修改立即应用，冰晕预览仍可交互。编辑完后点标题栏关闭按钮：关闭保留已应用的修改，窗口没有底部动作行。

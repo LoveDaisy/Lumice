@@ -21,6 +21,8 @@ inline constexpr Definition kDefinitions[]{
   { InspectorEdit::Kind::kTirMarkers, "tir_markers", "TIR Markers", &InspectorDisplay::tir_markers },
   { InspectorEdit::Kind::kLayer, "tir_arcs", "TIR Arcs", nullptr },
   { InspectorEdit::Kind::kCorridorWalls, "corridor_walls", "Corridor Walls", &InspectorDisplay::corridor_walls },
+  { InspectorEdit::Kind::kEntryGrazing, "entry_grazing", "Entry Grazing", &InspectorDisplay::entry_grazing },
+  { InspectorEdit::Kind::kExitGrazing, "exit_grazing", "Exit Grazing", &InspectorDisplay::exit_grazing },
   { InspectorEdit::Kind::kOpticalBounds, "optical_bounds", "Optical Bounds", &InspectorDisplay::optical_bounds },
   { InspectorEdit::Kind::kSphereContours, "contours", "Contours", &InspectorDisplay::sphere_contours },
   { InspectorEdit::Kind::kSphereTir, "tir", "TIR", &InspectorDisplay::sphere_tir },
@@ -44,6 +46,22 @@ inline components::Command Describe(InspectorEdit::Kind kind, const InspectorDis
     }
   }
   FatalAbort("Unknown Inspector overlay kind");
+}
+
+// Both hosts supply their scene/path availability; optical eligibility has one owner.
+inline std::array<components::Command, 2> Grazing(const InspectorDisplay& display,
+                                                  const presenter::AnalyzeViewModel& model,
+                                                  const presenter::InspectorInput& input, bool active = true,
+                                                  const char* reason = nullptr) {
+  if (active) {
+    reason = presenter::InspectorGrazingUnavailable(input, model);
+  }
+  const bool available = active && !reason;
+  constexpr const char* notice =
+      "Read-only optical limits; finite aperture ignored. Partial reflections allowed. "
+      "No ray, flux or Profile; a sampled search can miss components. See Diagnostics for coverage.";
+  return { Describe(InspectorEdit::Kind::kEntryGrazing, display, model, notice, available, reason),
+           Describe(InspectorEdit::Kind::kExitGrazing, display, model, notice, available, reason) };
 }
 
 // Resolve only an action actually offered by this surface. Unknown, absent and disabled

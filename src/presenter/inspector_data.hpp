@@ -49,6 +49,17 @@ struct InspectorInput {
   // red/blue pair for the local chromatic corrector. Empty means main optics only.
   std::vector<double> wavelength_indices;
 };
+// Read-only optical limits. These never enter CurveSet::curves or Profile inputs.
+struct GrazingOverlay {
+  std::vector<BoundaryTrace> reports;
+  bool incomplete = false;
+};
+// Null means eligible. Qualification uses the actual reference manifold, not its recommendation.
+const char* InspectorGrazingUnavailable(const InspectorInput& input, const AnalyzeViewModel& model);
+GrazingOverlay QueryInspectorGrazing(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold,
+                                     const CurveSet& curves, QueryTicket* ticket = nullptr);
+std::string InspectorGrazingStatus(const GrazingOverlay* overlay, int kind, bool busy);
+
 // Worker-only Q^2 trace. Retrace each literal member; no mirror-result shortcut.
 void QueryInspectorBoundaries(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold, CurveSet& curves,
                               QueryTicket* ticket = nullptr);

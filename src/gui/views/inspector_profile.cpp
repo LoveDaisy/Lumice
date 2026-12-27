@@ -40,9 +40,11 @@ void DrawRadialProfile(const InspectorFrame& frame, comp::PressCapture& press, I
     edit.enabled = *choice == "full";
     edits.push_back(edit);
   }
-  const comp::Command overlays[]{ inspector_overlays::Describe(
-      InspectorEdit::Kind::kOpticalBounds, frame.display, frame.model,
-      "Show optical bounds and closed critical rings on the profile and Sky Map.") };
+  const auto grazing = inspector_overlays::Grazing(frame.display, frame.model, frame.input);
+  const comp::Command overlays[]{ grazing[0], grazing[1],
+                                  inspector_overlays::Describe(
+                                      InspectorEdit::Kind::kOpticalBounds, frame.display, frame.model,
+                                      "Show optical bounds and closed critical rings on the profile and Sky Map.") };
   if (const auto key =
           comp::DrawOverlayMenu("profile_overlays", { overlays, std::size(overlays) }, "Overlays###profile_overlays")) {
     if (const auto edit = inspector_overlays::Edit(*key, { overlays, std::size(overlays) })) {
@@ -337,7 +339,9 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
            InspectorEdit::Kind::kCollapsedDensity, edits);
     comp::ItemTooltip("Switch between whole-fiber average and measure-weighted arc density.");
   }
+  const auto grazing = inspector_overlays::Grazing(frame.display, frame.model, frame.input);
   const comp::Command overlays[]{
+    grazing[0], grazing[1],
     inspector_overlays::Describe(InspectorEdit::Kind::kTirMarkers, frame.display, frame.model,
                                  "Legacy onset markers; independent of critical-angle arcs."),
     inspector_overlays::Describe(InspectorEdit::Kind::kLayer, frame.display, frame.model,
