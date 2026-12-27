@@ -59,7 +59,7 @@ LampLaw Fixed(double x, double y, double z) {
   return { false, { x, y, z }, 1 };
 }
 LampLaw Spinning(double x, double y, double z, double cosine) {
-  return { true, { x, y, z }, cosine };
+  return { true, { x, y, z }, cosine, std::sqrt(1 - cosine * cosine) };
 }
 const LampLaw kPlate = Fixed(0, 0, 1), kParry = Fixed(1, 0, 0);
 const LampLaw kColumn = Spinning(0, 0, 1, 0), kTilted = Spinning(0, 0, 1, 0.5), kLowitz = Spinning(0, 1, 0, 0);
@@ -794,6 +794,200 @@ TEST(LampOutline, EqualHeightCurvesAndCornersAreNotDrawnTwice) {
     }
     std::printf("LAMP_EQUAL faces=%zu lines=%zu nodes=%zu corners=%zu unresolved=%d\n", c.faces.size(),
                 t.outline.lines.size(), nodes, corners, t.outline.unresolved);
+  }
+}
+
+void CheckRefinementDomainAndSkyStep(double max_step) {
+  const Crystal crystal;
+  LampOutlineOptions options;
+  options.max_step = max_step;
+  LampLaw law;
+  ASSERT_TRUE(LampLawOf(PoseManifold::Column(), &law));
+  const auto t = Trace(crystal, { { 3, 1, 5, 8 }, law, .2 / kDeg, options });
+  ASSERT_EQ(t.outline.status, BoundaryStatus::kSampled);
+  ASSERT_FALSE(t.outline.lines.empty());
+  const double origin[3]{}, identity[]{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+  size_t nodes = 0, invalid = 0, empty = 0;
+  double max_gap = 0;
+  for (const auto& line : t.outline.lines) {
+    for (size_t k = 0; k < line.nodes.size(); ++k) {
+      const auto& n = line.nodes[k];
+      double out[3];
+      ++nodes;
+      invalid += !Send(crystal, t.slots, identity, origin, n.u, out);
+      empty += !(ForwardArea(crystal, t.slots, n.u) > 0);
+      if (k > 0) {
+        max_gap = std::max(max_gap, so3::AngleBetween(line.nodes[k - 1].sky, n.sky));
+      }
+    }
+  }
+  EXPECT_GT(nodes, 100u);
+  EXPECT_EQ(invalid, 0u);
+  EXPECT_EQ(empty, 0u);
+  EXPECT_LE(max_gap, options.max_sky_step * (1 + 1e-12));
+  std::printf("LAMP_REFINED nodes=%zu invalid=%zu empty=%zu max_gap=%.17g unresolved=%d\n", nodes, invalid, empty,
+              max_gap, t.outline.unresolved);
+}
+
+TEST(LampOutline, CoarseRefinementKeepsEveryNodeInsideTheOpticalAndFiniteDomain) {
+  CheckRefinementDomainAndSkyStep(.05);
+}
+
+TEST(LampOutline, DefaultRefinementNeverConnectsBeyondTheRequestedSkyStep) {
+  CheckRefinementDomainAndSkyStep(LampOutlineOptions{}.max_step);
+}
+
+// Compare the same body arc after interpolation, independently of node count or direction.
+// Pose and distance remain part of identity, even when projected skies agree.
+double ResampledDifference(const LampLine& a, const LampLine& b, bool reverse) {
+  const auto sample = [](const LampLine& line, double t) {
+    std::vector<double> length(line.nodes.size(), 0);
+    for (size_t i = 1; i < length.size(); ++i) {
+      length[i] = length[i - 1] + so3::AngleBetween(line.nodes[i - 1].u, line.nodes[i].u);
+    }
+    const double target = t * length.back();
+    const size_t j =
+        std::min(static_cast<size_t>(std::upper_bound(length.begin(), length.end(), target) - length.begin()),
+                 length.size() - 1);
+    const size_t i = j == 0 ? 0 : j - 1;
+    const double f = length[j] > length[i] ? (target - length[i]) / (length[j] - length[i]) : 0;
+    LampNode out;
+    for (int q = 0; q < 3; ++q) {
+      out.u[q] = (1 - f) * line.nodes[i].u[q] + f * line.nodes[j].u[q];
+    }
+    for (int q = 0; q < 9; ++q) {
+      out.pose[q] = (1 - f) * line.nodes[i].pose[q] + f * line.nodes[j].pose[q];
+    }
+    out.distance = (1 - f) * line.nodes[i].distance + f * line.nodes[j].distance;
+    return out;
+  };
+  double difference = 0;
+  for (int k = 0; k <= 40; ++k) {
+    const double t = k / 40.0;
+    const auto x = sample(a, t), y = sample(b, reverse ? 1 - t : t);
+    difference = std::max(difference, so3::AngleBetween(x.u, y.u));
+    difference = std::max(difference, std::fabs(x.distance - y.distance));
+    for (int q = 0; q < 9; ++q) {
+      difference = std::max(difference, std::fabs(x.pose[q] - y.pose[q]));
+    }
+  }
+  return difference;
+}
+
+TEST(LampOutline, CoarseSphericalCoverageDoesNotRetraceResampledEntryArcs) {
+  const Crystal crystal;
+  LampOutlineOptions options;
+  options.max_step = .05;
+  LampLaw law;
+  ASSERT_TRUE(LampLawOf(PoseManifold::Column(), &law));
+  const auto t = Trace(crystal, { { 3, 5 }, law, 0, options });
+  ASSERT_EQ(t.outline.status, BoundaryStatus::kSampled);
+  std::vector<LampLine> entry;
+  for (const auto& line : t.outline.lines) {
+    if (line.kind == LampLineKind::kEntryGrazing) {
+      entry.push_back(line);
+    }
+  }
+  ASSERT_EQ(entry.size(), 2u);
+  EXPECT_GT(ResampledDifference(entry[0], entry[1], false), 1e-3);
+  EXPECT_GT(ResampledDifference(entry[0], entry[1], true), 1e-3);
+  // Exercise the ruler with an explicitly different sampling of the same physical line.
+  auto resampled = entry[0];
+  resampled.nodes.clear();
+  for (size_t i = 0; i < entry[0].nodes.size(); i += 2) {
+    resampled.nodes.push_back(entry[0].nodes[i]);
+  }
+  resampled.nodes.push_back(entry[0].nodes.back());
+  EXPECT_LT(ResampledDifference(entry[0], resampled, false), 2e-4);
+  std::printf("LAMP_COARSE_ENTRY lines=%zu nodes=%zu/%zu\n", entry.size(), entry[0].nodes.size(),
+              entry[1].nodes.size());
+}
+
+TEST(LampOutline, EqualHeightSlabContinuumDoesNotInventIsolatedDistances) {
+  const Crystal crystal;
+  LampLaw law;
+  ASSERT_TRUE(LampLawOf(PoseManifold::Column(), &law));
+  EXPECT_EQ(law.cosine, 0);
+  const auto t = Trace(crystal, { { 3, 1, 6 }, law, 0, {} });
+  EXPECT_EQ(t.outline.status, BoundaryStatus::kSampled);
+  EXPECT_TRUE(t.outline.lines.empty());
+  EXPECT_GT(t.outline.placement_continua, 0);
+  EXPECT_GT(t.outline.unresolved, 0);
+  EXPECT_LT(t.outline.evaluations, 1000000);
+  // A nearby nonzero lamp height has genuine isolated placements under the same slab law.
+  const auto nearby = Trace(crystal, { { 3, 1, 6 }, law, 1e-4 / kDeg, {} });
+  EXPECT_EQ(nearby.outline.status, BoundaryStatus::kSampled);
+  EXPECT_FALSE(nearby.outline.lines.empty());
+  EXPECT_EQ(nearby.outline.placement_continua, 0);
+  // A tilted cone breaks vertical invariance even for the equal-height lamp.
+  ASSERT_TRUE(LampLawOf(PoseManifold::TiltedSpin(90 - 1e-4 / kDeg), &law));
+  const auto tilted = Trace(crystal, { { 3, 1, 6 }, law, 0, {} });
+  EXPECT_EQ(tilted.outline.status, BoundaryStatus::kSampled);
+  EXPECT_FALSE(tilted.outline.lines.empty());
+  double closure = 0;
+  size_t checked = 0;
+  for (const auto* traced : { &nearby, &tilted }) {
+    for (const auto& line : traced->outline.lines) {
+      for (const auto& n : line.nodes) {
+        const double a = Gap(n, traced->lamp);
+        double incident[3], residual[3];
+        BodyToWorld(n.pose, n.u, incident);
+        for (int q = 0; q < 3; ++q) {
+          residual[q] = n.distance * n.sky[q] + a * incident[q] - traced->lamp[q];
+        }
+        closure = std::max(closure, so3::Norm3(residual));
+        ++checked;
+      }
+    }
+  }
+  EXPECT_GT(checked, 100u);
+  EXPECT_LT(closure, 1e-10);
+  std::printf("LAMP_SLAB_CLOSURE nodes=%zu absolute_error=%.17g\n", checked, closure);
+  std::printf("LAMP_SLAB equal_lines=%zu continua=%d evaluations=%d nearby=%zu tilted=%zu\n", t.outline.lines.size(),
+              t.outline.placement_continua, t.outline.evaluations, nearby.outline.lines.size(),
+              tilted.outline.lines.size());
+}
+
+TEST(LampOutline, NearBothPolesRetainTheConeAndDistinctPhysicalBranches) {
+  const Crystal crystal;
+  for (double zenith : { 5e-9, math::kPiD - 5e-9 }) {
+    auto m = PoseManifold::Column();
+    m.axes[PoseManifold::kAxisZenith].value = zenith;
+    LampLaw law;
+    EXPECT_TRUE(LampLawOf(m, &law));
+    EXPECT_TRUE(law.spins);
+    EXPECT_NEAR(law.sine, std::fabs(std::sin(zenith)), 1e-24);
+    const auto t = Trace(crystal, { { 3, 1, 5, 8 }, law, 0, {} });
+    EXPECT_EQ(t.outline.status, BoundaryStatus::kSampled);
+    EXPECT_FALSE(t.outline.lines.empty());
+    size_t nodes = 0;
+    double error = 0;
+    for (size_t i = 0; i < t.outline.lines.size(); ++i) {
+      const auto& a = t.outline.lines[i];
+      for (const auto& n : a.nodes) {
+        ++nodes;
+        error = std::max(error, std::fabs(std::hypot(n.pose[6], n.pose[7]) - law.sine));
+      }
+      for (size_t j = 0; j < i; ++j) {
+        const auto& b = t.outline.lines[j];
+        if (a.kind != b.kind || a.step != b.step || a.nodes.size() != b.nodes.size()) {
+          continue;
+        }
+        double difference = 0;
+        for (size_t k = 0; k < a.nodes.size(); ++k) {
+          difference = std::max(difference, so3::AngleBetween(a.nodes[k].u, b.nodes[k].u));
+          difference = std::max(difference, std::fabs(a.nodes[k].distance - b.nodes[k].distance));
+          for (int q = 0; q < 9; ++q) {
+            difference = std::max(difference, std::fabs(a.nodes[k].pose[q] - b.nodes[k].pose[q]));
+          }
+        }
+        EXPECT_GT(difference, 1e-13);
+      }
+    }
+    EXPECT_GT(nodes, 100u);
+    EXPECT_LT(error, 1e-22);
+    std::printf("LAMP_POLE zenith=%.17g lines=%zu nodes=%zu sine_error=%.17g\n", zenith, t.outline.lines.size(), nodes,
+                error);
   }
 }
 

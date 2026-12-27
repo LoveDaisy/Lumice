@@ -1975,6 +1975,90 @@ TEST(AnalyzeCapi, LampOutlineOwnedViewsControlsKindsAndIndexedReads) {
   EXPECT_EQ(r, nullptr);
 }
 
+TEST(AnalyzeCapi, LampRefinementAndDegeneratePlacementRegressions) {
+  auto path = MakePath({ 3, 1, 5, 8 });
+  auto m = BoundaryManifold();
+  const double lamp[]{ std::cos(.2), 0, std::sin(.2) };
+  LUMICE_AnalyzeLampOptions options{};
+  ASSERT_EQ(LUMICE_AnalyzeLampDefaults(&options), LUMICE_OK);
+  options.max_step = .05;
+  LUMICE_AnalyzeResult* raw = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), lamp, &m, &options, nullptr, &raw), LUMICE_OK);
+  Result result(raw);
+  LUMICE_AnalyzeLampOutline info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetLampOutline(raw, &info), LUMICE_OK);
+  ASSERT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+  ASSERT_GT(info.line_count, 0);
+  size_t invalid = 0, nodes = 0;
+  double max_gap = 0;
+  for (int i = 0; i < info.line_count; ++i) {
+    LUMICE_AnalyzeLampLine line{};
+    EXPECT_EQ(LUMICE_AnalyzeGetLampLine(raw, i, &line), LUMICE_OK);
+    for (int k = 0; k < line.node_count; ++k) {
+      ++nodes;
+      LUMICE_AnalyzeFieldSample optical{};
+      EXPECT_EQ(LUMICE_AnalyzePathEvaluateU(path.get(), line.nodes[k].u, &optical, nullptr), LUMICE_OK);
+      invalid += optical.v_p != 1;
+      if (k > 0) {
+        max_gap = std::max(max_gap, lumice::analytic::so3::AngleBetween(line.nodes[k - 1].sky, line.nodes[k].sky));
+      }
+    }
+  }
+  EXPECT_GT(nodes, 100u);
+  EXPECT_EQ(invalid, 0u);
+  EXPECT_LE(max_gap, options.max_sky_step * (1 + 1e-12));
+  auto slab = MakePath({ 3, 1, 6 });
+  const double horizontal[]{ 1, 0, 0 };
+  raw = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(slab.get(), horizontal, &m, nullptr, nullptr, &raw), LUMICE_OK);
+  Result continuum(raw);
+  ASSERT_EQ(LUMICE_AnalyzeGetLampOutline(raw, &info), LUMICE_OK);
+  EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+  EXPECT_EQ(info.line_count, 0);
+  EXPECT_GT(info.placement_continua, 0);
+  EXPECT_GT(info.unresolved, 0);
+  EXPECT_LT(info.evaluations, 1000000);
+  auto direct = MakePath();
+  raw = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(direct.get(), horizontal, &m, &options, nullptr, &raw), LUMICE_OK);
+  Result arcs(raw);
+  ASSERT_EQ(LUMICE_AnalyzeGetLampOutline(raw, &info), LUMICE_OK);
+  EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+  int entries = 0;
+  for (int i = 0; i < info.line_count; ++i) {
+    LUMICE_AnalyzeLampLine line{};
+    EXPECT_EQ(LUMICE_AnalyzeGetLampLine(raw, i, &line), LUMICE_OK);
+    entries += line.kind == LUMICE_ANALYZE_LAMP_ENTRY_GRAZING;
+  }
+  EXPECT_EQ(entries, 2);
+}
+
+TEST(AnalyzeCapi, LampNearPoleConesSurviveTheManifoldBridge) {
+  auto path = MakePath({ 3, 1, 5, 8 });
+  const double lamp[]{ 1, 0, 0 };
+  for (double zenith : { 5e-9, kPi - 5e-9 }) {
+    auto m = BoundaryManifold();
+    m.axes[1].value = zenith;
+    LUMICE_AnalyzeResult* raw = nullptr;
+    EXPECT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), lamp, &m, nullptr, nullptr, &raw), LUMICE_OK);
+    Result result(raw);
+    LUMICE_AnalyzeLampOutline info{};
+    EXPECT_EQ(LUMICE_AnalyzeGetLampOutline(raw, &info), LUMICE_OK);
+    EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+    EXPECT_GT(info.line_count, 0);
+    double error = 0;
+    for (int i = 0; i < info.line_count; ++i) {
+      LUMICE_AnalyzeLampLine line{};
+      EXPECT_EQ(LUMICE_AnalyzeGetLampLine(raw, i, &line), LUMICE_OK);
+      for (int k = 0; k < line.node_count; ++k) {
+        error = std::max(
+            error, std::fabs(std::hypot(line.nodes[k].pose[6], line.nodes[k].pose[7]) - std::fabs(std::sin(zenith))));
+      }
+    }
+    EXPECT_LT(error, 1e-22);
+  }
+}
+
 TEST(AnalyzeCapi, LampUnsupportedEmptyCollapsedAndSixtyFourHitPathsAreDistinct) {
   auto path = MakePath();
   auto m = BoundaryManifold();

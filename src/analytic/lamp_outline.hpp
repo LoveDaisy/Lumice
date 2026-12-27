@@ -63,6 +63,7 @@ struct LampLaw {
   bool spins = false;  // two free angles: e.axis = cosine. One: e = axis.
   double axis[3]{};
   double cosine = 1;
+  double sine = 0;  // retained independently: cosine can round to +/-1 near a pole
 };
 
 // The law of a manifold with a free azimuth and at most one more free angle that goes all the way

@@ -20,7 +20,7 @@ using so3::Dot3;
 using so3::Norm3;
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 constexpr int kHalvings = 24;                           // a quarter of a degree down to roundoff
-constexpr double kSkyGap = 2 * math::kDegreeToRadD;     // wider than this, two images are not neighbours
+constexpr double kTraceStep = 0.01;                     // bound curvature error in spherical seed coverage
 constexpr double kSameLine = 2e-4;                      // radians: a seed this near a traced line is on it
 constexpr double kSameCorner = 1e-5;                    // radians
 constexpr double kKinkAngle = 3 * math::kDegreeToRadD;  // more turn than this in one step is looked into
@@ -83,6 +83,7 @@ class Outline {
       unfolded[i] += normals.normal[slots[0]][i];
     }
     exact_slab_ = Norm3(unfolded) <= 64 * std::numeric_limits<double>::epsilon();
+    fixed_verticals_ = SlabFixesVerticals();
     const double flat = std::hypot(lamp[0], lamp[1]);
     ahead_[0] = lamp[0] / flat;
     ahead_[1] = lamp[1] / flat;
@@ -337,8 +338,7 @@ class Outline {
 
   // A fold or a critical angle can hold all along the edge of the domain. That line is the edge's.
   static bool Admitted(const Feature& f, const Node& n) {
-    return n.at.open && (f.inset > 0 || n.at.clearance > kClear) &&
-           (f.kind == LampLineKind::kCorridorWall || n.at.overlap > 0);
+    return n.at.open && (f.inset > 0 || n.at.clearance > kClear) && n.at.overlap > 0;
   }
 
   bool Halve(const Feature& f, const Node& a, const Node& b, Node* out) {
@@ -351,7 +351,8 @@ class Outline {
   // where two of them cross, the rising side changes hands.
   bool Follow(const Feature& f, const Node& seed, int direction, std::vector<Node>* out) {
     Node at = seed;
-    double step = options_.max_step, length = 0;
+    const double max_step = std::min(options_.max_step, kTraceStep);
+    double step = max_step, length = 0;
     while (Running() && out->size() < 20000) {
       double x[3];
       for (int i = 0; i < 3; ++i) {
@@ -391,7 +392,7 @@ class Outline {
       }
       out->push_back(next);
       at = next;
-      step = std::min(options_.max_step, 1.5 * step);
+      step = std::min(max_step, 1.5 * step);
     }
     if (Running()) {
       ++output_.unresolved;  // continuation node cap
@@ -402,6 +403,10 @@ class Outline {
   void FindKink(const Feature& f, Node a, Node b) {
     Node middle;
     while (so3::AngleBetween(a.u, b.u) > 1e-9 && Halve(f, a, b, &middle)) {
+      if (!Admitted(f, middle)) {
+        ++output_.unresolved;
+        return;
+      }
       const bool first = so3::AngleBetween(a.tangent, middle.tangent) > so3::AngleBetween(middle.tangent, b.tangent);
       (first ? b : a) = middle;
     }
@@ -412,7 +417,7 @@ class Outline {
 
   void AddCorner(const Reading& at) {
     const auto same = [&](const Reading& c) { return so3::AngleBetween(c.u, at.u) < kSameCorner; };
-    if (law_.spins && std::none_of(corners_.begin(), corners_.end(), same)) {
+    if (law_.spins && at.open && at.overlap > 0 && std::none_of(corners_.begin(), corners_.end(), same)) {
       corners_.push_back(at);
     }
   }
@@ -433,6 +438,29 @@ class Outline {
       turned[i] -= sign * axis[i];
     }
     return Norm3(turned) <= 64 * std::numeric_limits<double>::epsilon();
+  }
+
+  bool SlabFixesVerticals() const {
+    if (!exact_slab_) {
+      return false;
+    }
+    const auto fixed = [&](const double e[3]) {
+      double residual[3];
+      WorldToBody(screen_.fold_matrix, e, residual);
+      for (int i = 0; i < 3; ++i) {
+        residual[i] -= e[i];
+      }
+      return Norm3(residual) <= 64 * std::numeric_limits<double>::epsilon();
+    };
+    if ((!law_.spins || law_.cosine != 0) && !fixed(law_.axis)) {
+      return false;
+    }
+    if (law_.spins && law_.sine != 0) {
+      double first[3], second[3];
+      Across(law_.axis, first, second);
+      return fixed(first) && fixed(second);
+    }
+    return true;
   }
 
   bool CollapsedOperator() const {
@@ -500,11 +528,26 @@ class Outline {
       for (const Curve& curve : curves) {
         for (size_t k = 1; k < curve.nodes.size() && Running(); ++k) {
           const double *a = curve.nodes[k - 1].u, *b = curve.nodes[k].u;
-          const double edge[] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
-          const double from[] = { u[0] - a[0], u[1] - a[1], u[2] - a[2] };
-          const double t = std::clamp(Dot3(from, edge) / std::max(Dot3(edge, edge), 1e-300), 0.0, 1.0);
-          const double gap[] = { from[0] - t * edge[0], from[1] - t * edge[1], from[2] - t * edge[2] };
-          if (Norm3(gap) < kSameLine) {
+          double normal[3], projected[3];
+          Cross3(a, b, normal);
+          const double length = Norm3(normal);
+          double gap = std::min(so3::AngleBetween(a, u), so3::AngleBetween(b, u));
+          if (length > 1e-15) {
+            for (double& x : normal) {
+              x /= length;
+            }
+            const double height = Dot3(u, normal);
+            for (int q = 0; q < 3; ++q) {
+              projected[q] = u[q] - height * normal[q];
+            }
+            double first[3], second[3];
+            Cross3(a, projected, first);
+            Cross3(projected, b, second);
+            if (Norm3(projected) > 0 && Dot3(first, normal) >= 0 && Dot3(second, normal) >= 0) {
+              gap = std::asin(std::min(1.0, std::fabs(height)));
+            }
+          }
+          if (gap < kSameLine) {
             return true;
           }
         }
@@ -578,7 +621,7 @@ class Outline {
     if (!(length > 0) || !std::isfinite(length)) {
       return false;
     }
-    const double sine = std::sqrt(1 - law_.cosine * law_.cosine) * (side == 0 ? 1 : -1);
+    const double sine = law_.sine * (side == 0 ? 1 : -1);
     for (int i = 0; i < 3; ++i) {
       e[i] = law_.cosine * law_.axis[i] + sine * across[i] / length;
     }
@@ -593,7 +636,31 @@ class Outline {
       return false;
     }
     ++output_.evaluations;
-    const double s = Dot3(e, at.u), z = Dot3(e, at.v);
+    if (!at.open || !(at.overlap > 0)) {
+      return false;
+    }
+    const double s = Dot3(e, at.u);
+    double z = Dot3(e, at.v);
+    // For v=M u, M^T e=e makes s=z algebraically. At equal height there
+    // is no isolated positive k: s(1+k)=0. Never divide roundoff by roundoff.
+    if (fixed_verticals_) {
+      z = s;
+      if (lamp_sine_ == 0) {
+        if (std::fabs(s) <= 64 * std::numeric_limits<double>::epsilon()) {
+          ++output_.placement_continua;
+          ++output_.unresolved;
+          *signs = 4;
+        }
+        return false;
+      }
+    }
+    if (lamp_sine_ == 0 && std::max(std::fabs(s), std::fabs(z)) <= 64 * std::numeric_limits<double>::epsilon()) {
+      // Without a structural identity the tiny dot products cannot distinguish
+      // an isolated root from a continuum. Preserve the uncertainty, not their ratio.
+      ++output_.unresolved;
+      *signs = -1;
+      return false;
+    }
     const auto roots = lamp_detail::SolveDistance(s, z, Dot3(at.u, at.v), lamp_sine_);
     *signs = roots.count + (roots.continuum ? 4 : 0) + (std::fabs(z) > std::fabs(lamp_sine_) ? 8 : 0) +
              (std::fabs(s) > std::fabs(lamp_sine_) ? 16 : 0);
@@ -664,7 +731,8 @@ class Outline {
     if (starts && pen_.nodes.empty()) {
       pen_.nodes.push_back(from);
     }
-    if (gap > kSkyGap) {
+    if (gap > options_.max_sky_step) {
+      ++output_.unresolved;
       Lift();
     }
     if (ends) {
@@ -683,10 +751,12 @@ class Outline {
     for (int side = 0; side < (law_.spins ? 2 : 1); ++side) {
       for (int root = 0; root < 2; ++root) {
         Begin(f.kind, f.step);
-        const auto halve = [&](const Node& a, const Node& b, Node* out) { return Halve(f, a, b, out); };
+        const auto halve = [&](const Node& a, const Node& b, Node* out) {
+          return Halve(f, a, b, out) && Admitted(f, *out);
+        };
         const auto show = [&](const Node& n, LampNode* out, int* signs) {
           double e[3];
-          return Vertical(f, n, side, e) && Place(n.at, e, root, out, signs);
+          return Admitted(f, n) && Vertical(f, n, side, e) && Place(n.at, e, root, out, signs);
         };
         for (size_t k = 1; k < curve.nodes.size() && Running(); ++k) {
           Draw(curve.nodes[k - 1], curve.nodes[k], halve, show, 0);
@@ -699,7 +769,7 @@ class Outline {
   void DrawCorner(const Reading& at) {
     double first[3], second[3];
     Across(law_.axis, first, second);
-    const double sine = std::sqrt(1 - law_.cosine * law_.cosine);
+    const double sine = law_.sine;
     for (int root = 0; root < 2; ++root) {
       Begin(LampLineKind::kCorner, -1);
       const auto halve = [](double a, double b, double* out) {
@@ -731,6 +801,7 @@ class Outline {
   Corridor corridor_;
   FoldScreen screen_;
   bool exact_slab_ = false;
+  bool fixed_verticals_ = false;
   double critical_cos_;
   double lamp_sine_;
   double ahead_[2]{};       // horizontal direction to the lamp
@@ -803,9 +874,11 @@ bool LampLawOf(const PoseManifold& manifold, LampLaw* law) {
     return false;
   }
   const auto vertical = [&](double z, double out[3]) {
-    double pose[9];
-    EulerPose(0.0, z, roll.value, pose);
-    Copy3(pose + 6, out);
+    const double sine = z == 0 || z == math::kPiD ? 0 : std::sin(z);
+    const double cosine = z == math::kPiD / 2 ? 0 : std::cos(z);
+    out[0] = sine * std::cos(roll.value);
+    out[1] = -sine * std::sin(roll.value);
+    out[2] = cosine;
   };
   *law = {};
   if (roll.free) {
@@ -813,11 +886,13 @@ bool LampLawOf(const PoseManifold& manifold, LampLaw* law) {
       return false;
     }
     law->axis[2] = 1;
-    law->cosine = std::cos(zenith.value);
-    law->spins = std::fabs(std::sin(zenith.value)) > 1e-9;
+    law->cosine = zenith.value == math::kPiD / 2 ? 0 : std::cos(zenith.value);
+    law->sine = std::fabs(std::sin(zenith.value));
+    law->spins = law->sine > 1e-9;
     if (!law->spins) {  // spinning about the vertical is what the azimuth does already
       law->axis[2] = law->cosine > 0 ? 1 : -1;
       law->cosine = 1;
+      law->sine = 0;
     }
   } else if (zenith.free) {
     if (!zenith.periodic) {
@@ -828,6 +903,7 @@ bool LampLawOf(const PoseManifold& manifold, LampLaw* law) {
     vertical(math::kPiD / 2, lying);
     Cross3(upright, lying, law->axis);
     law->cosine = 0;
+    law->sine = 1;
     law->spins = true;
   } else {
     vertical(zenith.value, law->axis);
@@ -842,7 +918,9 @@ LampOutline TraceLampOutline(const FaceNormalTable& normals, const FacePolygonTa
   if (normals.slot_cnt < 1 || normals.slot_cnt > kMaxFaceSlots || slots == nullptr || lamp == nullptr ||
       slot_count < 2 || slot_count > kMaxFaceCount || !std::isfinite(refractive_index) || refractive_index <= 1 ||
       !ValidateUnitVector(lamp) || std::hypot(lamp[0], lamp[1]) < 1e-3 || !(std::fabs(Norm3(law.axis) - 1) < 1e-9) ||
-      !(std::fabs(law.cosine) <= 1) || (!law.spins && law.cosine != 1) || options.grid_n < 8 || options.grid_n > 512 ||
+      !(std::fabs(law.cosine) <= 1) || !(law.sine >= 0 && law.sine <= 1) ||
+      std::fabs(law.cosine * law.cosine + law.sine * law.sine - 1) > 1e-14 ||
+      (!law.spins && (law.cosine != 1 || law.sine != 0)) || options.grid_n < 8 || options.grid_n > 512 ||
       options.max_evaluations <= 0 || !(options.max_step > 1e-5) || !(options.max_step < 0.1) ||
       !(options.max_sky_step > 1e-5) || !(options.max_sky_step < 0.1) || !(polygons.min_edge_length > 0)) {
     return result;

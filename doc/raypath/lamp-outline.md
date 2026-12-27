@@ -33,7 +33,11 @@ For **exactly h=0**, solve s+kz=0 once. Never merge roots by a distance or sky
 tolerance: nearby nonzero heights may have two physically different distances.
 A zero discriminant gives one root; A=0 gives a linear equation. An identically
 zero height equation has a continuum of distances, reported as encountered
-`placement_continua`, without inventing an isolated node.
+`placement_continua`, without inventing an isolated node. Exact Column laws retain a zero vertical
+axis component. If an exact slab fixes every permitted vertical, s=z is applied
+algebraically before solving; at h=0 it supplies no isolated positive distance.
+Other equal-height placements with both height dot products at the float64 noise
+floor are omitted and counted as unresolved.
 
 The horizontal projection of u+kv fixes yaw against `lamp.xy`; the third row of
 R is e. This right-handed construction preserves signed lamp altitude and
@@ -92,7 +96,8 @@ Supported manifolds have a full-turn periodic azimuth and either pinned zenith
 and roll, full-turn periodic roll at pinned zenith, or full-turn periodic zenith
 at pinned roll. Shifted full-turn charts are equivalent. A roll about a vertical
 c-axis adds no independent angle; the inherited angular-resolution convention
-treats |sin(zenith)|<=1e-9 as that pole law. Random/three-angle, partial arcs (even if marked
+treats |sin(zenith)|<=1e-9 as that pole law. Above this cutoff the sine is retained
+independently, even when the cosine rounds to +/-1. Random/three-angle, partial arcs (even if marked
 periodic), pinned azimuth, one-face paths and near-vertical lamps are refused.
 No Gaussian distribution is silently replaced by its mean: callers explicitly
 supply the ideal manifold they want analyzed.
@@ -101,7 +106,11 @@ supply the ideal manifold they want analyzed.
 max sky step 0.5°, budget 4,000,000. Angles in the API are radians; grid is
 8–512, each step strictly between 1e-5 and 0.1 rad, budget positive.
 The budget counts optical evaluations and distance placements, with a hard cap.
-Continuation has a 20,000-node cap per walk and bounded refinement depth.
+Continuation internally caps body steps at 0.01 rad for seed coverage, with a
+20,000-node cap per walk and bounded refinement depth. Seed coverage measures
+distance to minor spherical arcs. Every refined approaching ray must pass optical
+and finite-aperture admission. A segment that cannot meet max_sky_step is split
+and counted as unresolved; there is no wider fallback connection.
 Cancellation is cooperative during scans, correction, coverage checks and drawing.
 A stopped result owns its completed prefix; it is never relabeled as finished.
 
