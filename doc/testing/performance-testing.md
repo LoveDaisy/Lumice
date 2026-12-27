@@ -1929,6 +1929,8 @@ newly drawn source, rather than trusting the C++ verdict or upload counter.
 
 The analyzer reports commit coverage, unobserved epochs, distributions for observed commits,
 meaningfully changed picture throughput, scene input response and release-to-final response.
+Here final means the first identifiable picture of the released scene; infinite accumulation
+continues. ROI association does not establish whole-canvas byte parity or simulation convergence.
 It refuses incomplete runs, GPU fallback, failed fences and ineffective stale-display probes.
 Unobserved/coalesced drag epochs stay visible beside latency distributions; an observed-only
 percentile is not a guarantee for every input. Desktop capture completion is an **upper bound

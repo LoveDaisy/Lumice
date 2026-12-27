@@ -36,8 +36,14 @@ def summarize(rows):
     if any(b["ms"] < a["ms"] for a, b in zip(rows, rows[1:])):
         raise ValueError("non-monotonic trace")
     desktop = [r for r in rows if r["event"] == "desktop"]
-    if not desktop or any(not r["ok"] or r["fallback"] or r["backend"] == 0 for r in desktop):
+    if not desktop or any(not r["ok"] or r["fallback"] or r["backend"] <= 0 for r in desktop):
         raise ValueError("missing native desktop evidence or active GPU backend/fallback")
+    contexts = [r for r in rows if r["event"] == "context"]
+    if len(contexts) != 1 or not contexts[0].get("gl_vendor") or not contexts[0].get("gl_renderer"):
+        raise ValueError("missing actual GL context identity")
+    renderer = contexts[0]["gl_renderer"].lower()
+    if any(name in renderer for name in ("software", "llvmpipe", "softpipe", "gdi generic")):
+        raise ValueError("software GL renderer is not native GPU evidence")
     draws = {r["frame"]: r for r in rows if r["event"] == "draw"}
     delay_input = next((r for r in rows if r["event"] == "delay_input_begin"), None)
     if delay_input is None:

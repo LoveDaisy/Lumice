@@ -29,6 +29,7 @@ def evidence():
                     capture_begin_ms=ms - 0.5, swap_return_ms=ms - 0.75, signature=picture)
 
     rows = [dict(event="start", ms=0, epoch=1, uploads=0),
+            dict(event="context", ms=0.1, gl_vendor="test", gl_renderer="Native GPU"),
             draw(-1, 0.5, 1, [140, 20, 20] * (32 * 24)),
             dict(event="input_begin", ms=1, uploads=0, epoch=1),
             dict(event="input_consumed", ms=1.5, phase="scene_change", characters=[53], mouse_down=False),
@@ -112,4 +113,17 @@ def test_noop_input_cannot_become_a_new_scene_from_accumulation_noise():
     rows = evidence()
     next(r for r in rows if r["event"] == "input_begin")["epoch"] = 2
     with pytest.raises(ValueError, match="distinct committed"):
+        _MODULE.summarize(rows)
+
+
+@pytest.mark.parametrize("failure", ["negative_backend", "missing_context", "software"])
+def test_invalid_gpu_evidence_is_refused_independently(failure):
+    rows = evidence()
+    if failure == "negative_backend":
+        next(r for r in rows if r["event"] == "desktop")["backend"] = -1
+    elif failure == "missing_context":
+        rows = [r for r in rows if r["event"] != "context"]
+    else:
+        next(r for r in rows if r["event"] == "context")["gl_renderer"] = "llvmpipe"
+    with pytest.raises(ValueError, match="backend|context|renderer"):
         _MODULE.summarize(rows)
