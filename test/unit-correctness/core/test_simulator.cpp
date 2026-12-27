@@ -222,13 +222,21 @@ TEST(PartitionCrystalRayNum, CarryOutputValues) {
 
   EXPECT_EQ(SumAlloc(result.get(), 3), 100u);
 
-  // After a single call with fresh carry and no correction needed,
-  // carry values should be in [0, 1). After deficit/surplus correction,
-  // carry can temporarily be outside this range (self-correcting over batches).
+  // Under exact double normalization this deal fires the deficit branch: the
+  // shares sum to 100 rays minus ~4.5e-5, so the floor pass deals 97 and the
+  // three grants leave each carry at frac - 1, a small debt the next batch
+  // repays through its own floor. The reachable carry range after any deal is
+  // therefore [-1, 1): floor remainders are [0, 1) and each grant takes one.
   for (size_t i = 0; i < 3; i++) {
-    EXPECT_GE(carry[i], 0.0) << "carry[" << i << "] is negative";
+    EXPECT_GE(carry[i], -1.0) << "carry[" << i << "] < -1";
     EXPECT_LT(carry[i], 1.0) << "carry[" << i << "] >= 1.0";
   }
+  // The conserved mass stays at the origin: Σcarry' = Σcarry + (Σshare − 1)·ray_num
+  // with Σshare = 1 up to double rounding, so a fresh carry vector stays at ~0.
+  EXPECT_NEAR(carry[0] + carry[1] + carry[2], 0.0, 1e-9);
+  EXPECT_EQ(result[0], 30u);
+  EXPECT_EQ(result[1], 50u);
+  EXPECT_EQ(result[2], 20u);
 }
 
 // Cross-batch fairness: 0.5% crystals must get rays within 10 batches
@@ -2942,6 +2950,139 @@ TEST(LampRayAllocation, PendingDealKeepsItsAdaptiveSnapshotAndCharge) {
   EXPECT_EQ(other.counts[1], 2u);
   EXPECT_EQ(other.allocation.corrections, (std::vector<float>{ 1.0f / 3.0f, 3.0f }));
   EXPECT_DOUBLE_EQ(8.0 + other.emitted_equivalent_delta, 6.0 * static_cast<double>(1.0f / 3.0f) + 6.0);
+}
+
+// ---- Persistent-carry precision contract ----
+//
+// The Lamp mixture deal keeps one carry vector alive across every physics
+// batch and worker (LampRayAllocation), so PartitionCrystalRayNum's
+// normalization error compounds batch after batch. Summing the proportions in
+// float made Σshare deviate from 1 by up to the float epsilon relative; each
+// deal conserves carry mass as Σcarry' = Σcarry + (Σshare − 1)·ray_num, so
+// that error pumped the conserved carry unboundedly: with [1.f, 0.2f] at 8192
+// rays/batch the deficit outgrew the two-entry index vector and partial_sort
+// walked off its end (ASan heap-buffer-overflow at ~30.2M cumulative roots,
+// ~3687 batches), and with [1.f, 5e-8f] the drift mass locked whole rays in a
+// grant/reclaim vortex that starved the rare entry (1 dealt where 2.097 had
+// accumulated). The cases below pin the double-sum normalization contract
+// with long in-process batch loops over the real deal path; each also checks
+// every batch's exact total and the telescoped identity
+//   cum_i = share_i · total − carry_i(final),
+// which bounds the cumulative deviation of every entry by one ray over any
+// batch count.
+
+namespace {
+
+// Drives `batches` deals of `ray_num` rays through `allocation` on line 0,
+// asserting each batch's dealt total is exactly `ray_num`, and returns the
+// per-entry cumulative counts.
+std::vector<unsigned long long> DealLongSequence(lumice::LampRayAllocation& allocation, const lumice::MsInfo& layer,
+                                                 size_t ray_num, size_t batches) {
+  std::vector<unsigned long long> cumulative(layer.setting_.size(), 0ULL);
+  for (size_t batch = 0; batch < batches; ++batch) {
+    const auto deal =
+        allocation.Deal(lumice::SceneConfig::RayAllocationMode::kProportional, layer, nullptr, ray_num, 0);
+    size_t total = 0;
+    for (size_t ci = 0; ci < layer.setting_.size(); ++ci) {
+      total += deal.counts[ci];
+      cumulative[ci] += deal.counts[ci];
+    }
+    EXPECT_EQ(total, ray_num) << "batch " << batch << " dealt " << total << " of " << ray_num;
+  }
+  return cumulative;
+}
+
+// The telescoped identity above holds for any batch count, with |carry| < 1
+// in every reachable state: the cumulative count must track the normalized
+// share to within one ray.
+void ExpectTracksShare(const std::vector<unsigned long long>& cumulative, const std::vector<float>& proportions,
+                       unsigned long long total_roots) {
+  double sum = 0.0;
+  for (float p : proportions) {
+    sum += static_cast<double>(std::max(0.0f, p));
+  }
+  ASSERT_EQ(cumulative.size(), proportions.size());
+  for (size_t ci = 0; ci < proportions.size(); ++ci) {
+    const double share = static_cast<double>(std::max(0.0f, proportions[ci])) / sum;
+    EXPECT_NEAR(static_cast<double>(cumulative[ci]), share * static_cast<double>(total_roots), 1.0)
+        << "entry " << ci << " drifted from its share over " << total_roots << " roots";
+  }
+}
+
+}  // namespace
+
+TEST(LampRayAllocation, LongSequenceDoesNotOverflowDeficitIndex) {
+  lumice::MsInfo layer;
+  layer.setting_.resize(2);
+  layer.setting_[0].crystal_proportion_ = 1.0f;
+  layer.setting_[1].crystal_proportion_ = 0.2f;
+  lumice::LampRayAllocation allocation;
+  // 4000 x 8192 = 32,768,000 roots, past the batch (~3687) where the float
+  // share-sum drift drove deficit past the entry count and partial_sort read
+  // past the index vector's end. Reaching the end at all — with exact totals
+  // throughout — is the regression.
+  const std::vector<unsigned long long> cumulative = DealLongSequence(allocation, layer, 8192, 4000);
+  ExpectTracksShare(cumulative, { 1.0f, 0.2f }, 32768000ULL);
+}
+
+TEST(LampRayAllocation, LongSequenceRareShareReceivesItsAccumulatedCount) {
+  lumice::MsInfo layer;
+  layer.setting_.resize(2);
+  layer.setting_[0].crystal_proportion_ = 1.0f;
+  layer.setting_[1].crystal_proportion_ = 5e-8f;
+  lumice::LampRayAllocation allocation;
+  // 5120 x 8192 = 41,943,040 roots: the rare entry's accumulated share is
+  // ~2.097 rays (a deterministic count — the third ray needs ~2.09 accumulated
+  // and is not reached). Under the float share sum the whole drift mass locked
+  // into a grant/reclaim vortex and the entry stayed at 1 forever; the double
+  // sum must let its second largest-remainder ray land.
+  const std::vector<unsigned long long> cumulative = DealLongSequence(allocation, layer, 8192, 5120);
+  EXPECT_EQ(cumulative[1], 2ULL);
+  EXPECT_EQ(cumulative[0] + cumulative[1], 41943040ULL);
+  ExpectTracksShare(cumulative, { 1.0f, 5e-8f }, 41943040ULL);
+}
+
+TEST(PartitionCrystalRayNum, ExactTotalsAndShareIdentityAcrossBatchSizes) {
+  // Adversarial normalization weights plus the retained controls: the two
+  // long-run red shapes, a three-entry set whose float sum rounds up, and a
+  // dark sibling that must never be dealt and never disturb the deal.
+  const std::vector<std::vector<float>> weight_sets = {
+    { 1.0f, 0.2f },
+    { 1.0f, 5e-8f },
+    { 0.1f, 0.7f, 1.9f },
+    { 1.0f, 0.0f },
+  };
+  for (const auto& proportions : weight_sets) {
+    for (size_t ray_num : { size_t{ 0 }, size_t{ 1 }, size_t{ 2 }, size_t{ 3 }, size_t{ 7 }, size_t{ 8191 },
+                            size_t{ 8192 }, size_t{ 32768 } }) {
+      std::vector<double> carry(proportions.size(), 0.0);
+      std::vector<unsigned long long> cumulative(proportions.size(), 0ULL);
+      unsigned long long dealt_roots = 0;
+      for (size_t batch = 0; batch < 64; ++batch) {
+        const auto counts = lumice::PartitionCrystalRayNum(proportions, ray_num, carry);
+        size_t total = 0;
+        for (size_t ci = 0; ci < proportions.size(); ++ci) {
+          total += counts[ci];
+          cumulative[ci] += counts[ci];
+        }
+        EXPECT_EQ(total, ray_num) << "weights " << proportions.size() << " entries, ray_num " << ray_num << ", batch "
+                                  << batch;
+        dealt_roots += ray_num;
+      }
+      ExpectTracksShare(cumulative, proportions, dealt_roots);
+    }
+  }
+}
+
+TEST(PartitionCrystalRayNum, DarkSiblingNeverDealtWhileShareEntryCarriesTheBatch) {
+  std::vector<float> proportions = { 1.0f, 0.0f };
+  std::vector<double> carry(2, 0.0);
+  for (size_t batch = 0; batch < 256; ++batch) {
+    const auto counts = lumice::PartitionCrystalRayNum(proportions, 100, carry);
+    EXPECT_EQ(counts[1], 0u) << "batch " << batch;
+    EXPECT_EQ(counts[0] + counts[1], 100u);
+  }
+  EXPECT_DOUBLE_EQ(carry[1], 0.0);
 }
 
 namespace lumice {

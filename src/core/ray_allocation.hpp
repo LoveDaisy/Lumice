@@ -70,6 +70,26 @@ class RayAllocationOnline {
 // largest-remainder correction. carry[ci] accumulates fractional remainders across calls,
 // enabling fair allocation for crystals with proportion * ray_num < 1.
 // Caller must ensure carry.size() == proportions.size(). Returns array with exact sum == ray_num.
+//
+// Precision and conservation contract (bound to persistent carry):
+//  - Proportions are normalized in double; the shares a deal hands out sum to
+//    1 up to the double rounding floor, so each deal conserves carry mass as
+//    Σcarry' = Σcarry + (Σshare − 1)·ray_num and Σcarry stays fractional for
+//    any physically reachable run length. (A float sum here made Σshare miss
+//    1 by ~1e-8 relative; with carry kept across batches — LampRayAllocation,
+//    every backend batch loop — that pumped Σcarry by ~1e-4·ray_num/8192 per
+//    deal, drove deficit past the entry count, and starved rare entries.)
+//  - Both correction branches run until the batch total is exactly ray_num;
+//    neither truncates. The deficit branch bounds its partial_sort by the
+//    entry count (no state can form an out-of-bounds iterator) and the
+//    surplus branch reclaims up to each entry's own allocation.
+//  - Per-entry carry stays within (−2, 2) in every reachable state: floor
+//    remainders are [0, 1), deficit grants take −1 per ray, surplus reclaims
+//    add what was taken back.
+//  - Over any batch count the telescoped identity
+//      cum_i = share_i · total_roots − carry_i(final)
+//    holds exactly, so per-entry cumulative counts track their share to
+//    within one ray (the durable tests in test_simulator.cpp assert it).
 std::unique_ptr<size_t[]> PartitionCrystalRayNum(const std::vector<float>& proportions, size_t ray_num,
                                                  std::vector<double>& carry);
 
@@ -219,7 +239,9 @@ LayerRayDeal DealLayerRays(SceneConfig::RayAllocationMode mode, const MsInfo& la
 // line indices have independent remainders; an illuminant uses index zero.
 // Only dealing holds the mutex. The returned counts, corrections and emitted
 // charge stay together while tracing, including a replay after backend failure.
-// Lamp has one active layer, even when more layers are configured.
+// Lamp has one active layer, even when more layers are configured. Remainder
+// mass is conserved across the generation's whole lifetime under the
+// precision/conservation contract documented on PartitionCrystalRayNum.
 class LampRayAllocation {
  public:
   LayerRayDeal Deal(SceneConfig::RayAllocationMode mode, const MsInfo& layer, const std::vector<float>* q_for_layer,
