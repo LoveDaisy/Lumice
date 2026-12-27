@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798368856665,
+  "lastUpdate": 1798368859150,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "7f63f0932b042dd49a91a6dfc29fba4dd060c752",
-          "message": "Merge pull request #803 from LoveDaisy/goal/keep-floating-tools-above-lumice-within-the-acti\n\nKeep floating tools above Lumice within the active app",
-          "timestamp": "2026-12-17T14:21:10+08:00",
-          "tree_id": "6f40ebab1c43330ee5914657f9fcf46ae5ba6e5d",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/7f63f0932b042dd49a91a6dfc29fba4dd060c752"
-        },
-        "date": 1797488636360,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 86.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 96,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "f5a726d2ad9f9f120291be67302fb19139b14f0b",
           "message": "Merge pull request #804 from LoveDaisy/goal/eliminate-gui-test-wait-spin-and-decouple-watchd\n\nEliminate GUI test wait spin and decouple watchdog kill",
           "timestamp": "2026-12-17T18:31:37+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 86.3,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3401efb69932a0e08e0ad26e5136b04d0d1dcf0c",
+          "message": "Merge pull request #908 from LoveDaisy/goal/capture-selected-lamp-contributions-from-real-cp\n\nCapture selected Lamp contributions from real CPU tracing",
+          "timestamp": "2026-12-27T18:51:12+08:00",
+          "tree_id": "a59d5a63272425401add1d24ed633631dc4925b8",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/3401efb69932a0e08e0ad26e5136b04d0d1dcf0c"
+        },
+        "date": 1798368858569,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 81,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.6,
             "unit": "%"
           }
         ]
