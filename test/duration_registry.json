@@ -222,6 +222,18 @@
       "job": "e2e-test",
       "ci_seconds": 30,
       "reason": "End-to-end sanity for entry-point incidence sampling on the plate parhelion scene: two independent CLI renders must agree to the Monte-Carlo noise floor; the analytic oracles are the primary judge, and this leg needs a budget where that floor is measurable."
+    },
+    {
+      "id": "test/performance/test_metal_throughput.py::test_metal_throughput_gate[ms_multi_crystal_complex_filter]",
+      "job": "E2E Slow (macOS ARM64 rest)",
+      "ci_seconds": 95,
+      "reason": "Five fixed interleaved Metal/real-legacy pairs preserve D1 parity while replacing a one-sample setup-inclusive GPU rate with ten whole drain windows. Initial cost projection from main CI run 52035657940: 5 * (14.48s old invocation pair + 20.97M / 5.537M rays/s Metal window), rounded up to 95s; not a newly measured CI baseline. CPU fixture and standard 4x/180s limits remain unchanged."
+    },
+    {
+      "id": "test/performance/test_metal_throughput.py::test_metal_throughput_gate[ms_multi_crystal_filtered_bd]",
+      "job": "E2E Slow (macOS ARM64 rest)",
+      "ci_seconds": 80,
+      "reason": "Five fixed interleaved Metal/real-legacy pairs preserve D1 parity while replacing a one-sample setup-inclusive GPU rate with ten whole drain windows. Initial cost projection from main CI run 52035657940: 5 * (11.21s old invocation pair + 20.97M / 4.682M rays/s Metal window), rounded up to 80s; not a newly measured CI baseline. CPU fixture and standard 4x/180s limits remain unchanged."
     }
   ],
   "phase_budgets": [

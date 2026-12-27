@@ -38,53 +38,39 @@ Denominator. Legacy CPU on the same dual config (finite 5M rays, the
 committed fixture as-is; the GPU arms run its ``ray_num = "infinite"`` twin
 because a finite ray_num is drain-quantized on the GPU route and reads a
 noisy ~0.1 s window — see ``benchmark_cli.write_infinite_variant``). The
-dual-vs-legacy ratio is printed as context and held only to a loose
-``T_LEGACY_SANITY`` floor (2.0×) whose one job is to catch the whole session
-falling back to the CPU path (which reads ~1.0×); it is not a precise gate,
-because the denominator moves with every CPU-path optimisation. Measured:
-Metal 4.2× (27.9M vs 6.7M rays/s), CUDA 21× (282.8M vs 13.4M rays/s) — on
-their reference machines.
+dual-vs-legacy ratio is printed as context. Metal uses direct per-sample
+routing and valid whole-drain measurements to detect fallback: CPU-only gains
+cannot prove a device failure. CUDA retains its existing ``T_LEGACY_SANITY``
+floor (2.0×). The earlier Metal 2.0× proxy failed after CPU tracing improved
+in PRs #888–890 while Metal still met both dual/single design bounds.
 
 The gate's own routing guard is the [BENCHMARK] JSON's ``backend`` /
 ``fell_back`` (the C API's answer, printed by the CLI), on every sample.
 
-Two profiles: the precise gate and the CI disaster gate. Everything above
-describes the ``precise`` profile (``T_DUAL_VS_SINGLE`` with backend-specific
-sampling), which is
-the default: every caller that names no profile — the reference machines, the
-CUDA file, the local scheduled gate (``scripts/local_throughput_gate.py``) —
-gets it. The ``ci`` profile (``T_DISASTER`` x ``N_REPS_DISASTER``) exists
-because a GitHub-hosted macOS runner is not the machine 0.85 was calibrated on:
-its per-arm CoV measured 0.155-0.229 (two runs; absolute rate ~7M rays/s
-against the reference machine's 28M), and a bootstrap of those samples puts
-P(median ratio < 0.85) at 0.77% for 5 reps and 0.08% for 9 — a real 0.845 was
-read on a PR with nothing wrong. So CI runs a loose floor instead: 0.75 over 5
-interleaved reps, whose measured power is >= 99.9% against a true ratio of 0.6
-and 91% against 0.7. It catches a disaster (the second plane costing a large
-fraction of the session) and deliberately cannot see a 10% regression; that is
-the precise gate's job, run on the reference machines on a schedule
-(``doc/testing/performance-testing.md``, "Precise throughput gate (local schedule)").
+Two profiles: the reference-machine gate and a hosted diagnostic. The
+``precise`` profile is the default for the reference machines and local
+scheduled gate (``scripts/local_throughput_gate.py``). The ``ci`` profile
+(``T_DISASTER`` x ``N_REPS_DISASTER``) remains available for explicit diagnostic
+invocations. Its 0.75 floor over five interleaved reps was calibrated because
+hosted macOS runners showed per-arm CoV 0.155–0.229: bootstrapping those samples
+put P(median ratio < 0.85) at 0.77% for five reps and 0.08% for nine. The 0.75
+profile's measured power is >=99.9% against a true ratio of 0.6 and 91% against
+0.7. Those figures cover within-run variance; two runs' median ratios differed
+by 0.17, which the bootstrap does not model.
 
-Blocking eligibility is the caller's, not this file's. On hosted CI the ``ci``
-profile is a REPORTED signal, not a blocking one, since PR #633: a tree that
-changed only CI/docs read 0.695/0.706 on a hosted runner while the same SHA read
-0.945/0.965 on the reference machine the same day, so the hosted ratio cannot
-carry a blocking verdict on its own. What still blocks on PRs: the parity
-battery (``test_metal_multi_renderer_parity.py`` — routing and per-renderer
-planes). The reference machines' scheduled precise gate is post-merge
-feedback, not a PR check: it follows ``origin/main`` only and reports through
-a GitHub issue, so a general regression this ratio would have caught now
-surfaces on PRs only as the warning, and gets measured on main the next day.
-The asserts inside
-``run_dual_renderer_gate`` (routing, drain alignment, legacy sanity, the ratio
-itself) stay hard — a hosted red fails the test and is reported as a warning;
-the call layer decides that the failure does not red the PR. The power figures
-cover within-run variance only: the two runs' median ratios
-differed by 0.17, which the bootstrap does not model.
+Blocking eligibility is the caller's. Hosted CI deselects this dual-renderer
+case since PR #643. Previously, since PR #633, it ran the ``ci`` profile as a
+reported, non-blocking signal: a CI/docs-only tree read 0.695/0.706 there while
+the same SHA read 0.945/0.965 on the reference machine. The profile constants
+and the asserts inside this function stay hard for every explicit invocation;
+this measurement correction does not change the CI selection. The parity
+battery and heavy-scene D1 still block PRs. The scheduled precise gate follows
+``origin/main`` and reports via a GitHub issue after merge, so a dual-specific
+performance loss outside those other checks has no PR signal today.
 
 The profile is chosen by the caller, never by the environment: the pytest option
 ``--dual-gate-profile`` (``test/performance/conftest.py``), passed explicitly
-by the CI step that runs this gate. Each profile's numbers are defined once,
+by a diagnostic invocation. Each profile's numbers are defined once,
 as the module constants below; ``profile_params`` reads them at call time, so
 the local gate's threshold-override plugin (which rebinds
 ``T_DUAL_VS_SINGLE``) still reaches the precise profile.
@@ -96,10 +82,11 @@ import statistics
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from test.e2e._metal_throughput import assert_metal_measurement
 from test.e2e.benchmark_cli import BenchmarkResult, run_benchmark, write_infinite_variant
 
 T_DUAL_VS_SINGLE = 0.85
-T_LEGACY_SANITY = 2.0
+T_LEGACY_SANITY = 2.0  # CUDA only; Metal checks device identity directly.
 N_REPS = 21
 # CUDA reference-machine calibration: 14 idle same-commit runs, 70,000
 # run-level resamples -> about 0.7% joint false red and 80% power at a 10.7%
@@ -213,7 +200,10 @@ def run_dual_renderer_gate(
     for rep in range(n_reps):
         for arm in _ARMS:
             r = run_benchmark(infinite[arm], backend_env, timeout_sec)
-            _assert_on_device(r, backend_env, arm, rep)
+            if backend_env == "metal":
+                assert_metal_measurement(r, "metal", "drain_aligned", f"{arm} rep {rep}")
+            else:
+                _assert_on_device(r, backend_env, arm, rep)
             samples[arm].append(r.multi_rps)
         print(
             f"[{label}] rep={rep + 1}/{n_reps} "
@@ -231,9 +221,12 @@ def run_dual_renderer_gate(
     legacy_samples = []
     for rep in range(N_LEGACY_REPS):
         r = run_benchmark(fixture_path(configs_dir, "dual"), None, timeout_sec)
-        assert r.backend == "cpu" and not r.fell_back, (
-            f"legacy rep {rep}: expected the CPU route, got backend={r.backend!r}"
-        )
+        if backend_env == "metal":
+            assert_metal_measurement(r, "cpu", "steady", f"legacy rep {rep}")
+        else:
+            assert r.backend == "cpu" and not r.fell_back, (
+                f"legacy rep {rep}: expected the CPU route, got backend={r.backend!r}"
+            )
         legacy_samples.append(r.multi_rps)
     legacy_median = statistics.median(legacy_samples)
     vs_legacy = medians["dual"] / legacy_median
@@ -243,17 +236,20 @@ def run_dual_renderer_gate(
             f"[{label}] {arm}: median={medians[arm] / 1e6:.2f}M rays/s CoV={covs[arm]:.3f} "
             f"min={min(samples[arm]) / 1e6:.2f}M max={max(samples[arm]) / 1e6:.2f}M n={n_reps}"
         )
+    legacy_policy = ("context only; routing checked per sample" if backend_env == "metal"
+                     else f"sanity >= {T_LEGACY_SANITY}")
     print(
         f"[{label}] dual/single_a={ratio_a:.3f} dual/single_b={ratio_b:.3f} (gate >= {threshold}, "
         f"profile={profile}, statistic={statistic}); "
         f"legacy dual median={legacy_median / 1e6:.2f}M rays/s, dual {backend_env}/legacy={vs_legacy:.2f}x "
-        f"(sanity >= {T_LEGACY_SANITY})"
+        f"({legacy_policy})"
     )
 
-    assert vs_legacy >= T_LEGACY_SANITY, (
-        f"dual {backend_env} is only {vs_legacy:.2f}x legacy CPU (floor {T_LEGACY_SANITY}) — "
-        f"the multi-renderer session is not delivering the GPU route's throughput at all."
-    )
+    if backend_env != "metal":
+        assert vs_legacy >= T_LEGACY_SANITY, (
+            f"dual {backend_env} is only {vs_legacy:.2f}x legacy CPU (floor {T_LEGACY_SANITY}) — "
+            f"the multi-renderer session is not delivering the GPU route's throughput at all."
+        )
     assert ratios_pass, (
         f"dual-renderer throughput {ratio_a:.3f}x / {ratio_b:.3f}x of the single-renderer arms "
         f"({statistic}; {profile} profile, gate >= {threshold}). Serving the "
