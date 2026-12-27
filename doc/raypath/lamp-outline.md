@@ -201,3 +201,16 @@ for s=0 the distance equation is a continuum. Both FMA paths now evaluate the
 same small product, rather than independent noisy transverse dot products.
 The existing unresolved floor still omits ill-conditioned tiny projections;
 it no longer divides unrelated rounding residuals or recursively traces their sky jitter.
+
+An additional structural degeneracy occurs when the entry normal is perpendicular
+to this reflection/spin axis. Snell preserves the transverse component along n
+up to 1/index, so the internal TIR discriminant is 1-index^2+(n.u)^2.
+Its zero circle has n.tangent=0, hence M tangent=tangent and
+K cross (M tangent) is parallel to n. Projecting this vector transverse to the
+spin axis is identically zero. No isolated envelope vertical can be selected by
+normalizing it. This TIR critical set is counted as unresolved and omitted from
+isolated-line output, just as the non-isolated slab fold is. It is not reported
+as physically absent or globally complete. Admission uses exact axis equality
+and exact perpendicularity, not sampled values or a tuned epsilon. For the basal
+axis and side-face entry these tests contain only zeros and unit components on
+both FMA paths; no roundoff-dependent residual is used as a direction.

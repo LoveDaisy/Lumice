@@ -1008,6 +1008,11 @@ TEST(LampOutline, EqualHeightSlabContinuumDoesNotInventIsolatedDistances) {
   const auto tilted = Trace(crystal, { { 3, 1, 6 }, law, 0, {} });
   EXPECT_EQ(tilted.outline.status, BoundaryStatus::kSampled);
   EXPECT_FALSE(tilted.outline.lines.empty());
+  EXPECT_GT(tilted.outline.unresolved, 0);
+  for (const auto& line : tilted.outline.lines) {
+    // The axial TIR latitude has a non-isolated critical set, not a noisy envelope.
+    EXPECT_NE(line.kind, LampLineKind::kInternalTir);
+  }
   double closure = 0;
   size_t checked = 0;
   for (const auto* traced : { &nearby, &tilted }) {

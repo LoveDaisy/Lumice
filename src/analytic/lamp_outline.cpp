@@ -117,6 +117,14 @@ class Outline {
       return;
     }
     for (size_t k = output_.collapsed || degenerate_fold ? 1 : 0; k < features.size() && Running(); ++k) {
+      // A latitude TIR circle in an axial reflection slab has K cross M*t
+      // parallel to the spin axis. Its projected envelope normal is identically
+      // zero, not a direction to normalize from floating-point residuals.
+      if (features[k].kind == LampLineKind::kInternalTir && AxialReflection() &&
+          Dot3(normals_.normal[slots_[0]], normals_.normal[slots_[1]]) == 0) {
+        ++output_.unresolved;
+        continue;
+      }
       Trace(features[k], values_[k]);
     }
     for (size_t k = 0; k < corners_.size() && Running(); ++k) {
@@ -438,6 +446,19 @@ class Outline {
   }
   double Coordinate(int i) const { return kLatticeEdge * (2.0 * i / (options_.grid_n - 1) - 1); }
 
+  bool AxialReflection() const {
+    if (!exact_slab_ || last_ != 2 || !law_.spins) {
+      return false;
+    }
+    const double* normal = normals_.normal[slots_[1]];
+    bool same = true, opposite = true;
+    for (int i = 0; i < 3; ++i) {
+      same = same && law_.axis[i] == normal[i];
+      opposite = opposite && law_.axis[i] == -normal[i];
+    }
+    return same || opposite;
+  }
+
   bool SlabAxis(const double axis[3]) const {
     const double sign = (last_ - 1) % 2 ? -1 : 1;
     double turned[3];
@@ -654,19 +675,10 @@ class Outline {
     }
     double s = Dot3(e, at.u);
     double z = Dot3(e, at.v);
-    if (envelope && exact_slab_ && last_ == 2 && law_.spins) {
-      const double* normal = normals_.normal[slots_[1]];
-      bool same = true, opposite = true;
-      for (int i = 0; i < 3; ++i) {
-        same = same && law_.axis[i] == normal[i];
-        opposite = opposite && law_.axis[i] == -normal[i];
-      }
-      if (same || opposite) {
-        // K is parallel to u transverse to the spin axis. The envelope
-        // vertical's transverse part is perpendicular to u, exactly.
-        s = law_.cosine * Dot3(law_.axis, at.u);
-        z = -s;
-      }
+    if (envelope && AxialReflection()) {
+      // The envelope vertical's transverse part is perpendicular to u.
+      s = law_.cosine * Dot3(law_.axis, at.u);
+      z = -s;
     }
     // For v=M u, M^T e=e makes s=z algebraically. At equal height there
     // is no isolated positive k: s(1+k)=0. Never divide roundoff by roundoff.
