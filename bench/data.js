@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798390203619,
+  "lastUpdate": 1798390206124,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "0708993ad3605a1a7ed31a59a6dd4015508daff8",
-          "message": "Merge pull request #814 from LoveDaisy/goal/write-the-pre-tag-dry-run-into-the-release-proce\n\nWrite the pre-tag dry run into the release process",
-          "timestamp": "2026-12-18T15:18:06+08:00",
-          "tree_id": "de9689da132ff8bfc96f5d827e867e9b499617f6",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/0708993ad3605a1a7ed31a59a6dd4015508daff8"
-        },
-        "date": 1797578515630,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 91.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.6,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.8,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "2682b1fbb45657acc6900a14e157452bf4f1466c",
           "message": "Merge pull request #815 from LoveDaisy/goal/recast-the-changelog-s-api-version-trigger-as-a\n\nRecast the changelog's API-version trigger as a cue",
           "timestamp": "2026-12-18T15:29:45+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "77bef50cd0ed0fd90c447a72ce10c3f094b4af9e",
+          "message": "Merge pull request #918 from LoveDaisy/goal/unify-signed-zero-lamp-atlas-seam-bins\n\nFix exact signed-zero Lamp atlas seam bins",
+          "timestamp": "2026-12-28T00:47:16+08:00",
+          "tree_id": "021d932774faced4074604b7ffc955a5eca999f3",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/77bef50cd0ed0fd90c447a72ce10c3f094b4af9e"
+        },
+        "date": 1798390205541,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 87,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.8,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.7,
             "unit": "%"
           }
         ]
