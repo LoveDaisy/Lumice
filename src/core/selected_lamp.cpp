@@ -11,7 +11,7 @@
 #include "core/color_util.hpp"
 #include "core/device_filter_desc.hpp"
 #include "core/lamp_path_plan.hpp"
-#include "core/optics.hpp"
+#include "core/selected_lamp_detail.hpp"
 #include "core/simulator.hpp"
 #include "util/queue.hpp"
 
@@ -112,40 +112,17 @@ std::array<double, 3> SelectedLampResult::Source(SelectedLampIdentity id) const 
 }
 SelectedLampReplay SelectedLampResult::Replay(SelectedLampIdentity id) const {
   SelectedLampReplay result;
-  const auto* event = Find(id);
-  if (!event) {
+  const auto detail = RecoverSelectedLampDetail(*this, id, { request_.capture_id, request_.discovery_generation });
+  if (detail.status != SelectedLampDetailStatus::kReady) {
     return result;
   }
-  const auto& optical = OpticalAt(event->optical_index);
-  const auto& geometry = GeometryAt(optical.geometry);
-  const CrystalPlanes planes(geometry.normals.data(), geometry.distances.data(), geometry.count);
-  auto point = optical.entry_point;
-  auto dir = optical.optical.u;
-  float weight = optical.root_weight;
-  auto polygon = static_cast<IdType>(optical.entry_polygon);
-  for (size_t hit = 0; hit < optical.literal.size_; ++hit) {
-    if (polygon >= geometry.count || geometry.labels[polygon] != optical.literal[hit]) {
-      return result;
-    }
-    result.points[result.count++] = point;
-    float reflected[3]{}, transmitted[3]{}, wr = 0, wt = 0;
-    const float direction[3]{ dir.x, dir.y, dir.z };
-    planes.Split(direction, weight, polygon, optical.refractive_index, reflected, wr, transmitted, wt);
-    const bool reflect = optical.literal.size_ == 1 || (hit > 0 && hit + 1 < optical.literal.size_);
-    const auto* next = reflect ? reflected : transmitted;
-    weight = reflect ? wr : wt;
-    if (!(weight > 0)) {
-      return result;
-    }
-    dir = { next[0], next[1], next[2] };
-    const float start[3]{ point.x, point.y, point.z };
-    float end[3]{};
-    polygon = planes.PropagateOne(next, start, polygon, end);
-    point = { end[0], end[1], end[2] };
+  result.count = detail.count;
+  for (size_t i = 0; i < detail.count; ++i) {
+    result.points[i] = detail.crossings[i].point;
   }
-  result.outgoing = dir;
-  result.optical_weight = weight;
-  result.valid = polygon == kInvalidId;
+  result.outgoing = detail.crossings[detail.count - 1].outgoing;
+  result.optical_weight = detail.crossings[detail.count - 1].outgoing_weight;
+  result.valid = true;
   return result;
 }
 double SelectedLampResult::SumY() const {
