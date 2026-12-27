@@ -30,8 +30,9 @@ B=sz−h²c, C=s²−h². Its discriminant is evaluated as
 `h² [s²+z²−2szc−h²(1−c²)]`, avoiding cancellation of two nearly equal
 squares. Its square root is factored as |h| times the square root of the bracket,
 so squaring a tiny nonzero lamp height does not erase root multiplicity.
-When s=0, the product-of-roots branch evaluates `-h*(h/q)` instead of
-forming `-h*h/q`, retaining representable roots even if h squared underflows.
+The product-of-roots branch evaluates `(s-h)*((s+h)/q)` instead of
+forming `(s*s-h*h)/q`, retaining representable roots when both height squares
+underflow. At s=0 this reduces to `-h*(h/q)`.
 The unsquared equation rejects roots with the wrong height sign. For quadratic
 slots k=(-B +/- sqrt(discriminant))/A, the height sign is evaluated from
 `[|h|(zc-s) +/- z sqrt(s²+z²-2szc-h²(1-c²))]/A` before rounding k;

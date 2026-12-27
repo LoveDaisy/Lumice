@@ -964,9 +964,9 @@ lamp_detail::DistanceRoots lamp_detail::SolveDistance(double s, double z, double
     if (radical == 0) {
       add(-b / a, center / a);
     } else {
-      // For zero entry height, d=-h^2 can underflow even when its root is
-      // representable. Divide one height factor first (long double may be double).
-      const long double first = q / a, second = sh == 0 ? -h * (h / q) : d / q;
+      // d=(sh-h)*(sh+h) can underflow when both heights are tiny even though
+      // its root is representable. Divide a factor before multiplying.
+      const long double first = q / a, second = (sh - h) * ((sh + h) / q);
       // Fixed algebraic +/- identities across the contour; never merge in sky.
       if (b >= 0) {
         add(first, minus_sign);

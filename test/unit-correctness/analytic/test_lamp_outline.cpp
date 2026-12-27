@@ -734,21 +734,23 @@ TEST(LampOutline, SignedZeroCoefficientKeepsTheQuadraticSlotSign) {
   }
 }
 
-TEST(LampOutline, ZeroEntryHeightKeepsRepresentableTinyPositiveDistance) {
+TEST(LampOutline, TinyEntryHeightKeepsRepresentableTinyPositiveDistance) {
   for (double magnitude : { 1e-20, 1e-150, 1e-250 }) {
     for (double direction : { -1., 1. }) {
       for (double sign : { -1., 1. }) {
-        const double h = sign * magnitude, z = direction * .5;
-        const auto roots = lamp_detail::SolveDistance(0, z, 0, h);
-        EXPECT_EQ(roots.count, 2);
-        EXPECT_TRUE(std::isnan(roots.values[0]));
-        if (direction == sign) {
-          const double k = roots.values[1];
-          EXPECT_NEAR(k / magnitude, 2, 1e-14);
-          // Evaluate the original signed height equation, without squared heights.
-          EXPECT_NEAR((k / h) * z / std::hypot(1., k), 1, 1e-14);
-        } else {
-          EXPECT_TRUE(std::isnan(roots.values[1]));
+        for (double entry_fraction : { 0., .1, -.1, .25, -.25 }) {
+          const double h = sign * magnitude, z = direction * .5, s = entry_fraction * h;
+          const auto roots = lamp_detail::SolveDistance(s, z, 0, h);
+          EXPECT_EQ(roots.count, 2);
+          EXPECT_TRUE(std::isnan(roots.values[0]));
+          if (direction == sign) {
+            const double k = roots.values[1];
+            EXPECT_NEAR(k / magnitude, 2 * (1 - entry_fraction), 1e-14);
+            // Evaluate the original signed height equation, without squared heights.
+            EXPECT_NEAR((s / h + (k / h) * z) / std::hypot(1., k), 1, 1e-14);
+          } else {
+            EXPECT_TRUE(std::isnan(roots.values[1]));
+          }
         }
       }
     }
