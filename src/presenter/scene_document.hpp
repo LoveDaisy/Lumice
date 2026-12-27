@@ -1461,6 +1461,7 @@ struct SceneDocument {
 
   // Assign missing IDs after legacy imports/builders, preserving every live identity.
   void EnsureEntityIds();
+  void AssignLinkedFilter(int crystal_id, std::optional<int> previous, std::optional<int> next);
   EntryId NewEntryId() { return EntryId{ next_entry_id++ }; }
   struct Position {
     int layer_idx = -1;

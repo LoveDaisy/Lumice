@@ -3309,7 +3309,20 @@ void SyncFromPoller() {
                           snap->session_kind == LUMICE_SESSION_ANALYSIS;
     if (matching && list.RunStatus() == presenter::AnalysisRunStatus::kRunning &&
         snap->lifecycle == LUMICE_LIFECYCLE_COMPLETED) {
-      list.SetRunStatus(presenter::AnalysisRunStatus::kCompleted);
+      LUMICE_DrainResult drain{};
+      const LUMICE_SimLifecycleResult lifecycle{ snap->lifecycle, snap->epoch, snap->session_kind };
+      if (LUMICE_GetDrainStatus(g_server, &drain) == LUMICE_OK && ShouldSelfPause(lifecycle, drain)) {
+        LUMICE_ResultFrame* raw_frame = nullptr;
+        if (LUMICE_AcquireResultFrame(g_server, &raw_frame) == LUMICE_OK && raw_frame) {
+          ResultFramePtr frame(raw_frame);
+          auto final = std::make_shared<presenter::AnalysisListPayload>();
+          if (LUMICE_FrameGetRaypathAnalysisInfo(frame.get(), 0, &final->info) == LUMICE_OK && final->info.present) {
+            AdoptAnalysisSnapshot(g_state, final);
+            list.RefreshEntries(g_server);
+            list.SetRunStatus(presenter::AnalysisRunStatus::kCompleted);
+          }
+        }
+      }
     }
     if (matching && list.RunStatus() != presenter::AnalysisRunStatus::kStopping &&
         list.RunStatus() != presenter::AnalysisRunStatus::kStopped && AdoptAnalysisSnapshot(g_state, snap->analysis)) {

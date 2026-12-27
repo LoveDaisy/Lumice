@@ -530,7 +530,8 @@ bool FinishedAnalysis() {
   return gui::g_server && LUMICE_GetSimLifecycle(gui::g_server, &lifecycle) == LUMICE_OK &&
          LUMICE_GetDrainStatus(gui::g_server, &drain) == LUMICE_OK &&
          lifecycle.lifecycle == LUMICE_LIFECYCLE_COMPLETED && drain.drained_epoch == drain.current_epoch &&
-         gui::g_state.analysis.list.Payload() && !gui::g_state.analysis_run_in_progress;
+         gui::g_state.analysis.list.Payload() && !gui::g_state.analysis_run_in_progress &&
+         gui::g_state.analysis.list.RunStatus() == pres::AnalysisRunStatus::kCompleted;
 }
 
 bool SameRowsAsFrame(std::uint8_t symmetry) {
@@ -3171,6 +3172,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
       auto& list = state.analysis.list;
       IM_CHECK(list.RunStatus() == pres::AnalysisRunStatus::kCompleted);
+      IM_CHECK(SameRowsAsFrame(list.Parameters().symmetry));
       IM_CHECK(RenderedText(ctx).find("Analyze completed.") != std::string::npos);
       IM_CHECK(list.Payload());
       IM_CHECK(!list.Payload()->entries.empty());

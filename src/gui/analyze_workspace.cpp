@@ -1140,8 +1140,13 @@ bool ExcludeAnalysisSelection(GuiState& state) {
   for (size_t l = 0; l < document.layers.size(); ++l) {
     for (size_t e = 0; e < document.layers[l].size(); ++e) {
       auto& slot = state.layers[l].entries[e].filter_id;
-      changed = changed || slot != document.layers[l][e].filter_slot;
-      slot = document.layers[l][e].filter_slot;
+      const auto next = document.layers[l][e].filter_slot;
+      if (slot != next) {
+        // Eligibility only sees contributing layers; assignment preserves the
+        // original linked pair across the complete stored document.
+        state.AssignLinkedFilter(state.layers[l].entries[e].crystal_id, slot, next);
+        changed = true;
+      }
     }
   }
   if (changed) {

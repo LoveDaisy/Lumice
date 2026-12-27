@@ -530,6 +530,49 @@ TEST_F(AnalyzeWorkspaceChain, ExcludeAppendsWithoutNarrowingTheTargetsExistingMa
   EXPECT_FALSE(state.filters[0].param[1].factors.empty());
 }
 
+TEST_F(AnalyzeWorkspaceChain, LampExcludePreservesInactiveLinkedPairsOnReturnToSun) {
+  auto state = Scene();
+  state.use_lamp = true;
+  state.layers[1].entries[0].enabled = false;
+  state.filters = { Filter("Inactive In", 0, { "1-2" }), Filter("Inactive Out", 1, { "1-3" }) };
+  state.layers[1].entries.push_back(gui::EntryCard{ 2 });
+  state.layers[1].entries.back().filter_id = 0;
+  state.layers[1].entries.push_back(gui::EntryCard{ 1 });
+  state.layers[1].entries.back().filter_id = 1;
+  const auto inactive_in = state.filters[0];
+  const auto inactive_out = state.filters[1];
+  const auto layers = state.layers;
+  const auto linked_count = [&] {
+    int count = 0;
+    for (const auto& layer : state.layers) {
+      for (const auto& entry : layer.entries) {
+        if (entry.crystal_id == 2 && entry.filter_id == state.layers[0].entries[0].filter_id) {
+          ++count;
+        }
+      }
+    }
+    return count;
+  };
+  ASSERT_EQ(linked_count(), 2);
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  ASSERT_TRUE(gui::ExcludeAnalysisSelection(state));
+  ASSERT_EQ(state.filters.size(), 3u);
+  EXPECT_EQ(state.layers[0].entries[0].filter_id, 2);
+  EXPECT_EQ(state.layers[1].entries[0].filter_id, 2);
+  EXPECT_EQ(linked_count(), 2);
+  EXPECT_EQ(state.filters[0], inactive_in);
+  EXPECT_EQ(state.filters[1], inactive_out);
+  EXPECT_EQ(state.layers[1].entries[1], layers[1].entries[1]);
+  EXPECT_EQ(state.layers[1].entries[2], layers[1].entries[2]);
+  EXPECT_FALSE(state.layers[0].entries[1].filter_id);
+  EXPECT_FALSE(state.layers[1].entries[0].enabled);
+  state.use_lamp = false;
+  EXPECT_EQ(linked_count(), 2);
+  EXPECT_EQ(state.layers[1].entries[0].filter_id, state.layers[0].entries[0].filter_id);
+  EXPECT_FALSE(ExportedJson(state).empty());
+}
+
 TEST_F(AnalyzeWorkspaceChain, ExcludeTouchesAllReferencesToMappedCrystalAndProducesParsedSerializableRows) {
   auto state = Scene();
   state.layers[0].entries[0].proportion = 17;
