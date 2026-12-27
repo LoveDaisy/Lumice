@@ -214,3 +214,18 @@ as physically absent or globally complete. Admission uses exact axis equality
 and exact perpendicularity, not sampled values or a tuned epsilon. For the basal
 axis and side-face entry these tests contain only zeros and unit components on
 both FMA paths; no roundoff-dependent residual is used as a direction.
+
+## Ownership of continuation intervals
+
+Seed coverage alone does not prevent a new walk from re-entering a previously
+traced arc after a gap or kink. For each feature, continuation intervals now
+carry ownership before placement. Both endpoints and three interior body
+positions must match one previous curve with parallel or antiparallel tangent
+before that interval is suppressed. The same spherical-arc distance ruler is
+used for seed coverage and interval comparison. Unmatched intervals, including
+novel ends of a partially overlapping walk, remain. Drawing lifts the pen across
+owned intervals, so it cannot bridge across the removed stretch. Vertical sides
+and algebraic distance roots are expanded afterwards; neither sky proximity nor
+one chosen placement can merge different physical branches. This is numerical
+arc ownership at the documented finite angular resolution, not an exact
+separation certificate for arbitrarily close curves or subsegment features.

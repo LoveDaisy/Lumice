@@ -59,6 +59,7 @@ struct Node {
 struct Curve {
   std::vector<Node> nodes;
   bool closed = false;
+  std::vector<bool> novel;  // interval ownership, before vertical and distance branches
 };
 
 // Projects x on the plane across the unit vector u and returns its length.
@@ -550,35 +551,73 @@ class Outline {
     return across > 1e-9;
   }
 
+  bool CoveredByCurve(const Curve& curve, const double u[3], const double* tangent = nullptr) {
+    for (size_t k = 1; k < curve.nodes.size() && Running(); ++k) {
+      const double *a = curve.nodes[k - 1].u, *b = curve.nodes[k].u;
+      double normal[3], projected[3];
+      Cross3(a, b, normal);
+      const double length = Norm3(normal);
+      double gap = std::min(so3::AngleBetween(a, u), so3::AngleBetween(b, u));
+      if (length > 1e-15) {
+        for (double& x : normal) {
+          x /= length;
+        }
+        const double height = Dot3(u, normal);
+        for (int q = 0; q < 3; ++q) {
+          projected[q] = u[q] - height * normal[q];
+        }
+        double first[3], second[3];
+        Cross3(a, projected, first);
+        Cross3(projected, b, second);
+        if (Norm3(projected) > 0 && Dot3(first, normal) >= 0 && Dot3(second, normal) >= 0) {
+          gap = std::asin(std::min(1.0, std::fabs(height)));
+        }
+      }
+      if (gap < kSameLine) {
+        if (tangent == nullptr) {
+          return true;
+        }
+        double along[3];
+        Cross3(normal, u, along);
+        const double scale = Norm3(along) * Norm3(tangent);
+        if (scale > 0 && std::fabs(Dot3(along, tangent)) > std::cos(kKinkAngle) * scale) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  bool SharedInterval(const Node& a, const Node& b, const std::vector<Curve>& curves) {
+    double normal[3];
+    Cross3(a.u, b.u, normal);
+    for (const auto& curve : curves) {
+      bool shared = true;
+      // A contact or crossing alone cannot own an interval. Compare both ends
+      // and three interior locations, allowing either direction of traversal.
+      for (int i = 0; i <= 4 && shared; ++i) {
+        double u[3], tangent[3];
+        for (int q = 0; q < 3; ++q) {
+          u[q] = (1 - i / 4.0) * a.u[q] + (i / 4.0) * b.u[q];
+        }
+        so3::Normalize3(u);
+        Cross3(normal, u, tangent);
+        shared = CoveredByCurve(curve, u, tangent);
+      }
+      if (shared) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void Trace(const Feature& f, const std::vector<double>& values) {
     const int n = options_.grid_n;
     std::vector<Curve> curves;
     const auto covered = [&](const double u[3]) {
-      for (const Curve& curve : curves) {
-        for (size_t k = 1; k < curve.nodes.size() && Running(); ++k) {
-          const double *a = curve.nodes[k - 1].u, *b = curve.nodes[k].u;
-          double normal[3], projected[3];
-          Cross3(a, b, normal);
-          const double length = Norm3(normal);
-          double gap = std::min(so3::AngleBetween(a, u), so3::AngleBetween(b, u));
-          if (length > 1e-15) {
-            for (double& x : normal) {
-              x /= length;
-            }
-            const double height = Dot3(u, normal);
-            for (int q = 0; q < 3; ++q) {
-              projected[q] = u[q] - height * normal[q];
-            }
-            double first[3], second[3];
-            Cross3(a, projected, first);
-            Cross3(projected, b, second);
-            if (Norm3(projected) > 0 && Dot3(first, normal) >= 0 && Dot3(second, normal) >= 0) {
-              gap = std::asin(std::min(1.0, std::fabs(height)));
-            }
-          }
-          if (gap < kSameLine) {
-            return true;
-          }
+      for (const auto& curve : curves) {
+        if (CoveredByCurve(curve, u)) {
+          return true;
         }
       }
       return false;
@@ -624,6 +663,9 @@ class Outline {
           back.push_back(seed);
           back.insert(back.end(), curve.nodes.begin(), curve.nodes.end());
           curve.nodes = std::move(back);
+          for (size_t k = 1; k < curve.nodes.size() && Running(); ++k) {
+            curve.novel.push_back(!SharedInterval(curve.nodes[k - 1], curve.nodes[k], curves));
+          }
           curves.push_back(std::move(curve));
         }
       }
@@ -798,6 +840,10 @@ class Outline {
           return Admitted(f, n) && Vertical(f, n, side, e) && Place(n.at, e, root, out, signs, true);
         };
         for (size_t k = 1; k < curve.nodes.size() && Running(); ++k) {
+          if (k - 1 >= curve.novel.size() || !curve.novel[k - 1]) {
+            Lift();
+            continue;
+          }
           Draw(curve.nodes[k - 1], curve.nodes[k], halve, show, 0);
         }
         Lift();

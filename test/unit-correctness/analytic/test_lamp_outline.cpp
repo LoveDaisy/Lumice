@@ -942,6 +942,91 @@ double ResampledDifference(const LampLine& a, const LampLine& b, bool reverse) {
   return difference;
 }
 
+// Interpolate in a body coordinate, rather than comparing node indices or sky pixels.
+std::optional<LampNode> LowitzWallAtY(const LampLine& line, double y) {
+  if (line.kind != LampLineKind::kCorridorWall) {
+    return std::nullopt;
+  }
+  for (size_t k = 1; k < line.nodes.size(); ++k) {
+    const auto& a = line.nodes[k - 1];
+    const auto& b = line.nodes[k];
+    if ((a.u[1] - y) * (b.u[1] - y) > 0 || a.u[1] == b.u[1]) {
+      continue;
+    }
+    const double t = (y - a.u[1]) / (b.u[1] - a.u[1]);
+    LampNode sample;
+    for (int q = 0; q < 3; ++q) {
+      sample.u[q] = a.u[q] + t * (b.u[q] - a.u[q]);
+    }
+    for (int q = 0; q < 9; ++q) {
+      sample.pose[q] = a.pose[q] + t * (b.pose[q] - a.pose[q]);
+    }
+    sample.distance = a.distance + t * (b.distance - a.distance);
+    if (std::fabs(sample.u[0] + 1e-7) < 1e-6 && std::fabs(sample.pose[6]) > .99) {
+      return sample;
+    }
+  }
+  return std::nullopt;
+}
+
+TEST(LampOutline, DefaultEqualHeightLowitzWallsOwnSharedIntervalsOnce) {
+  const Crystal crystal;
+  const auto trace = Trace(crystal, { { 1, 3, 2 }, kLowitz, 0, {} });
+  ASSERT_EQ(trace.outline.status, BoundaryStatus::kSampled);
+  int coverage[2] = {};
+  double low_y[2] = { 1, 1 }, high_y[2] = { -1, -1 };
+  int worst_overlap = 0;
+  for (size_t i = 0; i < trace.outline.lines.size(); ++i) {
+    for (size_t j = i + 1; j < trace.outline.lines.size(); ++j) {
+      int overlap = 0;
+      for (int k = 0; k < 189; ++k) {
+        const double y = -.39 + .78 * k / 188;
+        const auto a = LowitzWallAtY(trace.outline.lines[i], y);
+        const auto b = LowitzWallAtY(trace.outline.lines[j], y);
+        if (!a || !b) {
+          continue;
+        }
+        double difference = std::fabs(a->distance - b->distance);
+        for (int q = 0; q < 3; ++q) {
+          difference = std::max(difference, std::fabs(a->u[q] - b->u[q]));
+        }
+        for (int q = 0; q < 9; ++q) {
+          difference = std::max(difference, std::fabs(a->pose[q] - b->pose[q]));
+        }
+        overlap += difference < 5e-6;
+      }
+      worst_overlap = std::max(worst_overlap, overlap);
+    }
+    for (int k = 0; k < 189; ++k) {
+      const auto a = LowitzWallAtY(trace.outline.lines[i], -.39 + .78 * k / 188);
+      if (a) {
+        ++coverage[a->pose[6] > 0];
+      }
+    }
+  }
+  for (const auto& line : trace.outline.lines) {
+    if (line.kind != LampLineKind::kCorridorWall) {
+      continue;
+    }
+    for (const auto& node : line.nodes) {
+      if (std::fabs(node.u[0] + 1e-7) < 1e-6 && std::fabs(node.pose[6]) > .99) {
+        const int side = node.pose[6] > 0;
+        low_y[side] = std::min(low_y[side], node.u[1]);
+        high_y[side] = std::max(high_y[side], node.u[1]);
+      }
+    }
+  }
+  for (int side = 0; side < 2; ++side) {
+    EXPECT_LT(low_y[side], -.58);
+    EXPECT_GT(high_y[side], .58);
+  }
+  EXPECT_LT(worst_overlap, 4);  // a shared endpoint may straddle unequal samplings
+  EXPECT_GE(coverage[0], 189);
+  EXPECT_GE(coverage[1], 189);
+  std::printf("LAMP_LOWITZ lines=%zu overlap=%d coverage=%d/%d\n", trace.outline.lines.size(), worst_overlap,
+              coverage[0], coverage[1]);
+}
+
 TEST(LampOutline, CoarseSphericalCoverageDoesNotRetraceResampledEntryArcs) {
   const Crystal crystal;
   LampOutlineOptions options;
