@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798345598440,
+  "lastUpdate": 1798345600819,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "a4c8e6d96d161ad85f85992afdbb367e0157735a",
-          "message": "Merge pull request #793 from LoveDaisy/goal/implement-framework-independent-lamp-scene-manip\n\nImplement framework independent lamp scene manipulation",
-          "timestamp": "2026-12-16T13:42:45+08:00",
-          "tree_id": "9f8dc7abdb944499eb0d06c21e7b8a07ba1f89ea",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/a4c8e6d96d161ad85f85992afdbb367e0157735a"
-        },
-        "date": 1797399932265,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 95.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "4862cf7c7baf78d7796c6a0874d86d8cf318ab1e",
           "message": "Merge pull request #792 from LoveDaisy/goal/support-ground-coordinates-for-street-lamps\n\nSupport ground coordinates for street lamps",
           "timestamp": "2026-12-16T14:45:59+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.7,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7c2c99c39f9255d2abb8e9f805ef61322e528eaf",
+          "message": "Merge pull request #901 from LoveDaisy/goal/isolate-concurrent-lamp-roundtrip-fixtures\n\nIsolate concurrent Lamp roundtrip fixtures",
+          "timestamp": "2026-12-27T12:23:41+08:00",
+          "tree_id": "d807f93d936fc5a4c841b0b76093fe5eebc1de49",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/7c2c99c39f9255d2abb8e9f805ef61322e528eaf"
+        },
+        "date": 1798345600336,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 80.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95.9,
             "unit": "%"
           }
         ]
