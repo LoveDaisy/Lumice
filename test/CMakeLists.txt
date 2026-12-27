@@ -235,6 +235,7 @@ add_executable(unit_correctness_test
   # live GL upload and the .lmc v6 texture section share; its oracle is the binary16 format's own
   # definition, so no window and no lumice_gui_obj.
   "${PROJ_TEST_DIR}/unit-correctness/gui/test_xyz_half_codec.cpp"
+  "${PROJ_TEST_DIR}/unit-correctness/gui/test_preview_presentation.cpp"
   # Contrast-headroom warning, GUI half: gui_state.hpp's wrappers over util/contrast_headroom.hpp
   # plus the one-click fix. All three are header-only inline functions over a plain struct, so this
   # is the target that does not link lumice_gui_obj — the same reason as the three lines above.

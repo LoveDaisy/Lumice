@@ -19,6 +19,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 SENSITIVE = {
+    # Keep the fixed 15-second convergence assertion outside competing math shards.
+    "CausticContinuation.CollapsedGrazingEnvelopeConvergesBeforeDeadline",
     "ServerAnalysisRunGpuPool.PoolIsUsedUnderGpuPreference",
     "DiagnosticCapi.DeviationStopsBeforeMaterializingTheUnprocessedTail",
 }

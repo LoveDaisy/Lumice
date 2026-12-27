@@ -1173,8 +1173,8 @@ cmake/**）→ctest 四标签（多跑不少跑）；scripts→仅恒跑层；te
 `GTEST_OUTPUT`，只有共享 runner 能发布完整新报告。本机 arm64 八性能核的界为 unit 四进程；选中少于
 20 例、查不到性能核或其他平台走单进程。其他选择开关或外部分片保守交还原生执行，无法保持的
 报告目的地明确拒绝；彩色原生输出原样展示，只有用来与 XML 对账的完成计数副本去除 ANSI 控制符。
-两个墙钟敏感单测（`ServerAnalysisRunGpuPool.PoolIsUsedUnderGpuPreference`、
-`DiagnosticCapi.DeviationStopsBeforeMaterializingTheUnprocessedTail`）待所有 shard 退出后独占执行；
+已知墙钟敏感断言（包括固定 deadline 的收敛检查）待所有 shard 退出后独占执行；
+用例清单由 runner 的 `SENSITIVE` 集合统一维护。
 重 unit CTest 目标还标记 `RUN_SERIAL`。GUI real-timing 与 pytest performance 既有隔离不变。
 
 `./scripts/test.sh quick` 自行增量构建测试目标、刷新安装树，再执行正确性层，不要求预先运行

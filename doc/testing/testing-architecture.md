@@ -2765,9 +2765,9 @@ before its own suite preflight, and neither its listing nor the runner's listing
 process. Other gTest selection flags and external shards fall back to native execution without
 an internal second split; unsupported report destinations refuse explicitly. Colorized native
 output is kept for display; ANSI escapes are removed only from the completion-count parse
-used to check the XML. Two known wall-clock-sensitive unit assertions (`ServerAnalysisRunGpuPool.PoolIsUsedUnderGpuPreference`,
-`DiagnosticCapi.DeviationStopsBeforeMaterializingTheUnprocessedTail`) run only after all
-shards have exited. The heavy unit CTest registration uses `RUN_SERIAL` so another CTest target
+used to check the XML. Known wall-clock-sensitive unit assertions, including fixed-deadline
+convergence checks, run only after all shards have exited; `SENSITIVE` in the runner owns the
+case list. The heavy unit CTest registration uses `RUN_SERIAL` so another CTest target
 cannot compete with that interval. GUI real-timing and slow pytest performance pools remain
 separate as before.
 

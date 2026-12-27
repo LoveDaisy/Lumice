@@ -64,6 +64,7 @@ add_executable(gui_test
     parity/test_gui_preview_export_parity.cpp
     parity/test_gui_lmc_roundtrip_parity.cpp
     responsiveness/test_gui_perf.cpp
+    responsiveness/test_presented_preview.cpp
     test_screenshot.cpp
     ${IMGUI_TE_DIR}/imgui_te_engine.cpp
     ${IMGUI_TE_DIR}/imgui_te_context.cpp
@@ -126,7 +127,8 @@ if(APPLE)
   target_link_libraries(gui_test PRIVATE
       "-framework Cocoa"
       "-framework IOKit"
-      "-framework CoreVideo")
+      "-framework CoreVideo"
+      "-framework ApplicationServices")
 endif()
 
 add_test(NAME "LumiceGUITest" COMMAND gui_test)

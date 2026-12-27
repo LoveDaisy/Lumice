@@ -953,6 +953,7 @@ int main(int argc, char** argv) {
   RegisterPreviewViewportTests(engine);
   RegisterPreviewDisplayModeControlTests(engine);
   RegisterPerfTests(engine);
+  RegisterPresentedPreviewTests(engine);
   RegisterFaceNumberOverlayTests(engine);
   RegisterRunLifecycleTests(engine);
   RegisterConfigChangePreviewTests(engine);
@@ -1167,7 +1168,11 @@ int main(int argc, char** argv) {
             }
             unsigned long snapshot_rays = stats.sim_ray_num;
 
+            if (g_frame_observer.before_commit)
+              g_frame_observer.before_commit();
             bool committed = gui::DoRun(/*user_initiated=*/false);
+            if (g_frame_observer.after_commit)
+              g_frame_observer.after_commit(committed);
             if (committed) {
               g_main_loop_cumulative_rays += snapshot_rays;
               g_main_loop_restart_count++;
@@ -1193,6 +1198,8 @@ int main(int argc, char** argv) {
     if (g_frame_observer.before_new_frame)
       g_frame_observer.before_new_frame();
     ImGui::NewFrame();
+    if (g_frame_observer.after_new_frame)
+      g_frame_observer.after_new_frame();
 
     // Render GUI panels (needed for test engine to find widgets)
     int win_w = 0;

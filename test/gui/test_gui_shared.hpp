@@ -34,6 +34,9 @@ namespace gui = lumice::gui;
 // the real input admission and swap boundaries rather than measuring a CPU camera setter.
 struct GuiFrameObserver {
   std::function<void()> before_new_frame;
+  std::function<void()> after_new_frame;
+  std::function<void()> before_commit;
+  std::function<void(bool)> after_commit;
   std::function<void()> before_swap;
   std::function<void()> after_swap;
 };
@@ -754,6 +757,7 @@ void RegisterAnnotationLineSeamTests(ImGuiTestEngine* engine);
 void RegisterPreviewViewportTests(ImGuiTestEngine* engine);
 void RegisterPreviewDisplayModeControlTests(ImGuiTestEngine* engine);
 void RegisterPerfTests(ImGuiTestEngine* engine);
+void RegisterPresentedPreviewTests(ImGuiTestEngine* engine);
 void RegisterFaceNumberOverlayTests(ImGuiTestEngine* engine);
 void RegisterRunLifecycleTests(ImGuiTestEngine* engine);
 void RegisterConfigChangePreviewTests(ImGuiTestEngine* engine);
