@@ -1892,6 +1892,12 @@ The raw JSONL separates these facts:
 - `input_consumed` (character queue and button state), input/drag/release events and `commit_begin` / `commit_end` bracket GUI
   input and successful scene commits; deferred commit attempts have their own event. Response
   clocks start at admitted text/button IO; automation-helper gesture times are reported separately.
+  Evidence version 2 also records intended final pointer coordinates, each input's pre-widget
+  control value and a matching `editor_state` after widgets/effect reconciliation. The final
+  scene is the first successful commit begun after the held target IO actually changed that
+  control, with the same applied value in commit begin/end and the released scene. An earlier
+  pending drag commit cannot acknowledge the final pointer request. A helper-return epoch
+  prediction is not used to identify the final scene.
 - An independent renderer uploads the retained source pixels and projects the expected
   picture. The probe compares this against the default framebuffer after the shared product
   render pass. A stale live texture or skipped canvas draw cannot become its own reference.
@@ -1900,6 +1906,11 @@ The raw JSONL separates these facts:
   the observed pixels against the entire earlier draw history. Blank/old pictures, unmatched
   pixels and ambiguous epochs cannot acknowledge a new scene. Nearly identical serials are
   explicitly unidentifiable, rather than attributed to the newest upload.
+  `drawn` retains the product canvas before fault injection; `submitted` records the actual
+  default-framebuffer pixels after any old-canvas override. Overridden source frames and
+  draws without a recorded swap are excluded from presentation history. Recovery requires a
+  matching valid submission drawn after the override expired, rather than borrowing a hidden
+  new source rendered during the hold.
 - `upload_bench` alternates seven staged and seven client-memory uploads of real retained
   scene data. Scale scan and contiguous quantization are timed separately; complete upload
   includes a signalled GPU fence after the call, with an untimed drain before each sample.
@@ -1939,6 +1950,12 @@ refuse the summary; individual unobserved drag epochs remain in the coverage tab
 
 The analyzer reports commit coverage, unobserved epochs, distributions for observed commits,
 meaningfully changed picture throughput, scene input response and release-to-final response.
+Useful steady throughput requires a previously uncounted source identity and changes exceeding
+twice the association tolerance in both matched source and desktop signatures. Repeated source
+captures, accumulation updates below that threshold and desktop capture noise add no useful
+pictures. Near-identical serials cannot prove a newly delivered source. Version 1 traces lack
+the final-input/editor and post-override submission witnesses and are refused; retain them as
+historical evidence and collect new traces rather than synthesizing missing observations.
 Here final means the first identifiable picture of the released scene; infinite accumulation
 continues. ROI association does not establish whole-canvas byte parity or simulation convergence.
 It refuses incomplete runs, GPU fallback, failed fences and ineffective stale-display probes.

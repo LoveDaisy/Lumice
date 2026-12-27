@@ -108,8 +108,10 @@ bool CaptureDesktop(int x, int y, int w, int h, std::vector<unsigned char>& rgba
 struct DrawnFrame {
   uint64_t epoch = 0, serial = 0;
   double draw_ms = 0, swap_ms = 0;
+  bool overridden = false;
   Signature expected{};
   Signature drawn{};
+  Signature submitted{};
 };
 
 struct DesktopProbe {
@@ -138,9 +140,15 @@ struct DesktopProbe {
   int saved_w = 0, saved_h = 0;
   int desktop_width = 0, desktop_height = 0;
   std::string phase = "warmup";
+  uint64_t input_sequence = 0, final_arm_sequence = 0, applied_epoch = 0;
+  double input_ms = 0, input_value = 0, applied_ms = 0, final_value = 0, final_before_value = 0;
+  ImVec2 input_position{}, final_position{};
+  bool input_down = false, final_armed = false, final_applied = false, committing_final = false;
 
   explicit DesktopProbe(const std::string& path) : trace(path) {}
   double Now() const { return std::chrono::duration<double, std::milli>(Clock::now() - start).count(); }
+  double ControlValue() const { return gui::g_state.use_lamp ? gui::g_state.lamp.distance : gui::g_state.sun.altitude; }
+  const char* ControlName() const { return gui::g_state.use_lamp ? "lamp_distance" : "sun_altitude"; }
   void Event(const char* event) {
     trace << json{ { "event", event },
                    { "ms", Now() },
@@ -148,11 +156,70 @@ struct DesktopProbe {
                    { "epoch", gui::g_state.committed_epoch },
                    { "target_epoch", target_epoch },
                    { "uploads", gui::g_state.texture_upload_count },
+                   { "control", ControlName() },
+                   { "control_value", ControlValue() },
+                   { "wanted_mouse_x", final_position.x },
+                   { "wanted_mouse_y", final_position.y },
                    { "sun_altitude", gui::g_state.sun.altitude },
                    { "lamp_distance", gui::g_state.lamp.distance } }
                  .dump()
           << '\n';
     trace.flush();
+  }
+  void ObserveInput() {
+    const auto& io = ImGui::GetIO();
+    input_ms = Now();
+    input_value = ControlValue();
+    input_position = io.MousePos;
+    input_down = io.MouseDown[0];
+    ++input_sequence;
+    std::vector<unsigned int> characters;
+    for (ImWchar c : io.InputQueueCharacters)
+      characters.push_back(c);
+    trace << json{ { "event", "input_consumed" },
+                   { "ms", input_ms },
+                   { "input_seq", input_sequence },
+                   { "phase", phase },
+                   { "mouse_x", input_position.x },
+                   { "mouse_y", input_position.y },
+                   { "mouse_down", input_down },
+                   { "characters", characters },
+                   { "control", ControlName() },
+                   { "control_value", input_value },
+                   { "enter_pressed", ImGui::IsKeyPressed(ImGuiKey_Enter) },
+                   { "epoch", gui::g_state.committed_epoch } }
+                 .dump()
+          << '\n';
+  }
+  void ObserveEditor() {
+    // The before-swap observer runs after widgets/effect reconciliation and before the next
+    // loop's auto-commit. A successful commit before this snapshot belongs to earlier input.
+    const double now = Now(), value = ControlValue();
+    trace << json{ { "event", "editor_state" },     { "ms", now },
+                   { "input_seq", input_sequence }, { "phase", phase },
+                   { "control", ControlName() },    { "control_value", value },
+                   { "dirty", gui::g_state.dirty }, { "epoch", gui::g_state.committed_epoch } }
+                 .dump()
+          << '\n';
+    if (final_armed && !final_applied && input_sequence > final_arm_sequence && input_down &&
+        std::abs(input_position.x - final_position.x) <= .5f && std::abs(input_position.y - final_position.y) <= .5f &&
+        value != input_value && value != final_before_value && gui::g_state.dirty) {
+      final_applied = true;
+      final_value = value;
+      applied_ms = now;
+      applied_epoch = gui::g_state.committed_epoch;
+      Event("final_input_applied");
+    }
+  }
+  void BeginCommit() {
+    committing_final = final_applied && Now() > applied_ms && ControlValue() == final_value;
+    Event("commit_begin");
+  }
+  void EndCommit(bool committed) {
+    if (committed && committing_final && !target_epoch && gui::g_state.committed_epoch > applied_epoch &&
+        ControlValue() == final_value)
+      target_epoch = gui::g_state.committed_epoch;
+    Event(committed ? "commit_end" : "commit_deferred");
   }
   void SaveOldCanvas() {
     glGenFramebuffers(1, &saved_fbo);
@@ -233,6 +300,7 @@ struct DesktopProbe {
           << '\n';
   }
   void BeforeSwap() {
+    ObserveEditor();
     frame_ready = false;
     const auto& vp = gui::g_preview_vp;
     const auto accepted = gui::g_state.retained.accepted;
@@ -250,6 +318,7 @@ struct DesktopProbe {
                    renderer_name.find("softpipe") == std::string::npos &&
                    renderer_name.find("gdi generic") == std::string::npos;
       trace << json{ { "event", "context" },
+                     { "evidence_version", 2 },
                      { "ms", Now() },
                      { "gl_vendor", reinterpret_cast<const char*>(glGetString(GL_VENDOR)) },
                      { "gl_renderer", reinterpret_cast<const char*>(glGetString(GL_RENDERER)) },
@@ -299,6 +368,7 @@ struct DesktopProbe {
     DrawnFrame frame;
     frame.expected = lumice::test::SignPreview(reference, width, height);
     frame.drawn = lumice::test::SignPreview(drawn, width, height);
+    frame.submitted = frame.drawn;
     frame.epoch = accepted->payload_epoch;
     frame.serial = gui::g_state.last_uploaded_texture_serial;
     frame.draw_ms = Now();
@@ -311,6 +381,11 @@ struct DesktopProbe {
       glBlitFramebuffer(0, 0, width, height, roi_x, roi_y, roi_x + width, roi_y + height, GL_COLOR_BUFFER_BIT,
                         GL_NEAREST);
       glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      frame.overridden = true;
+      capture_ok = capture_ok && gui::ReadbackGlRegionToRgba(roi_x, roi_y, width, height, drawn);
+      if (!capture_ok)
+        return;
+      frame.submitted = lumice::test::SignPreview(drawn, width, height);
     }
     int win_x = 0, win_y = 0, win_w = 0, win_h = 0, fb_w = 0, fb_h = 0;
     auto* window = glfwGetCurrentContext();
@@ -327,10 +402,12 @@ struct DesktopProbe {
                    { "frame", frame_number },
                    { "epoch", frame.epoch },
                    { "serial", frame.serial },
-                   { "holding_old", holding },
+                   { "holding_old", frame.overridden },
+                   { "overridden", frame.overridden },
                    { "hold_until_ms", freeze_until_ms },
                    { "reference", frame.expected },
                    { "drawn", frame.drawn },
+                   { "submitted", frame.submitted },
                    { "instrument_ms", Now() - begin },
                    { "width", width },
                    { "height", height },
@@ -365,8 +442,12 @@ struct DesktopProbe {
     // A compositor may still show a previous submission. Associate against history, never stamp
     // the current epoch onto whatever pixels the desktop happened to return.
     for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
+      if (it->overridden || it->swap_ms <= 0)
+        continue;
       const double d = PreviewDistance(it->expected, observed);
-      if (PreviewDistance(it->drawn, it->expected) <= tolerance && d < best) {
+      if (lumice::test::PreviewHasSignal(it->expected) && lumice::test::PreviewHasSignal(it->submitted) &&
+          PreviewDistance(it->drawn, it->expected) <= tolerance &&
+          PreviewDistance(it->submitted, it->expected) <= tolerance && d < best) {
         best = d;
         matched = &*it;
       }
@@ -376,7 +457,8 @@ struct DesktopProbe {
     // A signature cannot distinguish nearly identical submissions. Do not assign their newest
     // identity to an old display; keep every earlier epoch for this check, even during long drags.
     for (const auto& frame : frames) {
-      if (matched_pixels && PreviewDistance(frame.expected, observed) <= tolerance) {
+      if (matched_pixels && !frame.overridden && frame.swap_ms > 0 &&
+          PreviewDistance(frame.expected, observed) <= tolerance) {
         epoch_ambiguous = epoch_ambiguous || frame.epoch != matched->epoch;
         serial_ambiguous = serial_ambiguous || frame.serial != matched->serial;
       }
@@ -384,10 +466,11 @@ struct DesktopProbe {
     matched_pixels = matched_pixels && !epoch_ambiguous;
     if (matched_pixels)
       ++matches;
-    const bool new_picture = matched_pixels && have_old &&
+    const bool after_hold = !freeze || (freeze_until_ms > 0 && matched && matched->draw_ms >= freeze_until_ms);
+    const bool new_picture = matched_pixels && have_old && after_hold &&
                              lumice::test::IsNewPresentedPreview(matched->epoch, target_epoch, matched->expected,
                                                                  observed, old_picture, tolerance);
-    const bool holding = freeze && (freeze_until_ms == 0 || capture_begin < freeze_until_ms);
+    const bool holding = frames.back().overridden;
     if (new_picture) {
       ++new_matches;
       if (holding)
@@ -439,25 +522,9 @@ struct ProbeScope {
   ImGuiTestContext* ctx;
   ProbeScope(DesktopProbe& p, ImGuiTestContext* c) : probe(p), ctx(c) {
     g_frame_observer.before_swap = [&] { probe.BeforeSwap(); };
-    g_frame_observer.before_commit = [&] { probe.Event("commit_begin"); };
-    g_frame_observer.after_commit = [&](bool committed) { probe.Event(committed ? "commit_end" : "commit_deferred"); };
-    g_frame_observer.after_new_frame = [&] {
-      const auto& io = ImGui::GetIO();
-      std::vector<unsigned int> characters;
-      for (ImWchar c : io.InputQueueCharacters)
-        characters.push_back(c);
-      probe.trace << json{
-        { "event", "input_consumed" },
-        { "ms", probe.Now() },
-        { "phase", probe.phase },
-        { "mouse_x", io.MousePos.x },
-        { "mouse_y", io.MousePos.y },
-        { "mouse_down", io.MouseDown[0] },
-        { "characters", characters },
-        { "enter_pressed", ImGui::IsKeyPressed(ImGuiKey_Enter) },
-        { "epoch", gui::g_state.committed_epoch }
-      }.dump() << '\n';
-    };
+    g_frame_observer.before_commit = [&] { probe.BeginCommit(); };
+    g_frame_observer.after_commit = [&](bool committed) { probe.EndCommit(committed); };
+    g_frame_observer.after_new_frame = [&] { probe.ObserveInput(); };
     g_frame_observer.after_swap = [&] { probe.AfterSwap(); };
   }
   ~ProbeScope() {
@@ -590,18 +657,22 @@ void RegisterPresentedPreviewTests(ImGuiTestEngine* engine) {
     }
     // Make the release position visibly distinct from the preceding smooth sweep. Teleport is
     // one real IO position event, avoiding interpolation-generated intermediate scene commits.
-    probe.Event("final_pointer_begin");
-    ctx->MouseTeleportToPos(ImVec2(rect.Min.x + (lamp ? .14f : .85f) * rect.GetWidth(), rect.GetCenter().y));
-    ctx->Yield();
     probe.old_picture = before_drag;
     probe.new_matches = 0;
     probe.target_epoch = 0;
+    probe.final_position =
+        ImVec2(std::floor(rect.Min.x + (lamp ? .14f : .85f) * rect.GetWidth()), std::floor(rect.GetCenter().y));
+    probe.final_before_value = probe.ControlValue();
+    probe.final_arm_sequence = probe.input_sequence;
+    probe.final_armed = true;
+    probe.Event("final_pointer_begin");
+    ctx->MouseTeleportToPos(probe.final_position);
+    IM_CHECK(PumpUntil(ctx, probe, [&] { return probe.final_applied; }, 15000));
     probe.phase = "release";
     probe.Event("release_begin");
     ctx->MouseUp(0);
-    probe.target_epoch = gui::g_state.committed_epoch + (gui::g_state.dirty ? 1 : 0);
     probe.Event("release_return");
-    IM_CHECK(PumpUntil(ctx, probe, [&] { return probe.new_matches > 0; }, 15000));
+    IM_CHECK(PumpUntil(ctx, probe, [&] { return probe.target_epoch && probe.new_matches > 0; }, 15000));
     probe.Event("final_presented");
     IM_CHECK(probe.capture_ok && probe.backend_ok);
     IM_CHECK(!gui::GetPreviewUploadIncident().has_incident);

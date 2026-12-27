@@ -41,18 +41,23 @@ def associate_desktop(rows):
     """Replay only draws available at capture time, independently of recorded verdicts."""
     history = []
     matches = {}
+    swapped = {}
     for row in rows:
         if row["event"] == "draw":
             signal = has_signal(row["reference"])
-            valid = has_signal(row["drawn"]) and distance(row["reference"], row["drawn"]) <= 4
+            valid = (has_signal(row["drawn"]) and has_signal(row["submitted"])
+                     and distance(row["reference"], row["drawn"]) <= 4
+                     and distance(row["reference"], row["submitted"]) <= 4)
             history.append((row, signal and valid))
         elif row["event"] == "desktop":
-            if not has_signal(row["signature"]):
-                continue
-            available = [(d, valid) for d, valid in history if d["ms"] <= row["capture_begin_ms"]]
-            current = next((d for d, _ in available if d["frame"] == row["frame"]), None)
+            current = next((d for d, _ in history if d["frame"] == row["frame"]), None)
             if current is None or not current["ms"] <= row["swap_return_ms"] <= row["capture_begin_ms"] <= row["ms"]:
                 raise ValueError("missing causal draw/swap boundary")
+            swapped[row["frame"]] = row["swap_return_ms"]
+            if not has_signal(row["signature"]):
+                continue
+            available = [(d, valid) for d, valid in history if not d["overridden"]
+                         and d["frame"] in swapped and swapped[d["frame"]] <= row["capture_begin_ms"]]
             # Include invalid draws in the ambiguity check, as the live probe does. A bad
             # render cannot supply a match, but its reference can still obscure identity.
             close = [(d, valid, distance(d["reference"], row["signature"])) for d, valid in available]
@@ -63,8 +68,49 @@ def associate_desktop(rows):
             # Reverse history preserves the live probe's newest-first tie breaking.
             matched, _ = min(reversed(candidates), key=lambda pair: pair[1])
             serial = matched["serial"] if len({d["serial"] for d, _, _ in close}) == 1 else 0
-            matches[row["frame"]] = (matched, serial)
+            possible_sources = {(d["epoch"], d["serial"]) for d, _, _ in close}
+            matches[row["frame"]] = (matched, serial, possible_sources)
     return matches
+
+
+def final_input_commit(rows, events):
+    """Bind actual target IO to the editor's applied value and its successful commit."""
+    intent = events["final_pointer_begin"]
+    control = intent.get("control")
+    if (control not in {"lamp_distance", "sun_altitude"}
+            or any(key not in intent for key in ("wanted_mouse_x", "wanted_mouse_y", "control_value"))):
+        raise ValueError("missing final input target evidence")
+    inputs = [r for r in rows if r["event"] == "input_consumed" and r.get("mouse_down")
+              and intent["ms"] < r["ms"] < events["release_begin"]["ms"]
+              and r.get("control") == control
+              and abs(r["mouse_x"] - intent["wanted_mouse_x"]) <= 0.5
+              and abs(r["mouse_y"] - intent["wanted_mouse_y"]) <= 0.5]
+    applied = [(io, r) for io in inputs for r in rows if r["event"] == "editor_state"
+               and r["input_seq"] == io["input_seq"] and r["epoch"] == io["epoch"]
+               and io["ms"] < r["ms"] < events["release_begin"]["ms"]
+               and r["control"] == control and r["dirty"]
+               and r["control_value"] != io["control_value"]
+               and r["control_value"] != intent["control_value"]]
+    if not applied:
+        raise ValueError("missing final input admission and applied control change")
+    io, editor = min(applied, key=lambda pair: pair[1]["ms"])
+    value = editor["control_value"]
+    begin = None
+    for row in rows:
+        if row["event"] == "commit_begin":
+            begin = row
+        elif row["event"] in {"commit_end", "commit_deferred"}:
+            if (row["event"] == "commit_end" and begin is not None and editor["ms"] < begin["ms"] < row["ms"]
+                    and row["epoch"] > begin["epoch"] >= editor["epoch"]
+                    and begin.get("control") == row.get("control") == control
+                    and begin.get("control_value") == row.get("control_value") == value):
+                if (events["final_presented"].get("target_epoch") != row["epoch"]
+                        or any(events[e].get("control") != control or events[e].get("control_value") != value
+                               for e in ("release_return", "final_presented"))):
+                    raise ValueError("final input commit disagrees with released control/epoch")
+                return io, editor, row
+            begin = None
+    raise ValueError("missing successful commit of final input's applied value")
 
 
 def summarize(rows):
@@ -78,6 +124,8 @@ def summarize(rows):
     contexts = [r for r in rows if r["event"] == "context"]
     if len(contexts) != 1 or not contexts[0].get("gl_vendor") or not contexts[0].get("gl_renderer"):
         raise ValueError("missing actual GL context identity")
+    if contexts[0].get("evidence_version") != 2:
+        raise ValueError("incomplete presentation evidence: version 2 input/editor/submission records required")
     renderer = contexts[0]["gl_renderer"].lower()
     if any(name in renderer for name in ("software", "llvmpipe", "softpipe", "gdi generic")):
         raise ValueError("software GL renderer is not native GPU evidence")
@@ -99,6 +147,7 @@ def summarize(rows):
     for r in held:
         frame = draws[r["frame"]]
         if (distance(frame["reference"], frame["drawn"]) > 4
+                or not frame["overridden"] or distance(old_picture, frame["submitted"]) > 4
                 or distance(frame["reference"], r["signature"]) <= 8
                 or distance(old_picture, r["signature"]) > 4):
             raise ValueError("sensitivity pixels do not establish a stale composed canvas")
@@ -129,7 +178,8 @@ def summarize(rows):
     # The test helper may return after composition has already happened. Use recorded pixel
     # identity rather than the time the coroutine armed its waiting predicate.
     scene_epoch = events["input_return"]["target_epoch"]
-    final_epoch = events["release_return"]["target_epoch"]
+    final_io, final_editor, final_commit = final_input_commit(rows, events)
+    final_epoch = final_commit["epoch"]
     if (scene_epoch <= events["input_begin"]["epoch"] or
             final_epoch <= events["final_pointer_begin"]["epoch"] or
             not all(any(c["epoch"] == epoch for c in commits) for epoch in (scene_epoch, final_epoch))):
@@ -151,15 +201,18 @@ def summarize(rows):
     scene = [r for r in desktop if r["phase"] == "scene_change"
              and events["input_begin"]["ms"] <= r["ms"] <= events["scene_presented"]["ms"]
              and is_new(r, scene_epoch, scene_old)]
-    final = [r for r in desktop if events["final_pointer_begin"]["ms"] <= r["ms"] <= events["final_presented"]["ms"]
+    final = [r for r in desktop if final_commit["ms"] <= r["capture_begin_ms"] <= r["ms"] <= events["final_presented"]["ms"]
              and is_new(r, final_epoch, final_old)]
     if not scene or not final:
         raise ValueError("no independently matched changed/final picture")
     delay_epoch = events["delay_input_return"]["target_epoch"]
     hold_until = max(draws[r["frame"]]["hold_until_ms"] for r in held)
+    last_override = max(r["ms"] for r in draws.values() if r["overridden"])
     recovered = [r for r in desktop if r["phase"] == "delayed_scene_change" and not r["holding_old"]
                  and r["capture_begin_ms"] >= hold_until
                  and held[-1]["ms"] < r["ms"] <= events["delay_presented"]["ms"]
+                 and r["frame"] in matches and matches[r["frame"]][0]["ms"] >= hold_until
+                 and matches[r["frame"]][0]["ms"] > last_override
                  and is_new(r, delay_epoch, old_picture)]
     if delay_epoch <= input_epoch or not any(c["epoch"] == delay_epoch for c in commits) or not recovered:
         raise ValueError("missing delayed-target recovery after sensitivity hold")
@@ -176,9 +229,19 @@ def summarize(rows):
                        for c in commits)):
         raise ValueError("missing admitted pressed-and-moving drag input/commit")
     useful = []
+    seen_sources = set()
     for r in steady:
-        if not useful or distance(r["signature"], useful[-1]["signature"]) > 4:
+        source, serial, possible_sources = matches[r["frame"]]
+        identity = (source["epoch"], source["serial"])
+        if not useful:
             useful.append(r)
+        elif (identity not in seen_sources and serial
+              and distance(source["reference"], matches[useful[-1]["frame"]][0]["reference"]) > 8
+              and distance(r["signature"], useful[-1]["signature"]) > 8):
+            useful.append(r)
+        # An ambiguous observation may already contain ANY of its candidate sources.
+        # Later resolving one of those identities cannot establish a new source.
+        seen_sources.update(possible_sources)
     uploads = [r for r in rows if r["event"] == "upload_bench"]
     if len(uploads) != 14 or any(not r["valid"] for r in uploads):
         raise ValueError("incomplete or invalid fenced full-upload experiment")
@@ -197,6 +260,7 @@ def summarize(rows):
     input_ms = text_events[0]["ms"]
     release_ms = release_events[0]["ms"]
     first_draws = [r for r in draws.values() if r["epoch"] == scene_epoch and
+                   not r["overridden"] and distance(r["reference"], r["submitted"]) <= 4 and
                    has_signal(r["reference"]) and has_signal(r["drawn"]) and
                    distance(r["reference"], r["drawn"]) <= 4 and
                    distance(r["reference"], scene_old) > 8 and distance(r["drawn"], scene_old) > 8]
@@ -219,6 +283,8 @@ def summarize(rows):
         "scene_input_to_draw_observed_upper_ms": first_draw["ms"] - input_ms,
         "scene_input_to_swap_return_ms": swaps[0]["swap_return_ms"] - input_ms,
         "release_to_final_observed_upper_ms": max(0, final[0]["ms"] - release_ms),
+        "final_committed_epoch": final_epoch,
+        "final_input_to_commit_ms": final_commit["ms"] - final_io["ms"],
         "final_visible_before_release": final[0]["ms"] < release_ms,
         "commits": per_commit,
         "unobserved_epochs": [c["epoch"] for c in per_commit if c["observed_upper_ms"] is None],
