@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798373801424,
+  "lastUpdate": 1798373803512,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "e70c2ccb55434dc9c48a2465fa1441d3b8cfdf85",
-          "message": "Merge pull request #805 from LoveDaisy/goal/align-lamp-scattering-controls-and-active-layer\n\nAlign Lamp scattering controls and active layer validation",
-          "timestamp": "2026-12-17T20:28:23+08:00",
-          "tree_id": "be13310e9e4a19d7224a830ff0698002a29d28c5",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/e70c2ccb55434dc9c48a2465fa1441d3b8cfdf85"
-        },
-        "date": 1797510676228,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 95.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.7,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.4,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "05009ecd1062739a443c9329e975b4e4256c757e",
           "message": "Merge pull request #806 from LoveDaisy/goal/fix-disappearing-macos-tools-during-cross-displa\n\nFix disappearing macOS tools during cross-display drags",
           "timestamp": "2026-12-18T09:07:31+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bbefd7f0c5ab6f83f96e01c45a769c97b8fb1457",
+          "message": "Merge pull request #910 from LoveDaisy/goal/recover-actual-selected-lamp-ray-geometry-for-in\n\nRecover actual selected Lamp ray geometry for inspection",
+          "timestamp": "2026-12-27T20:12:51+08:00",
+          "tree_id": "e24aab0a51773acf15c6961f6df1fc71ec7e79e1",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/bbefd7f0c5ab6f83f96e01c45a769c97b8fb1457"
+        },
+        "date": 1798373803202,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 79.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95,
             "unit": "%"
           }
         ]
