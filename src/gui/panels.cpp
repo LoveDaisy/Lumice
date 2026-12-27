@@ -983,8 +983,6 @@ void RenderSunControls(GuiState& state) {
                                          "Switch to the retained Lamp scene; Sun geometry and spectrum are kept." } };
   if (auto source = components::DrawCommands("light_source", { sources, 2 })) {
     state.use_lamp = *source == "lamp";
-    if (state.use_lamp)
-      state.workspace.mode = GuiState::WorkspaceMode::kRender;
   }
   if (state.use_lamp) {
     const auto scalar = [&](const char* key) {

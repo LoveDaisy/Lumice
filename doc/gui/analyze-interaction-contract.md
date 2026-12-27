@@ -10,6 +10,17 @@ are not compatibility requirements. This contract is not a verification report.
 The workspace answers one question: which raypaths contribute to this scene or
 selected sky region?
 
+Lamp admits independent CPU discovery over the first scattering layer. The host retains
+an immutable submitted scene/document/request and run identity; the presenter retains
+same-frame literal words alongside physical P/B/D rows. Lamp selection gives nominal
+intrinsic crystal readouts, search, CSV and applicable Exclude. Scene/ROI/symmetry changes
+withdraw that selection. The preview and Inspector rules below apply to Sun: every Lamp
+Inspector/sky-pick entry is refused using both live and captured source identity, including
+a frozen Lamp result after switching to Sun. The Render picture is retained; no Lamp
+selected-path resampling, Sun/near-eye overlay or finite Outline is implied. See
+[Lamp discovery](../user-manual/06-raypath-analysis.md#lamp-discovery) for direct-signal
+coverage and uncertainty limits.
+
 - The scene crystal list shares the Render document model; it is not a second
   editable scene. Scene changes and Exclude write through the document owner.
 - Analyze Run/Stop is explicit. Run Analyze requires a clean completed, stopped or

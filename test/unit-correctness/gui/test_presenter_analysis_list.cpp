@@ -528,5 +528,93 @@ TEST(PresenterAnalysisList, ExpansionFailureFallsBackToLiteralAndDanglingSlotsAr
   EXPECT_EQ(document.layers[1][0].filter_slot, 99);
 }
 
+TEST(PresenterAnalysisList, LampIdentityChangesWithdrawSelectionAndRejectRetiredCompletions) {
+  AnalysisList list;
+  list.BeginCapture(true, 20);
+  EXPECT_FALSE(list.Adopt(Payload(20, { 4 })));
+  ASSERT_TRUE(list.Adopt(Payload(21, { 4 })));
+  ASSERT_TRUE(list.ApplyRead(list.Payload()));
+  EXPECT_FALSE(list.Selection());
+  list.Select("1-2");
+  list.SetRegion(AnalysisRegion::kWholeSky);
+  EXPECT_FALSE(list.Selection());
+  list.Select("1-2");
+  list.SetConeCenter({ 0, 0, 1 }, true);
+  EXPECT_FALSE(list.Selection());
+  list.Select("1-2");
+  list.SetDisplayRadius(3);
+  EXPECT_FALSE(list.Selection());
+  list.Select("1-2");
+  list.SetReadSymmetry(0);
+  EXPECT_FALSE(list.Selection());
+  EXPECT_FALSE(list.RefreshEntries(nullptr));
+  EXPECT_EQ(list.Payload()->entries_symmetry, 7);
+  list.Select("1-2");
+  auto changed = Payload(21, { 4 });
+  changed->entries_symmetry = 0;
+  ASSERT_TRUE(list.ApplyRead(changed));
+  EXPECT_FALSE(list.Selection());
+  list.Select("1-2");
+  ASSERT_TRUE(list.ApplyRead(Payload(22, { 4 })));
+  EXPECT_FALSE(list.Selection());
+  list.Select("1-2");
+  ASSERT_TRUE(list.ApplyRead(Payload(22, {})));
+  EXPECT_FALSE(list.Selection());
+  EXPECT_FALSE(list.ApplyRead(Payload(20, { 8 })));
+}
+
+TEST(PresenterAnalysisList, LampOutFilterReceivesEveryPhysicalMemberWithoutChangingItsSymmetry) {
+  AnalysisList list;
+  list.BeginCapture(true);
+  ASSERT_TRUE(list.Adopt(ExcludePayload(7)));
+  list.Select("1-2");
+  auto document = Document();
+  document.filters = { { "literal out", 1, 0, { "1-3" } } };
+  document.layers[0][1].filter_slot = 0;
+  document.layers[1][0].filter_slot = 0;
+  ASSERT_TRUE(list.Exclude(document));
+  // P generates the six directed 60-degree refractions; D supplies their
+  // reflected orbit. B adds no new words to this prism-only face sequence.
+  // All twelve must be written literally, not just the displayed 3-5.
+  const std::vector<std::string> expected{ "1-3", "3-5", "4-6", "5-7", "6-8", "7-3", "8-4",
+                                           "5-3", "6-4", "7-5", "8-6", "3-7", "4-8" };
+  auto actual = document.filters[0].rows;
+  auto sorted_expected = expected;
+  std::sort(actual.begin(), actual.end());
+  std::sort(sorted_expected.begin(), sorted_expected.end());
+  EXPECT_EQ(actual, sorted_expected);
+  EXPECT_EQ(document.filters[0].symmetry, 0);
+  ASSERT_TRUE(list.Exclude(document));
+  EXPECT_EQ(document.filters[0].rows.size(), expected.size());
+}
+
+TEST(PresenterAnalysisList, LampAsymmetricPyramidNeverSubstitutesALabelOrbitForItsPhysicalClass) {
+  AnalysisList list;
+  list.BeginCapture(true);
+  ASSERT_TRUE(list.Adopt(ExcludePayload(3)));
+  list.Select("1-2");
+  auto document = Document();
+  auto& crystal = document.crystals[0];
+  crystal = Prism(true);
+  crystal.type = 1;
+  crystal.prism_h.center = 1;
+  crystal.upper_h.center = 0.7f;
+  crystal.lower_h.center = 0.2f;
+  crystal.upper_wedge_angle = 28;
+  crystal.lower_wedge_angle = 35;
+  for (int i = 0; i < 6; ++i) {
+    crystal.face_distance[i].center = 1 + 0.1f * i;
+  }
+  ASSERT_TRUE(list.Exclude(document));
+  ASSERT_EQ(document.filters.size(), 1u);
+  EXPECT_EQ(document.filters[0].symmetry, 0);
+  EXPECT_EQ(document.filters[0].rows, (std::vector<std::string>{ "3-5" }));
+  document.filters[0].symmetry = 1;
+  const auto before = document.filters[0].rows;
+  EXPECT_EQ(list.ExcludeEligibility(document), AnalysisExcludeEligibility::kFilterClassMismatch);
+  EXPECT_FALSE(list.Exclude(document));
+  EXPECT_EQ(document.filters[0].rows, before);
+}
+
 }  // namespace
 }  // namespace lumice::presenter

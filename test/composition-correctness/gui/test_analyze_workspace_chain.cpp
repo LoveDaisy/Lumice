@@ -146,9 +146,9 @@ TEST_F(AnalyzeWorkspaceChain, InspectorInputResolvesFrozenCoreIdAndNominalShapeN
   const auto nominal = state.crystals[2];
   ASSERT_TRUE(Capture(state));
   state.analysis.list.Select("C0:3-5");
-  ASSERT_EQ(state.analysis.frozen_core_to_pool.at(0), 2);
-  ASSERT_EQ(state.analysis.frozen_core_to_pool.at(1), 1);
-  EXPECT_EQ(state.analysis.frozen_core_to_pool.size(), 2u);
+  ASSERT_EQ(state.analysis.capture->core_to_pool.at(0), 2);
+  ASSERT_EQ(state.analysis.capture->core_to_pool.at(1), 1);
+  EXPECT_EQ(state.analysis.capture->core_to_pool.size(), 2u);
 
   // Mutating/replacing the document after a result must not silently inspect
   // a different crystal with the same current slot number.
@@ -339,15 +339,17 @@ TEST_F(AnalyzeWorkspaceChain, InvalidCaptureMappingRefusesRatherThanFallingBackT
   ASSERT_TRUE(Capture(state));
   state.analysis.list.Select("C0:3-5");
   std::string reason;
-  state.analysis.frozen_core_to_pool.erase(0);
+  auto invalid = std::make_shared<gui::GuiState::RaypathAnalysisSession::Capture>(*state.analysis.capture);
+  state.analysis.capture = invalid;
+  invalid->core_to_pool.erase(0);
   EXPECT_FALSE(gui::AnalysisInspectorInput(state, reason));
   EXPECT_NE(reason.find("captured crystal"), std::string::npos);
   EXPECT_FALSE(gui::OpenAnalysisInspector(state));
   EXPECT_FALSE(state.analysis.inspector_open);
   const auto revision = gui::WorkspaceInspector().Revision();
-  state.analysis.frozen_core_to_pool[0] = -1;
+  invalid->core_to_pool[0] = -1;
   EXPECT_FALSE(gui::AnalysisInspectorInput(state, reason));
-  state.analysis.frozen_core_to_pool[0] = 99;
+  invalid->core_to_pool[0] = 99;
   EXPECT_FALSE(gui::AnalysisInspectorInput(state, reason));
   EXPECT_FALSE(gui::OpenAnalysisInspector(state));
   EXPECT_EQ(gui::WorkspaceInspector().Revision(), revision);
@@ -526,6 +528,49 @@ TEST_F(AnalyzeWorkspaceChain, ExcludeAppendsWithoutNarrowingTheTargetsExistingMa
   ASSERT_EQ(state.filters[0].param.size(), 2u);
   EXPECT_EQ(state.filters[0].param[0].factors.size(), 1u);
   EXPECT_FALSE(state.filters[0].param[1].factors.empty());
+}
+
+TEST_F(AnalyzeWorkspaceChain, LampExcludePreservesInactiveLinkedPairsOnReturnToSun) {
+  auto state = Scene();
+  state.use_lamp = true;
+  state.layers[1].entries[0].enabled = false;
+  state.filters = { Filter("Inactive In", 0, { "1-2" }), Filter("Inactive Out", 1, { "1-3" }) };
+  state.layers[1].entries.push_back(gui::EntryCard{ 2 });
+  state.layers[1].entries.back().filter_id = 0;
+  state.layers[1].entries.push_back(gui::EntryCard{ 1 });
+  state.layers[1].entries.back().filter_id = 1;
+  const auto inactive_in = state.filters[0];
+  const auto inactive_out = state.filters[1];
+  const auto layers = state.layers;
+  const auto linked_count = [&] {
+    int count = 0;
+    for (const auto& layer : state.layers) {
+      for (const auto& entry : layer.entries) {
+        if (entry.crystal_id == 2 && entry.filter_id == state.layers[0].entries[0].filter_id) {
+          ++count;
+        }
+      }
+    }
+    return count;
+  };
+  ASSERT_EQ(linked_count(), 2);
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  ASSERT_TRUE(gui::ExcludeAnalysisSelection(state));
+  ASSERT_EQ(state.filters.size(), 3u);
+  EXPECT_EQ(state.layers[0].entries[0].filter_id, 2);
+  EXPECT_EQ(state.layers[1].entries[0].filter_id, 2);
+  EXPECT_EQ(linked_count(), 2);
+  EXPECT_EQ(state.filters[0], inactive_in);
+  EXPECT_EQ(state.filters[1], inactive_out);
+  EXPECT_EQ(state.layers[1].entries[1], layers[1].entries[1]);
+  EXPECT_EQ(state.layers[1].entries[2], layers[1].entries[2]);
+  EXPECT_FALSE(state.layers[0].entries[1].filter_id);
+  EXPECT_FALSE(state.layers[1].entries[0].enabled);
+  state.use_lamp = false;
+  EXPECT_EQ(linked_count(), 2);
+  EXPECT_EQ(state.layers[1].entries[0].filter_id, state.layers[0].entries[0].filter_id);
+  EXPECT_FALSE(ExportedJson(state).empty());
 }
 
 TEST_F(AnalyzeWorkspaceChain, ExcludeTouchesAllReferencesToMappedCrystalAndProducesParsedSerializableRows) {
@@ -886,3 +931,92 @@ TEST_F(AnalyzeWorkspaceChain, SameGenerationRereadPreservesLiteralSelectionButNe
   EXPECT_TRUE(state.filters.empty());
 }
 }  // namespace
+
+TEST_F(AnalyzeWorkspaceChain, LampCaptureRetainsSubmittedValuesAndNeverSuppliesASunInspector) {
+  auto state = Scene();
+  state.use_lamp = true;
+  state.lamp.distance = 31;
+  state.lamp.altitude = 17;
+  state.lamp.radius = 0.42f;
+  state.lamp.eye_height = 2.1f;
+  state.lamp.range = 180;
+  state.lamp.has_z_min = state.lamp.has_z_max = true;
+  state.lamp.z_min = -2.1f;
+  state.lamp.z_max = 26;
+  state.lamp.extinction_per_km = 0.7f;
+  state.lamp.beam_enabled = true;
+  state.lamp.beam_half_angle = 33;
+  state.lamp.beam_tilt = 14;
+  state.lamp.beam_azimuth = -8;
+  state.lamp.spectrum_index = gui::kCustomSpectrumIndex;
+  state.lamp.custom_spectrum = { { 450, 0.25f }, { 600, 0.75f } };
+  state.filters = { Filter("Captured Out", 1, { "3-5" }) };
+  state.layers[0].entries[0].filter_id = 0;
+  state.layers[0].entries[0].proportion = 31;
+  state.layers[0].entries[1].proportion = 69;
+  const auto expected = state.lamp;
+  auto submitted = gui::BuildScene(state, gui::SceneIntent::kSimCommit);
+  ASSERT_TRUE(submitted);
+  const auto* submitted_address = submitted.get();
+  const auto request = state.analysis.list.BuildRequest();
+  gui::CaptureAnalysisScene(state, request, std::move(submitted), 73, 10);
+  const auto capture = state.analysis.capture;
+  ASSERT_TRUE(capture);
+  EXPECT_EQ(capture->submitted_scene.get(), submitted_address);
+  EXPECT_EQ(capture->epoch, 73u);
+  EXPECT_EQ(capture->document.lamp, expected);
+  LUMICE_LightGeometry geometry{};
+  ASSERT_EQ(LUMICE_SceneGetLightGeometry(capture->submitted_scene.get(), &geometry), LUMICE_OK);
+  EXPECT_EQ(geometry.type, LUMICE_LIGHT_LAMP);
+  EXPECT_FLOAT_EQ(geometry.u.lamp.radius, 0.42f);
+  EXPECT_FLOAT_EQ(geometry.u.lamp.distance, 31);
+  EXPECT_FLOAT_EQ(geometry.u.lamp.altitude, 17);
+  EXPECT_EQ(geometry.u.lamp.beam.enabled, 1);
+  EXPECT_FLOAT_EQ(geometry.u.lamp.beam.half_angle, 33);
+  EXPECT_FLOAT_EQ(geometry.u.lamp.beam.tilt, 14);
+  EXPECT_FLOAT_EQ(geometry.u.lamp.beam.azimuth, -8);
+  EXPECT_FLOAT_EQ(geometry.u.lamp.medium.range, 180);
+  EXPECT_FLOAT_EQ(geometry.u.lamp.medium.extinction, 0.0007f);
+  EXPECT_FLOAT_EQ(geometry.u.lamp.medium.z_min, -2.1f);
+  EXPECT_FLOAT_EQ(geometry.u.lamp.medium.z_max, 26);
+  EXPECT_EQ(capture->document.layers, state.layers);
+  EXPECT_EQ(capture->document.filters, state.filters);
+  size_t length = 0;
+  ASSERT_EQ(LUMICE_SceneToJson(capture->submitted_scene.get(), nullptr, 0, &length), LUMICE_OK);
+  std::vector<char> json_text(length + 1);
+  ASSERT_EQ(LUMICE_SceneToJson(capture->submitted_scene.get(), json_text.data(), json_text.size(), &length), LUMICE_OK);
+  const auto submitted_json = nlohmann::json::parse(json_text.data());
+  EXPECT_EQ(submitted_json["scene"]["light_source"]["spectrum"].size(), 2u);
+  EXPECT_EQ(submitted_json["scene"]["light_source"]["spectrum"][0]["wavelength"], 450);
+  EXPECT_EQ(submitted_json["scene"]["light_source"]["spectrum"][1]["weight"], 0.75);
+  EXPECT_EQ(submitted_json["scene"]["scattering"][0]["entries"].size(), 2u);
+  EXPECT_EQ(submitted_json["scene"]["scattering"][0]["entries"][0]["proportion"], 31);
+  EXPECT_EQ(submitted_json["scene"]["scattering"][0]["entries"][1]["proportion"], 69);
+  EXPECT_EQ(submitted_json["filter"].size(), 1u);
+  EXPECT_EQ(capture->request.ray_num, request.ray_num);
+  EXPECT_EQ(capture->request.roi_mode, request.roi_mode);
+  EXPECT_EQ(capture->request.cone_ring_count, request.cone_ring_count);
+  auto late = Result();
+  late->info.snapshot_generation = 10;
+  EXPECT_FALSE(gui::AdoptAnalysisSnapshot(state, late));
+  auto current = Result();
+  current->info.snapshot_generation = 11;
+  ASSERT_TRUE(gui::AdoptAnalysisSnapshot(state, current));
+  ASSERT_TRUE(state.analysis.list.ApplyRead(state.analysis.list.Payload()));
+  EXPECT_FALSE(state.analysis.list.Selection());
+  state.analysis.list.Select("C0:3-5");
+  const auto summary = gui::AnalysisSelectionSummary(state);
+  EXPECT_NE(summary.find("Wedge"), std::string::npos);
+  EXPECT_NE(summary.find("physical members"), std::string::npos);
+  std::string reason;
+  EXPECT_FALSE(gui::AnalysisInspectorInput(state, reason));
+  EXPECT_FALSE(gui::OpenAnalysisInspector(state));
+  state.use_lamp = false;
+  state.lamp = {};
+  state.layers.clear();
+  EXPECT_EQ(capture->document.lamp, expected);
+  EXPECT_FALSE(capture->document.layers.empty());
+  EXPECT_FALSE(gui::AnalysisInspectorInput(state, reason)) << "frozen Lamp cannot turn into Sun";
+  EXPECT_EQ(gui::AnalysisSelectionSummary(state), summary);
+  EXPECT_NE(state.analysis.list.Csv("t").find("not Render-equivalent"), std::string::npos);
+}

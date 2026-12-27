@@ -206,14 +206,7 @@ void EntryEditorPresenter::SetFilter(FilterConfig filter) {
     document_.filters[*entry->filter_id] = std::move(filter);
   } else {
     const auto id = static_cast<int>(document_.filters.Insert(std::move(filter)).value);
-    const auto crystal_id = entry->crystal_id;
-    for (auto& layer : document_.layers) {
-      for (auto& other : layer.entries) {
-        if (other.crystal_id == crystal_id && !other.filter_id) {
-          other.filter_id = id;
-        }
-      }
-    }
+    document_.AssignLinkedFilter(entry->crystal_id, std::nullopt, id);
   }
 }
 void EntryEditorPresenter::RemoveFilter() {

@@ -1,5 +1,10 @@
 # Path Inspector module
 
+Lamp scenes use [frozen MC discovery](../user-manual/06-raypath-analysis.md#lamp-discovery).
+Path Inspector, its Sun-derived picks and overlays are unavailable for both live Lamp
+scenes and frozen Lamp results, including after switching the editor back to Sun.
+
+
 The Inspector shares the Analyze workspace's selected literal-path runtime.
 Selecting a single-crystal AnalysisList row previews it on the main picture;
 **Inspect Path** or a double-click opens/focuses the diagnostic window without

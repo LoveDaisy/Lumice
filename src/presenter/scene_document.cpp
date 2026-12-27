@@ -99,6 +99,16 @@ bool EditLampCoordinate(LampConfig& lamp, LampCoordinate coordinate, double valu
   return true;
 }
 
+void SceneDocument::AssignLinkedFilter(int crystal_id, std::optional<int> previous, std::optional<int> next) {
+  for (auto& layer : layers) {
+    for (auto& entry : layer.entries) {
+      if (entry.crystal_id == crystal_id && entry.filter_id == previous) {
+        entry.filter_id = next;
+      }
+    }
+  }
+}
+
 void SceneDocument::EnsureEntityIds() {
   for (const auto& layer : layers) {
     next_layer_id = std::max(next_layer_id, layer.id.value + 1);
