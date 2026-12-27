@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798361289074,
+  "lastUpdate": 1798361291849,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "20dcbdef12b7ca3b3867af6d686cc3dc6afb7e4b",
-          "message": "Merge pull request #796 from LoveDaisy/goal/unify-lamp-orbit-and-compass-with-inspector\n\nUnify Lamp orbit and compass with Inspector",
-          "timestamp": "2026-12-17T01:04:20+08:00",
-          "tree_id": "e095261ff07250accb657596be2986a8c3d784ce",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/20dcbdef12b7ca3b3867af6d686cc3dc6afb7e4b"
-        },
-        "date": 1797440878380,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 82.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 92.7,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "ffcc7ccd7f628cee40e44bf51cd47a48b956fa06",
           "message": "Merge pull request #797 from LoveDaisy/goal/add-perspective-viewing-to-the-lamp-scene-editor\n\nAdd perspective viewing to the Lamp Scene editor",
           "timestamp": "2026-12-17T03:29:17+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.4,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "00086e017706d3ee75d47bfaebdc822d18b07d0c",
+          "message": "Merge pull request #905 from LoveDaisy/goal/trace-sun-entry-and-exit-grazing-limits\n\nTrace Sun entry and exit grazing limits",
+          "timestamp": "2026-12-27T16:41:38+08:00",
+          "tree_id": "096ac0d5b730e5b2209884bab39825480aa88267",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/00086e017706d3ee75d47bfaebdc822d18b07d0c"
+        },
+        "date": 1798361290981,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 93.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.2,
             "unit": "%"
           }
         ]
