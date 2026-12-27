@@ -19,7 +19,6 @@
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <string>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -31,6 +30,7 @@
 #include "gui/panels.hpp"  // MoveEntryWithinLayer
 #include "gui/preview_renderer.hpp"
 #include "gui/raypath_segments.hpp"
+#include "support/gui/gui_test_harness.hpp"
 #include "support/scene_json_helpers.hpp"
 
 namespace lumice::gui {
@@ -1184,16 +1184,41 @@ TEST(DocumentRoundtripChain, AMalformedSummandRowIsRejectedRatherThanReinterpret
 // the row text directly: that is what a file written by a pre-gate build of this GUI holds, and the
 // editor will not produce one.
 struct RoundtripTempFile {
-  std::filesystem::path path;
+  // Atomically reserve a directory so concurrent processes cannot delete each other's fixtures.
+  lumice::test::TempDir directory;
+  const std::filesystem::path path;
 
-  explicit RoundtripTempFile(std::filesystem::path p) : path(std::move(p)) {}
+  explicit RoundtripTempFile(const char* filename) : path(directory.Path() / filename) {}
   RoundtripTempFile(const RoundtripTempFile&) = delete;
   RoundtripTempFile& operator=(const RoundtripTempFile&) = delete;
-  ~RoundtripTempFile() {
-    std::error_code ec;
-    std::filesystem::remove(path, ec);
-  }
 };
+
+TEST(DocumentRoundtripChain, TemporaryFilesKeepIndependentOwnershipAndCleanUp) {
+  std::filesystem::path outer_directory;
+  {
+    const RoundtripTempFile outer{ "same-name.lmc" };
+    outer_directory = outer.path.parent_path();
+    {
+      std::ofstream out(outer.path);
+      ASSERT_TRUE(out);
+      out << "outer fixture";
+    }
+    std::filesystem::path inner_directory;
+    {
+      const RoundtripTempFile inner{ "same-name.lmc" };
+      inner_directory = inner.path.parent_path();
+      ASSERT_NE(outer_directory, inner_directory);
+      std::ofstream out(inner.path);
+      ASSERT_TRUE(out);
+      out << "inner fixture";
+    }
+    EXPECT_FALSE(std::filesystem::exists(inner_directory));
+    std::ifstream in(outer.path);
+    const std::string contents((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(contents, "outer fixture");
+  }
+  EXPECT_FALSE(std::filesystem::exists(outer_directory));
+}
 
 // A document whose one filter carries `rows`, written to disk as a .lmc. Rows go in verbatim
 // (SerializeFilterForGui writes SummandText::text as-is), so a row the gate will refuse can be
@@ -1218,7 +1243,7 @@ void SaveDocumentWithSummandRows(const std::filesystem::path& path, const std::v
 }
 
 TEST(DocumentRoundtripChain, ADroppedSummandRowIsAnnouncedWhenTheDocumentIsOpened) {
-  const RoundtripTempFile bad{ std::filesystem::temp_directory_path() / "lumice_roundtrip_bad_summand.lmc" };
+  const RoundtripTempFile bad{ "lumice_roundtrip_bad_summand.lmc" };
   ASSERT_NO_FATAL_FAILURE(SaveDocumentWithSummandRows(bad.path, { "3--5", "1-3" }));
 
   ClearLoadNotice();
@@ -1246,7 +1271,7 @@ TEST(DocumentRoundtripChain, ACleanDocumentDoesNotInheritAnEarlierReadsDroppedRo
   ASSERT_TRUE(scratch.filters.empty() || scratch.filters.at(0).param.empty())
       << "premise: the seeding read dropped a row, i.e. left a count behind";
 
-  const RoundtripTempFile good{ std::filesystem::temp_directory_path() / "lumice_roundtrip_good_summand.lmc" };
+  const RoundtripTempFile good{ "lumice_roundtrip_good_summand.lmc" };
   ASSERT_NO_FATAL_FAILURE(SaveDocumentWithSummandRows(good.path, { "3-5" }));
 
   ClearLoadNotice();
@@ -1846,7 +1871,7 @@ TEST(DocumentRoundtripChain, LampExtinctionNewSeedAndPhysicalImportDefaultsHaveS
 }
 
 TEST(DocumentRoundtripChain, LampReachAdviceKeepsOpenedUserFilesAndCommittedUnits) {
-  const RoundtripTempFile file{ std::filesystem::temp_directory_path() / "lumice_lamp_reach_user.json" };
+  const RoundtripTempFile file{ "lumice_lamp_reach_user.json" };
   for (float extinction : { 0.0f, 0.001f, 1e-9f }) {
     auto input = nlohmann::json::parse(kLampImport);
     auto& light = input["scene"]["light_source"];
@@ -1898,7 +1923,7 @@ TEST(DocumentRoundtripChain, LampDormantLayerSurvivesImportProjectAndPhysicalJso
   input["scene"]["scattering"][1]["entries"][0]["filter"] = 3;
   GuiState imported;
   ASSERT_TRUE(DeserializeFromJson(input.dump(), imported));
-  const RoundtripTempFile file{ std::filesystem::temp_directory_path() / "lumice_lamp_dormant_roundtrip.lmc" };
+  const RoundtripTempFile file{ "lumice_lamp_dormant_roundtrip.lmc" };
   ASSERT_TRUE(SaveLmcFile(file.path, imported, g_preview, false));
   GuiState project;
   LmcTexture texture;
