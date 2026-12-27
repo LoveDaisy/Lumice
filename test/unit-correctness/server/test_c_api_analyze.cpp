@@ -2036,6 +2036,91 @@ TEST(AnalyzeCapi, LampRefinementAndDegeneratePlacementRegressions) {
   EXPECT_EQ(entries, 2);
 }
 
+TEST(AnalyzeCapi, LampRotatedAxialLowitzSlabsKeepEveryPoseAndPlacementValid) {
+  // Side normals use sqrt(3)/2; Lowitz uses sin/cos of the pinned roll.
+  // Their independently rounded components must still describe the same axis.
+  for (int face : { 4, 5 }) {
+    auto path = MakePath({ 1, face, 2 });
+    const double sign = face == 4 ? 1 : -1;
+    const double axis[]{ sign * .5, std::sqrt(3.) / 2, 0 };
+    const auto m = BoundaryManifold(4, sign * kPi / 6);
+    for (double altitude : { .2, -.2 }) {
+      const double lamp[]{ std::cos(altitude), 0, std::sin(altitude) };
+      for (int budget : { 85000, 150000, 4000000 }) {
+        LUMICE_AnalyzeLampOptions options{};
+        EXPECT_EQ(LUMICE_AnalyzeLampDefaults(&options), LUMICE_OK);
+        options.max_evaluations = budget;
+        LUMICE_AnalyzeResult* raw = nullptr;
+        EXPECT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), lamp, &m, &options, nullptr, &raw), LUMICE_OK);
+        Result result(raw);
+        LUMICE_AnalyzeLampOutline info{};
+        EXPECT_EQ(LUMICE_AnalyzeGetLampOutline(raw, &info), LUMICE_OK);
+        EXPECT_LE(info.evaluations, budget);
+        EXPECT_TRUE(info.status == LUMICE_ANALYZE_BOUNDARY_SAMPLED || info.status == LUMICE_ANALYZE_BOUNDARY_BUDGET);
+        if (budget == 85000) {
+          EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_BUDGET);
+          EXPECT_EQ(info.evaluations, budget);
+        }
+        if (budget == 4000000) {
+          EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+          EXPECT_GT(info.unresolved, 0);
+        }
+        int nodes = 0, tir_lines = 0;
+        double pose_error = 0, closure_error = 0, orthogonal_error = 0, optical_error = 0;
+        for (int i = 0; i < info.line_count; ++i) {
+          LUMICE_AnalyzeLampLine line{};
+          EXPECT_EQ(LUMICE_AnalyzeGetLampLine(raw, i, &line), LUMICE_OK);
+          tir_lines += line.kind == LUMICE_ANALYZE_LAMP_INTERNAL_TIR;
+          for (int k = 0; k < line.node_count; ++k) {
+            const auto& n = line.nodes[k];
+            pose_error = std::max(pose_error, std::fabs(lumice::analytic::so3::Dot3(axis, n.pose + 6)));
+            // The basal entry/exit Snell pair cancels around the side reflection:
+            // v=(I-2*axis*axis^T)u. This oracle uses no path evaluator.
+            const double axial = lumice::analytic::so3::Dot3(axis, n.u);
+            double v[3];
+            for (int j = 0; j < 3; ++j) {
+              v[j] = n.u[j] - 2 * axial * axis[j];
+            }
+            double incident[3], position[3], displacement[3];
+            for (int row = 0; row < 3; ++row) {
+              optical_error =
+                  std::max(optical_error, std::fabs(lumice::analytic::so3::Dot3(n.pose + 3 * row, v) - n.sky[row]));
+              incident[row] = lumice::analytic::so3::Dot3(n.pose + 3 * row, n.u);
+              position[row] = n.distance * n.sky[row];
+              displacement[row] = lamp[row] - position[row];
+              for (int col = 0; col < 3; ++col) {
+                const double dot = lumice::analytic::so3::Dot3(n.pose + 3 * row, n.pose + 3 * col);
+                orthogonal_error = std::max(orthogonal_error, std::fabs(dot - (row == col ? 1. : 0.)));
+              }
+            }
+            const double distance = lumice::analytic::so3::Norm3(displacement);
+            EXPECT_TRUE(std::isfinite(distance));
+            double residual[3];
+            for (int j = 0; j < 3; ++j) {
+              residual[j] = position[j] + distance * incident[j] - lamp[j];
+            }
+            closure_error = std::max(closure_error, lumice::analytic::so3::Norm3(residual));
+            EXPECT_GT(n.distance, 0);
+            EXPECT_LT(n.distance, info.max_distance_ratio);
+            ++nodes;
+          }
+        }
+        std::printf(
+            "LAMP_ROTATED_AXIAL face=%d altitude=%.17g budget=%d status=%d evaluations=%d lines=%d "
+            "nodes=%d tir=%d pose_error=%.17g closure_error=%.17g orthogonal_error=%.17g optical_error=%.17g\n",
+            face, altitude, budget, info.status, info.evaluations, info.line_count, nodes, tir_lines, pose_error,
+            closure_error, orthogonal_error, optical_error);
+        EXPECT_EQ(tir_lines, 0);
+        EXPECT_GT(nodes, 100);
+        EXPECT_LT(pose_error, 2e-12);
+        EXPECT_LT(orthogonal_error, 2e-12);
+        EXPECT_LT(optical_error, 2e-12);
+        EXPECT_LT(closure_error, 2e-10);
+      }
+    }
+  }
+}
+
 TEST(AnalyzeCapi, LampTinySignedHeightIsContinuousWithoutRepeatedPhysicalNodes) {
   auto path = MakePath();
   const auto m = BoundaryManifold();

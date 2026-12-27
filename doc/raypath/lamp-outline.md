@@ -30,6 +30,8 @@ B=sz−h²c, C=s²−h². Its discriminant is evaluated as
 `h² [s²+z²−2szc−h²(1−c²)]`, avoiding cancellation of two nearly equal
 squares. Its square root is factored as |h| times the square root of the bracket,
 so squaring a tiny nonzero lamp height does not erase root multiplicity.
+When s=0, the product-of-roots branch evaluates `-h*(h/q)` instead of
+forming `-h*h/q`, retaining representable roots even if h squared underflows.
 The unsquared equation rejects roots with the wrong height sign. For quadratic
 slots k=(-B +/- sqrt(discriminant))/A, the height sign is evaluated from
 `[|h|(zc-s) +/- z sqrt(s²+z²-2szc-h²(1-c²))]/A` before rounding k;
@@ -195,7 +197,10 @@ its transverse vertical perpendicular to u's transverse part: K is parallel
 to that part and projecting K cross (M tangent) transverse to a preserves
 this perpendicularity. Therefore s=cosine*(a.u) and z=-s, without cancellation
 of two order-one transverse products. Envelope placement uses these identities
-only on this exact axis match, never for corners or approximate axis matches.
+only when the slab's eigenaxis residual is within its float64 arithmetic bound,
+never for corners or resolved nonaxial matches. The same `SlabAxis` predicate
+is used for the fold degeneracy, reflection identity and TIR degeneracy;
+independently rounded side normals and Lowitz axes need not compare bitwise equal.
 For h=0 and nonzero s the unique physical root is k=1 for either sign of s;
 for s=0 the distance equation is a continuum. Both FMA paths now evaluate the
 same small product, rather than independent noisy transverse dot products.
@@ -210,10 +215,12 @@ K cross (M tangent) is parallel to n. Projecting this vector transverse to the
 spin axis is identically zero. No isolated envelope vertical can be selected by
 normalizing it. This TIR critical set is counted as unresolved and omitted from
 isolated-line output, just as the non-isolated slab fold is. It is not reported
-as physically absent or globally complete. Admission uses exact axis equality
-and exact perpendicularity, not sampled values or a tuned epsilon. For the basal
-axis and side-face entry these tests contain only zeros and unit components on
-both FMA paths; no roundoff-dependent residual is used as a direction.
+as physically absent or globally complete. Admission uses the shared slab
+eigenaxis error bound and exact entry-normal perpendicularity. A remaining
+envelope projection must exceed `64*epsilon*|K|*|M tangent|` before normalization
+(use `|K|` for a fold). Smaller unresolved projections are omitted and counted.
+Resolved transverse directions are formed with a double cross product to preserve
+the pose law even near the projection's noise floor.
 
 ## Ownership of continuation intervals
 

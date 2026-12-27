@@ -448,16 +448,9 @@ class Outline {
   double Coordinate(int i) const { return kLatticeEdge * (2.0 * i / (options_.grid_n - 1) - 1); }
 
   bool AxialReflection() const {
-    if (!exact_slab_ || last_ != 2 || !law_.spins) {
-      return false;
-    }
-    const double* normal = normals_.normal[slots_[1]];
-    bool same = true, opposite = true;
-    for (int i = 0; i < 3; ++i) {
-      same = same && law_.axis[i] == normal[i];
-      opposite = opposite && law_.axis[i] == -normal[i];
-    }
-    return same || opposite;
+    // The face normal and manifold axis can be independently rounded versions
+    // of the same symmetry axis. Use the slab's eigenaxis predicate throughout.
+    return exact_slab_ && last_ == 2 && law_.spins && SlabAxis(law_.axis);
   }
 
   bool SlabAxis(const double axis[3]) const {
@@ -691,18 +684,28 @@ class Outline {
       return side == 0;
     }
     double across[3];
+    double scale = Norm3(n.at.fold);
     if (f.kind == LampLineKind::kFold) {
       Cross3(law_.axis, n.at.fold, across);
     } else {
       double run[3];
       Turn(n.at, n.along, run);
+      scale *= Norm3(run);
       Cross3(n.at.fold, run, across);
-      if (!(Norm3(across) > 1e-13 * Norm3(n.at.fold) * Norm3(run))) {
+      if (!(Norm3(across) > 1e-13 * scale)) {
+        ++output_.unresolved;
         return false;
       }
     }
-    const double length = Tangential(law_.axis, across);
-    if (!(length > 0) || !std::isfinite(length)) {
+    // A projection at its arithmetic noise floor does not determine a vertical.
+    // Double cross also keeps any resolved direction transverse to the axis;
+    // subtracting its axial component can leave a residual parallel to the axis.
+    double transverse[3];
+    Cross3(law_.axis, across, transverse);
+    Cross3(transverse, law_.axis, across);
+    const double length = Norm3(across);
+    if (!(length > 64 * std::numeric_limits<double>::epsilon() * scale) || !std::isfinite(length)) {
+      ++output_.unresolved;
       return false;
     }
     const double sine = law_.sine * (side == 0 ? 1 : -1);
@@ -961,7 +964,9 @@ lamp_detail::DistanceRoots lamp_detail::SolveDistance(double s, double z, double
     if (radical == 0) {
       add(-b / a, center / a);
     } else {
-      const long double first = q / a, second = d / q;
+      // For zero entry height, d=-h^2 can underflow even when its root is
+      // representable. Divide one height factor first (long double may be double).
+      const long double first = q / a, second = sh == 0 ? -h * (h / q) : d / q;
       // Fixed algebraic +/- identities across the contour; never merge in sky.
       if (b >= 0) {
         add(first, minus_sign);
