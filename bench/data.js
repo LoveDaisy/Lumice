@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798377126947,
+  "lastUpdate": 1798377128981,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "8aeeafacd6a24af5410999735e424f091c6a5d66",
-          "message": "Merge pull request #807 from LoveDaisy/goal/document-street-lamps-in-the-user-manual\n\nDocument street lamps in the user manual",
-          "timestamp": "2026-12-18T10:35:28+08:00",
-          "tree_id": "5bcff77e41179160f4777dac12051a9b4431fed5",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/8aeeafacd6a24af5410999735e424f091c6a5d66"
-        },
-        "date": 1797561922493,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 87.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.6,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 91.9,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "d6b515ccc5a9c69ad0ce84ae32b347222d76fcf2",
           "message": "Merge pull request #808 from LoveDaisy/goal/reconcile-user-docs-with-the-shipped-gui\n\nReconcile user docs with the shipped GUI",
           "timestamp": "2026-12-18T11:00:00+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d0c1168801db64ad3cbf7836751fac98be60ae23",
+          "message": "Merge pull request #916 from LoveDaisy/goal/show-read-only-sun-grazing-overlays\n\nShow read-only Sun grazing overlays",
+          "timestamp": "2026-12-27T21:03:04+08:00",
+          "tree_id": "9a03fadac9f031846dffc3f09f0e802b20ccf56e",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/d0c1168801db64ad3cbf7836751fac98be60ae23"
+        },
+        "date": 1798377128581,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.6,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.2,
             "unit": "%"
           }
         ]
