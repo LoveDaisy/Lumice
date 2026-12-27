@@ -2729,6 +2729,9 @@ void ServerImpl::GenerateScene() {
     per_wl_ray_num = PerWavelengthRayNum(per_wl_ray_num, kNsimdataPerBatch);
   }
   size_t committed_num = 0;
+  // Each generation/run gets a fresh authority. All workers and wavelengths
+  // of this generation borrow it through their queued batches.
+  const auto lamp_ray_allocation = scene->light_source_.lamp_ ? std::make_shared<LampRayAllocation>() : nullptr;
   // One-shot, because backend_active_ only ever goes true -> false inside one Run():
   // the batches queued at the GPU grain are invalidated the first time the backend is
   // seen gone, and never again. Re-armed here rather than in Start() because this is the
@@ -2773,6 +2776,7 @@ void ServerImpl::GenerateScene() {
     size_t batch_ray_num = std::min(iter_cap, per_wl_ray_num - committed_num);
     SimBatch batch{ batch_ray_num, scene, generation, renders, raypath_color, ray_alloc_online };
     batch.physics_ray_num_ = kPhysicsRayNum;
+    batch.lamp_ray_allocation_ = lamp_ray_allocation;
     // One SimData per physics batch per wavelength: credit exactly what the consumer
     // will take back for this handoff (a short last handoff splits into fewer).
     const int credit = static_cast<int>(batch.PhysicsBatchCount() * kNsimdataPerBatch);

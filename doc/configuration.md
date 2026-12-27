@@ -695,8 +695,10 @@ in linear XYZ before exposure and join the image, landed energy and sky anchor
 once across CPU batches and native CUDA/Metal drain windows. This setting controls
 allocation across entries, independently of how incident directions are sampled.
 Lamp allocation retains fractional root shares across physics batches, so a rare
-entry does not lose its entire contribution to repeated rounding. A new run or
-scene generation starts with fresh remainders.
+entry does not lose its entire contribution to repeated rounding. CPU workers
+share this state within a scene generation, with independent remainders per
+discrete line index. GPU fallback reuses the reserved counts and corrections.
+A new run or scene generation starts with fresh remainders.
 The exit-sampling optimizations below retain their single-entry restrictions.
 
 Adaptive logs count roots dealt and tally each actual placement or

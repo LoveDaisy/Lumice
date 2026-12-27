@@ -207,13 +207,28 @@ void LogRayAllocationState(Logger& logger, const RayAllocationOnline& online, co
 // inferred from the scene or backend: each caller keeps its existing clock.
 struct LayerRayDeal {
   LayerRayAllocation allocation;
-  std::unique_ptr<size_t[]> counts;
+  std::shared_ptr<const size_t[]> counts;
   double emitted_equivalent_delta = 0.0;
 };
 
 LayerRayDeal DealLayerRays(SceneConfig::RayAllocationMode mode, const MsInfo& layer,
                            const std::vector<float>* q_for_layer, size_t ray_num, std::vector<double>& carry,
                            bool first_layer);
+
+// One Lamp scene generation's root allocation, shared by all workers. Discrete
+// line indices have independent remainders; an illuminant uses index zero.
+// Only dealing holds the mutex. The returned counts, corrections and emitted
+// charge stay together while tracing, including a replay after backend failure.
+// Lamp has one active layer, even when more layers are configured.
+class LampRayAllocation {
+ public:
+  LayerRayDeal Deal(SceneConfig::RayAllocationMode mode, const MsInfo& layer, const std::vector<float>* q_for_layer,
+                    size_t ray_num, size_t line);
+
+ private:
+  std::mutex mutex_;
+  std::vector<std::vector<double>> carry_;
+};
 
 }  // namespace lumice
 

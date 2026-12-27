@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -2876,6 +2877,71 @@ TEST(LayerRayDeal, CarryClocksAndFirstLayerCharge) {
     EXPECT_DOUBLE_EQ(deal.emitted_equivalent_delta, 0.0);
     EXPECT_EQ(deal.allocation.corrections, (std::vector<float>{ 1.0f, 1.0f, 1.0f }));
   }
+}
+
+TEST(LampRayAllocation, DiscreteLinesRetainIndependentCounts) {
+  lumice::MsInfo layer;
+  layer.setting_.resize(2);
+  layer.setting_[0].crystal_proportion_ = 16383.0f;
+  layer.setting_[1].crystal_proportion_ = 1.0f;
+  lumice::LampRayAllocation allocation;
+  std::array<size_t, 2> bright{};
+  for (size_t batch = 0; batch < 8; ++batch) {
+    for (size_t line = 0; line < 2; ++line) {
+      const auto deal =
+          allocation.Deal(lumice::SceneConfig::RayAllocationMode::kProportional, layer, nullptr, 8192, line);
+      EXPECT_EQ(deal.counts[0] + deal.counts[1], 8192u);
+      bright[line] += deal.counts[1];
+    }
+  }
+  EXPECT_EQ(bright, (std::array<size_t, 2>{ 4, 4 }));
+}
+
+TEST(LampRayAllocation, WorkersShareRemainderWithoutSharingTraceLifetime) {
+  lumice::MsInfo layer;
+  layer.setting_.resize(2);
+  layer.setting_[0].crystal_proportion_ = 65535.0f;
+  layer.setting_[1].crystal_proportion_ = 1.0f;
+  lumice::LampRayAllocation allocation;
+  std::atomic<size_t> bright{ 0 };
+  std::vector<std::thread> workers;
+  std::array<lumice::LayerRayDeal, 8> deals;
+  for (size_t worker = 0; worker < deals.size(); ++worker) {
+    workers.emplace_back([&, worker]() {
+      deals[worker] = allocation.Deal(lumice::SceneConfig::RayAllocationMode::kProportional, layer, nullptr, 8192, 0);
+      bright.fetch_add(deals[worker].counts[1]);
+    });
+  }
+  for (auto& worker : workers) {
+    worker.join();
+  }
+  EXPECT_EQ(bright.load(), 1u);
+  // Deals remain usable after every worker has finished and the allocator has
+  // advanced. A backend and its CPU replay borrow these same immutable values.
+  for (const auto& deal : deals) {
+    EXPECT_EQ(deal.counts[0] + deal.counts[1], 8192u);
+    EXPECT_DOUBLE_EQ(deal.emitted_equivalent_delta, 0.0);
+  }
+}
+
+TEST(LampRayAllocation, PendingDealKeepsItsAdaptiveSnapshotAndCharge) {
+  lumice::MsInfo layer;
+  layer.setting_.resize(2);
+  layer.setting_[0].crystal_proportion_ = 1.0f;
+  layer.setting_[1].crystal_proportion_ = 3.0f;
+  lumice::LampRayAllocation allocation;
+  const std::vector<float> cold{ 1.0f, 1.0f };
+  const auto pending = allocation.Deal(lumice::SceneConfig::RayAllocationMode::kAdaptive, layer, &cold, 8, 0);
+  const std::vector<float> next{ 3.0f, 1.0f };
+  const auto other = allocation.Deal(lumice::SceneConfig::RayAllocationMode::kAdaptive, layer, &next, 8, 0);
+  EXPECT_EQ(pending.counts[0], 4u);
+  EXPECT_EQ(pending.counts[1], 4u);
+  EXPECT_EQ(pending.allocation.corrections, (std::vector<float>{ 0.5f, 1.5f }));
+  EXPECT_DOUBLE_EQ(pending.emitted_equivalent_delta, 0.0);
+  EXPECT_EQ(other.counts[0], 6u);
+  EXPECT_EQ(other.counts[1], 2u);
+  EXPECT_EQ(other.allocation.corrections, (std::vector<float>{ 1.0f / 3.0f, 3.0f }));
+  EXPECT_DOUBLE_EQ(8.0 + other.emitted_equivalent_delta, 6.0 * static_cast<double>(1.0f / 3.0f) + 6.0);
 }
 
 namespace lumice {

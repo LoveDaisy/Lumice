@@ -887,6 +887,85 @@ def test_lamp_mixture_remainder_resets_on_scene_change(backend, tmp_path, monkey
 
 @pytest.mark.slow
 @pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("reverse", [False, True], ids=["blue-first", "green-first"])
+def test_lamp_mixture_rare_bright_discrete_lines(backend, reverse, tmp_path, monkeypatch):
+    monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "8192")
+    n = 131072
+    doc = _mixture_scene(n, [(1, 16383, 5), (2, 1, 2)])
+    doc["crystal"][1]["axis"]["zenith"] = 0
+    lines = [(450, .038), (555, 1.)]
+    if reverse:
+        lines.reverse()
+    doc["scene"]["light_source"]["spectrum"] = [dict(wavelength=nm, weight=1) for nm, _ in lines]
+    expected = 4 * sum(cie_y * _parallel_side_y(height=2, wavelength=nm) / 6 for nm, cie_y in lines)
+    result = _run(doc, tmp_path / "rare-lines.json", backend, 1847,
+                  num_workers=1, preserve_dispatch_env=True)
+    y = result.flt_buf[:, :, 1].sum(dtype=float)
+    print(f"rare spectral backend={backend} reverse={reverse} Y={y:.12g} expected={expected:.12g}")
+    assert result.emitted_energy == n
+    # Four integral placements per line; this is a distributional
+    # energy check. The unit allocation test pins each line's count exactly.
+    assert y == pytest.approx(expected, rel=.35)
+    # CIE 1931 Y/Z at 450 and 555 nm separate the two line energies.
+    # Landed intensity counts spectral power; the image/anchor count CIE Y.
+    yz = result.flt_buf[:, :, 1:].sum(axis=(0, 1), dtype=float)
+    line_energy = np.linalg.solve([[.038, 1.], [1.77211, .005749999]], yz)
+    print(f"rare spectral line energies 450/555={line_energy}")
+    assert np.all(line_energy > 1e-4)  # Either starved line is exactly absent.
+    assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(line_energy.sum(), rel=2e-4)
+    assert result.anchor_l99_sky == pytest.approx(y * 2048, rel=2e-4)
+    if backend != "legacy":
+        counts = [int(re.search(r"roots=(\d+)", line)[1]) for line in result.log_lines
+                  if "lamp transmission mask=" in line]
+        assert len(counts) == 8 and counts == [1] * 8
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("workers", [1, 4, 0], ids=["one-worker", "four-workers", "automatic-workers"])
+def test_lamp_mixture_rare_bright_cpu_workers(workers, tmp_path, monkeypatch):
+    monkeypatch.delenv("LUMICE_DISPATCH_RAY_NUM", raising=False)
+    n = 65539
+    doc = _mixture_scene(n, [(1, 65538, 5), (2, 1, 2)])
+    doc["crystal"][1]["axis"]["zenith"] = 0
+    result = _run(doc, tmp_path / "rare-workers.json", "legacy", 0,
+                  num_workers=workers, preserve_dispatch_env=True)
+    topology = next(line for line in result.log_lines if "ServerImpl: gpu_route=" in line)
+    actual = int(re.search(r"worker_count=(\d+)", topology)[1])
+    assert actual == workers if workers else actual >= 1
+    y = result.flt_buf[:, :, 1].sum(dtype=float)
+    expected = _parallel_side_y(height=2) / 6
+    print(f"rare unseeded workers={actual} Y={y:.12g} expected={expected:.12g}")
+    assert result.emitted_energy == n
+    assert y > 0
+    # A single random integral placement has no fixed relative accuracy to
+    # its expectation. Positivity checks survival; the threaded unit test pins
+    # the exact bright-root count, and the ledgers below check its one charge.
+    assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=2e-4)
+    assert result.anchor_l99_sky == pytest.approx(y * 2048, rel=2e-4)
+
+
+@pytest.mark.slow
+def test_lamp_mixture_adaptive_cpu_workers(tmp_path, monkeypatch):
+    monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "8192")
+    n = 65539
+    doc = _mixture_scene(n, [(1, 3, 3), (2, 7, 2)])
+    doc["scene"]["ray_allocation"] = "adaptive"
+    result = _run(doc, tmp_path / "adaptive-workers.json", "legacy", 0,
+                  num_workers=4, preserve_dispatch_env=True)
+    assert any("gpu_route=false worker_count=4 " in line for line in result.log_lines)
+    finals = [line for line in result.log_lines if "RayAllocationOnline(final)" in line]
+    assert len(finals) == 2
+    assert sum(int(re.search(r"rays=(\d+)", line)[1]) for line in finals) == n
+    expected = .3 * _parallel_side_y() + .7 / 6 * _horizontal_column_side_y()
+    y = result.flt_buf[:, :, 1].sum(dtype=float)
+    print(f"adaptive unseeded workers=4 Y/emitted={y/result.emitted_energy} expected={expected}")
+    assert y/result.emitted_energy == pytest.approx(expected, rel=.025)
+    assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=2e-4)
+    assert result.anchor_l99_sky == pytest.approx(y * 2048, rel=2e-4)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
 def test_lamp_mixture_adaptive_batches(backend, tmp_path, monkeypatch):
     monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "8192")
     n = 65539

@@ -310,4 +310,18 @@ LayerRayDeal DealLayerRays(SceneConfig::RayAllocationMode mode, const MsInfo& la
   return deal;
 }
 
+
+LayerRayDeal LampRayAllocation::Deal(SceneConfig::RayAllocationMode mode, const MsInfo& layer,
+                                     const std::vector<float>* q_for_layer, size_t ray_num, size_t line) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (carry_.size() <= line) {
+    carry_.resize(line + 1);
+  }
+  auto& carry = carry_[line];
+  if (carry.size() != layer.setting_.size()) {
+    carry.assign(layer.setting_.size(), 0.0);
+  }
+  return DealLayerRays(mode, layer, q_for_layer, ray_num, carry, true);
+}
+
 }  // namespace lumice
