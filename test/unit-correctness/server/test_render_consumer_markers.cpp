@@ -146,6 +146,97 @@ std::vector<int> PaintedPixels(const std::vector<uint8_t>& img_off, const std::v
   return out;
 }
 
+// Keep the rasterizing entry point as the independent server-call oracle: optimizing the
+// coordinate query must preserve the view, reference direction, canonical order and misses.
+void ExpectOverlayMarkerPoints(const RenderConsumer& consumer, const RenderConfig& cfg, const SunParam& sun) {
+  annotation::Request req;
+  req.view.width = cfg.resolution_[0];
+  req.view.height = cfg.resolution_[1];
+  req.view.lens_type = cfg.lens_.type_;
+  req.view.fov_deg = cfg.lens_.fov_;
+  std::copy(std::begin(cfg.lens_shift_), std::end(cfg.lens_shift_), std::begin(req.view.lens_shift));
+  req.view.overlap = cfg.overlap_;
+  req.view.az_deg = cfg.view_.az_;
+  req.view.el_deg = cfg.view_.el_;
+  req.view.roll_deg = cfg.view_.ro_;
+  req.view.visible = cfg.visible_;
+  req.view.front = cfg.front_;
+  req.view.globe_back_fade = cfg.globe_back_fade_;
+  req.labels = false;
+  annotation::SunWorldDir(sun, req.reference_dir);
+  req.markers = { annotation::kMarkerZenith, annotation::kMarkerNadir,     annotation::kMarkerSun,
+                  annotation::kMarkerSubsun, annotation::kMarkerAnthelion, annotation::kMarkerAntisolar };
+  const auto expected = annotation::ComputeOverlay(req, lumice::test::kTestThreadBudget);
+  const auto& actual = consumer.MarkerPointsForTest();
+  ASSERT_EQ(expected.markers.size(), actual.size());
+  for (size_t id = 0; id < actual.size(); ++id) {
+    SCOPED_TRACE(id);
+    EXPECT_EQ(actual[id].valid, expected.markers[id].valid);
+    EXPECT_EQ(actual[id].px, expected.markers[id].px);
+    EXPECT_EQ(actual[id].py, expected.markers[id].py);
+  }
+}
+
+TEST(RenderConsumerMarkers, CoordinatesMatchFullOverlayAcrossLensesClipsAndSunChanges) {
+  // Each lens selects a distinct projection branch; the clip variants exercise misses, and
+  // Globe's far lines must not create far-side marker positions. Small images keep the oracle cheap.
+  for (const auto lens : { LensParam::kLinear, LensParam::kFisheyeEqualArea, LensParam::kFisheyeEquidistant,
+                           LensParam::kDualFisheyeEqualArea, LensParam::kDualFisheyeEquidistant,
+                           LensParam::kRectangular, LensParam::kGlobe }) {
+    for (const auto visible : { RenderConfig::kFull, RenderConfig::kUpper, RenderConfig::kLower }) {
+      SCOPED_TRACE(::testing::Message() << "lens=" << lens << " visible=" << visible);
+      auto cfg = MakeFullSkyConfig();
+      cfg.resolution_[0] = 48;
+      cfg.resolution_[1] = 32;
+      cfg.lens_.type_ = lens;
+      cfg.lens_.fov_ = lens == LensParam::kGlobe ? 30.0f : 120.0f;
+      cfg.view_ = { 37.0f, 22.0f, 17.0f };
+      cfg.lens_shift_[0] = 3;
+      cfg.lens_shift_[1] = -2;
+      cfg.overlap_ = 5.0f;
+      cfg.visible_ = visible;
+      cfg.front_ = visible != RenderConfig::kFull;
+      cfg.globe_back_fade_ = 0.7f;
+      RenderConsumer consumer(cfg, lumice::test::kTestThreadBudget, ColorClassTable{}, MakeSun());
+      ExpectOverlayMarkerPoints(consumer, cfg, MakeSun());
+
+      // Enabling every ring is an appearance change on the existing consumer. All six
+      // coordinates must already exist before that change and follow the new Sun afterwards.
+      for (int id = 0; id < annotation::kMarkerCount; ++id) {
+        cfg.markers_.push_back(Marker(static_cast<MarkerRefId>(id), 1.0f, 0.0f, 0.0f));
+      }
+      consumer.ResetWith(cfg, MakeOtherSun());
+      ExpectOverlayMarkerPoints(consumer, cfg, MakeOtherSun());
+      // At the horizon and poles, several ids coincide. Keep their separate ordered entries.
+      for (const auto sun :
+           { SunParam{ 0.0f, 45.0f, 0.5f }, SunParam{ 90.0f, 180.0f, 0.5f }, SunParam{ -90.0f, -45.0f, 0.5f } }) {
+        consumer.ResetWith(cfg, sun);
+        ExpectOverlayMarkerPoints(consumer, cfg, sun);
+      }
+    }
+  }
+}
+
+TEST(RenderConsumerMarkers, DegenerateCanvasKeepsEveryMarkerInvalid) {
+  for (const auto size : { std::array<int, 2>{ 0, kH }, std::array<int, 2>{ kW, 0 } }) {
+    auto cfg = MakeFullSkyConfig();
+    cfg.resolution_[0] = size[0];
+    cfg.resolution_[1] = size[1];
+    RenderConsumer consumer(cfg, lumice::test::kTestThreadBudget, ColorClassTable{}, MakeSun());
+    for (const auto& point : consumer.MarkerPointsForTest()) {
+      EXPECT_FALSE(point.valid);
+      EXPECT_EQ(point.px, 0.0f);
+      EXPECT_EQ(point.py, 0.0f);
+    }
+    consumer.ResetWith(cfg, MakeOtherSun());
+    for (const auto& point : consumer.MarkerPointsForTest()) {
+      EXPECT_FALSE(point.valid);
+      EXPECT_EQ(point.px, 0.0f);
+      EXPECT_EQ(point.py, 0.0f);
+    }
+  }
+}
+
 
 TEST(RenderConsumerMarkers, EmptyListByDefaultChangesNoPixel) {
   // Opt-in, and off must be byte-identical to a build that had never heard of the field. The same

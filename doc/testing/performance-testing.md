@@ -1880,6 +1880,10 @@ altitude; Lamp uses ground distance over its ordinary 0–100 m track. A smooth 
 sweep ends with one distinct pointer position, then button release. This measures synthesized
 GUI input admission, not mouse hardware or OS event-queue latency. The optional test-only
 `LUMICE_PRESENTED_INPUT` / `LUMICE_PRESENTED_TRACK` override item paths for another editor.
+`LUMICE_PRESENTED_MARKERS=0` (default) or `6` selects no marker rings or all six rings,
+with labels disabled; the trace's `context.marker_lines_enabled` records the applied count.
+Keep `render[0].grid` out of the core JSON fixture: GUI import deliberately ignores it and
+opens a Load Notice. The marker fixture sets GUI appearance after import, before its first draw.
 On Windows use a CUDA-enabled binary and set `LUMICE_TRACE_BACKEND=cuda` for the benchmark
 process. Use the same paths, configuration, window geometry, binary build flags and observer in each
 arm. Alternate Release arms and retain repetitions; report host load throughout each run,

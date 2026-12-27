@@ -233,9 +233,8 @@ RenderConsumer::RenderConsumer(RenderConfig config, int thread_budget, ColorClas
   // gated on which markers are enabled, and deliberately so — that is an appearance question, so a
   // config that turns one on mid-run arrives through ResetWith with no rebuild, and a table
   // computed only for the flags held here would be missing exactly the entry the user has just
-  // asked for. Same argument the horizon mask's declaration makes, and the cost is far smaller:
-  // this request carries no angle list and no labels, so ComputeOverlay does the drawable sweep
-  // and six forward projections, not a level-set sweep per line.
+  // asked for. This coordinate-only request needs six forward projections, with no drawable or
+  // level-set sweep.
   RebuildMarkerPoints();
   // Same lifetime argument as the three mask families: the label half depends on an appearance
   // flag that ResetWith can change, so it is (re)built here AND there rather than once. The mask
@@ -1597,28 +1596,29 @@ static_assert(static_cast<int>(MarkerRefId::kAntisolar) == static_cast<int>(anno
 
 void RenderConsumer::RebuildMarkerPoints() {
   annotation::Request req = MakeMaskRequest(config_);
-  // The sun, which four of the six ids are reflections of. ComputeOverlay resolves each id against
+  // The sun, which four of the six ids are reflections of. ComputeAnchors resolves each id against
   // this vector through core's own direction table (ResolveMarkerDir), so the two poles ignore it
   // and the other four do not — this file does not reproduce any of that arithmetic.
   float sun_dir[3];
   annotation::SunWorldDir(sun_, sun_dir);
   std::copy(std::begin(sun_dir), std::end(sun_dir), std::begin(req.reference_dir));
 
-  // Every id, in canonical order, so overlay.markers[i] IS marker_points_[i] and no index map is
+  // Every id, in canonical order, so anchors.markers[i] IS marker_points_[i] and no index map is
   // needed anywhere downstream.
   req.markers.reserve(annotation::kMarkerCount);
   for (int i = 0; i < annotation::kMarkerCount; ++i) {
     req.markers.push_back(static_cast<annotation::MarkerId>(i));
   }
 
-  const annotation::Overlay overlay = annotation::ComputeOverlay(req, thread_budget_);
-  // Defensive on the size: a degenerate view returns an empty overlay, and the table must then be
+  // ComputeOverlay carries the same points beside its masks; this caller needs only the points.
+  const annotation::Anchors anchors = annotation::ComputeAnchors(req);
+  // Defensive on the size: a degenerate view returns no anchors, and the table must then be
   // all-invalid rather than half-written.
-  if (overlay.markers.size() != marker_points_.size()) {
+  if (anchors.markers.size() != marker_points_.size()) {
     marker_points_.fill(annotation::CanvasPoint{});
     return;
   }
-  std::copy(overlay.markers.begin(), overlay.markers.end(), marker_points_.begin());
+  std::copy(anchors.markers.begin(), anchors.markers.end(), marker_points_.begin());
 }
 
 void RenderConsumer::RebuildAngularDistMasks() {

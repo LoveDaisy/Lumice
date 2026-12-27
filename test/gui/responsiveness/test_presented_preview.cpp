@@ -310,8 +310,12 @@ struct DesktopProbe {
                    renderer_name.find("llvmpipe") == std::string::npos &&
                    renderer_name.find("softpipe") == std::string::npos &&
                    renderer_name.find("gdi generic") == std::string::npos;
+      int marker_lines_enabled = 0;
+      for (const auto& marker : gui::g_state.markers)
+        marker_lines_enabled += marker.show ? 1 : 0;
       trace << json{ { "event", "context" },
                      { "evidence_version", 2 },
+                     { "marker_lines_enabled", marker_lines_enabled },
                      { "ms", Now() },
                      { "gl_vendor", reinterpret_cast<const char*>(glGetString(GL_VENDOR)) },
                      { "gl_renderer", reinterpret_cast<const char*>(glGetString(GL_RENDERER)) },
@@ -545,12 +549,21 @@ void RegisterPresentedPreviewTests(ImGuiTestEngine* engine) {
     IM_CHECK(g_export_dir != nullptr);
     const char* config = std::getenv("LUMICE_PERF_CONFIG");
     IM_CHECK(config && std::ifstream(config).good());
+    const char* marker_setting = std::getenv("LUMICE_PRESENTED_MARKERS");
+    const bool show_markers = marker_setting && std::string(marker_setting) == "6";
+    IM_CHECK(!marker_setting || show_markers || std::string(marker_setting) == "0");
     ResetTestState();
     DesktopProbe probe(GuiTestTempPath("presented-preview.jsonl").string());
     IM_CHECK(probe.trace.good());
     probe.Event("start");
     probe.Event("initial_commit_begin");
     StartPerfSimulation();
+    // Core JSON deliberately does not import grid appearance. Set this GUI fixture after load,
+    // before its first observed draw; a grid object in that JSON opens a blocking Load Notice.
+    for (auto& marker : gui::g_state.markers) {
+      marker.show = show_markers;
+      marker.label = false;
+    }
     probe.Event("initial_commit_end");
     struct ServerScope {
       ~ServerScope() { StopPerfSimulation(); }
