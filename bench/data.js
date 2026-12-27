@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798357907472,
+  "lastUpdate": 1798357913150,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "bea8c88927a869fa9a6e0b1248f2d0a3da581fd7",
-          "message": "Merge pull request #795 from LoveDaisy/goal/align-lamp-controls-and-beam-editing-with-render\n\nAlign Lamp controls and beam editing with Render",
-          "timestamp": "2026-12-16T23:19:03+08:00",
-          "tree_id": "a100c53ba0d0084b88445aac8627eb3095709bd7",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/bea8c88927a869fa9a6e0b1248f2d0a3da581fd7"
-        },
-        "date": 1797434543804,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 837276.7,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 999730.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1030951.7,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 635612.7,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "20dcbdef12b7ca3b3867af6d686cc3dc6afb7e4b",
           "message": "Merge pull request #796 from LoveDaisy/goal/unify-lamp-orbit-and-compass-with-inspector\n\nUnify Lamp orbit and compass with Inspector",
           "timestamp": "2026-12-17T01:04:20+08:00",
@@ -9588,6 +9540,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 747983.1,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c9c18d3cb786db4a6c5e7ce4220e13a522367ab1",
+          "message": "Merge pull request #904 from LoveDaisy/goal/measure-presented-preview-frames-and-accelerate\n\nMeasure presented preview frames and accelerate XYZ uploads",
+          "timestamp": "2026-12-27T15:48:57+08:00",
+          "tree_id": "5bcb9eec0ccb3dd6cc9a95b9f6466d8c831d6bac",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/c9c18d3cb786db4a6c5e7ce4220e13a522367ab1"
+        },
+        "date": 1798357912628,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1575493.1,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1364125.2,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1113615.2,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 744378.6,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
