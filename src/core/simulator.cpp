@@ -823,7 +823,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
       stop_ = true;
       return;
     }
-    selected_lamp_->CheckScope(config, generation, session_seed_);
+    selected_lamp_->CheckScope(config, generation, session_seed_, ray_num);
     selected_lamp_->BeginBatch();
   }
   size_t original_ray_num = ray_num;  // ray_num is overwritten in the ms loop; keep original for normalization.

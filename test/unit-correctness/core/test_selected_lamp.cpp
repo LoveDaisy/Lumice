@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstring>
 #include <set>
 #include <thread>
 #include <type_traits>
@@ -756,6 +757,259 @@ TEST(SelectedLamp, ProducerRejectsActualStaleSceneGenerationSeedAndWrongRootBudg
     EXPECT_EQ(result->EventCount(), 0u);
     EXPECT_EQ(result->GeometryCount(), 0u);
     EXPECT_EQ(result->OpticalCount(), 0u);
+  }
+}
+
+// A real history callback runs after optics and before collector commit. A
+// rejected wavelength must never add to that history, even if it emitted no Y.
+TEST(SelectedLamp, RejectsMismatchedChunksBeforeTracingWithCompletePrefixOnly) {
+  for (const bool spectral : { false, true }) {
+    [&] {
+      auto scene = Scene();
+      if (!spectral) {
+        scene.light_source_.spectrum_ = std::vector<lumice::WlParam>{ { 550.2f, 1 } };
+      }
+      auto request = Request();
+      request.roots_per_replication = 2048;
+      request.batch_roots = 256;
+      const auto control = SameRun(scene, request);
+      ASSERT_TRUE(control.selected->HasEstimate());
+      const size_t wavelengths = spectral ? 3 : 1;
+      ASSERT_EQ(control.emitted.events.size(), 8 * wavelengths);
+      ASSERT_GT(control.endpoints.at(0).size(), 0u);
+      ASSERT_GT(control.selected->EventCount(), 0u);
+
+      for (const size_t prefix_chunks : { 0u, 1u }) {
+        // Explicit over/under-sized chunks, and the common default-physics
+        // handoff mistake: 2048 rays submitted without physics_ray_num_.
+        for (const size_t physics_roots : { 512u, 128u, 0u }) {
+          [&] {
+            SCOPED_TRACE(::testing::Message()
+                         << "spectral=" << spectral << " prefix=" << prefix_chunks << " physics=" << physics_roots);
+            lumice::SelectedLampCollector collector(scene, request);
+            ASSERT_TRUE(collector.BeginReplication(0, request.seed));
+            auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
+            auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
+            lumice::Simulator simulator(input, output, request.seed);
+            simulator.SetSelectedLampCollector(&collector);
+            simulator.SetAnalysisChainId(true, 0);
+            Captured captured;
+            simulator.SetAllDataObserverForTest(ObserveCapture, &captured);
+            const auto frozen = std::make_shared<const lumice::SceneConfig>(scene);
+            auto enqueue = [&](size_t roots, size_t physics) {
+              lumice::SimBatch batch;
+              batch.scene_ = frozen;
+              batch.generation_ = request.discovery_generation;
+              batch.ray_num_ = roots;
+              batch.physics_ray_num_ = physics;
+              input->Emplace(std::move(batch));
+            };
+            if (prefix_chunks != 0) {
+              enqueue(request.batch_roots, request.batch_roots);
+            }
+            enqueue(physics_roots == 0 ? request.roots_per_replication : physics_roots, physics_roots);
+            input->Emplace(lumice::SimBatch{});
+            EXPECT_THROW(simulator.Run(), std::invalid_argument);
+            EXPECT_TRUE(collector.StopRequested());
+            const auto result = collector.Finish();
+            EXPECT_EQ(result->Status(), lumice::SelectedLampStatus::kCancelled);
+            EXPECT_FALSE(result->HasEstimate());
+            EXPECT_TRUE(std::isnan(result->EstimateY()));
+            EXPECT_TRUE(std::isnan(result->ReplicationY(0)));
+            EXPECT_EQ(captured.emitted.events.size(), prefix_chunks * wavelengths);
+            EXPECT_EQ(result->BatchCount(), prefix_chunks * wavelengths);
+            EXPECT_TRUE(collector.StopRequested());
+            EXPECT_THROW(collector.BeginBatch(), std::logic_error);
+            EXPECT_THROW(collector.Finish(), std::logic_error);
+
+            size_t output_batches = 0;
+            while (!output->Empty()) {
+              const auto data = output->Get();
+              const auto& expected = control.emitted.batches.at(output_batches++);
+              EXPECT_EQ(data.root_ray_count_, expected.root_ray_count_);
+              EXPECT_EQ(data.curr_wl_, expected.curr_wl_);
+              EXPECT_EQ(data.emitted_energy_, expected.emitted_energy_);
+              EXPECT_EQ(data.outgoing_d_, expected.outgoing_d_);
+              EXPECT_EQ(data.outgoing_w_, expected.outgoing_w_);
+            }
+            EXPECT_EQ(output_batches, prefix_chunks * wavelengths);
+            size_t events = 0, optics = 0, geometries = 0, entries = 0;
+            double y = 0, exposure = 0;
+            for (size_t i = 0; i < result->BatchCount(); ++i) {
+              const auto& b = result->BatchAt(i);
+              const auto& expected = control.selected->BatchAt(i);
+              EXPECT_EQ(b.roots, request.batch_roots);
+              EXPECT_EQ(b.wavelength, expected.wavelength);
+              EXPECT_EQ(b.event_count, expected.event_count);
+              EXPECT_EQ(b.optical_count, expected.optical_count);
+              EXPECT_EQ(b.geometry_count, expected.geometry_count);
+              EXPECT_EQ(b.entry_count, expected.entry_count);
+              events += b.event_count;
+              optics += b.optical_count;
+              geometries += b.geometry_count;
+              entries += b.entry_count;
+              exposure += expected.emitted_energy;
+              for (size_t j = b.event_begin; j < b.event_begin + b.event_count; ++j) {
+                const auto& event = result->EventAt(j);
+                const auto& expected_event = control.selected->EventAt(j);
+                EXPECT_EQ(event.y, expected_event.y);
+                EXPECT_EQ(event.optical_index, expected_event.optical_index);
+                EXPECT_EQ(event.placement.b, expected_event.placement.b);
+                y += expected_event.y;
+              }
+            }
+            EXPECT_EQ(result->EventCount(), events);
+            EXPECT_EQ(result->OpticalCount(), optics);
+            EXPECT_EQ(result->GeometryCount(), geometries);
+            EXPECT_EQ(result->EntryCount(), entries);
+            EXPECT_DOUBLE_EQ(result->SumY(), y);
+            EXPECT_DOUBLE_EQ(result->Exposure(), exposure);
+            // Rejection cannot modify a previously published result.
+            EXPECT_TRUE(control.selected->HasEstimate());
+            EXPECT_EQ(control.selected->BatchCount(), 8 * wavelengths);
+          }();
+        }
+      }
+    }();
+  }
+}
+
+TEST(SelectedLamp, CancellationBeforeMalformedAdmissionRemainsTerminalAfterReset) {
+  const auto scene = Scene();
+  auto request = Request();
+  request.roots_per_replication = 2048;
+  request.batch_roots = 256;
+  std::atomic<bool> cancel{ false };
+  lumice::SelectedLampCollector collector(scene, request, &cancel);
+  ASSERT_TRUE(collector.BeginReplication(0, request.seed));
+  auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
+  auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
+  lumice::Simulator simulator(input, output, request.seed);
+  simulator.SetSelectedLampCollector(&collector);
+  Captured capture;
+  simulator.SetAllDataObserverForTest(ObserveCapture, &capture);
+  lumice::SimBatch batch;
+  batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
+  batch.generation_ = request.discovery_generation;
+  batch.ray_num_ = request.roots_per_replication;
+  input->Emplace(std::move(batch));  // Mismatched default physics size.
+  input->Emplace(lumice::SimBatch{});
+  cancel = true;
+  EXPECT_NO_THROW(simulator.Run());
+  cancel = false;
+  EXPECT_TRUE(collector.StopRequested());
+  EXPECT_TRUE(capture.emitted.events.empty());
+  EXPECT_TRUE(output->Empty());
+  const auto result = collector.Finish();
+  EXPECT_EQ(result->Status(), lumice::SelectedLampStatus::kCancelled);
+  EXPECT_FALSE(result->HasEstimate());
+  EXPECT_EQ(result->BatchCount(), 0u);
+  EXPECT_EQ(result->EventCount(), 0u);
+  EXPECT_EQ(result->OpticalCount(), 0u);
+  EXPECT_EQ(result->GeometryCount(), 0u);
+  EXPECT_EQ(result->EntryCount(), 0u);
+}
+
+TEST(SelectedLamp, UnselectedLampAndSunKeepArbitraryBatchSizes) {
+  for (const bool lamp : { false, true }) {
+    for (const size_t roots : { 128u, 256u, 2048u }) {
+      [&] {
+        auto scene = Scene();
+        scene.ray_num_ = roots;
+        if (!lamp) {
+          scene.light_source_.lamp_.reset();
+        }
+        const auto run = ref::Trace(scene, Request().seed);
+        ASSERT_EQ(run.events.size(), 3u);
+        ASSERT_EQ(run.batches.size(), 3u);
+        // Persist an ordered digest for baseline/candidate comparison, including
+        // actual optical history and ordinary SimData, without struct padding.
+        uint64_t digest = 14695981039346656037ull;
+        auto add = [&](uint64_t value) { digest = (digest ^ value) * 1099511628211ull; };
+        auto add_float = [&](float value) {
+          uint32_t bits = 0;
+          std::memcpy(&bits, &value, sizeof(bits));
+          add(bits);
+        };
+        for (size_t i = 0; i < run.batches.size(); ++i) {
+          const auto& batch = run.batches[i];
+          EXPECT_EQ(batch.root_ray_count_, roots);
+          EXPECT_GT(run.events[i].size(), 0u);
+          add(batch.root_ray_count_);
+          add_float(batch.curr_wl_);
+          add_float(batch.emitted_energy_);
+          for (const auto& event : run.events[i]) {
+            add(event.root);
+            add(event.crystal_idx);
+            add_float(event.root_weight);
+            for (const auto face : event.word) {
+              add(face);
+            }
+            add_float(event.optical.weight);
+            add_float(event.optical.u.x);
+            add_float(event.optical.u.y);
+            add_float(event.optical.u.z);
+            add_float(event.optical.v.x);
+            add_float(event.optical.v.y);
+            add_float(event.optical.v.z);
+          }
+          for (const auto value : batch.outgoing_d_) {
+            add_float(value);
+          }
+          for (const auto value : batch.outgoing_w_) {
+            add_float(value);
+          }
+        }
+        RecordProperty(std::string(lamp ? "lamp_" : "sun_") + std::to_string(roots), std::to_string(digest));
+      }();
+    }
+  }
+}
+
+TEST(SelectedLamp, AttachedAndStandaloneKeepSpectralRemainderSchedule) {
+  const auto scene = Scene();
+  for (const auto sampling : { lumice::SelectedLampSampling::kAuto, lumice::SelectedLampSampling::kOrdinary }) {
+    [&] {
+      auto request = Request();
+      request.sampling = sampling;
+      request.roots_per_replication = 600;
+      request.batch_roots = 256;
+      const auto attached = SameRun(scene, request);
+      const auto standalone = lumice::RunSelectedLamp(scene, request);
+      ASSERT_TRUE(attached.selected->HasEstimate());
+      ASSERT_TRUE(standalone->HasEstimate());
+      ASSERT_EQ(standalone->BatchCount(), 9u);
+      ASSERT_EQ(attached.selected->BatchCount(), standalone->BatchCount());
+      EXPECT_EQ(attached.emitted.events.size(), 9u);
+      EXPECT_EQ(attached.selected->EventCount(), standalone->EventCount());
+      EXPECT_EQ(attached.selected->OpticalCount(), standalone->OpticalCount());
+      EXPECT_EQ(attached.selected->GeometryCount(), standalone->GeometryCount());
+      EXPECT_DOUBLE_EQ(attached.selected->SumY(), standalone->SumY());
+      EXPECT_DOUBLE_EQ(attached.selected->Exposure(), standalone->Exposure());
+      const auto& lines = std::get<std::vector<lumice::WlParam>>(scene.light_source_.spectrum_);
+      for (size_t i = 0; i < standalone->BatchCount(); ++i) {
+        const auto& a = attached.selected->BatchAt(i);
+        const auto& b = standalone->BatchAt(i);
+        EXPECT_EQ(b.roots, i < 6 ? 256u : 88u);
+        EXPECT_EQ(b.wavelength, lines[i % lines.size()].wl_);
+        EXPECT_EQ(a.roots, b.roots);
+        EXPECT_EQ(a.wavelength, b.wavelength);
+        EXPECT_EQ(a.emitted_energy, b.emitted_energy);
+        EXPECT_EQ(a.event_count, b.event_count);
+        EXPECT_EQ(a.optical_count, b.optical_count);
+        EXPECT_EQ(a.geometry_count, b.geometry_count);
+        EXPECT_EQ(attached.emitted.batches.at(i).root_ray_count_, b.roots);
+      }
+      for (size_t i = 0; i < standalone->EventCount(); ++i) {
+        const auto& a = attached.selected->EventAt(i);
+        const auto& b = standalone->EventAt(i);
+        EXPECT_EQ(a.y, b.y);
+        EXPECT_EQ(a.optical_index, b.optical_index);
+        EXPECT_EQ(a.placement.a, b.placement.a);
+        EXPECT_EQ(a.placement.b, b.placement.b);
+        EXPECT_EQ(a.placement.weight, b.placement.weight);
+      }
+    }();
   }
 }
 
