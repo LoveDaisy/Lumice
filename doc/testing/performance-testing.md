@@ -1856,6 +1856,10 @@ GalliumBoride's [71a5a06d09](https://github.com/GalliumBoride/Lumice/commit/71a5
 proposes block conversion and packing for XYZ uploads. A strip conversion speedup alone does
 not establish picture delivery. `presented_preview` measures that missing boundary without
 adding production instrumentation or a default CI timing gate.
+GalliumBoride's scheduling proposals [654aca5aec](https://github.com/GalliumBoride/Lumice/commit/654aca5aec05b9aa2951f53bb536eca7ebcc08c3),
+[3c180c3d7a](https://github.com/GalliumBoride/Lumice/commit/3c180c3d7a28ade1ec13dee99b6fb5d5e8193f90)
+and [5e759119f6](https://github.com/GalliumBoride/Lumice/commit/5e759119f61ff0e0e8cad54a0a71128fbd2a20ef)
+also require this distinction when evaluating polling, live-edit commits and the first GPU window.
 
 Run a Release `gui_test` in an existing, unobscured native desktop session with capture
 permission already granted. On Windows use the physical-session watcher and the shared-host
@@ -1956,8 +1960,13 @@ refuse the summary; individual unobserved drag epochs remain in the coverage tab
 
 The analyzer reports commit coverage, unobserved epochs, distributions for observed commits,
 meaningfully changed picture throughput, scene input response and release-to-final response.
-Useful steady throughput requires a previously uncounted source identity and changes exceeding
-twice the association tolerance in both matched source and desktop signatures. Repeated source
+Useful steady throughput requires a source identity `(epoch, serial)` absent from every earlier
+observation's possible sources, across all phases, and changes exceeding twice the association
+tolerance in both matched source and desktop signatures. Earlier observations without a unique
+match still retain all possible identities; resolving one during steady measurement adds no new
+source. The first matched steady sample is the pixel baseline and contributes no change, even
+if its identity was already observed. The denominator is the full `steady_begin` to `steady_end`
+interval, including gaps between captures. Repeated source
 captures, accumulation updates below that threshold and desktop capture noise add no useful
 pictures. Near-identical serials cannot prove a newly delivered source. Version 1 traces lack
 the final-input/editor and post-override submission witnesses and are refused; retain them as
@@ -1973,6 +1982,17 @@ and an explicit flag. Independent reference uploads/export rendering, readbacks,
 and evidence writing perturb timing. Inspect their recorded cost; this instrument must be
 identical in comparative runs. Initial context/window creation is outside the probe, so its
 initial-commit events do not measure cold application launch.
+
+For a comparable scheduling experiment, retain the same ordinary infinite-ray configuration,
+observer, native desktop protocol and measured interval in both arms. Verify that useful changes
+continue throughout that interval before using this metric to compare scheduling. Controlled
+changing-source sequences in `test_presented_preview.py` establish analyzer sensitivity, including
+known counts over two- and four-second intervals; they are deterministic fixtures, not native
+observations. A naturally converged or ambiguous native interval with zero useful changes cannot
+decide a scheduling benefit. Report composed desktop observations, submitted source identities,
+meaningful changes and simulation ray throughput separately: a new submitted serial may have
+unchanged pixels, and continued simulation need not produce identifiable picture changes. Use
+the engine throughput measurements above for rays per second; this analyzer does not infer it.
 
 This measurement change retains the production codec and upload implementation. The complete
 upstream proposal is not bit-equivalent to the existing scale computation on Apple Clang 16

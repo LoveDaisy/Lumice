@@ -434,6 +434,121 @@ def test_returning_to_an_already_seen_source_does_not_add_useful_throughput():
     assert _MODULE.summarize(rows)["steady_meaningfully_changed_pictures_per_second"] == 1000
 
 
+@pytest.mark.parametrize("ambiguous_recovery", [False, True])
+def test_recovery_source_reappearing_after_steady_baseline_is_not_new(ambiguous_recovery):
+    rows = evidence()
+    green = picture([20, 140, 20])
+    for r in rows:
+        if r["event"] == "draw" and r["frame"] in (5, 6):
+            r["reference"] = r["drawn"] = r["submitted"] = [v + (20 if r["frame"] == 5 else 40) for v in green]
+        if r["event"] == "desktop" and r["frame"] == 5:
+            r["signature"] = [v + 20 for v in green]
+        if r["event"] == "desktop" and r["frame"] == 6:
+            r["matched_serial"] = 4
+        if r["event"] == "draw" and r["frame"] == 4:
+            r["serial"] = 8
+    if ambiguous_recovery:
+        recovery = next(r for r in rows if r["event"] == "draw" and r["frame"] == 3)
+        sample = next(r for r in rows if r["event"] == "desktop" and r["frame"] == 3)
+        pixels = [v + 3 for v in green]
+        rows.extend([
+            dict(recovery, frame=20, serial=100, ms=20.1, reference=pixels, drawn=pixels, submitted=pixels),
+            dict(sample, frame=20, ms=20.4, swap_return_ms=20.2, capture_begin_ms=20.3),
+            dict(event="observer_end", frame=20, ms=20.45),
+        ])
+        next(r for r in rows if r["event"] == "desktop" and r["frame"] == 6)["signature"] = [v - 3 for v in green]
+        rows.sort(key=lambda r: r["ms"])
+    matches = _MODULE.associate_desktop(rows)
+    assert matches[3][1] == (0 if ambiguous_recovery else 4)
+    assert matches[5][1] == 6
+    assert matches[6][0]["frame"] == 3
+    assert _MODULE.summarize(rows)["steady_meaningfully_changed_pictures_per_second"] == 0
+
+
+@pytest.mark.parametrize("witness", ["reference", "submitted", "invalid_draw", "conflicting_epoch"])
+def test_presteady_possible_source_without_a_match_cannot_later_count_as_new(witness):
+    rows = evidence()
+    source = next(r for r in rows if r["event"] == "draw" and r["frame"] == 5)
+    sample = next(r for r in rows if r["event"] == "desktop" and r["frame"] == 5)
+    green = source["reference"]
+    prior = dict(source, frame=20, serial=200, ms=20.1,
+                 reference=[v + 26 for v in green], drawn=[v + 26 for v in green],
+                 submitted=[v + 23 for v in green])
+    if witness == "reference":
+        prior["reference"], prior["drawn"], prior["submitted"] = prior["submitted"], prior["submitted"], prior["reference"]
+    elif witness == "invalid_draw":
+        prior["drawn"] = [v + 80 for v in green]
+    elif witness == "conflicting_epoch":
+        prior["reference"] = prior["drawn"] = prior["submitted"] = [v + 21 for v in green]
+        rows.extend([
+            dict(prior, frame=21, epoch=99, serial=200, ms=20.5),
+            dict(sample, frame=21, phase="delayed_scene_change", ms=20.8,
+                 signature=prior["reference"], swap_return_ms=20.6, capture_begin_ms=20.7),
+            dict(event="observer_end", frame=21, ms=20.85),
+        ])
+    rows.extend([
+        prior,
+        dict(sample, frame=20, phase="delayed_scene_change", ms=20.4,
+             signature=[v + 21 for v in green], swap_return_ms=20.2, capture_begin_ms=20.3),
+        dict(event="observer_end", frame=20, ms=20.45),
+    ])
+    source["reference"] = source["drawn"] = source["submitted"] = sample["signature"] = [v + 40 for v in green]
+    later = next(r for r in rows if r["event"] == "draw" and r["frame"] == 6)
+    later["serial"] = 200
+    later["reference"] = later["drawn"] = later["submitted"] = [v + 60 for v in green]
+    next(r for r in rows if r["event"] == "desktop" and r["frame"] == 6)["signature"] = later["reference"]
+    rows.sort(key=lambda r: r["ms"])
+    possible = {}
+    matches = _MODULE.associate_desktop(rows, possible)
+    unmatched = 21 if witness == "conflicting_epoch" else 20
+    assert unmatched not in matches
+    assert (3, 200) in possible[unmatched]
+    assert matches[6][1] == 200
+    assert _MODULE.summarize(rows)["steady_meaningfully_changed_pictures_per_second"] == 0
+
+
+def test_source_identity_includes_epoch_when_serials_are_reused():
+    rows = evidence()
+    for r in rows:
+        if r["event"] == "draw" and r["frame"] in (-1, 6):
+            r["serial"] = 200
+        if r["event"] == "draw" and r["frame"] == 6:
+            r["reference"] = r["drawn"] = r["submitted"] = picture([40, 160, 40])
+        if r["event"] == "desktop" and r["frame"] == 6:
+            r["signature"] = picture([40, 160, 40])
+    assert _MODULE.summarize(rows)["steady_meaningfully_changed_pictures_per_second"] == 1000
+
+
+@pytest.mark.parametrize("duration_ms", [2000, 4000])
+@pytest.mark.parametrize("all_new", [False, True])
+def test_sustained_useful_changes_count_once_over_the_full_measured_interval(duration_ms, all_new):
+    rows = evidence()
+    source = next(r for r in rows if r["event"] == "draw" and r["frame"] == 5)
+    sample = next(r for r in rows if r["event"] == "desktop" and r["frame"] == 5)
+    rows = [r for r in rows if r.get("frame") not in (5, 6)]
+    for r in rows:
+        if r["ms"] >= 24:
+            for key in ("ms", "capture_begin_ms", "swap_return_ms"):
+                if key in r:
+                    r[key] += duration_ms - 1
+    # First sample is a baseline, then three genuinely new useful sources. Repeats,
+    # stale recovery, unchanged pixels, and a previously ambiguous serial add none.
+    sequence = [(100, 20), (101, 40), (101, 40), (4, 0), (102, 40), (102, 50), (103, 60), (104, 80)]
+    if all_new:
+        sequence = [(100 + i, i * 10) for i in range(8)]
+    for i, (serial, offset) in enumerate(sequence):
+        ms = 23 + 100 + i * (duration_ms - 200) / (len(sequence) - 1)
+        pixels = [v + offset for v in source["reference"]]
+        rows.extend([
+            dict(source, frame=30 + i, serial=serial, ms=ms, reference=pixels, drawn=pixels, submitted=pixels),
+            dict(sample, frame=30 + i, ms=ms + 40, signature=pixels,
+                 swap_return_ms=ms + 20, capture_begin_ms=ms + 30),
+            dict(event="observer_end", frame=30 + i, ms=ms + 41),
+        ])
+    rows.sort(key=lambda r: r["ms"])
+    assert _MODULE.summarize(rows)["steady_meaningfully_changed_pictures_per_second"] == pytest.approx((7 if all_new else 3) / (duration_ms / 1000))
+
+
 def test_any_source_in_an_earlier_ambiguity_is_already_seen():
     rows = evidence()
     green = picture([20, 140, 20])
