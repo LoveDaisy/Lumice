@@ -325,10 +325,9 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
       ImGui::TextWrapped("No source-bound optical profile for this node. See Diagnostics.");
     }
     if (details.blur) {
-      ImGui::TextUnformatted("Sky blur (1 sigma)");
       ImGui::TextWrapped("%s", details.blur->text.c_str());
     } else {
-      ImGui::TextUnformatted("Sky blur unavailable. See Diagnostics.");
+      ImGui::TextWrapped("Sky blur unavailable. See Diagnostics.");
     }
     for (const auto& chromatic : details.chromatic) {
       const std::string label = chromatic.internal_index == -1 ?
