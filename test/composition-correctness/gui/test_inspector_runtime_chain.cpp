@@ -152,6 +152,14 @@ TEST(InspectorRuntimeChain, GrazingWithdrawalReplacementGenerationAndClosureReje
   runtime.Open(input, 21);
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   ASSERT_GT(runtime.Model().Curves().members.size(), 1u);
+  const auto settled_status = runtime.Status();
+  runtime.Apply({ Kind::kEntryGrazing, 0, 0, true });
+  ASSERT_TRUE(runtime.Busy());
+  runtime.Apply({ Kind::kEntryGrazing });
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_FALSE(runtime.Busy());
+  EXPECT_FALSE(runtime.Snapshot().grazing);
+  EXPECT_EQ(runtime.Status(), settled_status);
   runtime.Apply({ Kind::kEntryGrazing, 0, 0, true });
   ASSERT_TRUE(runtime.Busy());
   runtime.Apply({ Kind::kMember, 1 });
@@ -189,8 +197,10 @@ TEST(InspectorRuntimeChain, GrazingWithdrawalReplacementGenerationAndClosureReje
   runtime.SetInspectorOpen(true);
   ASSERT_TRUE(runtime.Busy());
   runtime.Cancel();
+  const auto stopped_status = runtime.Status();
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   EXPECT_FALSE(runtime.Snapshot().grazing);
+  EXPECT_EQ(runtime.Status(), stopped_status);
   runtime.Open(input, 22);
   runtime.Reset();
   EXPECT_FALSE(runtime.Busy());

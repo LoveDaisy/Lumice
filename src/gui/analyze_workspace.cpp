@@ -62,6 +62,13 @@ bool LampAnalysis(const GuiState& state) {
   return state.analysis.capture && state.analysis.capture->document.use_lamp;
 }
 
+void CloseInvalidInspector(GuiState& state) {
+  state.analysis.inspector_open = false;
+  g_captured_inspector_requested = g_inspector_focus = false;
+  g_inspector.Cancel();
+  g_inspector.SetInspectorOpen(false);
+}
+
 void SyncPathPreview(GuiState& state) {
   // Both source identities matter: a cached Sun inspector is invalid while the
   // editor shows Lamp, and frozen Lamp rows never become Sun rows after a switch.
@@ -118,7 +125,7 @@ void SyncPathPreview(GuiState& state) {
           g_inspector.Open(*input, g_analysis_generation);
           g_inspector.SetBandSumEnabled(false);
         } else {
-          g_inspector.Cancel();
+          CloseInvalidInspector(state);
         }
       }
     }
@@ -144,7 +151,7 @@ void SyncPathPreview(GuiState& state) {
   } else {
     g_canvas_layers = {};
     g_preview.ClearPathRaster();
-    g_inspector.Cancel();
+    CloseInvalidInspector(state);
   }
 }
 

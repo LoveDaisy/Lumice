@@ -468,8 +468,11 @@ void AnalyzeRuntime::Start() {
   const auto model = model_;
   const auto previous = snapshot_;
   const auto ticket = ticket_;
-  status_ =
-      work == Work::kBandSum ? "Computing path density (BandSum); arcs are available" : "Computing literal-path data";
+  // Independent grazing withdrawal discards its completion, so retain the settled path status.
+  if (work != Work::kGrazing) {
+    status_ =
+        work == Work::kBandSum ? "Computing path density (BandSum); arcs are available" : "Computing literal-path data";
+  }
   const bool focus_fiber = display_.profile == InspectorProfile::kFiber;
   const bool spectral = SpectralEnabled();
   const bool enrich_collapsed = display_.collapsed_density || spectral;
