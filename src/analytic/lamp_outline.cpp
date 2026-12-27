@@ -186,6 +186,11 @@ class Outline {
     for (int i = 0; i < 3; ++i) {
       p.fold[i] -= determinant * across[i];
     }
+    if (exact_slab_ && last_ == 2) {
+      // M=I-2nn^T: K=4(n.u)^2 (u-(n.u)n). The positive square
+      // changes no fold zero or envelope plane; never subtract O(1) terms to obtain it.
+      lamp_detail::ReflectionFoldDirection(normals_.normal[slots_[1]], p.u, p.fold);
+    }
     if (options_.finite_faces) {
       const double body[] = { -p.u[0], -p.u[1], -p.u[2] };
       p.overlap = corridor_.OverlapMargin(body, index_, p.overlap_gradient);
@@ -820,6 +825,16 @@ class Outline {
 };
 
 }  // namespace
+
+void lamp_detail::ReflectionFoldDirection(const double normal[3], const double u[3], double out[3]) {
+  if (Dot3(normal, u) == 0) {
+    std::fill(out, out + 3, 0.0);
+    return;
+  }
+  double across[3];
+  Cross3(normal, u, across);
+  Cross3(across, normal, out);
+}
 
 lamp_detail::DistanceRoots lamp_detail::SolveDistance(double s, double z, double uv, double lamp_sine) {
   DistanceRoots out;

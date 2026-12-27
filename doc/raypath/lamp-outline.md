@@ -165,3 +165,27 @@ Regenerate the independent prism fold reference calculations with
 It uses signed-height bisection and numerical sky derivatives, independently of the
 kernel's K and quadratic formulas; the regression prints signed distance and
 angular discrepancies against both finite-distance branches.
+
+## Single-reflection slab conditioning
+
+For a slab with exactly one internal reflection, let its unit normal be n and
+M=I-2nn^T. Put t=n.u and c=u.Mu=1-2t^2. Since det(M)=-1,
+K=(M+I)(Mu-cu)=4t^2(u-tn). The factor is positive for t!=0:
+removing it preserves every fold zero and boundary envelope plane. At t=0
+K is exactly zero and is represented as zero. The remaining direction is computed
+as (n cross u) cross n, avoiding subtraction of two order-one determinants.
+This applies only after the existing slab admission and only to one reflection.
+
+For the basal reflection n=(0,0,1), both contracted and noncontracted arithmetic
+produce (u.x,u.y,0) exactly (up to signed zero), independent of t and without
+forming t^2. Thus the envelope cannot acquire a spurious vertical component or
+lose its direction when t^2 rounds away. The generic derivative/area computation
+previously had absolute roundoff of order epsilon in a covector of size t^2;
+normalizing amplified it by epsilon/t^2 before distance placement and sky
+subdivision. The factored direction removes this amplification algebraically,
+including values of t whose square underflows. Generic sampled coverage limits
+still apply; this identity is not a global completeness certificate.
+
+The separate nonzero-height distance quadratic still has a limitation when a
+vertical projection is exactly zero and normalized h^2 underflows. That branch
+is distinct from the equal-height slab covector and is not changed here.

@@ -971,6 +971,22 @@ TEST(LampOutline, CoarseSphericalCoverageDoesNotRetraceResampledEntryArcs) {
               entry[1].nodes.size());
 }
 
+TEST(LampOutline, ReflectionSlabFoldDirectionRetainsItsPlaneWithoutSmallSquares) {
+  const double normal[] = { 0, 0, 1 };
+  for (double height : { 1e-4, -1e-4, 1e-8, -1e-8, 1e-150, -1e-150, 1e-250, -1e-250 }) {
+    const double u[] = { .6, .8, height };
+    double fold[3];
+    lamp_detail::ReflectionFoldDirection(normal, u, fold);
+    EXPECT_DOUBLE_EQ(fold[0], .6);
+    EXPECT_DOUBLE_EQ(fold[1], .8);
+    EXPECT_EQ(fold[2], 0);
+  }
+  const double equator[] = { .6, .8, 0 };
+  double fold[3];
+  lamp_detail::ReflectionFoldDirection(normal, equator, fold);
+  EXPECT_EQ(so3::Norm3(fold), 0);
+}
+
 TEST(LampOutline, EqualHeightSlabContinuumDoesNotInventIsolatedDistances) {
   const Crystal crystal;
   LampLaw law;

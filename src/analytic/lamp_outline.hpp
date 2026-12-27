@@ -51,6 +51,9 @@ bool RefineSeed(const Running& running, const Bisect& bisect, const Correct& cor
   return running() && correct();
 }
 
+// Direction of the single-reflection slab covector, with its positive square factored out.
+void ReflectionFoldDirection(const double normal[3], const double u[3], double out[3]);
+
 struct DistanceRoots {
   std::array<double, 2> values{};  // k = observer/crystal distance divided by lamp/crystal distance
   int count = 0;                   // real algebraic slots; inadmissible slots contain NaN
