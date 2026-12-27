@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <memory>
+#include <set>
+#include <vector>
 
 #include "analytic/curve_profile.hpp"
 #include "analytic/path_intrinsic.hpp"
@@ -2031,6 +2034,45 @@ TEST(AnalyzeCapi, LampRefinementAndDegeneratePlacementRegressions) {
     entries += line.kind == LUMICE_ANALYZE_LAMP_ENTRY_GRAZING;
   }
   EXPECT_EQ(entries, 2);
+}
+
+TEST(AnalyzeCapi, LampTinySignedHeightIsContinuousWithoutRepeatedPhysicalNodes) {
+  auto path = MakePath();
+  const auto m = BoundaryManifold();
+  int baseline_lines = 0, baseline_nodes = 0;
+  for (double height : { 0., 1e-20, -1e-20, 1e-150, -1e-150 }) {
+    const double lamp[]{ 1, 0, height };
+    LUMICE_AnalyzeResult* raw = nullptr;
+    EXPECT_EQ(LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), lamp, &m, nullptr, nullptr, &raw), LUMICE_OK);
+    Result result(raw);
+    LUMICE_AnalyzeLampOutline info{};
+    EXPECT_EQ(LUMICE_AnalyzeGetLampOutline(raw, &info), LUMICE_OK);
+    EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+    std::set<std::vector<double>> physical_nodes;
+    int nodes = 0, duplicates = 0;
+    for (int i = 0; i < info.line_count; ++i) {
+      LUMICE_AnalyzeLampLine line{};
+      EXPECT_EQ(LUMICE_AnalyzeGetLampLine(raw, i, &line), LUMICE_OK);
+      for (int k = 0; k < line.node_count; ++k) {
+        const auto& n = line.nodes[k];
+        std::vector<double> key{ static_cast<double>(line.kind), n.distance };
+        key.insert(key.end(), n.sky, n.sky + 3);
+        key.insert(key.end(), n.u, n.u + 3);
+        key.insert(key.end(), n.pose, n.pose + 9);
+        duplicates += !physical_nodes.insert(key).second;
+        ++nodes;
+      }
+    }
+    std::printf("LAMP_TINY_HEIGHT h=%.17g lines=%d nodes=%d repeated=%d\n", height, info.line_count, nodes, duplicates);
+    EXPECT_EQ(duplicates, 0);
+    if (height == 0) {
+      baseline_lines = info.line_count;
+      baseline_nodes = nodes;
+    }
+    EXPECT_GT(nodes, 100);
+    EXPECT_LE(info.line_count, baseline_lines + 2);
+    EXPECT_LE(std::abs(nodes - baseline_nodes), 10);
+  }
 }
 
 TEST(AnalyzeCapi, LampNearPoleConesSurviveTheManifoldBridge) {

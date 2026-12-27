@@ -39,6 +39,18 @@ namespace lumice::analytic {
 inline constexpr double kLampMaxDistanceRatio = 1000;
 
 namespace lamp_detail {
+// Correction may consume the coordinates only after every bisection completed.
+// Callbacks also permit deterministic stop injection at the refinement boundary.
+template <class Running, class Bisect, class Correct>
+bool RefineSeed(const Running& running, const Bisect& bisect, const Correct& correct) {
+  for (int i = 0; i < 20; ++i) {
+    if (!running() || !bisect()) {
+      return false;
+    }
+  }
+  return running() && correct();
+}
+
 struct DistanceRoots {
   std::array<double, 2> values{};  // k = observer/crystal distance divided by lamp/crystal distance
   int count = 0;                   // real algebraic slots; inadmissible slots contain NaN

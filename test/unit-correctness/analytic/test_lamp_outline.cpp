@@ -705,6 +705,74 @@ TEST(LampOutline, DistanceRootsKeepAlgebraicMultiplicityAndPhysicalSignSeparate)
   EXPECT_TRUE(std::isnan(wrong.values[1]));
 }
 
+TEST(LampOutline, TinySignedHeightsSelectThePhysicalMixedSignSlotBeforeRounding) {
+  for (double magnitude : { 1e-6, 1e-20, 1e-150, 1e-250 }) {
+    for (double sign : { -1., 1. }) {
+      for (double direction : { -1., 1. }) {
+        const double s = direction * .5, z = -s, h = sign * magnitude;
+        const auto roots = lamp_detail::SolveDistance(s, z, 0, h);
+        EXPECT_EQ(roots.count, 2);
+        const int physical = sign == direction ? 0 : 1;
+        EXPECT_GT(roots.values[physical], 0);
+        EXPECT_TRUE(std::isnan(roots.values[1 - physical]));
+        if (magnitude < 1e-10) {
+          EXPECT_DOUBLE_EQ(roots.values[physical], 1);
+        }
+      }
+    }
+  }
+}
+
+TEST(LampOutline, SignedZeroCoefficientKeepsTheQuadraticSlotSign) {
+  for (double height : { -1e-20, 1e-20 }) {
+    const auto roots = lamp_detail::SolveDistance(-0., -.5, 0, height);
+    int positive = 0;
+    for (int k = 0; k < roots.count; ++k) {
+      positive += std::isfinite(roots.values[k]) && roots.values[k] > 0;
+    }
+    EXPECT_EQ(positive, height < 0 ? 1 : 0);
+  }
+}
+
+TEST(LampOutline, SeedRefinementStopNeverConsumesIncompleteCoordinates) {
+  for (int boundary : { 0, 7, 20, -1, -8, -21 }) {
+    StopToken token;
+    DiscoveryStop stop;
+    stop.token = &token;
+    const int stop_at = boundary < 0 ? -boundary - 1 : boundary;
+    int polls = 0, iterations = 0, corrections = 0;
+    const auto running = [&] {
+      if (polls++ == stop_at) {
+        if (boundary < 0) {
+          stop.deadline = std::chrono::steady_clock::time_point::min();
+        } else {
+          token.RequestCancel();
+        }
+      }
+      return !stop.Stopped();
+    };
+    EXPECT_FALSE(lamp_detail::RefineSeed(
+        running,
+        [&] {
+          ++iterations;
+          return true;
+        },
+        [&] {
+          ++corrections;
+          return true;
+        }));
+    EXPECT_EQ(iterations, stop_at);
+    EXPECT_EQ(corrections, 0);
+  }
+  int corrections = 0;
+  EXPECT_TRUE(lamp_detail::RefineSeed([] { return true; }, [] { return true; },
+                                      [&] {
+                                        ++corrections;
+                                        return true;
+                                      }));
+  EXPECT_EQ(corrections, 1);
+}
+
 TEST(LampOutline, FullTurnAndPinnedLawsRejectPartialPeriodicAndRandomAxes) {
   LampLaw law;
   for (int axis : { 0, 1, 2 }) {

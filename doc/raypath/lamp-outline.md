@@ -28,7 +28,12 @@ b/L = k / sqrt(1 + 2 k c + k^2).
 Squaring gives `A k² + 2 B k + C = 0`, where A=z²−h²,
 B=sz−h²c, C=s²−h². Its discriminant is evaluated as
 `h² [s²+z²−2szc−h²(1−c²)]`, avoiding cancellation of two nearly equal
-squares. The unsquared equation rejects roots with the wrong height sign.
+squares. Its square root is factored as |h| times the square root of the bracket,
+so squaring a tiny nonzero lamp height does not erase root multiplicity.
+The unsquared equation rejects roots with the wrong height sign. For quadratic
+slots k=(-B +/- sqrt(discriminant))/A, the height sign is evaluated from
+`[|h|(zc-s) +/- z sqrt(s²+z²-2szc-h²(1-c²))]/A` before rounding k;
+forming s+kz afterwards can lose the physical branch through cancellation.
 For **exactly h=0**, solve s+kz=0 once. Never merge roots by a distance or sky
 tolerance: nearby nonzero heights may have two physically different distances.
 A zero discriminant gives one root; A=0 gives a linear equation. An identically

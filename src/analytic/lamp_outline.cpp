@@ -266,6 +266,9 @@ class Outline {
   }
 
   bool Correct(const Feature& f, const double start[3], Node* out) {
+    if (!Running()) {
+      return false;
+    }
     const double tolerance = f.kind == LampLineKind::kFold ? 1e-9 : 1e-12;
     double u[3], rise[3] = {};
     Copy3(start, u);
@@ -566,18 +569,23 @@ class Outline {
             continue;
           }
           double low[] = { Coordinate(i), Coordinate(j) }, high[] = { Coordinate(ni), Coordinate(nj) }, u[3];
-          bool found = true;
-          for (int k = 0; k < 20 && found && Running(); ++k) {
-            const double x = (low[0] + high[0]) / 2, y = (low[1] + high[1]) / 2;
-            Lattice(x, y, u);
-            const double value = Value(f, Evaluate(u));
-            found = std::isfinite(value);
-            double* end = (value > 0) == (a > 0) ? low : high;
-            end[0] = x;
-            end[1] = y;
-          }
           Node seed;
-          if (!found || !Correct(f, u, &seed) || !Admitted(f, seed) || covered(seed.u)) {
+          const bool found = lamp_detail::RefineSeed([&] { return Running(); },
+                                                     [&] {
+                                                       const double x = (low[0] + high[0]) / 2,
+                                                                    y = (low[1] + high[1]) / 2;
+                                                       Lattice(x, y, u);
+                                                       const double value = Value(f, Evaluate(u));
+                                                       if (!std::isfinite(value)) {
+                                                         return false;
+                                                       }
+                                                       double* end = (value > 0) == (a > 0) ? low : high;
+                                                       end[0] = x;
+                                                       end[1] = y;
+                                                       return true;
+                                                     },
+                                                     [&] { return Correct(f, u, &seed); });
+          if (!found || !Admitted(f, seed) || covered(seed.u)) {
             continue;
           }
           Curve curve;
@@ -815,12 +823,11 @@ class Outline {
 
 lamp_detail::DistanceRoots lamp_detail::SolveDistance(double s, double z, double uv, double lamp_sine) {
   DistanceRoots out;
-  const auto add = [&](long double k) {
+  const auto add = [&](long double k, long double height_sign) {
     const int slot = out.count++;
     out.values[slot] = kNan;
-    const long double height = static_cast<long double>(s) + k * z;
     if (k > 0 && std::isfinite(k) && std::isfinite(static_cast<double>(k)) &&
-        (lamp_sine == 0 || (lamp_sine > 0 ? height > 0 : height < 0))) {
+        (lamp_sine == 0 || (lamp_sine > 0 ? height_sign > 0 : height_sign < 0))) {
       out.values[slot] = static_cast<double>(k);
     }
   };
@@ -828,7 +835,7 @@ lamp_detail::DistanceRoots lamp_detail::SolveDistance(double s, double z, double
     // Squaring creates the repeated factor (s + k z)^2. Solve it ONCE, without
     // clustering nearby roots: an arbitrarily small nonzero height can have two.
     if (z != 0) {
-      add(-static_cast<long double>(s) / z);
+      add(-static_cast<long double>(s) / z, 0);
     } else {
       out.continuum = s == 0;
     }
@@ -840,27 +847,33 @@ lamp_detail::DistanceRoots lamp_detail::SolveDistance(double s, double z, double
   const long double h = static_cast<long double>(lamp_sine) / scale, sh = static_cast<long double>(s) / scale,
                     zh = static_cast<long double>(z) / scale, c = uv;
   const long double a = zh * zh - h * h, b = sh * zh - h * h * c, d = sh * sh - h * h;
-  const long double disc = h * h * (sh * sh + zh * zh - 2 * sh * zh * c - h * h * (1 - c * c));
+  const long double disc = sh * sh + zh * zh - 2 * sh * zh * c - h * h * (1 - c * c);
   if (a == 0) {
     if (b != 0) {
-      add(-d / (2 * b));
+      add(-d / (2 * b), (zh * (sh * sh + h * h) - 2 * sh * h * h * c) / b);
     } else {
       out.continuum = d == 0;
     }
   } else if (disc >= 0) {
-    const long double width = std::sqrt(disc);
-    const long double q = -b - std::copysign(width, b);
-    if (width == 0) {
-      add(-b / a);
+    const long double radical = std::sqrt(disc);
+    const long double width = std::fabs(h) * radical;
+    // (s + k*z)*a / |h| = |h|*(z*c-s) +/- z*sqrt(D).
+    // Use this sign before k rounds onto the cancelling value -s/z.
+    const long double center = std::fabs(h) * (zh * c - sh);
+    const long double minus_sign = (center - zh * radical) / a;
+    const long double plus_sign = (center + zh * radical) / a;
+    const long double q = -b - (b >= 0 ? width : -width);
+    if (radical == 0) {
+      add(-b / a, center / a);
     } else {
       const long double first = q / a, second = d / q;
       // Fixed algebraic +/- identities across the contour; never merge in sky.
       if (b >= 0) {
-        add(first);
-        add(second);
+        add(first, minus_sign);
+        add(second, plus_sign);
       } else {
-        add(second);
-        add(first);
+        add(second, minus_sign);
+        add(first, plus_sign);
       }
     }
   }
