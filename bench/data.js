@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798342757756,
+  "lastUpdate": 1798342760079,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "2285b8c4a147e4f9162e85f61c5a60c2527722d7",
-          "message": "Merge pull request #787 from LoveDaisy/goal/enable-street-lamp-simulation-in-lumice-gui\n\nEnable street lamp simulation in the GUI",
-          "timestamp": "2026-12-13T03:55:25+08:00",
-          "tree_id": "2c591e2c29fe43988ee12554cf88d1a47be2bc53",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/2285b8c4a147e4f9162e85f61c5a60c2527722d7"
-        },
-        "date": 1797105574321,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 102,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.7,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 92.4,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "a4c8e6d96d161ad85f85992afdbb367e0157735a",
           "message": "Merge pull request #793 from LoveDaisy/goal/implement-framework-independent-lamp-scene-manip\n\nImplement framework independent lamp scene manipulation",
           "timestamp": "2026-12-16T13:42:45+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.4,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2e57c780d6aa9228947ae2f6d316363305120a68",
+          "message": "Merge pull request #900 from LoveDaisy/goal/explain-unlimited-lamp-reach-in-both-editors\n\nExplain unlimited Lamp reach in both editors",
+          "timestamp": "2026-12-27T11:36:26+08:00",
+          "tree_id": "a708e1b0ef95b1a2df59ade465c4b06de1c1d8ef",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/2e57c780d6aa9228947ae2f6d316363305120a68"
+        },
+        "date": 1798342759434,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 67.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.6,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.7,
             "unit": "%"
           }
         ]
