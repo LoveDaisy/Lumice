@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798380205525,
+  "lastUpdate": 1798380208012,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "ed39f445eccb3b313e61604006d2b26dbd4a1452",
-          "message": "Merge pull request #809 from LoveDaisy/goal/declare-libx11-a-system-library-in-release-check\n\nDeclare libX11 a system library in release check",
-          "timestamp": "2026-12-18T11:19:30+08:00",
-          "tree_id": "24c3f9786e47dad27c0911ff83d199588e5b5296",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/ed39f445eccb3b313e61604006d2b26dbd4a1452"
-        },
-        "date": 1797564175711,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 91,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.1,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.4,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "8b3efc5486566437c473b9afa6c0bdeca6a0139e",
           "message": "Merge pull request #810 from LoveDaisy/goal/make-the-manual-s-output-commands-runnable-as-wr\n\nMake the manual's output commands runnable as written",
           "timestamp": "2026-12-18T11:39:59+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.4,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ef2468ab5b243076ac469a4fd56534164165c031",
+          "message": "Merge pull request #917 from LoveDaisy/goal/clarify-linear-sky-blur-near-sun-grazing\n\nClarify linear sky blur near Sun grazing",
+          "timestamp": "2026-12-27T21:58:13+08:00",
+          "tree_id": "1f748fedba14268291200db86457e8a7d28e91bc",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/ef2468ab5b243076ac469a4fd56534164165c031"
+        },
+        "date": 1798380207453,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 88.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.6,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.7,
             "unit": "%"
           }
         ]
