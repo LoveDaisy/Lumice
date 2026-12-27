@@ -33,5 +33,6 @@ void ResetLampScene();  // Document replacement/Revert drops rollback without wr
 void RenderLampScene(GuiState& state);
 lamp_scene::Scene LampSceneSnapshot(const LampConfig& lamp);
 std::string LampSceneSummary(const LampConfig& lamp);
+void DrawLampMediumNotice(const SceneDocument& scene);
 }  // namespace views
 }  // namespace lumice::gui

@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <fstream>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <system_error>
@@ -1841,6 +1842,43 @@ TEST(DocumentRoundtripChain, LampExtinctionNewSeedAndPhysicalImportDefaultsHaveS
     }
     EXPECT_NEAR(nlohmann::json::parse(exported)["scene"]["light_source"]["extinction"].get<float>(), expected / 1000,
                 1e-9f);
+  }
+}
+
+TEST(DocumentRoundtripChain, LampReachAdviceKeepsOpenedUserFilesAndCommittedUnits) {
+  const RoundtripTempFile file{ std::filesystem::temp_directory_path() / "lumice_lamp_reach_user.json" };
+  for (float extinction : { 0.0f, 0.001f, 1e-9f }) {
+    auto input = nlohmann::json::parse(kLampImport);
+    auto& light = input["scene"]["light_source"];
+    light["range"] = 0;
+    light["extinction"] = extinction;
+    light.erase("z_max");
+    light.erase("beam");
+    const auto authored = input.dump(2);
+    {
+      std::ofstream out(file.path);
+      out << authored;
+    }
+    DoOpen(file.path);
+    if (!g_state.use_lamp) {
+      ADD_FAILURE() << "Lamp file did not open";
+      return;
+    }
+    const auto before = SerializeGuiStateJson(g_state);
+    EXPECT_EQ(LampMediumNotice(g_state) != nullptr, extinction == 0);
+    EXPECT_FLOAT_EQ(g_state.lamp.extinction_per_km, extinction * 1000);
+    EXPECT_FLOAT_EQ(g_state.lamp.range, 0);
+    EXPECT_FALSE(g_state.lamp.has_z_max);
+    const auto committed = lumice::test::CommitSceneJson(g_state);
+    if (committed.is_null()) {
+      ADD_FAILURE() << "Advice must not block the commit adapter";
+      return;
+    }
+    EXPECT_NEAR(committed["scene"]["light_source"]["extinction"].get<float>(), extinction, extinction * 1e-6f);
+    EXPECT_EQ(SerializeGuiStateJson(g_state), before);
+    std::ifstream in(file.path);
+    const std::string after((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(after, authored);
   }
 }
 

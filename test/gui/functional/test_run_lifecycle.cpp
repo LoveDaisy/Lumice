@@ -479,6 +479,134 @@ void CheckLampKeyboardEdits(ImGuiTestContext* ctx, bool scene) {
 
 void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
   {
+    auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "unattenuated_reach_guidance_tracks_real_edits");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ScopedRunScene scene;
+      IM_CHECK(scene.ok());
+      gui::g_state.use_lamp = true;
+      SeedFiniteRun(0.125f);
+      ctx->Yield(3);
+      const auto* main = ctx->ItemInfo("**/lamp.radius/###scalar_input").Window;
+      IM_CHECK(main);
+      ctx->ItemClick("**/Lamp Scene (3D)...");
+      ctx->Yield(3);
+      ImGui::SetWindowPos("Lamp Scene (3D)###lamp_scene", { 10, 60 });
+      ImGui::SetWindowSize("Lamp Scene (3D)###lamp_scene", { 1120, 880 });
+      ctx->Yield(3);
+      const auto* form = ctx->ItemInfo("**/lamp.extinction_per_km/###scalar_input").Window;
+      IM_CHECK(form);
+      const auto field = [&](const char* key, const char* part = "###scalar_input") {
+        return ImHashStr(part, 0, ImHashStr(key, 0, form->ID));
+      };
+      const auto check = [&](bool expected, const char* capture, bool invalid = false) {
+        ctx->MouseMoveToPos({ -100, -100 });
+        ctx->Yield(3);
+        const auto before = gui::SerializeGuiStateJson(gui::g_state);
+        const std::string advice =
+            "Unlimitedreachwithoutextinction:distantcrystalsmayproducesparse,brightcontributions."
+            "InLampScene,tryRange100morrealisticExtinction(e.g.1/km);heightboundsorbeamdirection"
+            "canalsohelp.Thesechangethephysicalscene.";
+        for (const auto* window : { main, form }) {
+          const auto drawn = lumice::test::DrawnAscii(*window->DrawList, window->InnerClipRect);
+          const bool found = drawn.find(advice) != std::string::npos;
+          const bool error = drawn.find("Invalidlayerorder:lowerheightexceedsupperheight.") != std::string::npos;
+          ctx->LogInfo("host=%s advice=%d invalid=%d expected=%d/%d", window->Name, found, error, expected, invalid);
+          if (found != expected || error != invalid) {
+            ctx->LogInfo("drawn=%s", drawn.c_str());
+            CaptureLampFrame(ctx, capture);
+            return false;
+          }
+        }
+        return CaptureLampFrame(ctx, capture) && gui::SerializeGuiStateJson(gui::g_state) == before;
+      };
+      IM_CHECK(check(false, "reach_fresh.png"));
+      ctx->ItemInputValue(field("lamp.extinction_per_km"), "0");
+      IM_CHECK(check(true, "reach_open_above.png"));
+      ImGui::SetWindowSize("Lamp Scene (3D)###lamp_scene", { 720, 400 });
+      ctx->Yield(3);
+      ctx->ScrollToBottom(form->ID);
+      IM_CHECK(check(true, "reach_compact_scrolled.png"));
+      ImGui::SetWindowSize("Lamp Scene (3D)###lamp_scene", { 1120, 880 });
+      ctx->Yield(3);
+      ctx->ScrollToTop(form->ID);
+      IM_CHECK(TypeLampCoordinate(ctx, main, "lamp.ground_distance", "15", false));
+      IM_CHECK(TypeLampCoordinate(ctx, main, "lamp.height", "9.25", true));
+      ctx->ItemClick(field("lamp.extinction_per_km"));
+      ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_A);
+      ctx->KeyChars("1");
+      ctx->Yield(3);
+      IM_CHECK_EQ(gui::g_state.lamp.extinction_per_km, 1);
+      IM_CHECK(check(false, "reach_attenuation_draft.png"));
+      ctx->KeyPress(ImGuiKey_Escape);
+      IM_CHECK_EQ(gui::g_state.lamp.extinction_per_km, 0);
+      IM_CHECK(check(true, "reach_attenuation_cancelled.png"));
+      ctx->ItemClick(field("lamp.has_z_min", "###boolean"));
+      IM_CHECK(check(true, "reach_both_open.png"));
+      ctx->ItemClick(field("lamp.has_z_max", "###boolean"));
+      IM_CHECK(check(true, "reach_open_below.png"));
+      ctx->ItemClick(field("lamp.has_z_min", "###boolean"));
+      IM_CHECK(check(false, "reach_both_bounded.png"));
+      ctx->ItemInputValue(field("lamp.z_min"), "40");
+      IM_CHECK(check(false, "reach_invalid_order.png", true));
+      ctx->ItemClick(field("lamp.has_z_min", "###boolean"));
+      ctx->ItemInputValue(field("lamp.range"), "100");
+      IM_CHECK(check(false, "reach_finite_range.png"));
+      ctx->ItemInputValue(field("lamp.range"), "0");
+      ctx->ItemInputValue(field("lamp.extinction_per_km"), "0.000001");
+      IM_CHECK_EQ(gui::g_state.lamp.extinction_per_km, 0.000001f);
+      IM_CHECK(check(false, "reach_tiny_attenuation.png"));
+      ctx->ItemInputValue(field("lamp.extinction_per_km"), "0");
+      ctx->ItemClick(field("lamp.beam_enabled", "###boolean"));
+      ctx->ItemClick("**/beam_presets/up/###command");
+      ctx->ItemInputValue(field("lamp.beam_half_angle"), "70");
+      IM_CHECK(check(false, "reach_up_bounded.png"));
+      ctx->ItemClick("**/beam_presets/down/###command");
+      ctx->ItemInputValue(field("lamp.beam_half_angle"), "70");
+      IM_CHECK(check(true, "reach_down_open.png"));
+      ctx->ItemClick(field("lamp.has_z_max", "###boolean"));
+      ctx->ItemClick(field("lamp.has_z_min", "###boolean"));
+      ctx->ItemInputValue(field("lamp.z_min"), "0");
+      IM_CHECK(check(false, "reach_down_bounded.png"));
+      ctx->ItemInputValue(field("lamp.beam_half_angle"), "90");
+      IM_CHECK(check(true, "reach_down_tangent.png"));
+      ctx->ItemClick(field("lamp.has_z_min", "###boolean"));
+      IM_CHECK(check(true, "reach_beam_unbounded.png"));
+      ctx->ItemClick(field("lamp.beam_enabled", "###boolean"));
+      IM_CHECK(check(true, "reach_omni_unbounded.png"));
+      // The advisory must not block the real Run adapter or rewrite the physical scene.
+      gui::views::LampSceneSession().open = false;
+      const auto lamp = gui::g_state.lamp;
+      ctx->ItemClick(kRunBtn);
+      IM_CHECK(ReachedDoneAndLatched(ctx));
+      IM_CHECK_EQ(gui::g_state.lamp, lamp);
+      IM_CHECK(gui::g_state.last_committed_state);
+      IM_CHECK_EQ(gui::g_state.last_committed_state->lamp, lamp);
+      ctx->ItemClick("**/light_source/sun/###command");
+      ctx->Yield(3);
+      IM_CHECK(!gui::g_state.use_lamp);
+      IM_CHECK(!gui::views::LampSceneSession().open);
+      IM_CHECK(
+          lumice::test::DrawnAscii(*main->DrawList, main->InnerClipRect).find("Unlimitedreachwithoutextinction:") ==
+          std::string::npos);
+      IM_CHECK(CaptureLampFrame(ctx, "reach_sun.png"));
+      const auto example = std::filesystem::path(LUMICE_E2E_CONFIG_DIR).parent_path().parent_path().parent_path() /
+                           "examples" / "street_lamp_halo.json";
+      gui::DoOpen(example);
+      ctx->Yield(3);
+      IM_CHECK(gui::g_state.use_lamp);
+      IM_CHECK_EQ(gui::g_state.lamp.extinction_per_km, 1);
+      IM_CHECK_EQ(gui::g_state.lamp.range, 0);
+      IM_CHECK_EQ(gui::g_state.lamp.radius, 0.15f);
+      IM_CHECK_EQ(gui::g_state.sim.ray_num_millions, 0.5f);
+      ctx->ItemClick("**/Lamp Scene (3D)...");
+      ctx->Yield(3);
+      ImGui::SetWindowPos("Lamp Scene (3D)###lamp_scene", { 10, 60 });
+      ImGui::SetWindowSize("Lamp Scene (3D)###lamp_scene", { 1120, 880 });
+      IM_CHECK(check(false, "reach_loaded_street_example.png"));
+    };
+  }
+
+  {
     auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "coordinate_keyboard_edits_keep_drafts_registry");
     t->GuiFunc = DrawRegisteredLampFields;
     t->TestFunc = [](ImGuiTestContext* ctx) {
