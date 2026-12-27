@@ -90,15 +90,20 @@ void Validate(const LampQueryRequest& q, const SelectedLampResult& source) {
     throw std::invalid_argument("stale or invalid Lamp discovery diagnostics");
   }
 }
-bool Selected(const LampQueryRequest& q, const SelectedLampEvent& event, divergent::Vec3 position) {
+enum class Membership { kOutside, kSelected, kComplement };
+Membership Classify(const LampQueryRequest& q, const SelectedLampRoi& roi, const SelectedLampEvent& event,
+                    divergent::Vec3 position) {
   const auto& p = event.placement;
+  if (!roi.Contains({ -p.sky.x, -p.sky.y, -p.sky.z })) {
+    return Membership::kOutside;
+  }
   bool selected = p.b >= q.lower_m && p.b < q.upper_m;
   // The producer owns the world position used by inspection and selections.
   const auto& x = position;
   for (const auto& plane : q.planes) {
     selected = selected && plane.normal[0] * x.x + plane.normal[1] * x.y + plane.normal[2] * x.z <= plane.offset;
   }
-  return selected != q.complement;
+  return selected != q.complement ? Membership::kSelected : Membership::kComplement;
 }
 size_t SkyCell(const LampSkyGrid& grid, divergent::Vec3 sky) {
   const auto& m = grid.rotation;
@@ -164,6 +169,7 @@ std::shared_ptr<const LampQueryResult> LampQueryJob::Run() const {
   r.request = request_;
   r.revision = revision_;
   r.token_ = token_;
+  r.roi_ = roi_;
   if (cancelled_.load(std::memory_order_relaxed)) {
     r.status = LampQueryStatus::kCancelled;
     return result;
@@ -223,11 +229,12 @@ std::shared_ptr<const LampQueryResult> LampQueryJob::Run() const {
         return result;
       }
       const auto& e = source.EventAt(j);
-      if (!roi_.Contains({ -e.placement.sky.x, -e.placement.sky.y, -e.placement.sky.z })) {
+      const auto membership = Classify(request_, roi_, e, source.Position({ source.RunId(), j }));
+      if (membership == Membership::kOutside) {
         continue;
       }
       add(0, batch.replication, e.y);
-      if (!Selected(request_, e, source.Position({ source.RunId(), j }))) {
+      if (membership == Membership::kComplement) {
         add(2, batch.replication, e.y);
         continue;
       }
@@ -313,6 +320,50 @@ std::shared_ptr<const LampQueryResult> LampQueryJob::Run() const {
     r.identities.clear();
   }
   return result;
+}
+
+LampQueryPointStream::LampQueryPointStream(const std::weak_ptr<const LampQueryResult>& query) : query_(query.lock()) {}
+
+LampPointPage LampQueryPointStream::Read(const std::shared_ptr<const LampQueryResult>& view, LampQueryPoint* points,
+                                         size_t capacity, size_t scan_limit, const std::atomic<bool>* cancel) {
+  if (!points || capacity == 0 || capacity > kMaxPoints || scan_limit == 0 || scan_limit > kMaxScan) {
+    throw std::invalid_argument("invalid Lamp point page bounds");
+  }
+  if (!query_ || !query_->token_ || !query_->HasEstimate() || !query_->source) {
+    return { LampPointStatus::kUnavailable };
+  }
+  if (view != query_) {
+    return { LampPointStatus::kStaleView };
+  }
+  auto stopped = [&] {
+    if (cancel && cancel->load(std::memory_order_relaxed)) {
+      Cancel();
+    }
+    return cancelled_.load(std::memory_order_relaxed);
+  };
+  if (stopped()) {
+    return { LampPointStatus::kCancelled };
+  }
+  const auto& source = *query_->source;
+  LampPointPage page;
+  while (next_ < source.EventCount() && page.scanned < scan_limit && page.count < capacity) {
+    if ((page.scanned & 255) == 0 && stopped()) {
+      return { LampPointStatus::kCancelled, 0, page.scanned };
+    }
+    const SelectedLampIdentity id{ source.RunId(), next_++ };
+    ++page.scanned;
+    const auto& e = source.EventAt(id.event);
+    const auto position = source.Position(id);
+    if (Classify(query_->request, query_->roi_, e, position) == Membership::kSelected) {
+      points[page.count++] = { id, position, e.placement.sky, e.placement.b, e.y };
+    }
+  }
+  // No partial page is valid on cancellation, even if the final record matched.
+  if (stopped()) {
+    return { LampPointStatus::kCancelled, 0, page.scanned };
+  }
+  page.status = next_ == source.EventCount() ? LampPointStatus::kComplete : LampPointStatus::kMore;
+  return page;
 }
 
 std::shared_ptr<const LampQueryJob> LampQuerySession::Replace(std::shared_ptr<const SelectedLampResult> source,

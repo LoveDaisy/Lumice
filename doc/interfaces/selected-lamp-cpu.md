@@ -12,6 +12,8 @@ remains the geometry and proposal authority.
 
 Linked reductions, distance bins, spatial selections, uncertainty and query lifetimes
 are documented in [lamp-query.md](lamp-query.md).
+That contract also provides a bounded, cancellable complete point stream for
+queries whose optional inspection identity prefix is capped or disabled.
 
 The entry point is `RunSelectedLamp` in `core/selected_lamp.hpp`. Pass the actual
 submitted frozen `SceneConfig`, the selected crystal id, representative literal,
