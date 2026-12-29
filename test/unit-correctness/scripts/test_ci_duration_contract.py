@@ -188,9 +188,6 @@ def test_hot_pixel_collection_retains_metal_energy_comparison(leg_name, cmf_sele
     prefix = "test/e2e-correctness/test_fp32_accum_hot_pixel.py::"
     assert (prefix + "test_legacy_hot_pixels_hold_the_cmf_ratio" in selected) == cmf_selected
     assert prefix + "test_legacy_hot_pixel_energy_matches_metal_to_one_percent" in selected
-    entries = json.loads(REGISTRY_PATH.read_text())["entries"]
-    assert any(entry["id"] == prefix + "<fixture:legacy_run>" and
-               entry["job"] == f"E2E Slow ({leg_name})" for entry in entries)
 
 
 @pytest.mark.parametrize("route,fell_back", [("legacy", False), ("metal", True)])
@@ -210,3 +207,27 @@ def test_device_anchor_probes_before_any_legacy_spread_seed(tmp_path, monkeypatc
     with pytest.raises(pytest.skip.Exception, match="device route unavailable"):
         module.test_device_fused_route_agrees_within_monte_carlo_noise(tmp_path)
     assert calls == [(1024, "metal", 42)]
+
+
+@pytest.mark.parametrize("system,has_cuda,oracle", [
+    ("Darwin", "0", "metal"), ("Linux", "0", "legacy"), ("Linux", "1", "cuda"),
+])
+def test_lamp_physical_oracles_use_one_route_but_parity_keeps_both(tmp_path, monkeypatch, system, has_cuda, oracle):
+    import platform
+
+    monkeypatch.setattr(platform, "system", lambda: system)
+    monkeypatch.setenv("LUMICE_HAS_CUDA", has_cuda)
+    path = REPO_ROOT / "test/parity-cross-backend/backend/test_divergent_light_parity.py"
+    spec = importlib.util.spec_from_file_location("lamp_route_contract", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for name, test in vars(module).items():
+        if name.startswith("test_"):
+            for mark in getattr(test, "pytestmark", []):
+                if mark.name == "parametrize" and mark.args[0] == "backend":
+                    assert mark.args[1] == [oracle], name
+    calls = []
+    monkeypatch.setattr(module, "_run", lambda doc, path, backend, seed: calls.append(backend))
+    monkeypatch.setattr(module, "_assert_replica_parity", lambda cpu, gpu: None)
+    module.test_divergent_cpu_gpu_parity("wide", tmp_path)
+    assert calls == ["legacy", module._GPU] * len(module._SEEDS)

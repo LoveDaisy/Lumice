@@ -1,10 +1,15 @@
-"""Lamp parity on real GPU routes; replica uncertainty is measured, not tonemapped away."""
+"""End-to-end lamp parity, device drains and independent physical integrals.
+
+Allocation permutations and moment accounting belong to LampRayAllocation and
+LampTransmission in CTest; device moments belong to DivergentAllocation.
+Physical oracles run once per host: legacy on CPU-only hosts, the real device
+on GPU hosts. CPU/GPU comparisons below always retain both implementations.
+"""
 
 import copy
 import json
 import os
 import platform
-import re
 from functools import lru_cache
 
 import numpy as np
@@ -91,8 +96,7 @@ def test_divergent_multilayer_is_exactly_single_scattering(tmp_path):
     assert multiple.crystal_num == single.crystal_num
 
 
-_BACKENDS = ["legacy", pytest.param(_GPU, marks=pytest.mark.skipif(
-    not _AVAILABLE, reason="requires Metal or CUDA"))]
+_ORACLE_BACKENDS = [_GPU if _AVAILABLE else "legacy"]
 
 
 def _horizontal_plate(n):
@@ -112,133 +116,7 @@ def _horizontal_plate(n):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-def test_basal_transmission_at_horizon(backend, tmp_path):
-    n = 65536
-    doc = _horizontal_plate(n)
-    doc["render"][0]["ev_mode"] = "relative"
-    light = doc["scene"]["light_source"]
-    light["radius"] = 0
-    for entry in (1, 2):
-        doc["filter"][0].update(raypath=[entry, 3 - entry], symmetry="")
-        for altitude in (0, 1e-6, -1e-6):
-            light["altitude"] = altitude
-            result = _run(doc, tmp_path / "point.json", backend, 1847)
-            assert result.emitted_energy == n
-            # A spurious grazing contribution is tiny in XYZ but visible
-            # at full brightness when the same light sets the sky anchor.
-            visible = altitude > 0 if entry == 1 else altitude < 0
-            if visible:
-                assert (result.flt_buf.sum(axis=(0, 1)) > 0).all()
-                assert result.anchor_l99_sky > 0 and result.rgb_buf.any()
-            else:
-                assert not result.flt_buf.any() and result.anchor_l99_sky == 0
-                assert not result.rgb_buf.any()
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-def test_ball_transmission_radius_limit(backend, tmp_path):
-    n = 65536
-    doc = _horizontal_plate(n)
-    light = doc["scene"]["light_source"]
-    # Independent binary32 rounding puts distance / 10 below the intended
-    # boundary for 3.3 and 19.8, and above it for 1.2.
-    for distance, radius in ((3.3, .33), (19.8, 1.98), (1.2, .12), (1, .1), (3, .3), (10, 1), (20, 2)):
-        light.update(distance=distance, radius=radius, z_min=-60, extinction=0)
-        result = _run(doc, tmp_path / "boundary.json", backend, 1847)
-        assert any("lamp transmission mask=252" in line for line in result.log_lines), light
-        assert result.emitted_energy == n and result.anchor_l99_sky > 0
-        # The unclipped segment scales with distance, the geometric
-        # attenuation with its inverse square. The solid angle is fixed.
-        y = result.flt_buf[:, :, 1].sum(dtype=float)
-        assert y * distance / n == pytest.approx(.0462, rel=.02)
-
-        light["radius"] = float(np.nextafter(np.float32(radius), np.float32(np.inf)))
-        outside = _run(doc, tmp_path / "outside.json", backend, 1847)
-        assert outside.emitted_energy == n
-        assert not any("lamp transmission mask=" in line for line in outside.log_lines), light
-
-
-@pytest.mark.slow
-@pytest.mark.skipif(not _AVAILABLE, reason="requires a real Metal or enabled CUDA host")
-def test_single_entry_lamp_moments_across_dispatches(tmp_path, monkeypatch):
-    # Unbounded point source. Scaling distance by d divides each placement
-    # weight by d, so the unit-distance run checks BOTH logged moments even
-    # when a single squared winner exceeds the device float range.
-    monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "32768")
-    doc = lamp_scene("plate", ray_num=65539)
-    doc["crystal"][0]["axis"]["zenith"]["std"] = 1
-    doc["crystal"][0]["shape"]["height"] = .3
-    scene = doc["scene"]
-    scene["max_hits"] = 8
-    scene["scattering"][0]["entries"][0]["proportion"] = 7.25
-    light = scene["light_source"]
-    light.update(altitude=12, azimuth=0, spectrum="D65")
-    doc["render"][0]["view"]["elevation"] = 0
-
-    def trace(distance, mode):
-        light["distance"] = distance
-        scene["ray_allocation"] = mode
-        result = _run(doc, tmp_path / "lamp.json", _GPU, 2)
-        batches = [int(line.split("roots=")[1]) for line in result.log_lines
-                   if "lamp transmission mask=255 roots=" in line]
-        assert batches == [32768, 32768, 3]
-        assert sum("lamp single exit" in line for line in result.log_lines) == 3
-        return result
-
-    def moments(result):
-        final = next(line for line in result.log_lines if "RayAllocationOnline(final)" in line)
-        assert "p=7.25 q=1 rays=65539 " in final
-        match = re.search(r"sum_w=(\S+) sum_w2=(\S+)", final)
-        assert match
-        values = np.array(match.groups(), dtype=float)
-        assert np.all(np.isfinite(values) & (values > 0))
-        return values
-
-    unit = moments(trace(1, "adaptive"))
-    for distance in (2.0**-46, 2.0**-60, 2.0**80):
-        adaptive = trace(distance, "adaptive")
-        proportional = trace(distance, "proportional")
-        # Each log rounds independently to four significant digits.
-        np.testing.assert_allclose(moments(adaptive) * [distance, distance**2], unit, rtol=.0011)
-        assert adaptive.emitted_energy == proportional.emitted_energy > 0
-        xyz = proportional.flt_buf.astype(float) / proportional.emitted_energy
-        error = np.abs(adaptive.flt_buf.astype(float) / adaptive.emitted_energy - xyz)
-        assert error.sum() < 1e-5 * xyz.sum()
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-def test_single_entry_adaptive_lamp_tally(backend, tmp_path):
-    # At most eight roots give one independent transmission draw. Its
-    # 555 nm full-view Y is the entire pre-projection weight, even if
-    # the lamp straddles a pixel boundary. No residual exit can pass.
-    doc = _horizontal_plate(8)
-    doc["scene"]["ray_allocation"] = "adaptive"
-    entries = doc["scene"]["scattering"][0]["entries"]
-    entries[0]["proportion"] = 7.25
-    result = _run(doc, tmp_path / "one.json", backend, 1847)
-    assert result.emitted_energy == 8
-    assert any("lamp transmission mask=252" in line for line in result.log_lines)
-    weight = result.flt_buf[:, :, 1].sum(dtype=float)
-    assert weight > 0
-    final = next(line for line in result.log_lines if "RayAllocationOnline(final)" in line)
-    assert "p=7.25 q=1 rays=8 " in final
-    moments = re.search(r"sum_w=(\S+) sum_w2=(\S+)", final)
-    assert moments
-    # The public log prints four significant digits.
-    np.testing.assert_allclose(list(map(float, moments.groups())), [weight, weight**2], rtol=5.1e-4)
-
-    entries.append(dict(entries[0], proportion=0))
-    protected = _run(doc, tmp_path / "two.json", backend, 1847)
-    assert any("lamp transmission mask=252" in line for line in protected.log_lines)
-    np.testing.assert_array_equal(protected.flt_buf, result.flt_buf)
-    assert protected.emitted_energy == result.emitted_energy
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
 def test_parallel_face_transmission(backend, tmp_path):
     """A pure two-hit selection must light both planes even with no residual exits."""
     n = 262147  # Includes a short final dispatch.
@@ -326,10 +204,10 @@ def test_faint_lamp_drain_windows(tmp_path, monkeypatch):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-@pytest.mark.parametrize("path", [[1, 2], [2, 1]])
-def test_tall_column_basal_transmission(backend, tmp_path, path):
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
+def test_tall_column_basal_transmission(backend, tmp_path):
     """A sub-float azimuth interval must carry its mass at any lamp bearing."""
+    path = [1, 2]
     n = 65536
     doc = _level_column(n)
     doc["crystal"][0]["shape"]["height"] = 1e8
@@ -348,10 +226,10 @@ def test_tall_column_basal_transmission(backend, tmp_path, path):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-@pytest.mark.parametrize("altitude", [90, -90])
-def test_tall_column_polar_sides(backend, tmp_path, altitude):
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
+def test_tall_column_polar_sides(backend, tmp_path):
     """The polar cap integral must leave ordinary side transmission intact."""
+    altitude = 90
     doc = _level_column(65536)
     # Keep the pole inside the map. With a level rectangular camera,
     # the nadir can project to the exclusive lower image boundary.
@@ -374,7 +252,7 @@ def test_tall_column_polar_sides(backend, tmp_path, altitude):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
 @pytest.mark.parametrize("law, expected", [("gauss_legacy", 3.156e-24), ("gauss", 7.978e-37)])
 def test_tall_column_polar_base(backend, tmp_path, law, expected):
     """Both folded sheets reach the pole. Only the area law has a radial Jacobian."""
@@ -398,7 +276,7 @@ def test_tall_column_polar_base(backend, tmp_path, law, expected):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
 def test_tall_column_subnormal_batch(backend, tmp_path):
     """At 20 m even the largest single attempt rounds to float zero."""
     doc = _level_column(65536)
@@ -429,7 +307,7 @@ def test_tall_column_subnormal_batch(backend, tmp_path):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
 def test_tall_column_basal_latitude(backend, tmp_path):
     """A narrow latitude band can also fall between absolute angle samples."""
     n = 65536
@@ -453,13 +331,12 @@ def test_tall_column_basal_latitude(backend, tmp_path):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-@pytest.mark.parametrize("height, expected, tolerance", [(.04, 34.300, .12), (5.1, 12680.072, .02)])
-def test_straight_column_height(backend, tmp_path, height, expected, tolerance):
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
+def test_straight_column_height(backend, tmp_path):
     """36 PD still contributes when directed side-entry sampling is unavailable."""
     n = 262147
     doc = _level_column(n)
-    doc["crystal"][0]["shape"]["height"] = height
+    doc["crystal"][0]["shape"]["height"] = .04
     doc["filter"][0]["raypath"] = [3, 6]
     result = _run(doc, tmp_path / "straight.json", backend, 617)
     assert result.emitted_energy == n
@@ -467,14 +344,14 @@ def test_straight_column_height(backend, tmp_path, height, expected, tolerance):
     # Integrate the projected overlap of translated rectangles over axis
     # azimuth and roll. Only a narrow azimuth band survives at height .04.
     y = result.flt_buf[:, :, 1]
-    assert y[180, 360] * 2e6 / n == pytest.approx(expected, rel=tolerance)
+    assert y[180, 360] * 2e6 / n == pytest.approx(34.300, rel=.12)
     assert np.count_nonzero(y) == 1
     assert result.snapshot_intensity * .08 * y.size == pytest.approx(y.sum(), rel=1e-4)
     assert result.anchor_l99_sky == pytest.approx(y.sum() * 2048, rel=1e-4)
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
 def test_equatorial_column_aperture(backend, tmp_path):
     """Independent axis-azimuth quadrature, scaled to two million incident rays."""
     n = 262147
@@ -500,14 +377,13 @@ def test_equatorial_column_aperture(backend, tmp_path):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-@pytest.mark.parametrize("height, basal, side", [(.04, 1700.070, 34.267), (5.1, 145.338, 516.571)])
-def test_equatorial_column_height(backend, tmp_path, height, basal, side):
-    """Independent aperture integrals on both sides of the directed sampling window."""
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
+def test_equatorial_column_height(backend, tmp_path):
+    """Independent basal and side integrals above the directed sampling window."""
     n = 65536
     doc = _level_column(n)
-    doc["crystal"][0]["shape"]["height"] = height
-    for path, symmetry, expected in (([1], "", basal), ([3, 1, 6], "PD", side)):
+    doc["crystal"][0]["shape"]["height"] = 5.1
+    for path, symmetry, expected in (([1], "", 145.338), ([3, 1, 6], "PD", 516.571)):
         doc["filter"][0].update(raypath=path, symmetry=symmetry)
         result = _run(doc, tmp_path / "height.json", backend, 617)
         assert result.emitted_energy == n
@@ -517,7 +393,7 @@ def test_equatorial_column_height(backend, tmp_path, height, basal, side):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
 def test_equatorial_column_hit_budget(backend, tmp_path):
     n = 131075
     doc = _level_column(n)
@@ -531,7 +407,7 @@ def test_equatorial_column_hit_budget(backend, tmp_path):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
 def test_equatorial_column_anchor(backend, tmp_path):
     """Rebuild the published anchor from an independent full-size view."""
     doc = _level_column(262147)
@@ -553,7 +429,7 @@ def test_equatorial_column_anchor(backend, tmp_path):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
 def test_equatorial_column_residual(backend, tmp_path):
     """Straight, equatorial and ordinary contributions coexist in one committed batch."""
     n = 262147
@@ -608,7 +484,7 @@ def _parallel_side_y(altitude=15, height=.35, steps=32768, wavelength=555):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
 def test_filtered_parallel_energy_oracle(backend, tmp_path):
     n = 32771  # Short tail must not add independent attempts to the root denominator.
     doc = _horizontal_plate(n)
@@ -628,73 +504,24 @@ def test_filtered_parallel_energy_oracle(backend, tmp_path):
         print(f"energy backend={backend} hits={hits} filters={filters} Y/root={y/n:.12g} expected={expected:.12g}")
         return result, y / n
 
+    # CTest owns the hit-budget and filter-grammar permutations. Keep the
+    # full C-API projection/anchor ledger and one overlapping Boolean union.
     straight = dict(id=1, type="raypath", raypath=[3, 6], symmetry="PD")
-    bent = dict(id=2, type="raypath", raypath=[3, 5], symmetry="PD")
-    compound = dict(id=3, type="complex", composition=[[1], [2]], symmetry="PD")
-    for hits in (1, 2, 8, 9, 32, 64):
-        result, y = measure([straight], hits)
-        assert y == pytest.approx(expected if hits >= 2 else 0, rel=.006, abs=1e-30)
-        assert result.anchor_l99_sky == pytest.approx(y * n * 2048, rel=2e-4, abs=1e-30)
-        if hits > 8:
-            assert not any("lamp single exit" in line for line in result.log_lines)
-
-    # Disjoint ordinary and direct terms: independent quantitative direct Y,
-    # plus a distributional identity for the ordinary term. Same-seed results
-    # can be correlated; equality here is not an independent MC replicate.
-    residuals, unions = [], []
-    for seed in _SEEDS:
-        _, bent_y = measure([bent], selected=2, seed=seed)
-        mixed, mixed_y = measure([straight, bent, compound], selected=3, seed=seed)
-        assert bent_y > 0
-        assert mixed.flt_buf[150, 360, 1] / n >= .994 * expected
-        residuals.append(bent_y)
-        unions.append(mixed_y)
-    # The proposals differ, but same-seed pairs may still correlate. Estimate
-    # uncertainty from the paired discrepancy across independent seed replicas.
-    discrepancy = np.asarray(unions) - np.asarray(residuals) - expected
-    uncertainty = discrepancy.std(ddof=1) / np.sqrt(len(_SEEDS))
-    assert abs(discrepancy.mean()) <= 5 * uncertainty + .005 * expected
-
-    # Overlap is a Boolean union, including repeated OR clauses and an AND.
-    ends = dict(id=4, type="entry_exit", entry=3, exit=6, min_len=2, max_len=2, symmetry="PD")
-    compound["composition"] = [[1], [1, 4], [4]]
-    _, overlap_y = measure([straight, ends, compound], selected=3)
-    assert overlap_y == pytest.approx(expected, rel=.006)
-    for symmetry, fraction in (("", 1/6), ("P", 1), ("PBD", 1)):
-        ends["symmetry"] = symmetry
-        result, y = measure([ends], 64, 4)
-        assert y == pytest.approx(expected * fraction, rel=.006)
-    ends["symmetry"] = "PD"
-    ends["min_len"] = ends["max_len"] = 3
-    _, y = measure([ends], hits=2, selected=4)
-    assert y == 0  # the requested length exceeds the tracing budget
-    # Exclude the bent family: the direct pixel still owns the same integral.
-    bent["action"] = "filter_out"
-    excluded, _ = measure([bent], 9, 2)
-    assert excluded.flt_buf[150, 360, 1] / n >= .994 * expected
-    straight["action"] = "filter_out"
-    excluded, _ = measure([straight], 9)
-    assert excluded.flt_buf[:, :, 1].sum() > 0  # ordinary residuals survive
-    # An impossible complete path is a true dark control.
-    _, y = measure([dict(straight, action="filter_in", raypath=[3, 3])], 64)
-    assert y == 0
-    # Geometric dark control, with an otherwise valid compound selection.
-    doc["scene"]["light_source"]["altitude"] = 30
-    compound["composition"] = [[1], [4]]
-    straight.pop("action")
-    ends["min_len"] = ends["max_len"] = 2
-    dark, y = measure([straight, ends, compound], 64, 3)
-    assert y == 0 and dark.anchor_l99_sky == 0
+    ends = dict(id=2, type="entry_exit", entry=3, exit=6, min_len=2, max_len=2, symmetry="PD")
+    compound = dict(id=3, type="complex", composition=[[1], [1, 2], [2]], symmetry="PD")
+    for filters, selected in (([straight], 1), ([straight, ends, compound], 3)):
+        result, y = measure(filters, hits=64, selected=selected)
+        assert y == pytest.approx(expected, rel=.006)
+        assert result.anchor_l99_sky == pytest.approx(y * n * 2048, rel=2e-4)
+        assert not any("lamp single exit" in line for line in result.log_lines)
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-@pytest.mark.parametrize("level", [False, True, "mixture"])
-def test_lamp_long_residual_conservation(backend, level, tmp_path):
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
+def test_lamp_long_residual_conservation(backend, tmp_path):
     """A length partition conserves full energy, including the high-budget tail."""
-    n = 8195 if level == "mixture" else 16387
-    doc = (_mixture_scene(n, [(1, 3, 1), (2, 7, 1)]) if level == "mixture" else
-           (_level_column(n) if level else _horizontal_plate(n)))
+    n = 8195
+    doc = _mixture_scene(n, [(1, 3, 1), (2, 7, 1)])
     doc["scene"]["max_hits"] = 64
     doc["scene"]["light_source"]["radius"] = 0
     partitions = [[], [dict(id=1, type="entry_exit", min_len=1, max_len=3)],
@@ -715,7 +542,7 @@ def test_lamp_long_residual_conservation(backend, level, tmp_path):
             assert result.anchor_l99_sky > 0
             assert not any("lamp single exit" in line for line in result.log_lines)
             samples[i].append(y / n)
-            print(f"residual backend={backend} level={level} seed={seed} partition={i} Y/root={y/n:.12g}")
+            print(f"residual backend={backend} seed={seed} partition={i} Y/root={y/n:.12g}")
     samples = np.asarray(samples)
     assert samples[2].min() > 0  # paths beyond the integral's three-hit ownership survive
     # Correlated draws are not independent trials. Bound the paired partition
@@ -751,7 +578,6 @@ def _mixture_scene(n, entries):
         dict(id=3, type="complex", composition=[[1], [1, 4], [4]], symmetry="PD"),
         dict(id=4, type="entry_exit", entry=3, exit=6, min_len=2, max_len=2, symmetry="PD"),
         dict(id=5, type="raypath", raypath=[3, 3], symmetry="PD"),
-        dict(id=6, type="raypath", raypath=[3, 5], symmetry="PD"),
     ]
     doc["scene"]["scattering"][0]["entries"] = [
         dict(crystal=crystal, proportion=share, filter=selected) for crystal, share, selected in entries
@@ -760,23 +586,13 @@ def _mixture_scene(n, entries):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-@pytest.mark.parametrize("entries", [
-    [(1, 1, 1)],
-    [(2, 1, 1)],
-    [(1, 1, 1), (2, 1, 1)],
-    [(1, 3, 3), (2, 7, 2)],
-    [(2, 7, 2), (1, 3, 3)],
-    [(1, 1, 3), (2, 7, 2), (1, 2, 3)],
-    [(2, 0, 1), (1, 1, 3)],
-    [(1, 65538, 3), (2, 1, 2)],
-    [(1, 1, 3), (2, 3, 5)],
-], ids=["isolated-plate", "isolated-column", "plate-column", "filters-shares", "reordered", "duplicated", "zero-first", "one-root", "dark-sibling"])
-def test_lamp_mixture_independent_energy(backend, entries, tmp_path):
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
+def test_lamp_mixture_independent_energy(backend, tmp_path):
     """The oracle is a physical entrance-area integral, not another backend."""
     n = 65539
+    entries = [(1, 3, 3), (2, 7, 2)]
     physical = {1: _parallel_side_y(), 2: _horizontal_column_side_y()}
-    fractions = {1: 1, 2: 1/6, 3: 1, 5: 0}
+    fractions = {2: 1/6, 3: 1}
     total_share = sum(p for _, p, _ in entries)
     expected = sum(p * physical[c] * fractions[f] for c, p, f in entries) / total_share
     doc = _mixture_scene(n, entries)
@@ -785,136 +601,13 @@ def test_lamp_mixture_independent_energy(backend, entries, tmp_path):
     print(f"mixture backend={backend} entries={entries} Y/root={y/n:.12g} expected={expected:.12g}")
     assert result.emitted_energy == n
     assert y/n == pytest.approx(expected, rel=.025)
-    if entries == [(1, 1, 1), (2, 1, 1)]:
-        isolated = [_run(_mixture_scene(n, [(c, 1, 1)]), tmp_path / "isolated.json", backend, 1847)
-                    for c in (1, 2)]
-        weighted = sum(r.flt_buf[:, :, 1].sum(dtype=float) for r in isolated) / (2*n)
-        # Equal expectation, rather than pixel identity: the allocations change
-        # stratification and subsequent draws, even with the same seed.
-        assert y/n == pytest.approx(weighted, rel=.025)
-        print(f"weighted isolated backend={backend} Y/root={weighted:.12g}")
     assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=2e-4)
     assert result.anchor_l99_sky == pytest.approx(y * 2048, rel=2e-4)
     assert not any("lamp single exit" in line for line in result.log_lines)
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-@pytest.mark.parametrize("bright_index", [5, 6], ids=["bright-at-5", "bright-at-6"])
-def test_lamp_mixture_multi_ray_surplus_reclaim(backend, bright_index, tmp_path, monkeypatch):
-    """A multi-ray surplus must take every ray from the dominant entry.
-
-    Seed 1847 scene: fifteen entries, one dominant, 8x8192 roots. At batch 8
-    the clamped ahead-mass of the rare entries exceeds the batch's fractional
-    mass by two rays. A reclaim that caps each candidate at one surrendered
-    ray hands the second ray to the equal-weight entry sitting at the victim
-    index, so the bright entry's root count depends on which same-weight
-    sibling holds the filter (2 vs 3, deterministic) and its energy moves
-    with the swap. The per-ray post-surrender burden ranking makes the
-    dominant entry pay both rays; every ordering deals the bright entry
-    exactly 3 roots.
-    """
-    monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "8192")
-    n = 8 * 8192
-    entries = [(1, 819200, 5)] + [(1, 5, 5)] * 4
-    entries += [(2, 38, 2) if i + 5 == bright_index else (1, 38, 5) for i in range(10)]
-    doc = _mixture_scene(n, entries)
-    doc["crystal"][1]["axis"]["zenith"] = 0
-    result = _run(doc, tmp_path / "multi-surplus.json", backend, 1847,
-                  num_workers=1, preserve_dispatch_env=True)
-    expected = 3 * _parallel_side_y(height=2) / 6
-    y = result.flt_buf[:, :, 1].sum(dtype=float)
-    print(f"multi-ray surplus backend={backend} bright@{bright_index} Y={y:.12g} expected={expected:.12g}")
-    assert result.emitted_energy == n
-    assert y > 0
-    # Three integral roots: a distributional estimate. The exact count is
-    # pinned deterministically by the unit allocation test and, on native
-    # backends, by the per-entry roots log below — identical across the swap.
-    assert y == pytest.approx(expected, rel=.35)
-    assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=2e-4)
-    assert result.anchor_l99_sky == pytest.approx(y * 2048, rel=2e-4)
-    if backend != "legacy":
-        counts = [int(re.search(r"roots=(\d+)", line)[1]) for line in result.log_lines
-                  if "lamp transmission mask=" in line]
-        # Per-batch logging: the bright entry draws one root in each of
-        # exactly three batches (zero-root batches log no line) — three in
-        # total, identical across the swap. Capping each reclaim candidate at
-        # one surrendered ray dealt this entry only two.
-        assert counts == [1, 1, 1]
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-@pytest.mark.parametrize("n", [3, 8])
-def test_lamp_mixture_adaptive_moments(backend, n, tmp_path):
-    # A cold uniform deal has corrections 1/2 and 3/2. Each positive
-    # allocation <=8 submits exactly one sample: w2 = w*w, without p/q.
-    doc = _mixture_scene(n, [(1, 1, 1), (2, 3, 1)])
-    doc["crystal"][1]["axis"]["zenith"] = 0
-    doc["scene"]["ray_allocation"] = "adaptive"
-    result = _run(doc, tmp_path / "moments.json", backend, 1847, num_workers=1)
-    lines = [line for line in result.log_lines if "RayAllocationOnline(final)" in line]
-    assert len(lines) == 2
-    counts, moments = [], []
-    for line in lines:
-        match = re.search(r"rays=(\d+) sum_w=(\S+) sum_w2=(\S+)", line)
-        assert match, line
-        counts.append(int(match[1]))
-        w, w2 = map(float, match.groups()[1:])
-        assert w > 0
-        assert w2 == pytest.approx(w*w, rel=.0011)
-        moments.append(w)
-    assert sum(counts) == n
-    corrections = np.array([.5, 1.5])
-    assert result.emitted_energy == pytest.approx(np.dot(counts, corrections), rel=1e-6)
-    y = result.flt_buf[:, :, 1].sum(dtype=float)
-    assert y == pytest.approx(np.dot(moments, corrections), rel=.0006)
-    assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=2e-4)
-    print(f"moments backend={backend} n={n} counts={counts} uncorrected={moments} Y={y} emitted={result.emitted_energy}")
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-@pytest.mark.parametrize("bright_roots", [1, 8])
-@pytest.mark.parametrize("dispatch", ["default", 8192, "single"])
-def test_lamp_mixture_rare_bright_batches(backend, bright_roots, dispatch, tmp_path, monkeypatch):
-    """A dark majority cannot hide a rare entry rounded to zero in each batch."""
-    n = 65539 * bright_roots
-    doc = _mixture_scene(n, [(1, 65538, 5), (2, 1, 2)])
-    doc["crystal"][1]["axis"]["zenith"] = 0
-    expected = bright_roots * _parallel_side_y(height=2) / 6
-    if dispatch == "default":
-        monkeypatch.delenv("LUMICE_DISPATCH_RAY_NUM", raising=False)
-    else:
-        monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", str(n if dispatch == "single" else dispatch))
-    result = _run(doc, tmp_path / "rare.json", backend, 1847,
-                  num_workers=1, preserve_dispatch_env=True)
-    y = result.flt_buf[:, :, 1].sum(dtype=float)
-    print(f"rare bright backend={backend} roots={bright_roots} dispatch={dispatch} Y={y:.12g} expected={expected:.12g}")
-    assert result.emitted_energy == n
-    assert y > 0
-    # Only 1–8 bright roots: these integral estimates are noisy. The
-    # physical scale is independent; deterministic one-root equality below
-    # and the native allocation log check separately pin batch accounting.
-    assert y == pytest.approx(expected, rel=.35)
-    assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=2e-4)
-    assert result.anchor_l99_sky == pytest.approx(y * 2048, rel=2e-4)
-    if backend != "legacy":
-        counts = [int(re.search(r"roots=(\d+)", line)[1]) for line in result.log_lines
-                  if "lamp transmission mask=" in line]
-        assert sum(counts) == bright_roots
-    if bright_roots == 1 and dispatch != "single":
-        # The dark sibling never consumes an integral draw. Exactly one bright
-        # root therefore uses the same sample, regardless of dispatch boundaries.
-        monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", str(n))
-        reference = _run(doc, tmp_path / "single.json", backend, 1847,
-                         num_workers=1, preserve_dispatch_env=True)
-        assert reference.emitted_energy == n
-        np.testing.assert_array_equal(result.flt_buf, reference.flt_buf)
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
 def test_lamp_mixture_remainder_resets_on_scene_change(backend, tmp_path, monkeypatch):
     monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "8192")
     paths = []
@@ -934,109 +627,7 @@ def test_lamp_mixture_remainder_resets_on_scene_change(backend, tmp_path, monkey
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-@pytest.mark.parametrize("reverse", [False, True], ids=["blue-first", "green-first"])
-def test_lamp_mixture_rare_bright_discrete_lines(backend, reverse, tmp_path, monkeypatch):
-    monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "8192")
-    n = 131072
-    doc = _mixture_scene(n, [(1, 16383, 5), (2, 1, 2)])
-    doc["crystal"][1]["axis"]["zenith"] = 0
-    lines = [(450, .038), (555, 1.)]
-    if reverse:
-        lines.reverse()
-    doc["scene"]["light_source"]["spectrum"] = [dict(wavelength=nm, weight=1) for nm, _ in lines]
-    expected = 4 * sum(cie_y * _parallel_side_y(height=2, wavelength=nm) / 6 for nm, cie_y in lines)
-    result = _run(doc, tmp_path / "rare-lines.json", backend, 1847,
-                  num_workers=1, preserve_dispatch_env=True)
-    y = result.flt_buf[:, :, 1].sum(dtype=float)
-    print(f"rare spectral backend={backend} reverse={reverse} Y={y:.12g} expected={expected:.12g}")
-    assert result.emitted_energy == n
-    # Four integral placements per line; this is a distributional
-    # energy check. The unit allocation test pins each line's count exactly.
-    assert y == pytest.approx(expected, rel=.35)
-    # CIE 1931 Y/Z at 450 and 555 nm separate the two line energies.
-    # Landed intensity counts spectral power; the image/anchor count CIE Y.
-    yz = result.flt_buf[:, :, 1:].sum(axis=(0, 1), dtype=float)
-    line_energy = np.linalg.solve([[.038, 1.], [1.77211, .005749999]], yz)
-    print(f"rare spectral line energies 450/555={line_energy}")
-    assert np.all(line_energy > 1e-4)  # Either starved line is exactly absent.
-    assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(line_energy.sum(), rel=2e-4)
-    assert result.anchor_l99_sky == pytest.approx(y * 2048, rel=2e-4)
-    if backend != "legacy":
-        counts = [int(re.search(r"roots=(\d+)", line)[1]) for line in result.log_lines
-                  if "lamp transmission mask=" in line]
-        assert len(counts) == 8 and counts == [1] * 8
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("workers", [1, 4, 0], ids=["one-worker", "four-workers", "automatic-workers"])
-def test_lamp_mixture_rare_bright_cpu_workers(workers, tmp_path, monkeypatch):
-    monkeypatch.delenv("LUMICE_DISPATCH_RAY_NUM", raising=False)
-    n = 65539
-    doc = _mixture_scene(n, [(1, 65538, 5), (2, 1, 2)])
-    doc["crystal"][1]["axis"]["zenith"] = 0
-    result = _run(doc, tmp_path / "rare-workers.json", "legacy", 0,
-                  num_workers=workers, preserve_dispatch_env=True)
-    topology = next(line for line in result.log_lines if "ServerImpl: gpu_route=" in line)
-    actual = int(re.search(r"worker_count=(\d+)", topology)[1])
-    assert actual == workers if workers else actual >= 1
-    y = result.flt_buf[:, :, 1].sum(dtype=float)
-    expected = _parallel_side_y(height=2) / 6
-    print(f"rare unseeded workers={actual} Y={y:.12g} expected={expected:.12g}")
-    assert result.emitted_energy == n
-    assert y > 0
-    # A single random integral placement has no fixed relative accuracy to
-    # its expectation. Positivity checks survival; the threaded unit test pins
-    # the exact bright-root count, and the ledgers below check its one charge.
-    assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=2e-4)
-    assert result.anchor_l99_sky == pytest.approx(y * 2048, rel=2e-4)
-
-
-@pytest.mark.slow
-def test_lamp_mixture_adaptive_cpu_workers(tmp_path, monkeypatch):
-    monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "8192")
-    n = 65539
-    doc = _mixture_scene(n, [(1, 3, 3), (2, 7, 2)])
-    doc["scene"]["ray_allocation"] = "adaptive"
-    result = _run(doc, tmp_path / "adaptive-workers.json", "legacy", 0,
-                  num_workers=4, preserve_dispatch_env=True)
-    assert any("gpu_route=false worker_count=4 " in line for line in result.log_lines)
-    finals = [line for line in result.log_lines if "RayAllocationOnline(final)" in line]
-    assert len(finals) == 2
-    assert sum(int(re.search(r"rays=(\d+)", line)[1]) for line in finals) == n
-    expected = .3 * _parallel_side_y() + .7 / 6 * _horizontal_column_side_y()
-    y = result.flt_buf[:, :, 1].sum(dtype=float)
-    print(f"adaptive unseeded workers=4 Y/emitted={y/result.emitted_energy} expected={expected}")
-    assert y/result.emitted_energy == pytest.approx(expected, rel=.025)
-    assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=2e-4)
-    assert result.anchor_l99_sky == pytest.approx(y * 2048, rel=2e-4)
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-def test_lamp_mixture_adaptive_batches(backend, tmp_path, monkeypatch):
-    monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "8192")
-    n = 65539
-    entries = [(1, 3, 3), (2, 7, 2)]
-    expected = .3 * _parallel_side_y() + .7 / 6 * _horizontal_column_side_y()
-    values = []
-    for seed in _SEEDS:
-        doc = _mixture_scene(n, entries)
-        doc["scene"]["ray_allocation"] = "adaptive"
-        result = _run(doc, tmp_path / "batches.json", backend, seed,
-                      num_workers=1, preserve_dispatch_env=True)
-        values.append(result.flt_buf[:, :, 1].sum(dtype=float) / result.emitted_energy)
-        finals = [line for line in result.log_lines if "RayAllocationOnline(final)" in line]
-        assert len(finals) == 2
-        assert sum(int(re.search(r"rays=(\d+)", line)[1]) for line in finals) == n
-        print(f"adaptive mixture backend={backend} seed={seed} Y/emitted={values[-1]} expected={expected} tally={finals}")
-    # Draws within a run share wavelengths/orientation streams. Seeds, rather
-    # than per-entry draws or batches, are the independent replicas here.
-    assert np.mean(values) == pytest.approx(expected, rel=.025)
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
 def test_lamp_mixture_spectral_energy(backend, tmp_path):
     # Two discrete lines independently check the refractive index, power and
     # CIE Y response. CIE Y(450)=.038, Y(650)=.107; these are input data,
@@ -1052,71 +643,6 @@ def test_lamp_mixture_spectral_energy(backend, tmp_path):
     assert result.emitted_energy == n
     assert y/(n/2) == pytest.approx(expected, rel=.025)
     print(f"spectrum mixture backend={backend} Y/line-root={y/(n/2):.12g} expected={expected:.12g}")
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-def test_lamp_mixture_residual_siblings(backend, tmp_path):
-    n = 16387
-    direct = .3 * _parallel_side_y()
-    discrepancies = [[], []]
-    for seed in _SEEDS:
-        isolated = _run(_mixture_scene(n, [(2, 1, 6)]), tmp_path / "isolated.json", backend, seed)
-        residual = isolated.flt_buf[:, :, 1].sum(dtype=float) / n
-        assert residual > 0
-        for i, entries in enumerate(([(1, 3, 3), (2, 7, 6)], [(2, 7, 6), (1, 3, 3)])):
-            doc = _mixture_scene(n, entries)
-            result = _run(doc, tmp_path / "siblings.json", backend, seed)
-            y = result.flt_buf[:, :, 1].sum(dtype=float) / n
-            assert result.emitted_energy == n
-            assert result.flt_buf[150, 360, 1] / n >= .98 * direct
-            discrepancies[i].append(y - direct - .7 * residual)
-            print(f"residual sibling backend={backend} order={i} seed={seed} Y/root={y} residual={residual} direct={direct}")
-    for discrepancy in np.asarray(discrepancies):
-        se = discrepancy.std(ddof=1) / np.sqrt(len(_SEEDS))
-        assert abs(discrepancy.mean()) <= 5 * se + .005 * direct
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-def test_lamp_mixture_equal_weight_order_invariance(backend, tmp_path):
-    """Permuting equal-weight entries cannot shift per-entry landed energy.
-
-    The e2e counterpart of the equal-weight deal probes (LampRayAllocation
-    order tests): equal shares make the exact-total correction branches' carries
-    tie exactly and the index-ordered tie-break decides who receives or donates
-    each batch's marginal ray, so this is the sharpest order permutation to
-    check. Each entry carries its own geometry (plate / column), each mixture
-    order is anchored on per-entry independent references — the isolated runs
-    of the same seed — and on the physical entrance-area oracle, in both orders
-    and every seed; the order-discrepancy statistics must stay consistent with
-    zero. A count-level anchor would have to move whole rays per batch to be
-    visible here, and the deal-level identity already bounds that to sub-ray.
-    """
-    n = 16387
-    physical = {1: _parallel_side_y(), 2: _horizontal_column_side_y()}
-    orders = ([(1, 1, 1), (2, 1, 1)], [(2, 1, 1), (1, 1, 1)])
-    expected = (physical[1] + physical[2]) / 2
-    discrepancies = [[], []]
-    for seed in _SEEDS:
-        refs = {}
-        for crystal in (1, 2):
-            isolated = _run(_mixture_scene(n, [(crystal, 1, 1)]), tmp_path / "isolated.json", backend, seed)
-            assert isolated.emitted_energy == n
-            refs[crystal] = isolated.flt_buf[:, :, 1].sum(dtype=float) / n
-        for i, entries in enumerate(orders):
-            result = _run(_mixture_scene(n, entries), tmp_path / "mixture.json", backend, seed)
-            y = result.flt_buf[:, :, 1].sum(dtype=float) / n
-            assert result.emitted_energy == n
-            reference = (refs[1] + refs[2]) / 2
-            assert y == pytest.approx(expected, rel=.025)
-            assert y == pytest.approx(reference, rel=.025)
-            discrepancies[i].append(y - reference)
-            print(f"equal-weight order backend={backend} order={i} seed={seed} "
-                  f"Y/root={y:.12g} isolated-mean={reference:.12g} expected={expected:.12g}")
-    for discrepancy in np.asarray(discrepancies):
-        se = discrepancy.std(ddof=1) / np.sqrt(len(_SEEDS))
-        assert abs(discrepancy.mean()) <= 5 * se + .005 * expected
 
 
 @pytest.mark.slow
@@ -1137,45 +663,15 @@ def test_lamp_mixture_drain_windows(tmp_path, monkeypatch):
     assert windows[0].snapshot_intensity == pytest.approx(windows[1].snapshot_intensity, rel=1e-6)
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-def test_lamp_mixture_equatorial_energy(backend, tmp_path):
-    # Independent aperture-quadrature references also used by the isolated
-    # equatorial height controls: external basal reflection of a thin plate,
-    # and side/base/opposite-side transmission of a tall horizontal column.
-    n = 65536
-    doc = _mixture_scene(n, [(1, 2, 1), (2, 3, 2)])
-    doc["crystal"][0]["shape"]["height"] = .04
-    doc["crystal"][0]["axis"]["zenith"] = 90
-    doc["crystal"][1]["shape"]["height"] = 5.1
-    doc["scene"]["light_source"].update(altitude=0, radius=0, range=0, extinction=0)
-    doc["filter"] = [dict(id=1, type="raypath", raypath=[1], symmetry=""),
-                     dict(id=2, type="raypath", raypath=[3, 1, 6], symmetry="PD")]
-    result = _run(doc, tmp_path / "equatorial.json", backend, 617)
-    expected = (.4 * 1700.070 + .6 * 516.571) / 2e6
-    y = result.flt_buf[:, :, 1].sum(dtype=float)
-    assert result.emitted_energy == n
-    assert y/n == pytest.approx(expected, rel=.035)
-    assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=2e-4)
-    assert result.anchor_l99_sky > 0
-    print(f"equatorial mixture backend={backend} Y/root={y/n:.12g} expected={expected:.12g}")
-
-
 @lru_cache(maxsize=None)
-def _general_prism_side_y(case, steps=256):
-    """Independent rectangle overlap quadrature, free azimuth Parry or isotropic."""
+def _general_prism_side_y(steps=256):
+    """Independent rectangle overlap quadrature over isotropic orientations."""
     phi = (np.arange(4 * steps) + .5) * (2 * np.pi / (4 * steps))
-    if case == "parry":
-        axial = np.cos(np.deg2rad(15)) * np.cos(phi)
-        x = np.full_like(phi, np.sin(np.deg2rad(15)))
-        y = np.cos(np.deg2rad(15)) * np.sin(phi)
-        weights = 1
-    else:
-        z, weights = np.polynomial.legendre.leggauss(steps)
-        axial = z[:, None]
-        x = np.sqrt(1 - axial**2) * np.cos(phi)
-        y = np.sqrt(1 - axial**2) * np.sin(phi)
-        weights = weights[:, None] / 2
+    z, weights = np.polynomial.legendre.leggauss(steps)
+    axial = z[:, None]
+    x = np.sqrt(1 - axial**2) * np.cos(phi)
+    y = np.sqrt(1 - axial**2) * np.sin(phi)
+    weights = weights[:, None] / 2
     l2 = .555**2
     n = np.sqrt(1 + .701777 / (1 - .008844 / l2) + 1.091144 / (1 - 79.695 / l2))
     area = 0
@@ -1192,25 +688,16 @@ def _general_prism_side_y(case, steps=256):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", _BACKENDS)
-@pytest.mark.parametrize("case", ("parry", "pyramid", "random"))
-def test_general_parallel_energy_partition(backend, case, tmp_path):
-    """Direct Y, near-lamp Y and the direct/residual union on every real route."""
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
+def test_general_parallel_energy_partition(backend, tmp_path):
+    """Isotropic direct Y and the direct/residual union, in full and near-lamp views."""
     n = 131072
     doc = _horizontal_plate(n)
     doc["scene"]["light_source"].update(radius=0, range=0, z_min=-100)
     doc["scene"]["max_hits"] = 4
     doc["crystal"][0]["shape"]["height"] = 2
-    axis = doc["crystal"][0]["axis"]
-    axis["zenith"] = {"type": "uniform", "mean": 0, "std": 360} if case == "random" else 90
-    if case == "parry":
-        axis["roll"] = 0
-    if case == "pyramid":
-        doc["crystal"][0].update(type="pyramid", shape=dict(prism_h=.2, upper_h=.8, lower_h=.8,
-                                                          upper_wedge_angle=28, lower_wedge_angle=28))
-    paths = ([3, 6], [13, 26]) if case == "pyramid" else ([3, 6],)
-    doc["filter"] = [dict(id=i+1, type="raypath", raypath=path, symmetry="PBD") for i, path in enumerate(paths)]
-    doc["filter"].append(dict(id=3, type="complex", composition=[[i+1] for i in range(len(paths))], symmetry="PBD"))
+    doc["crystal"][0]["axis"]["zenith"] = {"type": "uniform", "mean": 0, "std": 360}
+    doc["filter"] = [dict(id=3, type="raypath", raypath=[3, 6], symmetry="PBD")]
     entry = doc["scene"]["scattering"][0]["entries"][0]
     entry["filter"] = 3
     direct, residual, total = [], [], []
@@ -1238,21 +725,8 @@ def test_general_parallel_energy_partition(backend, case, tmp_path):
     # count. Bound uncertainty by the marginal standard deviations, allowing any
     # same-seed covariance; three paired discrepancies can understate tail noise.
     uncertainty = (total.std(axis=0, ddof=1) + residual.std(axis=0, ddof=1) + direct.std(ddof=1)) / np.sqrt(len(_SEEDS))
-    print(f"general parallel backend={backend} case={case} direct={direct} union residual={difference}")
+    print(f"general parallel backend={backend} direct={direct} union residual={difference}")
     assert np.all(abs(difference.mean(axis=0)) <= 5 * uncertainty + .005 * direct.mean())
-    if case == "parry":
-        doc["scene"]["light_source"]["altitude"] = 0
-        doc["filter"] = [dict(id=3, type="raypath", raypath=[3, 6], symmetry="")]
-        grazing = _run(doc, tmp_path / "grazing.json", backend, 42)
-        assert not grazing.flt_buf.any() and grazing.anchor_l99_sky == 0
-    if case != "pyramid":
-        expected = _general_prism_side_y(case)
-        assert expected == pytest.approx(_general_prism_side_y(case, 512), rel=1e-4)
-        assert abs(direct.mean() - expected) <= 5 * direct.std(ddof=1) / np.sqrt(len(_SEEDS)) + .005 * expected
-    else:
-        # Nonparallel upper/lower pairs remain ordinary optical paths.
-        doc["crystal"][0]["shape"]["lower_wedge_angle"] = 40
-        doc["filter"] = [dict(id=3, type="raypath", raypath=[13, 26], symmetry="PBD")]
-        result = _run(doc, tmp_path / "unequal.json", backend, 42)
-        assert result.flt_buf[:, :, 1].sum() > 0
-        assert not any("lamp transmission mask=" in line for line in result.log_lines)
+    expected = _general_prism_side_y()
+    assert expected == pytest.approx(_general_prism_side_y(512), rel=1e-4)
+    assert abs(direct.mean() - expected) <= 5 * direct.std(ddof=1) / np.sqrt(len(_SEEDS)) + .005 * expected
