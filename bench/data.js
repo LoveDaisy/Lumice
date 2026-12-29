@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798552756802,
+  "lastUpdate": 1798552762565,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "ebd2690499e8317b7a665d83f7da146c5dda66bb",
-          "message": "Merge pull request #828 from LoveDaisy/goal/implement-two-pane-colors-and-population-color-s\n\nImplement two-pane Colors and population color shortcuts",
-          "timestamp": "2026-12-20T08:36:37+08:00",
-          "tree_id": "ae09ee370ca7d1bc4e5d1b8ae343a01a193c32d7",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/ebd2690499e8317b7a665d83f7da146c5dda66bb"
-        },
-        "date": 1797727144914,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 977043.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1004095.8,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 890948.5,
-            "unit": "rays/sec",
-            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 970031.4,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "cbc62ab973723a20f3b91f1efb2cef0695461dfb",
           "message": "Merge pull request #829 from LoveDaisy/goal/clarify-custom-color-controls-and-rule-symmetry\n\nClarify custom color controls and rule symmetry",
           "timestamp": "2026-12-20T13:37:21+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 929869.3,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a287ad869d49f4fd8f1529a8b78398196f1848a0",
+          "message": "Merge pull request #930 from LoveDaisy/goal/cut-release-5-2-3\n\nCut release 5.2.3",
+          "timestamp": "2026-12-29T21:56:20+08:00",
+          "tree_id": "b48ae272993202d6bdabb366fb53853aa30d543b",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/a287ad869d49f4fd8f1529a8b78398196f1848a0"
+        },
+        "date": 1798552762016,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1979665.2,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1360890.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1355124.2,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6973P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 881701.1,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
           }
         ]
       }
