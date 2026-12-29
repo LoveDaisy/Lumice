@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstring>
 
 #include "config/light_config.hpp"
@@ -130,7 +131,9 @@ TEST(GpuRootParams, DivergentPackingMatchesParentIncludingResidualsAndProposal) 
     proposal.gen_ray_base_hi = 0x87654321;
     const auto expected = ParentDeviceDivergentParams(lamp, axis, proposal);
     const auto actual = MakeDeviceDivergentParams(lamp, axis, proposal);
-    EXPECT_EQ(std::memcmp(&expected, &actual, sizeof(actual)), 0);
+    // Compare every field byte, excluding unspecified tail padding after proposal.
+    constexpr size_t packed_size = offsetof(divergent::DeviceParams, proposal) + sizeof(actual.proposal);
+    EXPECT_EQ(std::memcmp(&expected, &actual, packed_size), 0);
     EXPECT_NE(actual.density.latitude.center_lo, 0);
     EXPECT_NE(actual.density.latitude.spread_lo, 0);
   }

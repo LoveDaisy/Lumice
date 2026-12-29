@@ -79,6 +79,9 @@ def test_divergent_cpu_gpu_parity(case, tmp_path):
 @pytest.mark.skipif(not _AVAILABLE, reason="requires a real Metal or enabled CUDA host")
 def test_divergent_multilayer_is_exactly_single_scattering(tmp_path):
     doc = lamp_scene("wide", ray_num=32768)
+    # Exercise the common residual domain: independent transmission requires
+    # exactly one configured layer and a lamp radius no greater than D/10.
+    doc["scene"]["light_source"]["radius"] = 1.1
     single = _run(doc, tmp_path / "scene.json", _GPU, 42)
     doc["scene"]["scattering"][0]["prob"] = 1.0
     doc["scene"]["scattering"].append(copy.deepcopy(doc["scene"]["scattering"][0]))
@@ -1156,3 +1159,100 @@ def test_lamp_mixture_equatorial_energy(backend, tmp_path):
     assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=2e-4)
     assert result.anchor_l99_sky > 0
     print(f"equatorial mixture backend={backend} Y/root={y/n:.12g} expected={expected:.12g}")
+
+
+@lru_cache(maxsize=None)
+def _general_prism_side_y(case, steps=256):
+    """Independent rectangle overlap quadrature, free azimuth Parry or isotropic."""
+    phi = (np.arange(4 * steps) + .5) * (2 * np.pi / (4 * steps))
+    if case == "parry":
+        axial = np.cos(np.deg2rad(15)) * np.cos(phi)
+        x = np.full_like(phi, np.sin(np.deg2rad(15)))
+        y = np.cos(np.deg2rad(15)) * np.sin(phi)
+        weights = 1
+    else:
+        z, weights = np.polynomial.legendre.leggauss(steps)
+        axial = z[:, None]
+        x = np.sqrt(1 - axial**2) * np.cos(phi)
+        y = np.sqrt(1 - axial**2) * np.sin(phi)
+        weights = weights[:, None] / 2
+    l2 = .555**2
+    n = np.sqrt(1 + .701777 / (1 - .008844 / l2) + 1.091144 / (1 - 79.695 / l2))
+    area = 0
+    for phase in np.arange(6) * np.pi / 3:
+        mu = np.maximum(0, x * np.cos(phase) + y * np.sin(phase))
+        tangent = -x * np.sin(phase) + y * np.cos(phase)
+        depth = np.sqrt(n*n - 1 + mu*mu)
+        travel = np.sqrt(3) / (2 * depth)
+        overlap = np.maximum(0, .5 - abs(tangent) * travel) * np.maximum(0, 2 - abs(axial) * travel)
+        rs = ((mu - depth) / (mu + depth))**2
+        rp = ((n*n * mu - depth) / (n*n * mu + depth))**2
+        area += np.sum(weights * overlap * mu * (1 - (rs + rp) / 2)**2) / len(phi)
+    return area / (1.5 * (np.sqrt(3) / 4 + 2)) * np.exp(-.02) / 20
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("case", ("parry", "pyramid", "random"))
+def test_general_parallel_energy_partition(backend, case, tmp_path):
+    """Direct Y, near-lamp Y and the direct/residual union on every real route."""
+    n = 131072
+    doc = _horizontal_plate(n)
+    doc["scene"]["light_source"].update(radius=0, range=0, z_min=-100)
+    doc["scene"]["max_hits"] = 4
+    doc["crystal"][0]["shape"]["height"] = 2
+    axis = doc["crystal"][0]["axis"]
+    axis["zenith"] = {"type": "uniform", "mean": 0, "std": 360} if case == "random" else 90
+    if case == "parry":
+        axis["roll"] = 0
+    if case == "pyramid":
+        doc["crystal"][0].update(type="pyramid", shape=dict(prism_h=.2, upper_h=.8, lower_h=.8,
+                                                          upper_wedge_angle=28, lower_wedge_angle=28))
+    paths = ([3, 6], [13, 26]) if case == "pyramid" else ([3, 6],)
+    doc["filter"] = [dict(id=i+1, type="raypath", raypath=path, symmetry="PBD") for i, path in enumerate(paths)]
+    doc["filter"].append(dict(id=3, type="complex", composition=[[i+1] for i in range(len(paths))], symmetry="PBD"))
+    entry = doc["scene"]["scattering"][0]["entries"][0]
+    entry["filter"] = 3
+    direct, residual, total = [], [], []
+
+    def energy(result):
+        y = result.flt_buf[:, :, 1]
+        return np.array([y.sum(dtype=float), y[149:152, 359:362].sum(dtype=float)]) / n
+    for seed in _SEEDS:
+        doc["filter"][-1]["action"] = "filter_in"
+        a = _run(doc, tmp_path / "direct.json", backend, seed)
+        y = a.flt_buf[:, :, 1].sum(dtype=float) / n
+        near = a.flt_buf[149:152, 359:362, 1].sum(dtype=float) / n
+        assert y > 0 and near == pytest.approx(y, rel=2e-5)
+        direct.append(y)
+        doc["filter"][-1]["action"] = "filter_out"
+        b = _run(doc, tmp_path / "residual.json", backend, seed)
+        entry.pop("filter")
+        c = _run(doc, tmp_path / "all.json", backend, seed)
+        entry["filter"] = 3
+        residual.append(energy(b))
+        total.append(energy(c))
+    direct, residual, total = np.array(direct), np.array(residual), np.array(total)
+    difference = total - residual - direct[:, None]
+    # Filters change the trace RNG stream and the independent integral's sample
+    # count. Bound uncertainty by the marginal standard deviations, allowing any
+    # same-seed covariance; three paired discrepancies can understate tail noise.
+    uncertainty = (total.std(axis=0, ddof=1) + residual.std(axis=0, ddof=1) + direct.std(ddof=1)) / np.sqrt(len(_SEEDS))
+    print(f"general parallel backend={backend} case={case} direct={direct} union residual={difference}")
+    assert np.all(abs(difference.mean(axis=0)) <= 5 * uncertainty + .005 * direct.mean())
+    if case == "parry":
+        doc["scene"]["light_source"]["altitude"] = 0
+        doc["filter"] = [dict(id=3, type="raypath", raypath=[3, 6], symmetry="")]
+        grazing = _run(doc, tmp_path / "grazing.json", backend, 42)
+        assert not grazing.flt_buf.any() and grazing.anchor_l99_sky == 0
+    if case != "pyramid":
+        expected = _general_prism_side_y(case)
+        assert expected == pytest.approx(_general_prism_side_y(case, 512), rel=1e-4)
+        assert abs(direct.mean() - expected) <= 5 * direct.std(ddof=1) / np.sqrt(len(_SEEDS)) + .005 * expected
+    else:
+        # Nonparallel upper/lower pairs remain ordinary optical paths.
+        doc["crystal"][0]["shape"]["lower_wedge_angle"] = 40
+        doc["filter"] = [dict(id=3, type="raypath", raypath=[13, 26], symmetry="PBD")]
+        result = _run(doc, tmp_path / "unequal.json", backend, 42)
+        assert result.flt_buf[:, :, 1].sum() > 0
+        assert not any("lamp transmission mask=" in line for line in result.log_lines)

@@ -22,6 +22,18 @@
 #include "core/trace_ops.hpp"
 
 namespace lumice {
+// Construction geometry is immutable and shared by all sampling calls.
+struct ParallelFaces {
+  using Vec = std::array<double, 3>;
+  struct Face {
+    Vec normal;
+    std::vector<Vec> corners;
+  };
+  std::vector<Face> faces;
+  std::vector<std::array<size_t, 2>> pairs;
+  double half_surface = 0;
+};
+
 namespace {
 namespace dv = divergent;
 
@@ -114,6 +126,209 @@ double Segment(double d, double z, const dv::Medium& medium) {
   }
   return std::max(0., hi - lo) * std::exp(-medium.extinction * d) / (d * d);
 }
+double Dot(const ParallelFaces::Vec& a, const ParallelFaces::Vec& b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+// Translate the exit polygon back onto the entry plane along the refracted
+// line. Convexity makes their intersection exactly the admissible entry area.
+// This two-face integral has no analytic-library link dependency or area gate.
+double ParallelAperture(const ParallelFaces::Face& entry, const ParallelFaces::Face& exit,
+                        const ParallelFaces::Vec& through, double index) {
+  const double mu = -Dot(through, entry.normal);
+  if (mu <= 0)
+    return 0;
+  const auto& normal = entry.normal;
+  const double depth = std::sqrt(index * index - 1 + mu * mu);
+  ParallelFaces::Vec internal;
+  for (int j = 0; j < 3; ++j)
+    internal[j] = (through[j] + (mu - depth) * normal[j]) / index;
+  const double xy = std::hypot(normal[0], normal[1]);
+  const ParallelFaces::Vec tangent =
+      xy > 0 ? ParallelFaces::Vec{ -normal[1] / xy, normal[0] / xy, 0 } : ParallelFaces::Vec{ 1, 0, 0 };
+  const ParallelFaces::Vec up{ normal[1] * tangent[2] - normal[2] * tangent[1],
+                               normal[2] * tangent[0] - normal[0] * tangent[2],
+                               normal[0] * tangent[1] - normal[1] * tangent[0] };
+  using Point = std::array<double, 2>;
+  using Polygon = std::vector<Point>;
+  const auto signed_area = [](const Polygon& p) {
+    double sum = 0;
+    for (size_t i = 0; i < p.size(); ++i) {
+      const auto& q = p[(i + 1) % p.size()];
+      sum += p[i][0] * q[1] - p[i][1] * q[0];
+    }
+    return .5 * sum;
+  };
+  const auto project = [&](const ParallelFaces::Face& face) {
+    Polygon p;
+    for (const auto& corner : face.corners) {
+      ParallelFaces::Vec offset;
+      for (int j = 0; j < 3; ++j)
+        offset[j] = corner[j] - entry.corners[0][j];
+      const double distance = Dot(offset, normal) / Dot(internal, normal);
+      for (int j = 0; j < 3; ++j)
+        offset[j] -= distance * internal[j];
+      p.push_back({ Dot(offset, tangent), Dot(offset, up) });
+    }
+    if (signed_area(p) < 0)
+      std::reverse(p.begin(), p.end());
+    return p;
+  };
+  auto polygon = project(entry);
+  const auto clip = project(exit);
+  Polygon next;
+  for (size_t i = 0; i < clip.size() && !polygon.empty(); ++i) {
+    const auto& a = clip[i];
+    const auto& b = clip[(i + 1) % clip.size()];
+    const auto side = [&](const Point& p) { return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]); };
+    next.clear();
+    auto from = polygon.back();
+    double f = side(from);
+    for (const auto& to : polygon) {
+      const double t = side(to);
+      if ((f >= 0) != (t >= 0)) {
+        const double fraction = f / (f - t);
+        next.push_back({ from[0] + fraction * (to[0] - from[0]), from[1] + fraction * (to[1] - from[1]) });
+      }
+      if (t >= 0)
+        next.push_back(to);
+      from = to;
+      f = t;
+    }
+    polygon.swap(next);
+  }
+  return std::max(0., signed_area(polygon)) * prism_transmission::ProjectedTransmission(mu, index);
+}
+
+// Keep exact cardinal atoms exact. In particular, evaluating cos(pi/2)
+// from a float Euler angle creates a false positive footprint at grazing.
+std::array<double, 2> AxisSinCos(const Distribution& law, float sampled, bool flip = false) {
+  if (law.type != DistributionType::kNoRandom && law.spread != 0)
+    return { std::sin(double(sampled)), std::cos(double(sampled)) };
+  const double degrees = std::remainder(double(law.center), 360.);
+  std::array<double, 2> result;
+  if (degrees == 0 || std::abs(degrees) == 180)
+    result = { 0, degrees == 0 ? 1. : -1. };
+  else if (std::abs(degrees) == 90)
+    result = { degrees > 0 ? 1. : -1., 0 };
+  else
+    result = { std::sin(degrees * math::kDegreeToRadD), std::cos(degrees * math::kDegreeToRadD) };
+  if (flip)
+    for (auto& value : result)
+      value = -value;
+  return result;
+}
+
+// The direct integral knows a path by its faces, never its exit direction.
+class FaceGate {
+ public:
+  FaceGate(const Crystal& crystal, const DeviceFilterDesc& filter, const ComplexFilterParam* compound) : top_(filter) {
+    for (size_t i = 0; i < crystal.PolygonFaceCount(); ++i)
+      labels_.push_back(static_cast<uint8_t>(crystal.GetFn(static_cast<IdType>(i))));
+    if (filter.type == kDeviceFilterTypeComplex && compound) {
+      top_.sub_desc_start = top_.and_terms_start = 0;
+      detail::BuildComplexSubDescs(*compound, crystal, top_, terms_, term_counts_);
+    } else {
+      terms_.push_back(filter);
+    }
+  }
+  bool Usable() const {
+    return std::all_of(terms_.begin(), terms_.end(), [](const DeviceFilterDesc& term) {
+      return term.type == kDeviceFilterTypeNone || term.type == kDeviceFilterTypeRaypath ||
+             term.type == kDeviceFilterTypeEntryExit;
+    });
+  }
+  bool Passes(const uint8_t* path, uint8_t length) const {
+    const float direction[3]{};
+    return lm_filter::DeviceFilterCheck(top_, terms_.data(), term_counts_.data(), path, length, labels_.data(), 0,
+                                        direction, kInvalidId);
+  }
+  uint8_t Label(size_t i) const { return labels_[i]; }
+
+ private:
+  DeviceFilterDesc top_;
+  std::vector<DeviceFilterDesc> terms_;
+  std::vector<uint8_t> term_counts_;
+  std::vector<uint8_t> labels_;
+};
+
+TransmissionPlan PlanParallelFaces(const CrystalParam& param, const Crystal& crystal, const DeviceFilterDesc& filter,
+                                   size_t roots, size_t entry, double correction, const ComplexFilterParam* compound) {
+  const FaceGate gate(crystal, filter, compound);
+  if (!IsDeterministic(param) || !gate.Usable() || crystal.PolygonFaceCount() == 0)
+    return {};
+  // Synchronized scalars can realize a shape different from their own values.
+  if (std::visit(
+          [](const auto& p) {
+            return std::any_of(std::begin(p.sync_group_), std::end(p.sync_group_), [](int g) { return g != 0; });
+          },
+          param))
+    return {};
+  auto shape = std::make_shared<ParallelFaces>();
+  const auto& geom = crystal.CfGeom();
+  for (int slot = 0; slot < geom.face_cnt; ++slot) {
+    if (!geom.face_present[slot])
+      continue;
+    const size_t polygon = shape->faces.size();
+    if (polygon >= crystal.PolygonFaceCount() || gate.Label(polygon) != geom.face_number[slot])
+      return {};
+    auto& face = shape->faces.emplace_back();
+    double norm = 0;
+    for (int j = 0; j < 3; ++j)
+      norm += double(geom.face_normal[3 * slot + j]) * geom.face_normal[3 * slot + j];
+    if (!(norm > 0))
+      return {};
+    for (int j = 0; j < 3; ++j)
+      face.normal[j] = geom.face_normal[3 * slot + j] / std::sqrt(norm);
+    const int count = geom.face_vtx_cnt[slot];
+    if (count < 3)
+      return {};
+    face.corners.resize(count);
+    for (int i = 0; i < count; ++i) {
+      for (int j = 0; j < 3; ++j)
+        face.corners[i][j] = geom.face_vtx[3 * (slot * kCrystalGeomMaxVtxPerFace + i) + j];
+    }
+    const auto& origin = face.corners[0];
+    for (int i = 0; i < count; ++i) {
+      const auto& a = face.corners[i];
+      const auto& b = face.corners[(i + 1) % count];
+      const double u[3]{ a[0] - origin[0], a[1] - origin[1], a[2] - origin[2] };
+      const double v[3]{ b[0] - origin[0], b[1] - origin[1], b[2] - origin[2] };
+      shape->half_surface +=
+          .25 * std::hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]);
+    }
+  }
+  if (shape->faces.size() != crystal.PolygonFaceCount() || !(shape->half_surface > 0) ||
+      !std::isfinite(shape->half_surface))
+    return {};
+  TransmissionPlan plan;
+  const auto* pyramid = std::get_if<PyramidCrystalParam>(&param);
+  for (uint8_t i = 0; i < shape->faces.size(); ++i) {
+    for (uint8_t j = 0; j < shape->faces.size(); ++j) {
+      const auto bit = dv::LampExitBit(2, gate.Label(i), gate.Label(j), 0);
+      if (!bit || (bit >> 24 && (!pyramid || pyramid->wedge_angle_u_ != pyramid->wedge_angle_l_)))
+        continue;
+      double sum = 0;
+      for (int k = 0; k < 3; ++k) {
+        const double s = shape->faces[i].normal[k] + shape->faces[j].normal[k];
+        sum += s * s;
+      }
+      const uint8_t path[]{ i, j };
+      if (sum < 1e-10 && gate.Passes(path, 2)) {
+        plan.mask |= bit;
+        shape->pairs.push_back({ i, j });
+      }
+    }
+  }
+  if (plan.mask) {
+    plan.roots = roots;
+    plan.attempts = 1 + (roots - 1) / (filter.type == kDeviceFilterTypeNone ? 512 : 8);
+    plan.entry = entry;
+    plan.correction = correction;
+    plan.faces = std::move(shape);
+  }
+  return plan;
+}
 }  // namespace
 
 uint32_t TransmissionMask(const Crystal& crystal, const DeviceFilterDesc& filter, uint32_t eligible,
@@ -121,41 +336,24 @@ uint32_t TransmissionMask(const Crystal& crystal, const DeviceFilterDesc& filter
   if (crystal.PolygonFaceCount() != 8) {
     return 0;
   }
-  uint8_t labels[8];
+  const FaceGate gate(crystal, filter, compound);
   uint32_t seen = 0;
   for (uint8_t i = 0; i < 8; ++i) {
-    const auto label = crystal.GetFn(i);
+    const auto label = gate.Label(i);
     if (label < 1 || label > 8 || (seen & (1u << (label - 1))))
       return 0;
-    labels[i] = static_cast<uint8_t>(label);
     seen |= 1u << (label - 1);
   }
-  auto top = filter;
-  std::vector<DeviceFilterDesc> terms;
-  std::vector<uint8_t> term_counts;
-  if (filter.type == kDeviceFilterTypeComplex && compound) {
-    top.sub_desc_start = top.and_terms_start = 0;
-    detail::BuildComplexSubDescs(*compound, crystal, top, terms, term_counts);
-  } else {
-    terms.push_back(filter);
-  }
-  // The integral knows an exit by its faces only.
-  if (!std::all_of(terms.begin(), terms.end(), [](const DeviceFilterDesc& term) {
-        return term.type == kDeviceFilterTypeNone || term.type == kDeviceFilterTypeRaypath ||
-               term.type == kDeviceFilterTypeEntryExit;
-      })) {
+  if (!gate.Usable())
     return 0;
-  }
   uint32_t mask = 0;
-  const float direction[3]{};
   for (uint8_t length = 1; length <= 3; ++length) {
     for (uint8_t i = 0; i < 8; ++i) {
       for (uint8_t j = 0; j < (length >= 2 ? 8 : 1); ++j) {
         for (uint8_t k = 0; k < (length == 3 ? 8 : 1); ++k) {
-          const auto bit = dv::LampExitBit(length, labels[i], labels[j], labels[k]);
+          const auto bit = dv::LampExitBit(length, gate.Label(i), gate.Label(j), gate.Label(k));
           const uint8_t path[] = { i, j, k };
-          if ((eligible & bit) && lm_filter::DeviceFilterCheck(top, terms.data(), term_counts.data(), path, length,
-                                                               labels, 0, direction, kInvalidId)) {
+          if ((eligible & bit) && gate.Passes(path, length)) {
             mask |= bit;
           }
         }
@@ -181,15 +379,20 @@ TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& cryst
     return {};
   const auto& cfg = setting.crystal_;
   const auto& axis = cfg.axis_;
+  if (light.beam_ || !WithinTransmissionRadius(light))
+    return {};
   const auto latitude = axis.latitude_dist.type;
-  if (latitude != DistributionType::kNoRandom && latitude != DistributionType::kGaussian &&
-      latitude != DistributionType::kGaussianLegacy) {
-    return {};
-  }
   float height;
-  if (light.beam_ || !WithinTransmissionRadius(light) || !axis.IsAzRotationallySymmetric() ||
-      !axis.IsRollRotationallySymmetric() || CheckRegularPrism(cfg.param_, crystal, pool, height))
-    return {};
+  if ((latitude != DistributionType::kNoRandom && latitude != DistributionType::kGaussian &&
+       latitude != DistributionType::kGaussianLegacy) ||
+      !axis.IsAzRotationallySymmetric() || !axis.IsRollRotationallySymmetric() ||
+      CheckRegularPrism(cfg.param_, crystal, pool, height)) {
+    return scene.max_hits_ >= 2 && !pool.empty() &&
+                   std::all_of(pool.begin(), pool.end(),
+                               [](const WlEntry& w) { return w.n_idx > 1.2f && w.n_idx < 1.4f; }) ?
+               PlanParallelFaces(cfg.param_, crystal, filter, roots, entry, correction, compound) :
+               TransmissionPlan{};
+  }
   uint32_t eligible = scene.max_hits_ >= 2 ? 255u : 0u;
   const auto& tilt = axis.latitude_dist;
   // Folding equivalent faces requires exact full turns, even when the
@@ -207,7 +410,7 @@ TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& cryst
   const bool all = filter.type == kDeviceFilterTypeNone;
   const size_t straight = mask & 255u ? 1 + (roots - 1) / (all ? 512 : 8) : 0;
   const size_t equator = mask >> 8 ? 1 + (roots - 1) / (all ? 128 : 8) : 0;
-  return { mask, height, roots, straight, equator, entry, correction };
+  return { mask, height, roots, straight, equator, entry, correction, {} };
 }
 
 std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, const TransmissionPlan& plan,
@@ -242,6 +445,46 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
     sample.weight *= plan.correction;
     samples.push_back(sample);
   };
+  if (plan.faces) {
+    const auto& shape = *plan.faces;
+    const auto* lut = lat_path::SelectLatPath(axis).kind == lat_path::LatPathKind::kLutInverseCdf ?
+                          GetSharedLatLut(axis.latitude_dist) :
+                          nullptr;
+    const double scale = double(plan.roots) / plan.attempts / plan.faces->half_surface;
+    for (size_t i = 0; i < plan.attempts; ++i) {
+      const float radius = uniform(), polar = uniform(), longitude = uniform();
+      const auto point = dv::SampleLamp(lamp, radius, polar, longitude);
+      const double d = std::hypot(double(point.x), double(point.y), double(point.z));
+      const auto sky = dv::Unit(point);
+      float angles[3];
+      bool flip;
+      RandomSampler::SampleSphericalPointsSph(axis, angles, 1, lut, &flip, rng);
+      const auto az = AxisSinCos(axis.azimuth_dist, angles[0], flip);
+      const auto roll = AxisSinCos(axis.roll_dist, angles[2], flip);
+      auto lat = AxisSinCos(axis.latitude_dist, angles[1]);
+      if (axis.latitude_dist.type == DistributionType::kGaussianLegacy && axis.latitude_dist.spread == 0)
+        lat[1] = std::abs(lat[1]);
+      // R = Rz(az-pi) Ry(lat-pi/2) Rz(roll), evaluated from latitude
+      // itself rather than subtracting a float half-pi. Lamp-to-eye is -sky.
+      const double horizontal = -(az[1] * sky.x + az[0] * sky.y);
+      const double tangent = az[0] * sky.x - az[1] * sky.y;
+      const double x = lat[0] * horizontal + lat[1] * sky.z;
+      ParallelFaces::Vec through{ -(roll[1] * x + roll[0] * tangent), roll[0] * x - roll[1] * tangent,
+                                  lat[1] * horizontal - lat[0] * sky.z };
+      const double norm = std::hypot(through[0], through[1], through[2]);
+      for (auto& v : through)
+        v /= norm;
+      const size_t index = pool.size() == 1 ? 0 : rng.GetUniformIndex(pool.size());
+      const double n = pool[index].n_idx;
+      double area = 0;
+      for (const auto& pair : shape.pairs)
+        area += ParallelAperture(shape.faces[pair[0]], shape.faces[pair[1]], through, n);
+      const double weight = scale * pool[index].spd_weight * Segment(d, point.z / d, medium) * area;
+      if (weight > 0)
+        submit({ -sky.x, -sky.y, -sky.z, weight, index });
+    }
+    return samples;
+  }
   if (plan.equator_attempts) {
     const auto fractions = prism_transmission::Fractions(plan.mask);
     const double scale = double(plan.roots) / plan.equator_attempts;

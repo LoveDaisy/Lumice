@@ -977,7 +977,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
       const auto& s = m.setting_[ci];
       std::optional<DivergentEventSampler> divergent_sampler;
       std::optional<prism::PathSet> lamp_plan;
-      uint32_t transmission_mask = 0;
+      uint64_t transmission_mask = 0;
       struct RootExit {
         divergent::LampExit exit{};
         lm_pcg::PcgStream stream{};
