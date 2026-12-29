@@ -274,7 +274,7 @@ def _populate_shared_cli(
 def test_help_documents_slow_and_updated_full_pr_semantics(sandbox):
     result = _run(sandbox, "--help")
     assert result.returncode == 0, result.stderr
-    assert "<quick|gui|slow|full|pr|inner>" in result.stdout
+    assert "<quick|gui|slow|full|pr>" in result.stdout
     assert "./scripts/test.sh pr [--skip-gui]" in result.stdout
     assert "slow:" in result.stdout
     assert "liblumice_analytic" in result.stdout

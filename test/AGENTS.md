@@ -121,8 +121,8 @@ a soft target. Machine normalization and the seven-ruler table, headroom harvest
 per-test/env/inline bypass. Full policy: testing-architecture.md §7.7–7.8.
 
 `unit_correctness_test` and `raypath_composition_test` keep their CTest names and
-`gtest-duration` labels while both CTest and the direct inner path use the same
-native-sharding entry (`scripts/gtest_parallel.py`). CTest marks both `RUN_SERIAL`;
+`gtest-duration` labels while CTest uses the native-sharding entry
+(`scripts/gtest_parallel.py`). CTest marks both `RUN_SERIAL`;
 the XML it publishes retains the binary's original filename, and
 `collect_ctest_durations.py` resolves that name from the registered command so
 existing duration ids do not change. A one-process

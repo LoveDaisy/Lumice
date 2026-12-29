@@ -1829,35 +1829,32 @@ belong to CI and remain untouched). Its 180s GUI / 300s hot-closing figures are 
 targets recorded with evidence, not new correctness vetoes; cold builds are reported
 separately. No local duration-check invocation turns an exceeded target into PASS or FAIL.
 
-### §7.0.2 Tiered local verification policy
+### §7.0.2 Local verification & anti-bloat policy
 
-Local verification cost is governed by **execution tier**, not by running the largest scope
-on every commit. Repeatedly stacking `quick` and `pr` on the same revision — or running
-either on revisions that cannot affect product binaries — repeats the GUI correctness pool
-and duplicates CI's CTest and fast-E2E coverage without adding independent evidence.
+Local verification stays lean by avoiding duplication with CI: PR CI already executes full
+cross-platform CTest, fast E2E, and slow E2E (`e2e-test` and `e2e-slow`). Repeatedly running
+full CTest, `slow`, or `quick` on every draft iteration wastes developer time without adding
+coverage beyond CI.
 
 **No `quick` + `pr` stacking.** Never run `./scripts/test.sh quick` and `./scripts/test.sh pr`
 back-to-back on the same commit. `pr` already runs `gui-correctness` alongside CTest and
-fast E2E. When a change needs both local GUI closure and local slow-E2E coverage, run the
-non-overlapping pair **`./scripts/test.sh quick` + `./scripts/test.sh slow`**. If local CTest
-and fast E2E are explicitly desired alongside slow E2E after `quick` has already passed on
-that revision, run `./scripts/test.sh pr --skip-gui` instead of re-executing the GUI pools.
+fast E2E. When a local slow-E2E run is explicitly needed (e.g. CUDA hardware or reproducing a
+CI failure), run `./scripts/test.sh slow` (or a single targeted `pytest <file>::<test> -m slow`).
 
 **Three tiers:**
 
 | Tier | Applies to | Local verification requirement |
 |---|---|---|
-| **Tier 1 — Manual research / benchmark** | Work under `delivery_policy: manual` (research probes, benchmarks, studies that do not open a product PR) | Exempt from `quick` and `pr`. Run the targeted experiments/benchmarks plus `./scripts/test.sh inner` only. |
-| **Tier 2 — Non-production revisions** | Test-only, docs-only, or `test/duration_registry.json`-only revisions where production `src/` and build configuration are unchanged | Run the directly affected tests plus `./scripts/test.sh inner` only. Do not rerun `quick` or `pr`. |
-| **Tier 3 — Product PRs** | Any PR modifying production code or build/runtime behavior (including non-GUI core and backend PRs) | **Intermediate review iterations:** run `./scripts/test.sh inner` plus targeted C++/pytest/CUDA regressions (and `./scripts/test.sh slow` only when shared-library / slow-E2E paths changed). **Final ready-to-ship revision (once, at final freeze):** run **1× `./scripts/test.sh quick`** (plus `./scripts/test.sh slow` for core/backend/query-filter/C API changes) and complete PR CI. |
+| **Tier 1 — Manual research / benchmark** | Work under `delivery_policy: manual` (research probes, benchmarks, studies that do not open a product PR) | Exempt from `quick` and `pr`. Run targeted experiments/benchmarks only. |
+| **Tier 2 — Non-production revisions** | Test-only, docs-only, or `test/duration_registry.json`-only revisions where production `src/` and build configuration are unchanged | Run the directly affected tests + format/policy checkers + PR CI. Do not run `quick` or `pr`. |
+| **Tier 3 — Product PRs** | Any PR modifying production code or build/runtime behavior | **Development & review iterations:** incremental `cmake --build` on affected targets + targeted C++/pytest/GUI checks + format/policy checkers, then push early so PR CI validates full CTest, fast E2E, and slow E2E in parallel. **Final ready-to-merge revision (once, after review settles):** run **1× `./scripts/test.sh quick`** as the local GUI safety net, paired with PR CI green. Local `./scripts/test.sh slow` is opt-in (CUDA hardware or local CI repro), not routine on every PR. |
 
-**Binding owner decision — retain 1× final-freeze `quick` for all product PRs.** Every
-product PR, including non-GUI core and backend PRs, runs `./scripts/test.sh quick` once on
-its final ready-to-ship revision as the local GUI safety net. Because CI executes only 2 of
-`gui_test`'s 38 categories (§7.2), removing final-freeze `quick` from non-GUI PRs would leave
-cross-layer GUI regressions undetected until after merge; keeping it as a single final-freeze
-pass (never repeated on intermediate review iterations and never stacked with `pr`) bounds
-local wall time while preserving full local GUI closure.
+**Anti-bloat discipline.** Keep `quick` genuinely fast (minutes, not tens of minutes) so no
+secondary local wrapper is needed (`test.sh inner` is retired; see §7.10). Place non-interactive
+GUI logic in `gui_unit_test` (runs in seconds and executes on CI); reserve `gui_test` for real
+`ImGuiTestContext` interactions. Test public contracts and core physics invariants rather than
+accumulating multi-hundred-line internal-detail fixtures across review rounds; keep one-off
+statistical or numerical verification evidence outside the permanent slow CI and GUI suites.
 
 ### §7.1 What each scope costs
 
@@ -2697,176 +2694,24 @@ the expected shape is an explicit, loud `--amend-ledger` channel (requiring the 
 new entry, and the reason for the change) — decided when the first real correction arrives. Until
 then there is no in-place workaround to reach for, and that is the design.
 
-### §7.10 The `inner` scope: diff-derived iteration loops, and why they cannot close a task
+### §7.10 Retirement of `test.sh inner` and CTest native gTest sharding
 
-`./scripts/test.sh inner` is the developer-machine iteration loop. It reads the current diff
-(`merge-base(HEAD, main)`..worktree, or `--files <paths>`), maps every changed file to a face,
-and runs only the faces' layers — plus the five diff-scoped checkers (§7.9's gate among them)
-and `format.sh --check` on every invocation. It exists because quick's single undifferentiated
-scope had drifted out of shape for iteration: every task paid every layer (a raypath edit ran
-the GUI correctness pool), and plans that wrote "run quick after every step" produced 20–30-minute
-verify cycles. Derivation, guard logic and checker driving live in `scripts/test_inner.py`;
-`test.sh` executes the plan the `faces` subcommand emits (JSON on stdout, the derivation chain
-on stderr).
+`./scripts/test.sh inner` (together with `scripts/test_inner.py` and the configure-time
+`lumice_layer_map.tsv` artifact) is **retired**. In practice it built all nine static targets,
+ran full coarse CTest and serial GUI pools, and duplicated CI — regularly taking 7–14 minutes,
+slower than `./scripts/test.sh quick` itself. Developers now iterate with plain incremental
+`cmake --build` + targeted test filters + format/policy checks, push early so PR CI validates
+full CTest and E2E in parallel, and run `./scripts/test.sh quick` once before merge.
 
-**The layer map has one authority.** `cmake/lumice_layers.cmake` is flattened at configure time
-into `build/cmake_build/<flavor>/lumice_layer_map.tsv` (one `src/<rel><TAB><layer>` row per
-file). inner never keeps a second path→layer table; a `src/` file the map does not know fails
-loud naming the fix (add to the manifest, rebuild — the rebuild reconfigures and self-heals the
-map), and a diff that touches `cmake/**` prints a one-line staleness hint. Derivation is printed
-file by file (`path → rule → face`) so a wrong face is visible at a glance, and an unclassifiable
-path refuses the whole run (exit 2, nothing executed) naming `quick` as the minimal runnable set.
-
-**The face table (v1, deliberately coarse):**
-
-| Face | Trigger | Test layers |
-|---|---|---|
-| gui | `src/gui/**`, `test/gui/**` | ctest four labels + gui_test correctness pool |
-| analytic | layer `analytic` (map) | selected `unit_correctness_test` analytic suites, through the shared native-sharding entry |
-| core | other `src/**` (map) | ctest four labels |
-| shell | `src/main.cpp`, `src/launcher/**` | fast e2e + `ctest -L unit-correctness` |
-| build-system | root `CMakeLists.txt`, `cmake/**` | ctest four labels (more, never less) |
-| scripts | `scripts/**` | checkers only — scripts are not build inputs; their own suites run through the test-only row below |
-| github | `.github/**` (except `.md`, which keeps the docs face) | checkers only — no build; workflow correctness is judged when the workflow runs |
-| test-only | `test/**` by root subtable | the changed root's own binary or label; a changed `test/unit-correctness/*.cpp` runs only its TUs' suites |
-| docs | `.md`, `doc/**` | no build layer at all; checkers only |
-| kernel (mode, not face) | `*.cu`, `*.metal`, `src/core/shared/**` | the parity layer, added on top of whatever else the diff picks |
-| unknown | everything else | exit 2 + `quick` as the minimal runnable set |
-
-Deletions select nothing (they map to no face; the always-on checkers still run) and untracked
-files join the derivation but stay invisible to the diff-scoped checkers until `git add` — the
-same scope the pre-commit hook sees, with the same answer: the commit gate covers them.
-
-**Within one inner invocation, covered executions run once.** The derivation prints both
-requested and executed layers, including each removed child and its parent. The four-label
-CTest run contains the unit-label selection and the named parity/GUI-composition/golden
-targets; the unit-label run contains the direct unit suites.
-Only matching CTest registrations qualify: after the incremental build, inner checks the
-current selected names, commands, working directory and properties against the plan and
-refuses a changed registration rather than reporting a false pass. A covered direct unit
-layer also keeps its per-suite source-to-binary reconciliation before the parent CTest run:
-removing the second execution does not remove the only guard for a changed but unregistered
-suite. A caller-supplied `GTEST_FILTER`, sharding variable or output setting prevents pruning the direct unit subset
-when it might differ from its parent's selection. This is same-invocation containment, not
-a cache across edits. The full task diff still drives the face table and `quick` still closes
-what inner intentionally does not select.
-
-**The heavy unit gTest target shares one execution entry.** Both CTest and the direct inner
-path run `scripts/gtest_parallel.py` for `unit_correctness_test`.
+**CTest native gTest sharding (`scripts/gtest_parallel.py`) remains active.** CTest runs
+`scripts/gtest_parallel.py` for `unit_correctness_test` (and `raypath_composition_test`).
 GoogleTest itself handles filtering and native `GTEST_TOTAL_SHARDS`/`GTEST_SHARD_INDEX`; the
 runner reconciles the case listing with every child's XML, then atomically publishes one
 report under the original binary name for `collect_ctest_durations.py`. Incomplete, duplicate,
-empty, cancelled or failed child runs never publish a green report; even a local invocation
-without external XML performs the same accounting. The direct entry invalidates a prior XML
-before its own suite preflight, and neither its listing nor the runner's listing inherits
-`GTEST_OUTPUT`; only the shared runner publishes a completed report. On this Mac's supported arm64 capacity
-(8 performance cores), the bound is four unit processes; fewer than
-20 selected cases, unavailable performance-core information and other platforms use one
-process. Other gTest selection flags and external shards fall back to native execution without
-an internal second split; unsupported report destinations refuse explicitly. Colorized native
-output is kept for display; ANSI escapes are removed only from the completion-count parse
-used to check the XML. Known wall-clock-sensitive unit assertions, including fixed-deadline
-convergence checks, run only after all shards have exited; `SENSITIVE` in the runner owns the
-case list. The heavy unit CTest registration uses `RUN_SERIAL` so another CTest target
-cannot compete with that interval. GUI real-timing and slow pytest performance pools remain
-separate as before.
-
-An edit followed by `./scripts/test.sh quick` now incrementally builds the test targets,
-refreshes the install tree, and runs the quick layers once. No separate build command is
-required. Product `build.sh` never runs tests. The old duplicated chain is retained only as
-history: on 2026-10-28, a combined build/test call, an extra same-label CTest call and quick
-without an intervening edit ran the nine CTest registrations three times and the GUI correctness
-pool twice. Test ownership now has one entry, but quick still does not replace full when
-real-timing coverage is required.
-
-**Two guards stand between a filter and a green.** gtest exits 0 when a filter matches nothing,
-and so does ctest for a label that matches nothing — the silent-empty-selection shape is the one
-failure a fast path must never produce. So: every ctest selection runs `ctest -N` first and
-refuses to execute an empty selection (the layer is judged FAIL); every selected gTest
-run uses the shared runner's native listing and complete XML reconciliation to reject
-an empty or partially missing execution, counting passed and skipped cases separately;
-and before handoff, per-suite reconciliation asserts every parsed suite contributed at least one selected case — parameterized
-suites included, matched in their registered `Prefix/Suite.` form, because a bare `Suite.*` arm
-selects nothing for a `TEST_P` suite and whole-run accounting is structurally blind to that partial
-miss. A TU that yields no suite falls back to the whole binary — running more, never less.
-`--selfcheck` proves the parser's detection power against every `test/unit-correctness`
-analytic TU and, against the built binary, that `test_li_parity.cpp`'s ten `TEST_P`
-suites arrive selected in the `Prefix/Suite.` form.
-
-**inner is not a closing gate, and the docs say so three times** (the test-scope table in
-`AGENTS.md`, the local command-notes file the plan generator quotes, and here). The faces are
-coarse by
-design: a face can miss, and the complementary quick + PR CI closing evidence catches what
-it misses before merging. An
-inner `RESULT: PASS` means "the layers this diff's faces picked passed", not "the change is
-done" — every task still needs green `quick` and PR CI, and §7.3's budget rule for that spend is
-unchanged. The build layer runs plain `cmake --build`, deliberately not `build.sh`: the product
-builder explicitly sets `BUILD_TEST=OFF`. Test configuration and incremental test compilation
-belong to test.sh, so inner and the closing quick can reuse a warm test tree without re-entering
-the product builder. A source-layer derivation needs the configure-time layer map; an earlier
-product build or quick run supplies it.
-
-The legacy raypath layer and its tests are retired; the active targeted face is
-`analytic`. The dated measurements below preserve the old suite shape, not current
-coverage obligations or a measurement of the retained suite.
-
-**What a face costs (dated sample, this machine).** 2026-10-23, commit `266fbaf0`, the
-development Mac (M2 Max, 12 cores — the machine bound to the Metal reference role in
-`doc/testing/machines.md`), `-gtj release` tree warm, no concurrent load. Test-layer wall clock,
-build layer excluded:
-
-| Probe (face) | Layers run | Wall clock |
-|---|---|---|
-| changed `test/unit-correctness` TU | build 0s; unit-gtest (10 tests, the TU's own suites) 24s; checkers+format | ~40s |
-| changed `src/raypath` file (raypath face) | build 120s; unit-gtest (883 tests / 86 suites) 175s; composition-gtest 73s; checkers+format | test layers **248s** |
-| changed `src/core` file (core face) | build 6s; ctest four labels 559s; parity (kernel header also named) 13s | test layers **572s** |
-| docs-only | checkers 1–2s; format 7–12s | **<15s** |
-| whole-binary fallback (TU without TEST macros) | build 114s; unit-gtest (2819 tests / 437 suites) 291s | test layers **291s** |
-
-Two honest footnotes. First, the AC3 budgets (raypath ≤2min, core ≤6min, test-layer clock) are
-**met on the reference-machine contract numbers and missed on this 2026-10-23 sample**: the
-raypath face measured 248s and the core face 572s. The dominant term is not inner's overhead —
-it is the suite itself: `LumiceUnitCorrectnessTest` alone runs ~190s here, and §7.1's re-measure
-below shows the same growth in quick's contract numbers. Suite mass is the lever that moves
-these figures, and pruning it is an owner decision (§7.3), not something inner can do. Second,
-the ctest four-label layer includes `ServerAnalysisRunGpuPool.PoolIsUsedUnderGpuPreference`,
-which was observed to fail once under concurrent-machine load and to pass in an isolated rerun
-minutes later — an environment-sensitive test sitting in a coarse layer inner did not choose,
-recorded here because anyone reading an inner red on that suite should rerun it in isolation
-before diagnosing. These figures predate same-invocation containment and native sharding;
-they are not current inner costs or a reason to prune tests.
-
-**Current local iteration evidence (2026-10-28).** On the M2 Max with a warm
-`BUILD_TEST=ON`, `BUILD_GUI=ON` Release tree and no competing heavy job, six
-successive source edits per face were each followed by unqualified
-`./scripts/test.sh inner`. Each edit added a distinct compile-time contract to
-an existing source file, forced compilation/relinking and left the *entire*
-scenario diff in place. The temporary edits were confined to a disposable local
-clone whose `main` pointed at the implementation being measured; they are not
-product changes. Every row includes the build, selected tests, diff-scoped
-checkers and format check; ranges are all six runs, not the fastest run.
-
-| Face / changed source | Original layers → executed layers | Six-run total (range per run) |
-|---|---|---|
-| raypath (`query_control.cpp`, implementation `cbe878815`) | unit-gtest + composition-gtest + checkers + format → same | **755.984s** (123.601–128.707s); unit 975 cases (974 sharded/K4 + one isolated timing case), composition 27/K8 |
-| core (`math.cpp`, same implementation) | ctest + checkers + format → same | **1191.254s** (193.764–206.270s); nine CTest registrations, including the two heavy targets |
-| mixed (`math.cpp`, `query_control.cpp`, `main.cpp`, implementation `1d617afd`) | ctest + fast-e2e + ctest-unit-correctness + unit-gtest + composition-gtest + checkers + format → ctest + fast-e2e + checkers + format | **1766.199s** (276.726–306.410s); 9/9 CTest and 274/274 fast E2E on every round |
-
-The mixed run used `LUMICE_BIN` to identify the freshly rebuilt CLI in this
-build-only tree; the ISA-vs-CMake-cache cross-check still ran. It did not use
-`--files`, exclude a layer, or reuse a previous pass. The three local budgets
-(1200/1200/1800s for six loops) were met, but core's **8.746s** and mixed's
-**33.801s** headroom are not a cross-machine speed guarantee. A small unit TU
-edit gave a 30.787s inner run (8 selected cases, K1); three paired native versus
-wrapped runs of that same binary cost 0.392–0.398s versus 0.514–0.525s,
-about 0.12–0.13s absolute overhead, not a new full-binary run. Separately, on
-identical current binaries and selected case/status sets, whole-unit native K1
-198.043s became K4 63.604s (2919 executed + 6 disabled), and raypath
-composition K1 71.609s became K8 19.497s (27/27). These paired target savings
-are a different term from *eliminating duplicate executions* in the mixed plan;
-adding them twice would overstate the benefit. The earlier 920s mixed observation
-included a script-test layer absent from this scenario, so it is not a matched
-before/after arm.
+empty, cancelled or failed child runs never publish a green report. Known wall-clock-sensitive
+unit assertions, including fixed-deadline convergence checks, run only after all shards have
+exited (`SENSITIVE` in `scripts/gtest_parallel.py`), and the CTest registration uses
+`RUN_SERIAL` so another CTest target cannot compete with that interval.
 
 ### §7.11 Optional native-Windows closing leg
 
@@ -2874,7 +2719,7 @@ before/after arm.
 child after preflight, before the local layers, then joins it before the one summary.
 It is opt-in and disabled in `CI=1`; disabled quick always prints an explicit
 `[SKIP] win-quick-leg (not-enabled ...)`, preserving the existing `RESULT:` shape.
-`full`, `pr` and `inner` do not dispatch this leg. The local scopes remain nested
+`full` and `pr` do not dispatch this leg. The local scopes remain nested
 for their local tests; this cross-machine pre-push interceptor is a quick-only adjunct.
 It does **not** replace the Windows CI hard gate or expand §4.6's GUI execution matrix.
 
@@ -2895,7 +2740,7 @@ paths remain pointers (no GUI reference materialization). Tracked non-regular en
 manifest.
 The remote full default target graph is built with Release, `BUILD_TEST=ON`, `BUILD_GUI=ON`,
 CUDA OFF and IPO OFF, matching the CI MSVC correctness build rather than release packaging.
-CTest receives `QUICK_CTEST_LABELS` from test.sh, shared with its local/inner selectors:
+CTest receives `QUICK_CTEST_LABELS` from test.sh, shared with its local selectors:
 `unit-correctness|composition-correctness|parity|golden-analytic`. A JSON enumeration must
 select at least one test; empty selection is `FAIL stage=ctest reason=no-tests`, not green.
 The selected executables are SAC-probed under `cmd /c`; code 4551 gets exactly one

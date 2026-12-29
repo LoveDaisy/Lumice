@@ -203,17 +203,19 @@ fails the check.
   machine normalization, headroom harvesting, 60-day anti-ratchet administration and
   the cold-build exception are retired. Operating rules: `test/AGENTS.md`; full
   policy and measurement boundaries: `doc/testing/testing-architecture.md` §7.7–7.8.
-- E2E split essentials: `./scripts/test.sh <quick|gui|slow|full|pr|inner>` is the recommended entry point for a
+- E2E split essentials: `./scripts/test.sh <quick|gui|slow|full|pr>` is the recommended entry point for a
   local run (one call, a single per-layer summary ending in one `RESULT:` line). `quick` builds and
   installs the products plus `gui_test`, then runs `gui_unit_test` and the whole GUI correctness pool
   in four isolated processes (`scripts/gui_parallel.py`); `gui` runs only that pool against current
   binaries. `slow` runs only the shared-library freshness check (`liblumice`, `liblumice_testapi`, and
   `liblumice_analytic` for non-CUDA builds) plus `slow-e2e` (parallel correctness + serial performance)
-  with no static build, GUI, CTest, or fast E2E — pairing with `quick` with zero overlap. CTest and
-  fast E2E remain in CI and `full`/`pr`, not local `quick` or `slow`. Closing is **PR CI green AND
-  local whole GUI pool green** on the frozen revision: finish frozen local verification, push and
-  complete PR CI once before review. Pre-PR branch pushes do not trigger CI; later pushes to an open
-  PR do. `quick` and `gui` run correctness immediately at any load, without load probes or windows. A
+  with no static build, GUI, CTest, or fast E2E — pairing with `quick` with zero overlap. CTest, fast
+  E2E, and slow E2E all run in PR CI (`e2e-test` and `e2e-slow`), so local development does not need to
+  duplicate them routinely. Closing is **PR CI green AND 1× local `./scripts/test.sh quick` green** on
+  the final ready-to-merge revision (run once after review settles, not repeated on every draft push).
+  Pre-PR branch pushes do not trigger CI; pushing to an open PR does, so prefer fast local compile +
+  targeted test followed by pushing the PR early so CI validates full CTest and E2E in parallel.
+  `quick` and `gui` run correctness immediately at any load, without load probes or windows. A
   test-layer red preserves its log and retries the identical whole layer exactly once; another red is
   `FAIL` (exit 1). Cancellation/interruption/infra faults yield incomplete evidence, `SUSPENDED`
   (exit 2), requiring a rerun. Build/precondition failures remain `FAIL` without retry; `PASS`
@@ -221,48 +223,40 @@ fails the check.
   Evidence locations and authority limits: `doc/testing/testing-architecture.md` §7.0.1.
   `full` and `pr` execute `gui-correctness` through `scripts/gui_parallel.py` while keeping
   `gui-real-timing` serial; `pr --skip-gui` skips both GUI layers when GUI closure was already
-  obtained. `inner` runs a diff-derived subset during iteration and is covered by the test-scope
-  table below. Bare `pytest -v` runs the fast subset directly — pinned by `pyproject.toml`'s `addopts`
+  obtained. Bare `pytest -v` runs the fast subset directly — pinned by `pyproject.toml`'s `addopts`
   (`-m "not slow"`), so it is structurally true and matches CI's fast leg; `pytest -v -m ''` is the
   escape hatch back to the full set, and any marker CI never uses must be passed explicitly.
-  `@pytest.mark.slow` tests require the shared-lib build (`./scripts/build.sh -sj release`) — run
-  `./scripts/test.sh slow` before opening a PR that touches the simulator core, query filter, or C API
-  surface. That build produces **three** shared libraries (`liblumice`, `liblumice_testapi`, and
-  non-CUDA `liblumice_analytic`), pytest loads the second, and the plumbing is in `test/AGENTS.md`.
+  `@pytest.mark.slow` tests require the shared-lib build (`./scripts/build.sh -sj release`); PR CI runs
+  `e2e-slow` on Ubuntu and macOS, so local `./scripts/test.sh slow` is opt-in (local CUDA hardware or
+  reproducing a CI failure). That build produces **three** shared libraries (`liblumice`,
+  `liblumice_testapi`, and non-CUDA `liblumice_analytic`), pytest loads the second, and the plumbing is
+  in `test/AGENTS.md`.
 - **Test-scope table** — which command fits a given situation:
 
   | Situation | Run |
   |---|---|
-  | Iterating on a change — fast feedback scoped to what the diff touches | `./scripts/test.sh inner` |
-  | Final-freeze closing gate for a product PR (local GUI safety net) | `./scripts/test.sh quick` — opt-in parallel native Windows build/ctest via `LUMICE_WIN_QUICK_LEG=1`; disposition contract: `doc/testing/testing-architecture.md` §7.11 |
-  | Validate shared-lib C API / backend parity / slow E2E locally (core/backend/filter/C API changes) | `./scripts/test.sh slow` — non-overlapping companion to `quick` (no GUI, CTest, or fast E2E) |
+  | Iterating on a change — fast local feedback | Incremental `cmake --build` on the affected target + targeted test (`ctest -R`, `pytest <file>::<test> -m ''`, or `gui_test --filter <name>`) + `./scripts/format.sh --check`, then push to PR for CI |
+  | Final closing gate for a product PR (local GUI safety net, once after review settles) | `./scripts/test.sh quick` — opt-in parallel native Windows build/ctest via `LUMICE_WIN_QUICK_LEG=1`; disposition contract: `doc/testing/testing-architecture.md` §7.11 |
+  | Reproduce a slow-E2E failure or validate CUDA parity locally | `./scripts/test.sh slow` (or a single targeted `pytest <file>::<test> -m slow`) — opt-in companion to CI's `e2e-slow` |
   | Broader regression sweep including real-timing GUI | `./scripts/test.sh full` |
-  | Full local sweep including slow E2E (pass `--skip-gui` if `quick` already passed; prefer `quick` + `slow` instead of stacking `quick` + `pr`) | `./scripts/test.sh pr` or `./scripts/test.sh pr --skip-gui` |
+  | Full local sweep including slow E2E (pass `--skip-gui` if `quick` already passed; never stack `quick` + `pr`) | `./scripts/test.sh pr` or `./scripts/test.sh pr --skip-gui` |
   | Confirm one specific gate/test actually fails on a deliberately-broken state (not a general sweep) | run that one check directly against the broken state, then again after the fix: `ctest -R <label>`, `pytest <file>::<test> -m ''`, or `gui_test --filter <name>` |
 
-- **Tiered local verification policy** (full contract in `doc/testing/testing-architecture.md` §7.0.2):
-  - **Never stack `test.sh quick` and `test.sh pr` back-to-back on the same commit.** `pr` already executes `gui-correctness` alongside CTest and fast E2E (which PR CI covers). Pair `./scripts/test.sh quick` + `./scripts/test.sh slow` when local slow-E2E coverage is needed (zero overlap), or use `./scripts/test.sh pr --skip-gui` if a local CTest/fast-e2e + slow-e2e sweep is needed after `quick`.
-  - **Tier 1 — Manual research / benchmark work (`delivery_policy: manual`, no PR opened):** exempt from `quick` and `pr`. Run targeted experiments/benchmarks plus `./scripts/test.sh inner` only.
-  - **Tier 2 — Test-only, docs-only, or `test/duration_registry.json`-only revisions (production tree unchanged):** run the affected tests plus `./scripts/test.sh inner` only; do not rerun `quick` or `pr`.
-  - **Tier 3 — Product PRs (including non-GUI core/backend PRs):**
-    - *Intermediate review iterations:* run `./scripts/test.sh inner` plus targeted C++/pytest/CUDA regressions (and `./scripts/test.sh slow` only when a shared-lib / slow-E2E path changed).
-    - *Final ready-to-ship revision (once, at final freeze):* run the local closing gate once — **1× `./scripts/test.sh quick`** (retained by binding owner decision as the local GUI safety net for all product PRs, including non-GUI core/backend PRs) plus `./scripts/test.sh slow` when core/backend/query-filter/C API paths need local slow-E2E coverage, paired with PR CI green.
+- **Local verification & anti-bloat policy** (full contract in `doc/testing/testing-architecture.md` §7.0.2):
+  - **Never stack `test.sh quick` and `test.sh pr` back-to-back on the same commit.**
+  - **Fast iteration, CI for full correctness:** Do not duplicate CI's CTest, fast-E2E, or slow-E2E locally during development or intermediate review rounds. Build the target you touched, run targeted tests plus `./scripts/format.sh --check` and diff checkers, and push to the PR so CI runs the full cross-platform suite.
+  - **Single local closing pass:**
+    - *Manual research / benchmark work (`delivery_policy: manual`, no PR opened):* exempt from `quick` and `pr`; run targeted experiments/benchmarks only.
+    - *Test-only, docs-only, or `test/duration_registry.json`-only revisions (production tree unchanged):* run the affected tests + format/policy checkers + PR CI; do not run `quick` or `pr`.
+    - *Product PRs:* during development and review rounds, use fast incremental build + targeted tests + PR CI; run **1× `./scripts/test.sh quick`** once on the final approved revision before merge. Local `./scripts/test.sh slow` is opt-in (CUDA hardware or local CI repro), not routine on every PR.
+  - **Preventing test & `quick` bloat:** Keep `quick` fast (minutes, not tens of minutes) so no secondary wrapper layer is needed (`test.sh inner` is retired). Place non-interactive GUI logic in `gui_unit_test` (seconds, runs on CI) and reserve `gui_test` for real `ImGuiTestContext` interactions. Test public contracts and core physics invariants; do not pile hundreds of lines of defensive internal-detail fixtures across review rounds or promote one-off numerical/statistical proofs into permanent slow CI or GUI suites.
 
-  `inner` derives its layers from the current diff (`merge-base main..worktree`, or
-  `--files <paths>`): changed `src/` files go through the configure-time layer map (generated
-  from `cmake/lumice_layers.cmake` — the one manifest, no second path→layer table), and the
-  mapped faces pick the test layers (an analytic edit runs the analytic gtest suites
-  through the same native-sharding entry as CTest; a docs-only diff runs no build at all), plus the four
-  diff-scoped checkers and `format.sh --check` on every run. It is deliberately coarse and
-  prints its derivation chain — **iteration = inner, closing = quick + PR CI**: whatever a face
-  misses is caught by the complementary closing evidence before merging, so inner PASS never
-  closes a task. Compiled layers in `inner`, and every `quick`/`full`/`pr`, incrementally build the
-  required static targets with plain `cmake --build` and refresh the install tree before execution.
-  `test.sh` configures `BUILD_TEST=ON`/`BUILD_GUI=ON` when necessary; no pre-build is required for
-  quick/full/pr. A source-layer `inner` derivation needs the configure-time layer map (a prior
-  product build or quick run supplies it). `build.sh` is never re-entered for static tests:
-  it intentionally disables test targets, even on a warm test tree. Real-timing remains in
-  full/pr only; on this busy developer machine it is best-effort, not a wall-clock calibration.
+  Every `quick`/`full`/`pr` run incrementally builds its required static targets with plain
+  `cmake --build` and refreshes the install tree before execution. `test.sh` configures
+  `BUILD_TEST=ON`/`BUILD_GUI=ON` when necessary; no pre-build is required. `build.sh` is never
+  re-entered for static tests: it intentionally disables test targets, even on a warm test tree.
+  Real-timing remains in `full`/`pr` only; on a busy developer machine it is best-effort, not a
+  wall-clock calibration.
 
   What each row **costs** in measured seconds, what each scope catches that the cheaper one
   structurally cannot, the budget rule naming who answers for the spend, and where each test runs

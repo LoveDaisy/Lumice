@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the expensive unit gTest target with native gTest sharding.
 
-CTest and the direct inner path call this same entry. Selection and sharding remain
+CTest calls this entry. Selection and sharding remain
 GoogleTest's: this module only limits concurrency, isolates timing assertions and
 accounts for the resulting XML before publishing one complete report.
 """
