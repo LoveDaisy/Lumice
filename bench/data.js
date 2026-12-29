@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798546021395,
+  "lastUpdate": 1798546024016,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "c090e7459378a4086369ce0cd05dba2a55154b1c",
-          "message": "Merge pull request #823 from LoveDaisy/goal/implement-exclusive-colors-assignment-and-natura\n\nImplement exclusive Colors assignment and natural unpainted rays",
-          "timestamp": "2026-12-20T01:06:47+08:00",
-          "tree_id": "bda291e65cd3b6027422881f84a330c8cd065257",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/c090e7459378a4086369ce0cd05dba2a55154b1c"
-        },
-        "date": 1797700280160,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 91,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "24450425ebdb13fe473200daa6bcffccd03fd87b",
           "message": "Merge pull request #825 from LoveDaisy/goal/add-filter-row-toggles-and-solo\n\nAdd filter row toggles and solo",
           "timestamp": "2026-12-20T02:31:50+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.5,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a52cb22f5de435e8c05e20f45563f0d9a8b17f9a",
+          "message": "Merge pull request #927 from LoveDaisy/ci/register-parity-cold-metal-and-drain-timeout\n\nci: register parity cold-Metal warm-up baselines and widen drain timeout",
+          "timestamp": "2026-12-29T20:03:49+08:00",
+          "tree_id": "746a8a7b36f1572a849c130063844c9e8d7fde12",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/a52cb22f5de435e8c05e20f45563f0d9a8b17f9a"
+        },
+        "date": 1798546023370,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 86.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.1,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.1,
             "unit": "%"
           }
         ]
