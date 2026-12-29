@@ -4,13 +4,15 @@ import copy
 import json
 import os
 import platform
+import subprocess
+import sys
 
 import numpy as np
 import pytest
 from PIL import Image
 
 from test.e2e._divergent_cases import lamp_scene
-from test.e2e.runner import run_lumice
+from test.e2e.runner import get_project_root, run_lumice
 
 
 def test_lamp_cli_writes_a_nonempty_image(tmp_path):
@@ -59,38 +61,61 @@ def test_lamp_inactive_layer_and_probability_do_not_change_first_layer_output(tm
 @pytest.mark.slow
 @pytest.mark.skipif(platform.system() != "Darwin" or os.environ.get("LUMICE_SKIP_METAL_TESTS") == "1",
                     reason="requires Metal")
-def test_metal_builds_single_exit_only_on_demand(tmp_path, monkeypatch):
-    # Fresh CLI processes isolate the process-wide cache. A basal entry
-    # exercises ordinary filtered tracing without a directed path plan.
-    # Two small batches exercise cache reuse regardless of the host's dispatch cap.
+def test_metal_builds_single_exit_only_on_demand(tmp_path):
+    # One fresh Python process isolates the process-wide lazy single_exit_pso
+    # static while paying only a single Metal device warm-up instead of three.
+    # Ordering Sun -> Filtered -> Ordinary(2 batches) checks that Sun and
+    # filtered runs never trigger construction, while the ordinary lamp builds
+    # the single-exit pipeline once and reuses it across both batches.
     batch_size = 512
-    monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", str(batch_size))
-    doc = lamp_scene("plate", ray_num=2 * batch_size)
-    doc["scene"]["light_source"]["spectrum"] = "D65"
-    config = tmp_path / "lamp.json"
 
-    def trace():
-        config.write_text(json.dumps(doc))
-        result = run_lumice(["-f", str(config), "-o", str(tmp_path), "--backend", "metal", "-v"])
-        log = result.stdout + result.stderr
-        assert result.returncode == 0 and "backend=metal, fell_back=false" in log, log
-        return log
+    sun_doc = lamp_scene("plate", ray_num=2 * batch_size)
+    sun_doc["scene"]["light_source"] = {"type": "sun", "altitude": 20, "azimuth": 0,
+                                        "diameter": 0.5, "spectrum": "D65"}
+    sun_cfg = tmp_path / "sun.json"
+    sun_cfg.write_text(json.dumps(sun_doc), encoding="utf-8")
+
+    filtered_doc = lamp_scene("plate", ray_num=2 * batch_size)
+    filtered_doc["scene"]["light_source"]["spectrum"] = "D65"
+    filtered_doc["filter"] = [{"id": 1, "type": "raypath", "raypath": [1, 3],
+                               "symmetry": "PBD", "action": "filter_in"}]
+    filtered_doc["scene"]["scattering"][0]["entries"][0]["filter"] = 1
+    filtered_cfg = tmp_path / "filtered.json"
+    filtered_cfg.write_text(json.dumps(filtered_doc), encoding="utf-8")
+
+    ordinary_doc = lamp_scene("plate", ray_num=2 * batch_size)
+    ordinary_doc["scene"]["light_source"]["spectrum"] = "D65"
+    ordinary_cfg = tmp_path / "ordinary.json"
+    ordinary_cfg.write_text(json.dumps(ordinary_doc), encoding="utf-8")
+
+    probe = (
+        "import json, sys\n"
+        "from test.e2e.capi_runner import LUMICE_LOG_VERBOSE, run_scene_capi_buffered\n"
+        "out = {}\n"
+        "for name, path in zip(('sun', 'filtered', 'ordinary'), sys.argv[1:]):\n"
+        "    r = run_scene_capi_buffered(path, sim_seed=42, backend='metal', timeout_sec=120, log_level=LUMICE_LOG_VERBOSE)\n"
+        "    assert r.routed_backend == 'metal' and not r.fell_back, (name, r.routed_backend, r.fell_back)\n"
+        "    out[name] = '\\n'.join(r.log_lines)\n"
+        "print('PROBE_JSON ' + json.dumps(out))\n"
+    )
+    root = get_project_root()
+    env = dict(os.environ)
+    env["LUMICE_DISPATCH_RAY_NUM"] = str(batch_size)
+    env["PYTHONPATH"] = str(root) + os.pathsep + env.get("PYTHONPATH", "")
+    proc = subprocess.run(
+        [sys.executable, "-c", probe, str(sun_cfg), str(filtered_cfg), str(ordinary_cfg)],
+        cwd=root, env=env, capture_output=True, text=True, timeout=180,
+    )
+    assert proc.returncode == 0, f"probe failed ({proc.returncode}):\n{proc.stdout}\n{proc.stderr}"
+    payload = [ln for ln in proc.stdout.splitlines() if ln.startswith("PROBE_JSON ")]
+    assert payload, f"missing PROBE_JSON in output:\n{proc.stdout}\n{proc.stderr}"
+    logs = json.loads(payload[-1][len("PROBE_JSON "):])
 
     build = "MetalTraceBackend: building single-exit pipeline"
     dispatch = "Metal lamp single exit"
-    ordinary = trace()
-    assert ordinary.count(build) == 1 and ordinary.count(dispatch) > 1, ordinary
-    doc["filter"] = [{"id": 1, "type": "raypath", "raypath": [1, 3],
-                      "symmetry": "PBD", "action": "filter_in"}]
-    doc["scene"]["scattering"][0]["entries"][0]["filter"] = 1
-    filtered = trace()
-    assert build not in filtered and dispatch not in filtered, filtered
-
-    doc = lamp_scene("plate", ray_num=2 * batch_size)
-    doc["scene"]["light_source"] = {"type": "sun", "altitude": 20, "azimuth": 0,
-                                    "diameter": 0.5, "spectrum": "D65"}
-    sun = trace()
-    assert build not in sun and dispatch not in sun, sun
+    assert build not in logs["sun"] and dispatch not in logs["sun"], logs["sun"]
+    assert build not in logs["filtered"] and dispatch not in logs["filtered"], logs["filtered"]
+    assert logs["ordinary"].count(build) == 1 and logs["ordinary"].count(dispatch) > 1, logs["ordinary"]
 
 
 @pytest.mark.slow
