@@ -162,6 +162,149 @@ it was thinking of and false of the C struct beside it.
 
 </details>
 
+## [5.2.3] - 2026-12-29
+
+### ⚠️ Breaking Changes
+
+- **Literal raypaths now share a 64-hit capacity, with larger scene C API structures**
+  (#887). Physical filters and Colors support full paths up to 64 faces instead of
+  truncating CPU filter matching at 15 or limiting public scene arrays to 32.
+  `LUMICE_MAX_CONFIG_RAYPATH_LEN` increases from 32 to 64, growing `LUMICE_FilterParam`
+  from 184 to 312 bytes, `LUMICE_ColorPredicate` from 172 to 300 bytes, and
+  `LUMICE_ColorClass` from 5788 to 9884 bytes. Recompile scene API consumers and update
+  bindings that encode these layouts before using the new engine. JSON raypath filters
+  longer than 64 faces are now rejected; shorten any such filters. `LUMICE_API_VERSION`
+  advances from 505 to 508 across this release; `LUMICE_ANALYTIC_API_VERSION` remains 8.
+
+### GUI
+
+- **Added: discover Lamp paths from a frozen scene** (#898). **Run → Analyze → Run
+  Analyze** now supports Lamp sources with Whole sky or Point targeting, path search,
+  physical P/B/D grouping, CSV export and applicable Exclude actions while retaining the
+  Render picture. Results preserve the submitted Lamp, crystal, filter and region
+  settings, so subsequent edits do not reinterpret old rows. This is a separate CPU
+  single-scattering discovery run over the first layer, not an energy decomposition of
+  the retained image; missing direct paths and low-sample artifacts remain possible.
+
+- **Added: read-only Lamp Outline on the Analyze sky canvas** (#914, #925). Selecting
+  a frozen single-crystal Lamp row shows finite-distance geometric outlines for
+  supported one- or two-angle paths, including Plate, Column, Parry and Lowitz. Hover
+  segments for observer-distance endpoints in meters; curves are clipped to the frozen
+  crystal layer and range. **Layers → Eye-adjacent Arcs** adds an independent, default-off
+  near-eye reference when the layer contains the observer. These overlays use an ideal
+  point source and nominal crystal at n = 1.31, ignoring finite source radius, orientation
+  broadening and beam cone. They do not measure brightness or extinction, and the sampled
+  search can miss features or omit distances beyond 1000 lamp distances. See
+  [Lamp Outline](https://github.com/LoveDaisy/Lumice/blob/v5.2.3/doc/gui/path-inspector.md#outline-of-a-path-under-a-lamp).
+
+- **Added: Sun Entry Grazing and Exit Grazing overlays** (#905, #907, #916). Separate,
+  default-off toggles in Analyze Layers and Inspector Overlays show optical limits for
+  eligible Column/Lowitz paths with two free reference angles. They are read-only,
+  ignore finite aperture and add no picks, profiles or flux; coincident parallel-slab
+  limits appear under Entry only. Legends distinguish pending, stopped, incomplete and
+  sampled results. See
+  [Sun grazing overlays](https://github.com/LoveDaisy/Lumice/blob/v5.2.3/doc/gui/path-inspector.md#sun-entry-grazing-and-exit-grazing).
+
+- **Changed: Sky blur readouts explain their linear approximation** (#917). The
+  Inspector labels the values as local first-order tangent-plane sensitivity rather
+  than a physical full-sky width, and explains when the perpendicular blur exceeds
+  the 30° display bound and its envelope is hidden.
+
+- **Changed: both Lamp editors explain unlimited reach without extinction** (#900).
+  The main panel and Lamp Scene warn when distant crystals may produce sparse, bright
+  contributions, with guidance on Range, Extinction, height bounds and beam direction.
+  The notice keeps the scene settings intact and explains that those remedies change
+  the physical scene.
+
+- **Fixed: Lamp coordinate typing preserves successive digits** (#895). Main-panel
+  and Lamp Scene numeric drafts survive coordinate conversion and rounded model
+  feedback; Enter or focus loss no longer replays a stale draft over a newer value.
+
+- **Fixed: View controls share consistent numeric editing in Render and Analyze**
+  (#896). FOV, elevation, azimuth, roll and Globe back fade use the same editing bounds
+  and applicability as camera gestures. Typing, Escape and external value updates
+  preserve the correct draft, and simply drawing a bounded control no longer clamps
+  an imported value back into the document. Manual elevation/azimuth edits release
+  Look At follow; FOV and roll edits retain it.
+
+- **Fixed: Analyze stays busy until its final table has settled** (#898, #902). Run,
+  Continue and document replacement remain unavailable until the matching run drains
+  and its final result is read. Stop remains asynchronous and retains its final partial
+  table. Completed, stopped, failed and interrupted states are reported consistently
+  in the workspace and CSV, including when no result arrived.
+
+- **Fixed: old preview pixels cannot become valid for a new scene epoch** (#894).
+  Snapshot validity now belongs to the scene that produced the pixels, and concurrent
+  scene replacement waits before reusing consumers still assembling an older snapshot.
+
+### CLI
+
+- **Changed: the bundled street-lamp example includes atmospheric extinction** (#900).
+  `examples/street_lamp_halo.json` now uses 1 /km instead of zero extinction with
+  unlimited range, reducing distant bright contributions in that example scene.
+
+### Rendered output (GUI + CLI)
+
+- **Changed: faster Sun tracing in the default CPU pool on Apple Silicon** (#889,
+  #890). The ordered hit loop avoids unnecessary child-buffer work while preserving
+  event order and fixed-seed replay, including physical filters, adaptive allocation
+  and multiple scattering. The batch loop also skips inactive and outgoing children
+  before intersecting the remaining rays.
+
+- **Fixed: direct Lamp energy is retained across filters, hit budgets and crystal
+  mixtures** (#897, #913, #926). Supported parallel-face transmission and equal-height
+  contributions now survive face-only raypath/entry-exit filters, Boolean combinations
+  and exclusions at legal hit budgets up to 64. Integration is decided independently
+  for each mixture entry with its allocation correction, so an unsupported or zero-share
+  sibling no longer disables it. Fixed prism and pyramid shapes include Parry columns,
+  random orientations and equal-wedge pyramid face pairs. CPU, Metal and CUDA accumulate
+  these contributions into the image and exposure anchor; corrected energy can change
+  auto-exposure. Eligibility remains restricted to one configured layer, one view and
+  supported omnidirectional point or small ball sources; see
+  [Lamp sampling conditions](https://github.com/LoveDaisy/Lumice/blob/v5.2.3/doc/configuration.md).
+
+- **Fixed: rare Lamp mixture entries no longer disappear through repeated rounding**
+  (#913). Fractional root shares carry across batches and CPU workers within each run
+  and wavelength, preserving small populations under adaptive and proportional allocation.
+
+- **Fixed: CPU renders with many long paths no longer exhaust path storage** (#888).
+  Long paths remain intact as rays branch, eliminating overflow-slot exhaustion
+  that could abort even a default-size thin-plate
+  dispatch at `max_hits=64`.
+
+- **Fixed: two-layer CPU Sun runs at `max_hits=1` retain their last continuation ray**
+  (#924). Continuation storage now reserves its insertion sentinel slot instead of
+  silently dropping the final ray passed to the next layer.
+
+- **Fixed: CUDA Lamp placement avoids invalid-address failures on affected GPUs**
+  (#893). The placement helper preserves kernel-parameter address provenance with
+  affected CUDA compiler builds.
+
+- **Fixed: reused CUDA sessions grow continuation storage for larger hit budgets**
+  (#921). Increasing `max_hits` with the same root count no longer reuses undersized
+  buffers; terminal layers also avoid growing continuation storage they do not use.
+
+- **Fixed: resetting an explicit seed also clears cached Gaussian draws** (#920).
+  Repeating a seeded run after an odd number of normal samples now replays the same
+  random stream instead of consuming a cached value from the previous run.
+
+### Engine C API
+
+- **Added: controlled Sun entry/exit grazing queries** (#905, #907).
+  `LUMICE_AnalyzeTraceGrazingBoundariesControlled` returns reference contours through
+  the existing boundary readers, with appended entry/exit grazing kinds. These are
+  one-sided optical limits without finite-aperture, ray-profile or flux claims.
+
+- **Added: finite-distance Lamp Outline queries and frozen line readers** (#914).
+  `LUMICE_AnalyzeLampDefaults`, `LUMICE_AnalyzeTraceLampOutlineControlled`,
+  `LUMICE_AnalyzeGetLampOutline` and `LUMICE_AnalyzeGetLampLine` expose sampled fold,
+  aperture-wall, internal-TIR, grazing and corner geometry with observer distances
+  relative to the Lamp distance. Supported manifolds require a free azimuth and at
+  most one other full-circle angle; paths need at least two faces. Beam, source-radius,
+  range and layer clipping are left to callers, and coverage is not a completeness
+  proof. See
+  [finite-distance Lamp outline](https://github.com/LoveDaisy/Lumice/blob/v5.2.3/doc/raypath/lamp-outline.md).
+
 ## [5.2.2] - 2026-12-25
 
 ### GUI
@@ -3744,6 +3887,7 @@ it was thinking of and false of the C struct beside it.
 - Basic ice crystal halo simulation
 - Support for common crystal types (hexagonal prism, plate, column)
 
+[5.2.3]: https://github.com/LoveDaisy/Lumice/compare/v5.2.2...v5.2.3
 [5.2.2]: https://github.com/LoveDaisy/Lumice/compare/v5.2.1...v5.2.2
 [5.2.1]: https://github.com/LoveDaisy/Lumice/compare/v5.2.0...v5.2.1
 [5.2.0]: https://github.com/LoveDaisy/Lumice/compare/v5.1.0...v5.2.0
