@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-r"""Repository guards: main-worktree edits/commits and main/release/* local merges.
+r"""Repository guards: main-worktree edits/commits and non-linear local merges.
 
-    python3 scripts/hooks/worktree-guard.py pre-merge-commit    # refuse a local merge into main/release/*
+    python3 scripts/hooks/worktree-guard.py pre-merge-commit    # refuse local merge commits (main/release/* and back-merges)
 
-Local merges into refs/heads/main or refs/heads/release/* bypass PR + CI delivery. The
+Local merges into refs/heads/main or refs/heads/release/* bypass PR + CI delivery, and
+local back-merges into PR/topic branches break linear rebase-only PR history. The
 pre-merge-commit entry point checks HEAD via git symbolic-ref, regardless of
 checkout or file set. At that hook MERGE_HEAD does not yet exist; pre-commit
-checks the same branch predicate when MERGE_HEAD exists, blocking a later
+checks the same guard when MERGE_HEAD exists, blocking a later
 commit that would finish a refused, conflicted or --no-commit merge. Fast
 forwards do not run either merge check. Only git's --no-verify bypasses it.
 The existing edit/worktree guard and settings below are independent.
@@ -220,13 +221,22 @@ def run_merge_guard(*, completing: bool = False) -> int:
     except GitUnavailable as exc:
         print(f"worktree-guard: cannot run git ({exc}); refusing to guess", file=sys.stderr)
         return 1
-    if branch is None or not (branch == "refs/heads/main" or branch.startswith("refs/heads/release/")):
-        return 0
+    if branch is not None and (branch == "refs/heads/main" or branch.startswith("refs/heads/release/")):
+        print(
+            f"worktree-guard: refusing a local merge into {branch[len('refs/heads/'):]} ({RULE_LOCATION}).\n"
+            "main and release/* advance through a pull request merged on GitHub after its CI, not a local merge.\n"
+            "Use `git merge --abort` to discard an in-progress merge; merge the pull request on\n"
+            "GitHub after its CI (for example, `gh pr merge`).\n"
+            "This gate has no switch of its own. The only escape is git's explicit `--no-verify`.",
+            file=sys.stderr,
+        )
+        return 1
+    label = branch[len("refs/heads/"):] if branch and branch.startswith("refs/heads/") else "detached HEAD"
     print(
-        f"worktree-guard: refusing a local merge into {branch[len('refs/heads/'):]} ({RULE_LOCATION}).\n"
-        "main and release/* advance through a pull request merged on GitHub after its CI, not a local merge.\n"
-        "Use `git merge --abort` to discard an in-progress merge; merge the pull request on\n"
-        "GitHub after its CI (for example, `gh pr merge`).\n"
+        f"worktree-guard: refusing a local merge commit on {label} ({RULE_LOCATION}).\n"
+        "This repository requires linear PR branches rebased onto their base branch (no back-merges).\n"
+        "Use `git merge --abort` to discard an in-progress merge, then rebase instead:\n"
+        "  git fetch origin main && git rebase origin/main\n"
         "This gate has no switch of its own. The only escape is git's explicit `--no-verify`.",
         file=sys.stderr,
     )

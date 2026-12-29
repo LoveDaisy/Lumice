@@ -2439,6 +2439,8 @@ jobs:
   #      empty macros in Windows headers (see check_near_far_macros.py).
   #   6. Direct ImGui calls obey the registered component/legacy zones and
   #      strict substrate (doc/gui/gui-components.md §3).
+  #   7. PR branch history must stay strictly linear (no back-merge commits in
+  #      base..head; always rebase onto the target branch).
   #
   # Newly added lines/entities are gated; a policy-zone change additionally
   # checks the entire destination, even with no source diff.
@@ -2479,3 +2481,10 @@ jobs:
         run: |
           base=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD)
           python3 scripts/check_near_far_macros.py --range "$base..HEAD"
+
+      - name: Linear PR history check (no merge commits in PR branch)
+        run: |
+          python3 scripts/check_linear_pr_history.py \
+            --base "${{ github.event.pull_request.base.sha }}" \
+            --head "${{ github.event.pull_request.head.sha }}" \
+            --base-ref "${{ github.event.pull_request.base.ref }}"
