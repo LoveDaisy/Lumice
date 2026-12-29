@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798565953885,
+  "lastUpdate": 1798565956606,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14017,6 +14017,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 8016139,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6f6912c78b317a462daa85aaa583a88f98382313",
+          "message": "Merge pull request #934 from LoveDaisy/goal/run-globe-far-side-parity-in-process-to-avoid-co\n\nRun globe far-side parity in-process to avoid cold Metal CLI startup",
+          "timestamp": "2026-12-30T01:36:11+08:00",
+          "tree_id": "89c0abe71ad556fbf3083bcd9971ff7daa059ed2",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/6f6912c78b317a462daa85aaa583a88f98382313"
+        },
+        "date": 1798565955854,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 9683312,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
