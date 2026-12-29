@@ -1727,7 +1727,7 @@ jobs:
         run: pip install -r test/requirements-e2e.txt
 
       - name: Run slow E2E tests
-        # CLI-based Darwin slow gates (test_metal_batch_invariance exit-conservation)
+        # CLI-based Darwin slow gates (test_gpu_color_mask_batch_leak)
         # drive the `Lumice` CLI via runner.find_lumice_binary(), which
         # looks for build/cmake_install/static/Lumice or $LUMICE_BIN. This shared-lib build does
         # not install the CLI (the packaging step above installs only the analytic component,
