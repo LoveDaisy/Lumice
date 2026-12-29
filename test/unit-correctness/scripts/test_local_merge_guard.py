@@ -92,26 +92,37 @@ def test_pull_merge_mode_and_no_commit_completion_are_refused(guarded, destinati
     assert len(git(repo, env, "rev-list", "--parents", "-n", "1", "HEAD").split()) == 3
 
 
-def test_linked_topic_merge_allowed_but_linked_main_refused(guarded):
+def refused_back_merge(result, branch):
+    assert result.returncode != 0
+    for text in (f"refusing a local merge commit on {branch}", "rebase", "AGENTS.md", "Collaboration Constraints",
+                 "git merge --abort", "git fetch origin main && git rebase origin/main", "--no-verify"):
+        assert text in result.stderr
+
+
+def test_linked_topic_back_merge_and_linked_main_are_both_refused(guarded):
     repo, linked, env = guarded
     advance(repo, env)
     git(repo, env, "merge", "--ff-only", "feature")
     git(linked, env, "commit", "--allow-empty", "-qm", "diverge")
-    result = run(linked, env, "git", "merge", "--no-edit", "main")
-    assert "worktree-guard" not in result.stderr
-    assert len(git(linked, env, "rev-list", "--parents", "-n", "1", "HEAD").split()) == 3
+    before = git(linked, env, "rev-parse", "HEAD")
+    refused_back_merge(run(linked, env, "git", "merge", "--no-edit", "main", check=False), "topic")
+    assert git(linked, env, "rev-parse", "HEAD") == before
+    assert (linked / git(linked, env, "rev-parse", "--git-path", "MERGE_HEAD")).is_file()
+    refused_back_merge(run(linked, env, "git", "commit", "--no-edit", check=False), "topic")
+    git(linked, env, "merge", "--abort")
+    # Rebase succeeds cleanly without triggering the merge guard.
+    rebase_res = run(linked, env, "git", "rebase", "main")
+    assert "worktree-guard" not in rebase_res.stderr
+    assert len(git(linked, env, "rev-list", "--parents", "-n", "1", "HEAD").split()) == 2
+    # Explicit --no-verify remains the escape hatch on feature branches.
     git(repo, env, "checkout", "-qb", "feature-target")
     git(linked, env, "checkout", "-q", "main")
     refused(run(linked, env, "git", "merge", "--no-ff", "topic", check=False))
     refused(run(linked, env, "git", "commit", "--no-edit", check=False))
     git(linked, env, "merge", "--abort")
-    result = run(repo, env, "git", "merge", "--no-ff", "--no-edit", "topic")
-    assert "worktree-guard" not in result.stderr
-    git(repo, env, "checkout", "-qb", "release/5.0.1", "main")
-    git(repo, env, "commit", "--allow-empty", "-qm", "release update")
-    git(repo, env, "checkout", "-q", "feature-target")
-    result = run(repo, env, "git", "merge", "--no-edit", "release/5.0.1")
-    assert "worktree-guard" not in result.stderr
+    refused_back_merge(run(repo, env, "git", "merge", "--no-ff", "--no-edit", "topic", check=False), "feature-target")
+    git(repo, env, "merge", "--abort")
+    git(repo, env, "merge", "--no-ff", "--no-verify", "--no-edit", "topic")
     assert len(git(repo, env, "rev-list", "--parents", "-n", "1", "HEAD").split()) == 3
 
 
@@ -121,8 +132,7 @@ def test_direct_merge_entry_and_existing_main_worktree_commit_gate(guarded, dest
     if destination != "main":
         git(repo, env, "checkout", "-qb", destination)
     refused(run(repo, env, "python3", "scripts/hooks/worktree-guard.py", "pre-merge-commit", check=False), destination)
-    result = run(linked, env, "python3", "scripts/hooks/worktree-guard.py", "pre-merge-commit")
-    assert not result.stdout and not result.stderr
+    refused_back_merge(run(linked, env, "python3", "scripts/hooks/worktree-guard.py", "pre-merge-commit", check=False), "topic")
     (repo / "test").mkdir()
     (repo / "test/example.txt").write_text("guarded", encoding="utf-8")
     git(repo, env, "add", ".")
@@ -131,13 +141,15 @@ def test_direct_merge_entry_and_existing_main_worktree_commit_gate(guarded, dest
 
 
 @pytest.mark.parametrize("destination", ["mainline", "release", "release-candidate/5.0.1"])
-def test_similar_names_are_not_guarded(guarded, destination):
+def test_non_protected_branches_refuse_back_merges_with_rebase_hint(guarded, destination):
     repo, _, env = guarded
     git(repo, env, "checkout", "-qb", destination)
     advance(repo, env)
-    result = run(repo, env, "git", "merge", "--no-ff", "--no-edit", "feature")
-    assert "worktree-guard" not in result.stderr
-    assert len(git(repo, env, "rev-list", "--parents", "-n", "1", "HEAD").split()) == 3
+    refused_back_merge(run(repo, env, "git", "merge", "--no-ff", "--no-edit", "feature", check=False), destination)
+    git(repo, env, "merge", "--abort")
+    # Fast-forward merges remain allowed without triggering the hook.
+    ff = run(repo, env, "git", "merge", "--ff-only", "feature")
+    assert "worktree-guard" not in ff.stderr
 
 
 @pytest.mark.parametrize("hook", ["pre-commit", "pre-merge-commit"])

@@ -335,21 +335,22 @@ fails the check.
      A checkout without the orchestrator reports that checks were skipped and allows the commit.
      Existing symlink/copy installations need a rerun of the new installer to migrate; merging
      alone does not deploy it, and rerunning an old checkout's installer restores the old mechanism.
-     **Local merge commits into `main` or any `release/*` branch are refused in every installed
-     checkout**, including linked worktrees: these branches advance only through a pull request
-     merged on GitHub after its CI (the engine's PR + CI delivery, or `gh pr merge`). `main` is
-     branch-protected and `release/**` is covered by a repository ruleset. The installer also installs a fixed
-     `<git-common-dir>/hooks/pre-merge-commit` delegator to the invoking checkout's live
-     `scripts/hooks/pre-merge-commit`. The same `worktree-guard.py` reads `git symbolic-ref HEAD`:
-     the destination is guarded exactly when it equals `refs/heads/main` or begins with
-     `refs/heads/release/`, independent of directory or staged files.
-     `pre-merge-commit` refuses `git merge` and merge-mode `git pull`; since refusal leaves the
-     merge in progress, `pre-commit` also refuses its completion when Git's `MERGE_HEAD` exists
-     (including conflicted or `--no-commit` merges). Discard that state with `git merge --abort`,
-     then merge the PR on GitHub after CI. Fast forwards, including `git pull --ff-only`, and
-     merges into any other branch are unchanged. The only escape is git's own `--no-verify`;
-     there is no env switch or sentinel. Missing checkout scripts or python3 report the skipped
-     guard on stderr, never silently. Git-lfs hooks stay untouched; rerun the installer to deploy.
+     **Linear PR branches (rebase-only, never back-merge `main`) & local merge guard**:
+     Every PR branch must stay strictly linear on top of its target branch (`main` or `release/*`)
+     so GitHub merges form a single clean bubble. Always sync a PR branch with
+     `git fetch origin main && git rebase origin/main && git push --force-with-lease` or
+     `gh pr update-branch --rebase <PR>` — **never** run bare `gh pr update-branch` (without
+     `--rebase`), click a merge-style "Update branch", or run `git merge main` into a PR branch.
+     This is enforced at both boundaries:
+     - **Remote CI (`new-refs` required check)**: `scripts/check_linear_pr_history.py` fails the PR
+       if `base..head` contains any merge commit and prints the exact `git rebase` remediation.
+     - **Local hooks (`pre-merge-commit` and `pre-commit` when `MERGE_HEAD` exists)**: installed
+       by `./scripts/install-hooks.sh` into `<git-common-dir>/hooks/`. `worktree-guard.py` refuses
+       local merge commits on `main`/`release/*` (which advance only via PR + CI on GitHub) AND
+       refuses local back-merge commits on feature/topic branches (directing callers to `git rebase`).
+       Fast-forwards (including `git pull --ff-only`) are unaffected; the only local escape is
+       git's explicit `--no-verify`, and missing scripts/python3 report loudly on stderr. Git-lfs
+       hooks stay untouched; rerun `./scripts/install-hooks.sh` to deploy.
   Criterion 2 is machine-enforced at the point every write converges on, whatever tool produced
   it: `git commit`. Step 0 of `scripts/hooks/pre-commit` runs
   `scripts/hooks/worktree-guard.py pre-commit`, which refuses the commit when the staged set
