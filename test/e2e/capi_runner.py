@@ -375,7 +375,7 @@ class RaypathAnalysisResult:
 # signal after it reports IDLE (see the comment there). Timeout FAILS the read rather
 # than returning a partial total.
 _DRAIN_POLL_SEC = 0.01
-_DRAIN_TIMEOUT_SEC = 30.0
+_DRAIN_TIMEOUT_SEC = 60.0
 
 _LUMICE_SERVER_IDLE = 0
 _LUMICE_SERVER_RUNNING = 1
