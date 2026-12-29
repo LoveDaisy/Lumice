@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798542623335,
+  "lastUpdate": 1798542628258,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "d3100c182c711b94a59e623db9611ac5219ab854",
-          "message": "Merge pull request #822 from LoveDaisy/goal/restore-windows-cpu-startup-without-dynamic-cuda\n\nRestore Windows CPU startup without dynamic CUDA runtime",
-          "timestamp": "2026-12-19T22:02:15+08:00",
-          "tree_id": "7e970191c8aff60070479f3bc052a663f4dae9fc",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/d3100c182c711b94a59e623db9611ac5219ab854"
-        },
-        "date": 1797689117002,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 966334.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1001428.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 837674.1,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 614430.2,
-            "unit": "rays/sec",
-            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "ba415862133e7c1bba211d52a98b8b5ee7c0e291",
           "message": "Merge pull request #824 from LoveDaisy/goal/fix-zenith-lut-tail-stripes-and-polar-sampling-h\n\nFix zenith LUT tail stripes and polar sampling holes",
           "timestamp": "2026-12-20T00:25:19+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 794580.9,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "70909881772e50d85294089a7ddf7e9a418684a2",
+          "message": "Merge pull request #924 from LoveDaisy/goal/fix-off-by-one-continuation-drop-in-dual-layer-m\n\nFix off-by-one continuation drop in dual-layer max_hits=1 Sun",
+          "timestamp": "2026-12-29T19:07:12+08:00",
+          "tree_id": "497b2d757929eb1999671da24d8fad61e1e092ff",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/70909881772e50d85294089a7ddf7e9a418684a2"
+        },
+        "date": 1798542627684,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1604830.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1360384.9,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1018949.1,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 754616.5,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
         ]
       }
