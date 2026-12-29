@@ -254,6 +254,9 @@ export const STRINGS = {
     "bench.metric.Single-worker Throughput": "Single-worker Throughput",
     "bench.metric.Multi-worker Throughput": "Multi-worker Throughput",
     "bench.metric.Parallel Efficiency": "Parallel Efficiency",
+    "bench.metric.Metal GPU Throughput": "Metal GPU Throughput",
+    "bench.metricDesc.Metal GPU Throughput":
+      "macOS ARM64 Metal trend: ten drain-aligned windows after warm-up. Shared-runner telemetry; precise gates run on reference machines.",
     "bench.metricDesc.Single-worker Throughput":
       "CPU throughput with 1 worker; the benchmark overrides scene.ray_num to 2M rays in examples/bench_config.json.",
     "bench.metricDesc.Multi-worker Throughput":
@@ -654,6 +657,9 @@ export const STRINGS = {
     "bench.metric.Single-worker Throughput": "单线程吞吐量",
     "bench.metric.Multi-worker Throughput": "多线程吞吐量",
     "bench.metric.Parallel Efficiency": "并行效率",
+    "bench.metric.Metal GPU Throughput": "Metal GPU 吞吐量",
+    "bench.metricDesc.Metal GPU Throughput":
+      "macOS ARM64 Metal 趋势：warm-up 后十个完整 drain 窗口。共享 runner 遥测；精确闸在参照机执行。",
     "bench.metricDesc.Single-worker Throughput":
       "CPU 单工作线程吞吐率；benchmark 将 examples/bench_config.json 的 scene.ray_num 覆盖为 200 万条。",
     "bench.metricDesc.Multi-worker Throughput":

@@ -91,8 +91,8 @@
     },
     {
       "path": "assets/i18n.js",
-      "bytes": 55109,
-      "sha256": "9abacc01f857529e23d2e85511bc374846099439cdd8dd85dd18a63be1e30664"
+      "bytes": 55598,
+      "sha256": "0b5e5b78a81e5901e24f8b860054d38f458f69373152ada3de089439898d63f8"
     },
     {
       "path": "assets/loc.js",
@@ -132,7 +132,7 @@
     {
       "path": "loc/data/loc_history.json",
       "bytes": 245210,
-      "sha256": "5489d1d814df10cdcca8a0a074a601ee7b26e1d8ed827a71ab01642bcf8642fd"
+      "sha256": "e22268bb24451f233ea189abc703f8b5b73a7986814390530ae386b6be9e6998"
     },
     {
       "path": "loc/index.html",
