@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798549829176,
+  "lastUpdate": 1798549834886,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "62863174619126f0ed213646b3d83af83a3f20f8",
-          "message": "Merge pull request #826 from LoveDaisy/goal/fix-filter-unsaved-prompts-blank-rows-and-solo-p\n\nFix filter unsaved prompts, blank rows and Solo persistence",
-          "timestamp": "2026-12-20T04:42:29+08:00",
-          "tree_id": "22173bb37bc1171f3d44626b2e3da019285d2b7e",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/62863174619126f0ed213646b3d83af83a3f20f8"
-        },
-        "date": 1797713116334,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 965239.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1076337.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-V3\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 765806.4,
-            "unit": "rays/sec",
-            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 582711.8,
-            "unit": "rays/sec",
-            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "eba04e4a65555cf7f2834eca5ff364772d8a41e5",
           "message": "Merge pull request #827 from LoveDaisy/goal/preserve-pending-filter-restoration-across-analy\n\nPreserve pending filter restoration across Analyze Exclude",
           "timestamp": "2026-12-20T05:52:05+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 807566,
             "unit": "rays/sec",
             "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "db938c5ba8a6356f4ecdecda3109ef99e34558cf",
+          "message": "Merge pull request #929 from LoveDaisy/ci/enforce-linear-pr-history\n\nci: enforce linear rebase-only PR history in CI and local merge hooks",
+          "timestamp": "2026-12-29T21:07:30+08:00",
+          "tree_id": "46e071b1f58fd2d10450311901706d7522f09441",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/db938c5ba8a6356f4ecdecda3109ef99e34558cf"
+        },
+        "date": 1798549834389,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1150975.7,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1472581.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 940843.7,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 738573.6,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
         ]
       }
