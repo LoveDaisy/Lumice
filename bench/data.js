@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798549211600,
+  "lastUpdate": 1798549218394,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "24450425ebdb13fe473200daa6bcffccd03fd87b",
-          "message": "Merge pull request #825 from LoveDaisy/goal/add-filter-row-toggles-and-solo\n\nAdd filter row toggles and solo",
-          "timestamp": "2026-12-20T02:31:50+08:00",
-          "tree_id": "13b93232e634dae5196f4a88846cca36a32a8cb8",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/24450425ebdb13fe473200daa6bcffccd03fd87b"
-        },
-        "date": 1797705266603,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 1137734.9,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1076321.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-V3\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 777411.1,
-            "unit": "rays/sec",
-            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 609454.8,
-            "unit": "rays/sec",
-            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "62863174619126f0ed213646b3d83af83a3f20f8",
           "message": "Merge pull request #826 from LoveDaisy/goal/fix-filter-unsaved-prompts-blank-rows-and-solo-p\n\nFix filter unsaved prompts, blank rows and Solo persistence",
           "timestamp": "2026-12-20T04:42:29+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 746881.5,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e73d439c50de015bd7d18dd535241215f29f90ab",
+          "message": "Merge pull request #928 from LoveDaisy/ci/metal-session-warmup-fixture\n\nci: isolate macOS Metal warm-up in a session fixture and prune cold-start registry entries",
+          "timestamp": "2026-12-29T20:56:25+08:00",
+          "tree_id": "72627b8fa888bf8e1f89d3edd1aa9aed99ec7f3f",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/e73d439c50de015bd7d18dd535241215f29f90ab"
+        },
+        "date": 1798549217844,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 2064029.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1362812.7,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1360170.6,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 807566,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
           }
         ]
       }
