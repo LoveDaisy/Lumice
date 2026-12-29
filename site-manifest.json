@@ -131,8 +131,8 @@
     },
     {
       "path": "loc/data/loc_history.json",
-      "bytes": 245114,
-      "sha256": "fbbea1fe5de66e0c673edb476497debee22ed18dbd3d030d2cc6959aa60e4b77"
+      "bytes": 245156,
+      "sha256": "d57f6d98330e791d98c2c743fb797b933384ecc0b3d0762e42459521e77495b7"
     },
     {
       "path": "loc/index.html",
