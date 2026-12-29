@@ -1617,14 +1617,16 @@ jobs:
           - name: macOS ARM64 parity
             os: macos-15
             cache_key: macos-arm64
-            pytest_args: "test/parity-cross-backend/backend/test_metal_projection_parity.py test/regression-sentinel/test_capi_sentinel_overflow.py test/regression-sentinel/test_gpu_color_mask_batch_leak.py"
+            pytest_args: "test/parity-cross-backend/backend/test_metal_projection_parity.py test/parity-cross-backend/backend/test_divergent_light_parity.py test/regression-sentinel/test_capi_sentinel_overflow.py test/regression-sentinel/test_gpu_color_mask_batch_leak.py"
 
           # Deduplicate the CPU-only CMF assertion, not the whole hot-pixel file:
           # its energy comparison requires Metal and a co-located legacy fixture.
+          # test_divergent_light_parity.py moved to `macOS ARM64 parity` (~366 worker-s)
+          # to rebalance the two macOS slow legs without changing required-check names.
           - name: macOS ARM64 rest
             os: macos-15
             cache_key: macos-arm64
-            pytest_args: "test/e2e-correctness test/parity-cross-backend test/performance test/gui test/regression-sentinel --ignore=test/parity-cross-backend/backend/test_metal_projection_parity.py --ignore=test/regression-sentinel/test_capi_sentinel_overflow.py --ignore=test/regression-sentinel/test_gpu_color_mask_batch_leak.py --deselect=test/e2e-correctness/test_raypath_analysis_capi.py::test_adaptive_allocation_cuts_rare_row_noise_without_moving_the_means --deselect=test/e2e-correctness/test_raypath_analysis_capi.py::test_fixed_seed_analysis_is_bit_identical_across_ten_sessions_of_one_server --ignore=test/regression-sentinel/test_relative_ev_breaks_additivity.py --deselect=test/e2e-correctness/test_fp32_accum_hot_pixel.py::test_legacy_hot_pixels_hold_the_cmf_ratio"
+            pytest_args: "test/e2e-correctness test/parity-cross-backend test/performance test/gui test/regression-sentinel --ignore=test/parity-cross-backend/backend/test_metal_projection_parity.py --ignore=test/parity-cross-backend/backend/test_divergent_light_parity.py --ignore=test/regression-sentinel/test_capi_sentinel_overflow.py --ignore=test/regression-sentinel/test_gpu_color_mask_batch_leak.py --deselect=test/e2e-correctness/test_raypath_analysis_capi.py::test_adaptive_allocation_cuts_rare_row_noise_without_moving_the_means --deselect=test/e2e-correctness/test_raypath_analysis_capi.py::test_fixed_seed_analysis_is_bit_identical_across_ten_sessions_of_one_server --ignore=test/regression-sentinel/test_relative_ev_breaks_additivity.py --deselect=test/e2e-correctness/test_fp32_accum_hot_pixel.py::test_legacy_hot_pixels_hold_the_cmf_ratio"
 
     runs-on: ${{ matrix.os }}
     name: E2E Slow (${{ matrix.name }})
@@ -1642,6 +1644,24 @@ jobs:
           key: cpm-${{ matrix.cache_key }}-${{ hashFiles('**/CMakeLists.txt') }}
           restore-keys: cpm-${{ matrix.cache_key }}-
 
+      - name: Install ccache
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then brew install ccache; else sudo apt-get install -y ccache; fi
+          ccache --version
+          echo "CCACHE_DIR=$GITHUB_WORKSPACE/ccache_cache" >> $GITHUB_ENV
+          echo "CCACHE_MAXSIZE=800M" >> $GITHUB_ENV
+
+      - name: Restore ccache directory
+        id: ccache_restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ccache_cache
+          key: ccache-e2eslow-${{ matrix.cache_key }}-${{ github.sha }}
+          restore-keys: ccache-e2eslow-${{ matrix.cache_key }}-
+
+      - name: Zero ccache statistics
+        run: ccache -z
+
       - name: Configure (shared library)
         run: >
           cmake -S . -B build -G Ninja
@@ -1650,10 +1670,26 @@ jobs:
           -DBUILD_GUI=OFF
           -DBUILD_SHARED_LIBS=ON
           -DLUMICE_ISA_LEVEL=baseline
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -DCMAKE_INSTALL_PREFIX="$PWD/build/cmake_install/shared"
 
       - name: Build
+        id: build
         run: cmake --build build --parallel
+
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats --verbose || true
+
+      # Both macOS slow legs share cache_key `macos-arm64` and build identical shared
+      # libraries; let only the parity leg (and Ubuntu) save the main seed to avoid races.
+      - name: Save ccache directory (main only)
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.build.outcome == 'success' && steps.ccache_restore.outputs.cache-hit != 'true' && matrix.name != 'macOS ARM64 rest' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ccache_cache
+          key: ${{ steps.ccache_restore.outputs.cache-primary-key }}
 
       # Typed C consumers load the installed product library, not the test API library.
       - name: Install product library for external C consumers
@@ -1742,25 +1778,24 @@ jobs:
             --phase e2e-slow-correctness -- \
             pytest $phase1_args -n 3 -v -m slow --durations=20 \
               -p duration_report_plugin --duration-report="$RUNNER_TEMP/durations-phase1.json" || rc=$?
-          # Phase 2 — serial + GPU-isolated: the throughput gates run alone so the
-          # measured rate is not deflated by concurrent tests. Only legs whose args
-          # include test/performance run this (the leg named "parity" lists files
-          # explicitly and has no perf tests → skipped). Cheap (~2 gates); no -n
-          # on purpose.
-          # The noisy hosted dual/single ratio is not a PR signal. Keep that gate
-          # on the reference-machine schedule and local_throughput_gate instead.
-          # Phase 1 retains per-renderer parity plus a cheap two-plane smoke.
+          # Phase 2 — serial + GPU-isolated: the sustained Metal throughput gates
+          # (~260s on macOS) run on main/release pushes rather than every PR to keep
+          # PR CI turnaround fast. Correctness/parity slow tests still run on every PR.
           case "${{ matrix.pytest_args }}" in
             *test/performance*)
-              phase2_rc=0
-              python3 scripts/measure_ci_phase.py \
-                --report "$RUNNER_TEMP/e2e-slow-phases/performance.json" \
-                --phase e2e-slow-performance -- \
-                pytest test/performance \
-                  --deselect=test/performance/test_metal_multi_renderer_throughput.py::test_metal_dual_renderer_throughput \
-                  -v -m slow --durations=20 -rP --dual-gate-profile=ci \
-                  -p duration_report_plugin --duration-report="$RUNNER_TEMP/durations-phase2.json" || phase2_rc=$?
-              if [ "$rc" -eq 0 ]; then rc=$phase2_rc; fi
+              if [ "${{ github.event_name }}" != "pull_request" ]; then
+                phase2_rc=0
+                python3 scripts/measure_ci_phase.py \
+                  --report "$RUNNER_TEMP/e2e-slow-phases/performance.json" \
+                  --phase e2e-slow-performance -- \
+                  pytest test/performance \
+                    --deselect=test/performance/test_metal_multi_renderer_throughput.py::test_metal_dual_renderer_throughput \
+                    -v -m slow --durations=20 -rP --dual-gate-profile=ci \
+                    -p duration_report_plugin --duration-report="$RUNNER_TEMP/durations-phase2.json" || phase2_rc=$?
+                if [ "$rc" -eq 0 ]; then rc=$phase2_rc; fi
+              else
+                echo "Skipping serial Phase 2 performance gates on pull_request (runs on main/release push)."
+              fi
               ;;
           esac
           exit "$rc"
@@ -1773,14 +1808,17 @@ jobs:
         run: |
           reports=(--report "$RUNNER_TEMP/durations-phase1.json")
           phases=(--phase-report "$RUNNER_TEMP/e2e-slow-phases/correctness.json")
+          skip_args=()
           if [ -f "$RUNNER_TEMP/durations-phase2.json" ]; then
             reports+=(--report "$RUNNER_TEMP/durations-phase2.json")
           fi
           if [ -f "$RUNNER_TEMP/e2e-slow-phases/performance.json" ]; then
             phases+=(--phase-report "$RUNNER_TEMP/e2e-slow-phases/performance.json")
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            skip_args+=(--skip-phase e2e-slow-performance)
           fi
           python3 scripts/check_test_durations.py --job "E2E Slow (${{ matrix.name }})" \
-            "${reports[@]}" "${phases[@]}"
+            "${reports[@]}" "${phases[@]}" "${skip_args[@]}"
 
       - name: Upload slow E2E duration evidence
         if: always()

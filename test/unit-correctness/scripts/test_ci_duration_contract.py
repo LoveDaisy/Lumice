@@ -160,6 +160,8 @@ def test_slow_pool_deduplicates_cpu_work_without_dropping_device_anchor():
     assert all(name in rest and name not in ubuntu for name in cpu_tests)
     assert "test_anchor_backend_agreement" not in rest  # neither ignored nor deselected
     assert "test/parity-cross-backend" in rest
+    assert "test/parity-cross-backend/backend/test_divergent_light_parity.py" in legs["macOS ARM64 parity"]["pytest_args"]
+    assert "--ignore=test/parity-cross-backend/backend/test_divergent_light_parity.py" in rest
     assert "test/performance" in ubuntu
     run = next(s["run"] for s in slow["steps"] if "phase1_args" in s.get("run", ""))
     assert "--deselect=test/performance/test_metal_multi_renderer_throughput.py::test_metal_dual_renderer_throughput" in run
