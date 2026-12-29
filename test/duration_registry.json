@@ -188,6 +188,24 @@
       "reason": "Guards that the device-fused GPU route publishes the same exposure anchor as legacy CPU, judged against the anchor's own measured seed-to-seed spread; that spread has to be measured in the test, which costs several full runs per route."
     },
     {
+      "id": "test/parity-cross-backend/backend/test_anchor_backend_agreement.py::test_anchor_does_not_move_with_the_lens[metal]",
+      "job": "E2E Slow (macOS ARM64 rest)",
+      "ci_seconds": 40,
+      "reason": "Verifies Metal exposure anchor invariance across lenses; when scheduled first on a fresh xdist worker it carries one-time Metal pipeline warm-up (hosted 29.5-32.2s cold on runs 52130158557/52135084154/52141228340 versus ~1.1s warm)."
+    },
+    {
+      "id": "test/parity-cross-backend/backend/test_metal_filter_strong_randomization.py::test_metal_entry_exit_filter_no_collapse[025]",
+      "job": "E2E Slow (macOS ARM64 rest)",
+      "ci_seconds": 35,
+      "reason": "Metal strong-randomization entry/exit filter parity; when scheduled early on a cold xdist worker it absorbs one-time Metal warm-up (hosted 30.0s on run 52122047608 versus 18.9-25.4s warm)."
+    },
+    {
+      "id": "test/parity-cross-backend/backend/test_metal_filter_strong_randomization.py::test_metal_entry_exit_filter_no_collapse[040]",
+      "job": "E2E Slow (macOS ARM64 rest)",
+      "ci_seconds": 35,
+      "reason": "Metal strong-randomization entry/exit filter parity; when scheduled early on a cold xdist worker it absorbs one-time Metal warm-up (hosted 31.1s on run 52127546870)."
+    },
+    {
       "id": "test/parity-cross-backend/backend/test_globe_far_side_backend_parity.py::test_globe_far_side_clip_matches_legacy_cpu[metal]",
       "job": "E2E Slow (macOS ARM64 rest)",
       "ci_seconds": 35,

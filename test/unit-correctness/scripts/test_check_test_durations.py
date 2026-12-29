@@ -274,3 +274,25 @@ def test_plugin_leaves_a_parseable_report_behind_when_the_session_is_killed(tmp_
     data = json.loads(report.read_text(encoding="utf-8"))
     assert "test_kill_probe.py::test_slow[0]" in data
     assert "test_kill_probe.py::test_slow[3]" not in data
+
+
+def test_skip_phase_omits_direct_and_aggregate_budgets():
+    budgets = [
+        {"job": JOB, "phase": "e2e-slow-correctness", "max_seconds": 600, "reason": "parallel pool"},
+        {"job": JOB, "phase": "e2e-slow-performance", "max_seconds": 270, "reason": "serial pool"},
+        {
+            "job": JOB,
+            "phase": "e2e-slow",
+            "members": ["e2e-slow-correctness", "e2e-slow-performance"],
+            "max_seconds": 780,
+            "reason": "combined",
+        },
+    ]
+    without_skip = ctd.check_phases(JOB, {"e2e-slow-correctness": 200.0}, budgets)
+    assert any("e2e-slow-performance" in err for err in without_skip.errors)
+
+    with_skip = ctd.check_phases(
+        JOB, {"e2e-slow-correctness": 200.0}, budgets, skip_phases={"e2e-slow-performance"}
+    )
+    assert not with_skip.errors
+    assert [row[1] for row in with_skip.rows] == ["e2e-slow-correctness"]

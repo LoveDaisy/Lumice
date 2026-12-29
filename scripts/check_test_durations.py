@@ -249,8 +249,10 @@ def check_phases(
     phases: dict[str, float],
     budgets: list[dict],
     cache_reports: dict[str, dict] | None = None,
+    skip_phases: set[str] | None = None,
 ) -> Assessment:
     result = Assessment()
+    skipped = skip_phases or set()
     selected = [budget for budget in budgets if budget["job"] == job]
     known_members = {member for budget in selected for member in budget.get("members", [budget["phase"]])}
     for phase in sorted(set(phases) - known_members):
@@ -258,6 +260,8 @@ def check_phases(
     for budget in selected:
         name = budget["phase"]
         members = budget.get("members", [name])
+        if skipped and (name in skipped or set(members) & skipped):
+            continue
         missing = sorted(set(members) - phases.keys())
         if missing:
             result.errors.append(f"phase {name!r} for job {job!r} is missing reports for: {', '.join(missing)}")
@@ -308,6 +312,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", type=Path, action="append", default=[])
     parser.add_argument("--phase-report", type=Path, action="append", default=[])
     parser.add_argument("--cache-report", type=Path, action="append", default=[])
+    parser.add_argument("--skip-phase", action="append", default=[])
     parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY)
     parser.add_argument("--summary", type=Path)
     args = parser.parse_args(argv)
@@ -320,7 +325,9 @@ def main(argv: list[str] | None = None) -> int:
         cache_reports = load_cache_reports(args.cache_report)
         entries, budgets = load_registry(args.registry)
         result = check(args.job, durations, entries)
-        phase_result = check_phases(args.job, phases, budgets, cache_reports=cache_reports)
+        phase_result = check_phases(
+            args.job, phases, budgets, cache_reports=cache_reports, skip_phases=set(args.skip_phase)
+        )
         result.errors.extend(phase_result.errors)
         result.warnings.extend(phase_result.warnings)
         result.rows.extend(phase_result.rows)
