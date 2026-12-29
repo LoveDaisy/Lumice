@@ -1042,30 +1042,23 @@ parity 相关（次）。
 > **legacy CPU 红线**：legacy CPU 是 parity ground truth（§1.4、§4.2）与 perf 分母（§1.6、§4.1）。
 > 它及其测试在任何层都**绝不**是清理目标。
 
-## §7.0.2 分档本地验证策略与 `slow` 档
+## §7.0.2 本地验证策略与防膨胀纪律
 
-完整规范以英文版 [`§7.0.2`](testing-architecture.md#702-tiered-local-verification-policy)
+完整规范以英文版 [`§7.0.2`](testing-architecture.md#702-local-verification--anti-bloat-policy)
 与 [`§7.1`](testing-architecture.md#71-what-each-scope-costs) 为唯一权威，这里保留执行要点：
 
-- **禁止在同一提交上叠加运行 `test.sh quick` 与 `test.sh pr`。** `pr` 已包含 `gui-correctness`（且
-  `full`/`pr` 现均经 `scripts/gui_parallel.py` 四进程并行跑 `gui-correctness`，同时保持
-  `gui-real-timing` 串行）。当核心/后端/C API 改动需要本地验证 slow E2E 时，使用无重叠组合
-  **`./scripts/test.sh quick` + `./scripts/test.sh slow`**；若在已过 `quick` 后仍需本地跑 CTest +
-  fast E2E + slow E2E，使用 `./scripts/test.sh pr --skip-gui`。
-- **`slow` 档与共享库完整性核验。** `./scripts/test.sh slow` 只跑共享库新鲜度/完整性核验与
-  `slow-e2e`（并行 correctness + 串行 performance），不触发静态构建、GUI、CTest 或 fast E2E。
-  `ensure_shared_lib` 同时核验 `liblumice_testapi`、`liblumice` 以及非 CUDA 构建下的
-  `liblumice_analytic`（缺任一库或任一库陈旧均触发完整重建）。
+- **禁止在同一提交上叠加运行 `test.sh quick` 与 `test.sh pr`。** PR CI 已经覆盖全平台 CTest、fast E2E
+  与 `e2e-slow`，本地不再常规重复运行 `slow`；仅在验证本机 CUDA 硬件或本地复现 CI 红灯时按需执行
+  `./scripts/test.sh slow`（或单条 `pytest <file>::<test> -m slow`）。
 - **三档本地验证边界：**
-  1. **手动研究 / 基准任务（`delivery_policy: manual`，不提 PR）**：豁免 `quick`/`pr`，只跑目标实验与
-     `./scripts/test.sh inner`。
+  1. **手动研究 / 基准任务（`delivery_policy: manual`，不提 PR）**：豁免 `quick`/`pr`，只跑目标实验。
   2. **纯测试 / 纯文档 / 仅修改 `test/duration_registry.json` 的修订（生产源码与构建配置未变）**：只跑受影响
-     测试与 `./scripts/test.sh inner`，不重跑 `quick`/`pr`。
-  3. **产品 PR（含非 GUI 核心/后端 PR）**：评审中间迭代跑 `./scripts/test.sh inner` + 目标
-     C++/pytest/CUDA 回归（涉及共享库/slow E2E 路径时按需跑 `slow`）；**最终定稿提交（仅一次）** 跑本地收口闸——
-     **1 次 `./scripts/test.sh quick`**（owner 约束性裁决：所有产品 PR 含非 GUI 核心/后端 PR 均保留最终定稿
-     1 次 `quick` 作为本地 GUI 安全网），核心/后端/filter/C API 路径配 `./scripts/test.sh slow`，再以 PR CI
-     全绿收口。
+     测试 + 格式/策略检查 + PR CI，不跑 `quick`/`pr`。
+  3. **产品 PR**：开发与评审中间迭代用增量 `cmake --build` + 定向单测/GUI 过滤 + 格式/策略检查，**尽早推 PR
+     让 CI 并行验全量**；**评审定稿后在最终合并前跑 1 次 `./scripts/test.sh quick`**，配 PR CI 全绿收口。
+- **防测试与 `quick` 膨胀**：`test.sh inner` 已退役；保护 `quick` 维持在几分钟内——非交互 GUI 逻辑优先放
+  `gui_unit_test`（秒级且上 CI），`gui_test` 仅放真需 `ImGuiTestContext` 交互的用例；测公开契约与核心物理
+  不变量，不为对抗性评审机械堆砌内部细节夹具，一次性统计/数值证明不自动沉淀为永久慢测试或 GUI 用例。
 
 ## §7.6 撞线预算红了：该做什么、不该做什么
 
@@ -1137,90 +1130,12 @@ benchmark 发布保持不变。60 天反棘轮行政条款也已退役；登记�
 冷构建保留真实秒数与缓存计数；正确性、编译/链接失败、坏报告与灾难性单测上限仍阻断。
 PR 仍只恢复缓存；main push 的成功构建在测试前验证缓存可发布性，后续测试失败不撤销已验证的编译种子。
 
-## §7.10 inner 档：diff 推导的迭代内环，以及它为什么不能收口
+## §7.10 `test.sh inner` 退役与 CTest 原生分片
 
-完整协议以英文版 [`§7.10 The inner scope`](testing-architecture.md#710-the-inner-scope-diff-derived-iteration-loops-and-why-they-cannot-close-a-task)
-为唯一权威。这里保留执行时不可漏掉的要点：
+`./scripts/test.sh inner`（连同 `scripts/test_inner.py` 与 configure 期产物 `lumice_layer_map.tsv`）已**退役**。
+实测中它全量编译 9 个目标并触发粗粒度 CTest 与串行 GUI，与 CI 重复且经常耗时 7–14 分钟（反超 `quick`）。
+现在开发迭代改为增量 `cmake --build` + 定向用例 + 格式/策略检查并尽早推 PR 交由 CI 并行验证，合并前跑 1 次
+`./scripts/test.sh quick` 即可。
 
-**推导单源。** 层映射唯一权威 = `cmake/lumice_layers.cmake` 的 configure 期产物
-`build/cmake_build/<flavor>/lumice_layer_map.tsv`；inner 不保存第二份路径→层表。产物不认识
-的 `src/` 文件 fail-loud（先补 manifest 再重建，重建即自愈）；无法归类的路径整个拒绝（exit 2），
-指名 `quick` 是最小可跑集。推导链逐文件打印（`路径 → 规则 → 面`），错误推导当场可见。
-
-**面表 v1（粗粒度）**：gui→ctest 四标签+gui correctness 池；analytic→经共用原生入口
-选择 `unit_correctness_test`（analytic 套件过滤）；core→ctest 四
-标签；shell（main/launcher）→fast e2e+`ctest -L unit-correctness`；构建系统（根 CMakeLists、
-cmake/**）→ctest 四标签（多跑不少跑）；scripts→仅恒跑层；test-only 按根目录子表；docs→无构建层
-仅恒跑层；kernel 模式（`*.cu`/`*.metal`/`src/core/shared/**`）独立于面追加 parity 层；未知（其余路径）→exit 2。
-
-| 面 | 触发路径 | 测试层 |
-|---|---|---|
-| github | `.github/**`（`.md` 仍归 docs 面） | 仅检查器（checkers only）——不构建；工作流的正确性由工作流实际运行裁定 |
-
-恒跑层 = 五 diff-scoped checker + `format.sh --check`，每次必跑。
-
-**同次包含消重。** 推导链同时展示原请求层与实际执行层，标注被哪层包含。完整四标签 ctest
-包含 unit 标签与 composition/parity/golden 的已注册目标，unit 标签包含默认选择下的定向 unit
-套件；构建后按真实 CTest 注册的名字、命令、工作目录及 properties 复核，注册变化就拒绝假绿。
-被父层覆盖的定向 unit 仍在父层运行前逐套件核对源码要求与二进制注册；只省第二次执行，
-不删它独有的漏选守卫。外部 `GTEST_FILTER`、分片或输出设置可能改变定向 unit 与父层的关系，
-此时保留两份执行。消重不跨编辑轮缓存；完整任务 diff 与最终 quick 的责任不变。
-
-**重 unit 目标共用原生执行。** CTest 与 inner 直调的 unit 都走 `scripts/gtest_parallel.py`；
-选择和分片由 gTest 原生处理，runner 只限制进程数、隔离敏感断言、逐例对账 XML 并在全部成功后
-原子发布原二进制名的报告。取消、漏例、空选、子进程异常或损坏报告均不交出绿报告；本地不请求
-外部 XML 也做相同对账。直调入口在套件预检前就撤销上一轮 XML，两处原生枚举均不继承
-`GTEST_OUTPUT`，只有共享 runner 能发布完整新报告。本机 arm64 八性能核的界为 unit 四进程；选中少于
-20 例、查不到性能核或其他平台走单进程。其他选择开关或外部分片保守交还原生执行，无法保持的
-报告目的地明确拒绝；彩色原生输出原样展示，只有用来与 XML 对账的完成计数副本去除 ANSI 控制符。
-已知墙钟敏感断言（包括固定 deadline 的收敛检查）待所有 shard 退出后独占执行；
-用例清单由 runner 的 `SENSITIVE` 集合统一维护。
-重 unit CTest 目标还标记 `RUN_SERIAL`。GUI real-timing 与 pytest performance 既有隔离不变。
-
-`./scripts/test.sh quick` 自行增量构建测试目标、刷新安装树，再执行正确性层，不要求预先运行
-产品构建。冷树默认 Release，热树沿用构建类型；build.sh 只构建产品，不构建或运行测试。
-2026-10-28 的重复执行链只作历史记录保留：旧组合构建/测试后再调相同标签 ctest 和 quick，
-9 个 CTest 目标累计跑三遍、GUI correctness 池两遍。新入口消除了此归属重叠；quick 仍不含
-real-timing，需要该池时用 full/pr。本机无干净墙钟窗口，real-timing 本地运行仅 best-effort；
-计时证据主要来自参照机和相关 CI 形态，不把本机墙钟当校准。完整池并非都在 CI 运行。
-
-**两道守护挡在过滤器和绿色之间。** gtest 对零命中的 filter 返回 0，ctest 对零命中的标签选择同样
-返回 0——静默空选是快路径绝不允许产生的失败形态。故：ctest 选择先 `ctest -N` 断言选中数 >0；
-gTest 共用入口以原生枚举和完整 XML 对账拒绝空选、漏例（passed 与 skipped 分列）；交接前还做
-逐套件对账（参数化套件按注册的
-`Prefix/Suite.` 形态匹配——裸 `Suite.*` 臂对 `TEST_P` 套件选不中任何实例，总数守护对这种部分漏选
-结构性失明）。解析不出套件的 TU 回退整二进制——多跑不少跑。`--selfcheck` 对
-`test/unit-correctness` 全部 analytic TU 断言解析非空，并对实机构证 `test_li_parity.cpp`
-的十个 `TEST_P` 套件以 `Prefix/Suite.` 形态入选。
-
-**inner 不是收口闸**——本句在 `AGENTS.md` 表行、plan 生成器引用的本地命令笔记与英文版 §7.10 三处
-明写：面表刻意粗粒度，漏检由 quick 收口闸兜住；inner `RESULT: PASS` 的语义是「该 diff 推导出的
-层过了」，不是「改动完成」。构建层用裸 `cmake --build`，绝不经 `build.sh`（产品构建显式
-关闭 `BUILD_TEST`）。test.sh 负责测试配置与增量构建；docs-only 仍不构建。源码层推导依赖
-configure 生成的 layer map，先前产品构建或 quick 可提供它。
-
-旧 raypath 层及其测试已退役；现役定向面是 `analytic`。下列历史测量保留当时的套件形状，
-不是现役覆盖义务，也不是留存套件的新测量。
-
-**一个面的代价（dated sample，2026-10-23，开发 Mac/M2 Max，commit `266fbaf0`，无并发，构建层除外）**：
-test TU 面 ~40s（unit-gtest 10 例 24s）；raypath 面测试层 248s（883 例 175s + composition 73s）；
-core 面测试层 572s（ctest 559s + parity 13s）；docs-only <15s；整二进制回退 291s（2819 例）。
-AC3 预算（raypath ≤2min、core ≤6min）在参照机契约口径下可达、在本样本超线——主因是套件本身的
-增长（§7.1 重测同证），裁量权在 owner（§7.3），不是 inner 能动的杠杆。另：ctest 四标签层含环境
-敏感用例 `ServerAnalysisRunGpuPool.PoolIsUsedUnderGpuPreference`，曾观测到并发负载下红、隔离复跑
-绿——粗粒度层里的行业余波，先隔离复跑再诊断。上述旧数字发生在同次消重及原生分片之前，
-不是当前内环成本，也不构成删测试的理由。
-
-**2026-10-28 当前本机六轮**（M2 Max、Release `-gtj` 热树、无并发重负载）：隔离 clone 的
-本地 main 指向被测实现；每轮在同一场景累积不同的源码编译期断言，确实编译/重链接，以无参
-`./scripts/test.sh inner` 跑完必要构建、测试、四 checker 和格式门，不能拿最快一轮代替总和。
-raypath 单面六轮 **755.984s**（每轮 123.601–128.707s，unit 975 例含独占敏感用例、
-composition 27 例，自动 K4/K8）；core 单面六轮 **1191.254s**（193.764–206.270s，
-完整九个 CTest 注册）；真实混合 core+raypath+main 六轮 **1766.199s**
-（276.726–306.410s，每轮 CTest 9/9、fast E2E 274/274）。混合原请求层同时含 ctest、
-unit 标签、定向 unit、定向 composition 与 fast-e2e；执行层只含 ctest、fast-e2e 和恒跑检查，
-原并集不变，绝非只测最后改过的文件。build-only clone 的 `LUMICE_BIN` 指当轮重建的 CLI，
-ISA 与 CMakeCache 的交叉核验也实际入选，未以 skip 换预算。core 仅余 **8.746s**、混合余
-**33.801s**，均不是跨机保障；英文版 §7.10 记有逐层、原/执行选择与两目标同二进制配对数字。
-小 TU 的真实编辑一轮 30.787s、选中 8 例回退 K1；同二进制原生/包装三组配对仅多
-约 0.12–0.13s。旧 920s 混合样本含本场景未选的脚本测试层，不把跨场景数字相减当 A/B。
+CTest 的重 unit 目标仍保留 `scripts/gtest_parallel.py` 原生分片执行（按性能核限制进程数、隔离 `SENSITIVE`
+墙钟敏感用例并做完整 XML 对账发布），详见英文版 [`§7.10`](testing-architecture.md#710-retirement-of-testsh-inner-and-ctest-native-gtest-sharding)。

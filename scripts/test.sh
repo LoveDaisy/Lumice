@@ -7,7 +7,6 @@
 #   slow  : shared-lib freshness (all required libs) + slow e2e only, no GUI/CTest/fast-e2e
 #   full  : build + install + ctest + fast e2e + parallel GUI correctness + serial real-timing GUI
 #   pr    : full + shared-lib freshness + slow e2e (accepts --skip-gui)
-#   inner : iteration-time fast path — derives the layers from the current diff
 #
 # Two contracts this script owes its caller, both learned from how the scopes
 # used to be assembled by hand:
@@ -18,7 +17,7 @@
 #     just to learn pass/fail. Every layer's status is read straight from `$?`
 #     and reprinted in one summary table with a single RESULT line, so one
 #     invocation is enough to judge the outcome.
-#  2. full/pr/inner keep their no-fail-fast sweep. quick executes immediately at
+#  2. full/pr keep their no-fail-fast sweep. quick executes immediately at
 #     any load, retries a red test layer exactly once, then reports FAIL if red
 #     again. Only incomplete execution suspends; load never changes the pool.
 #     Build/install failure refuses execution of inherited binaries in all scopes.
@@ -352,7 +351,7 @@ QUICK_PYTHON
 
 usage() {
   echo "Usage:"
-  echo "  ./scripts/test.sh <quick|gui|slow|full|pr|inner>"
+  echo "  ./scripts/test.sh <quick|gui|slow|full|pr>"
   echo "  ./scripts/test.sh quick [--evidence-dir <absolute-directory>]"
   echo "  ./scripts/test.sh pr [--skip-gui]"
   echo ""
@@ -367,11 +366,6 @@ usage() {
   echo "  full:   build + install + ctest + fast e2e + parallel GUI correctness + serial real-timing GUI"
   echo "  pr:     full + shared-lib freshness check + slow e2e (accepts --skip-gui to skip"
   echo "          both GUI layers and avoid duplicating a prior quick run)"
-  echo "  inner:  iteration-time fast path — reads the current diff (merge-base..worktree),"
-  echo "          derives the affected test layers, and runs only those plus the five"
-  echo "          diff-scoped checkers and format --check. Coarse by design: quick remains"
-  echo "          the closing gate. Accepts --files <paths> to derive from an explicit"
-  echo "          list instead of the diff."
   echo ""
   echo "ENVIRONMENT:"
   echo "  LUMICE_WIN_QUICK_LEG:        opt in to the Windows closing leg (disabled in CI=1)."
@@ -386,12 +380,11 @@ usage() {
   echo ""
   echo "quick/full/pr configure and incrementally build static test targets before running."
   echo "Cold trees default to Release; existing static trees retain their build type."
-  echo "inner builds when its derived layers need binaries; docs-only remains build-free."
   echo "slow/pr always check and rebuild the Release shared output tree (build/Release/shared)."
   echo "Never stack quick and pr back-to-back on the same commit; pair quick + slow (or pr --skip-gui)."
   echo "Real-timing on a busy developer machine is best-effort, not a timing calibration."
   echo ""
-  echo "QUICK SAFETY NET (full/pr/inner unchanged):"
+  echo "QUICK SAFETY NET (full/pr unchanged):"
   echo "  Execute all requested layers immediately, regardless of machine load."
   echo "  Test red: preserve the log, retry the identical complete layer once."
   echo "  Red again: FAIL (exit 1). Cancellation/interruption/infra: SUSPENDED (exit 2)."
@@ -804,146 +797,6 @@ PY
   run_layer fast-e2e pytest -n auto
 }
 
-# ---------------------------------------------------------------------------
-# inner — the iteration-time fast path
-#
-# Derivation lives in scripts/test_inner.py (`faces` subcommand): diff ->
-# layer map (the configure-time artifact generated from
-# cmake/lumice_layers.cmake) -> faces -> the layer plan. This side only
-# executes the plan. inner is deliberately coarse — whatever a face misses is
-# quick's job to catch, which is why quick stays the closing gate.
-# ---------------------------------------------------------------------------
-
-plan_field() { # file key -> value ("" for JSON null)
-  python3 -c 'import json,sys
-value = json.load(open(sys.argv[1])).get(sys.argv[2])
-print("" if value is None else value)' "$1" "$2"
-}
-
-plan_layers() { # file -> newline-separated layer list
-  python3 -c 'import json,sys
-print("\n".join(json.load(open(sys.argv[1]))["layers"]))' "$1"
-}
-
-# The one guard every ctest selection inner makes goes through: a -L/-R filter
-# that matches zero tests exits 0, so without this an empty selection would read
-# as a green layer that ran nothing. (ctest -N prints its "Test #N:" lines
-# indented — match the line anywhere, not at column 0.)
-ctest_selection_count() { # selector args...
-  ctest -N --test-dir build/cmake_build/static "$@" | grep -c 'Test #'
-}
-
-guarded_ctest_layer() { # name selector args...
-  local name=$1
-  shift
-  local n
-  n=$(ctest_selection_count "$@") || true
-  if [[ ${n} -eq 0 ]]; then
-    record_layer "${name}" FAIL 0 "ctest selection matched 0 tests ($*) — refused to run an empty selection"
-    printf '\n========== [FAIL] %s: ctest selection matched 0 tests ==========\n' "${name}"
-    return 0
-  fi
-  run_layer "${name}" ctest --test-dir build/cmake_build/static --output-on-failure "$@"
-}
-
-run_inner() {
-  # The plan travels through a temp file OUTSIDE the repo: inner writes no
-  # repository state (the idempotency contract), so reruns never perturb the
-  # diff they derive from.
-  local plan
-  plan=$(mktemp) || die "inner: mktemp failed"
-  local plan_argv=(faces)
-  if [[ ${#INNER_FILES[@]} -gt 0 ]]; then
-    plan_argv+=(--files "${INNER_FILES[@]}")
-  fi
-
-  printf 'test.sh: scope=inner  deriving faces (chain below)\n'
-  python3 scripts/test_inner.py "${plan_argv[@]}" > "${plan}"
-  local rc=$?
-  if [[ ${rc} -ne 0 ]]; then
-    rm -f "${plan}"
-    # 2 = the derivation refused (unknown face, stale layer map): nothing ran.
-    exit "${rc}"
-  fi
-
-  local INNER_LAYERS=()
-  local l
-  while IFS= read -r l; do
-    [[ -n ${l} ]] && INNER_LAYERS+=("${l}")
-  done < <(plan_layers "${plan}")
-
-  has_inner_layer() {
-    local x
-    for x in ${INNER_LAYERS[@]+"${INNER_LAYERS[@]}"}; do
-      [[ ${x} == "$1" ]] && return 0
-    done
-    return 1
-  }
-
-  if [[ $(plan_field "${plan}" build_needed) == True ]]; then
-    detect_build_type
-    # Never re-enter the product builder: it deliberately disables test targets.
-    # A failed build refuses execution rather than running inherited binaries.
-    if ! build_static_tests; then
-      rm -f "${plan}"
-      print_summary inner
-      return 1
-    fi
-  fi
-
-  # The build may have regenerated CTest registrations; refuse a coverage
-  # shortcut unless its actual command/properties still match the parent run.
-  if [[ $(plan_field "${plan}" build_needed) == True ]]; then
-    if ! python3 scripts/test_inner.py coverage --plan-file "${plan}"; then
-      record_layer coverage FAIL 0 "CTest containment could not be verified"
-      rm -f "${plan}"
-      print_summary inner
-      return 1
-    fi
-  fi
-
-  if has_inner_layer ctest; then
-    guarded_ctest_layer ctest -L "${QUICK_CTEST_LABELS}"
-  fi
-  if has_inner_layer ctest-unit-correctness; then
-    guarded_ctest_layer ctest-unit-correctness -L unit-correctness
-  fi
-  # The selected gTest layers reconcile parsed suites against the native list;
-  # the shared runner then accounts for nonempty execution and complete XML.
-  if has_inner_layer unit-gtest; then
-    run_layer unit-gtest python3 scripts/test_inner.py gtest --plan-file "${plan}" --target unit
-  fi
-  if has_inner_layer parity; then
-    guarded_ctest_layer parity -R LumiceParityTest
-  fi
-  if has_inner_layer composition-gui; then
-    guarded_ctest_layer composition-gui -R LumiceCompositionCorrectnessTest
-  fi
-  if has_inner_layer golden-analytic; then
-    guarded_ctest_layer golden-analytic -R LumiceGoldenAnalyticTest
-  fi
-  if has_inner_layer gui-correctness; then
-    run_gui_layer gui-correctness fixed
-  fi
-  if has_inner_layer fast-e2e; then
-    check_pytest_addopts
-    layer_fast_e2e
-  fi
-  if has_inner_layer script-unit-pytest; then
-    run_layer script-unit-pytest pytest -q test/unit-correctness/scripts
-  fi
-  # Always-on layers, last so their short output stays adjacent to the summary.
-  if has_inner_layer checkers; then
-    run_layer checkers python3 scripts/test_inner.py checkers --base "$(plan_field "${plan}" base)"
-  fi
-  if has_inner_layer format; then
-    run_layer format ./scripts/format.sh --check
-  fi
-
-  rm -f "${plan}"
-  print_summary inner
-}
-
 # Two phases, mirroring CI's e2e-slow job: the throughput gates must not measure
 # under the concurrent load of the parallel phase, so they run alone afterwards.
 # Phase 2 runs even if phase 1 failed (same no-fail-fast reasoning as the layers).
@@ -1213,18 +1066,8 @@ if [[ $# -eq 0 ]]; then
 fi
 
 SCOPE=$1
-INNER_FILES=()
 case "${SCOPE}" in
   quick|gui|slow|full|pr) ;;
-  inner)
-    shift
-    if [[ $# -gt 0 ]]; then
-      [[ $1 == --files ]] || die "inner: unexpected argument: $1 (only --files <paths> is accepted)"
-      shift
-      [[ $# -gt 0 ]] || die "inner: --files needs at least one path"
-      INNER_FILES=("$@")
-    fi
-    ;;
   -h|--help|help)
     usage
     exit 0
@@ -1235,11 +1078,6 @@ case "${SCOPE}" in
     exit "${EXIT_USAGE}"
     ;;
 esac
-
-if [[ ${SCOPE} == inner ]]; then
-  run_inner
-  exit $?
-fi
 
 if [[ ${SCOPE} == quick || ${SCOPE} == gui ]]; then
   shift
