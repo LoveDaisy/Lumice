@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798546015717,
+  "lastUpdate": 1798546021395,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "c090e7459378a4086369ce0cd05dba2a55154b1c",
-          "message": "Merge pull request #823 from LoveDaisy/goal/implement-exclusive-colors-assignment-and-natura\n\nImplement exclusive Colors assignment and natural unpainted rays",
-          "timestamp": "2026-12-20T01:06:47+08:00",
-          "tree_id": "bda291e65cd3b6027422881f84a330c8cd065257",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/c090e7459378a4086369ce0cd05dba2a55154b1c"
-        },
-        "date": 1797700278087,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 955819.9,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1076987.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-V3\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1032276.2,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 607153.4,
-            "unit": "rays/sec",
-            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "24450425ebdb13fe473200daa6bcffccd03fd87b",
           "message": "Merge pull request #825 from LoveDaisy/goal/add-filter-row-toggles-and-solo\n\nAdd filter row toggles and solo",
           "timestamp": "2026-12-20T02:31:50+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 1130206,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a52cb22f5de435e8c05e20f45563f0d9a8b17f9a",
+          "message": "Merge pull request #927 from LoveDaisy/ci/register-parity-cold-metal-and-drain-timeout\n\nci: register parity cold-Metal warm-up baselines and widen drain timeout",
+          "timestamp": "2026-12-29T20:03:49+08:00",
+          "tree_id": "746a8a7b36f1572a849c130063844c9e8d7fde12",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/a52cb22f5de435e8c05e20f45563f0d9a8b17f9a"
+        },
+        "date": 1798546020867,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1774393.1,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1347212.2,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1364917.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 746881.5,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
         ]
       }
