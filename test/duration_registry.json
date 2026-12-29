@@ -38,94 +38,16 @@
       "reason": "Guards against the GPU colour-mask batch leak (a layer-0 carried mask never reset between batches, which skewed per-class ratios 3-7x between CPU and Metal); the leak only shows once a run spans many dispatch batches, so the 4M-ray budget is what makes it reachable."
     },
     {
-      "id": "test/parity-cross-backend/backend/test_metal_projection_parity.py::test_metal_projection_parity[fisheye_orthographic]",
+      "id": "test/parity-cross-backend::<fixture:_metal_session_warmup>",
       "job": "E2E Slow (macOS ARM64 parity)",
-      "ci_seconds": 40,
-      "reason": "Real Metal-vs-legacy projection parity for fisheye orthographic; the first scheduled projection per xdist worker also carries one-time Metal device warm-up (hosted 37.5s versus 9.4s warm, run 48279260703)."
+      "ci_seconds": 50,
+      "reason": "One-time per-worker Metal device and Sun/Lamp pipeline warm-up on macOS; isolates ~25-35s cold init so individual parity tests report warm runtime."
     },
     {
-      "id": "test/parity-cross-backend/backend/test_metal_projection_parity.py::test_metal_projection_parity[linear]",
-      "job": "E2E Slow (macOS ARM64 parity)",
-      "ci_seconds": 40,
-      "reason": "Real Metal-vs-legacy projection parity for linear; the first scheduled projection per xdist worker also carries one-time Metal device warm-up (hosted 37.5s versus 9.4s warm, run 48279260703)."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_metal_projection_parity.py::test_metal_projection_parity[fisheye_equidistant]",
-      "job": "E2E Slow (macOS ARM64 parity)",
-      "ci_seconds": 40,
-      "reason": "Real Metal-vs-legacy projection parity for fisheye equidistant; the first scheduled projection per xdist worker also carries one-time Metal device warm-up (hosted 37.5s versus 9.4s warm, run 48279260703)."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_metal_projection_parity.py::test_metal_projection_parity[dual_fisheye_equal_area]",
-      "job": "E2E Slow (macOS ARM64 parity)",
-      "ci_seconds": 40,
-      "reason": "Real Metal-vs-legacy projection parity for dual fisheye equal area; the first scheduled projection per xdist worker also carries one-time Metal device warm-up (hosted 37.5s versus 9.4s warm, run 48279260703)."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_metal_projection_parity.py::test_metal_projection_parity[fisheye_equal_area]",
-      "job": "E2E Slow (macOS ARM64 parity)",
-      "ci_seconds": 40,
-      "reason": "Real Metal-vs-legacy projection parity for fisheye equal area; the first scheduled projection per xdist worker also carries one-time Metal device warm-up (hosted 37.5s versus 9.4s warm, run 48279260703)."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_metal_projection_parity.py::test_metal_projection_parity[fisheye_stereographic]",
-      "job": "E2E Slow (macOS ARM64 parity)",
-      "ci_seconds": 40,
-      "reason": "Real Metal-vs-legacy projection parity for fisheye stereographic; the first scheduled projection per xdist worker also carries one-time Metal device warm-up (hosted 37.5s versus 9.4s warm, run 48279260703)."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_metal_projection_parity.py::test_metal_projection_parity[dual_fisheye_stereographic]",
-      "job": "E2E Slow (macOS ARM64 parity)",
-      "ci_seconds": 40,
-      "reason": "Real Metal-vs-legacy projection parity for dual fisheye stereographic; the first scheduled projection per xdist worker also carries one-time Metal device warm-up (hosted 37.5s versus 9.4s warm, run 48279260703)."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_metal_projection_parity.py::test_metal_projection_parity[dual_fisheye_equidistant]",
-      "job": "E2E Slow (macOS ARM64 parity)",
-      "ci_seconds": 40,
-      "reason": "Real Metal-vs-legacy projection parity for dual fisheye equidistant; the first scheduled projection per xdist worker also carries one-time Metal device warm-up (hosted 37.5s versus 9.4s warm, run 48279260703)."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_metal_projection_parity.py::test_metal_projection_parity[dual_fisheye_orthographic]",
-      "job": "E2E Slow (macOS ARM64 parity)",
-      "ci_seconds": 40,
-      "reason": "Real Metal-vs-legacy projection parity for dual fisheye orthographic; the first scheduled projection per xdist worker also carries one-time Metal device warm-up (hosted 37.5s versus 9.4s warm, run 48279260703)."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_metal_projection_parity.py::test_metal_projection_parity[rectangular]",
-      "job": "E2E Slow (macOS ARM64 parity)",
-      "ci_seconds": 40,
-      "reason": "Real Metal-vs-legacy projection parity for rectangular; the first scheduled projection per xdist worker also carries one-time Metal device warm-up (hosted 37.5s versus 9.4s warm, run 48279260703)."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_metal_projection_parity.py::test_metal_projection_parity[globe]",
-      "job": "E2E Slow (macOS ARM64 parity)",
-      "ci_seconds": 40,
-      "reason": "Real Metal-vs-legacy projection parity for globe; the first scheduled projection per xdist worker also carries one-time Metal device warm-up (hosted 37.5s versus 9.4s warm, run 48279260703)."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_divergent_light_parity.py::test_divergent_cpu_gpu_parity[wide]",
-      "job": "E2E Slow (macOS ARM64 parity)",
-      "ci_seconds": 40,
-      "reason": "262k-ray lamp parity; cold Metal worker warm-up (32.7-34.8s on runs 52502798881/52508168928)."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_divergent_light_parity.py::test_divergent_cpu_gpu_parity[overhead]",
-      "job": "E2E Slow (macOS ARM64 parity)",
-      "ci_seconds": 40,
-      "reason": "262k-ray lamp parity; absorbs one-time Metal warm-up if first on worker."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_divergent_light_parity.py::test_divergent_cpu_gpu_parity[clipped]",
-      "job": "E2E Slow (macOS ARM64 parity)",
-      "ci_seconds": 40,
-      "reason": "262k-ray lamp parity; absorbs one-time Metal warm-up if first on worker."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_divergent_light_parity.py::test_divergent_cpu_gpu_parity[adaptive]",
-      "job": "E2E Slow (macOS ARM64 parity)",
-      "ci_seconds": 40,
-      "reason": "262k-ray lamp parity; absorbs one-time Metal warm-up if first on worker."
+      "id": "test/parity-cross-backend::<fixture:_metal_session_warmup>",
+      "job": "E2E Slow (macOS ARM64 rest)",
+      "ci_seconds": 50,
+      "reason": "One-time per-worker Metal device and Sun/Lamp pipeline warm-up on macOS; isolates ~25-35s cold init so individual parity tests report warm runtime."
     },
     {
       "id": "test/parity-cross-backend/backend/test_metal_exit_seam_parity.py::test_parity_single_ms_bd_filter",
@@ -210,12 +132,6 @@
       "job": "E2E Slow (macOS ARM64 rest)",
       "ci_seconds": 35,
       "reason": "Guards that the device-fused GPU route publishes the same exposure anchor as legacy CPU, judged against the anchor's own measured seed-to-seed spread; that spread has to be measured in the test, which costs several full runs per route."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_anchor_backend_agreement.py::test_anchor_does_not_move_with_the_lens[metal]",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 40,
-      "reason": "Metal anchor lens invariance; cold worker warm-up (29.5-32.2s cold vs ~1.1s warm)."
     },
     {
       "id": "test/parity-cross-backend/backend/test_metal_filter_strong_randomization.py::test_metal_entry_exit_filter_no_collapse[025]",
