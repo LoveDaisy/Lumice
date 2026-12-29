@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -162,9 +163,10 @@ def test_slow_pool_deduplicates_cpu_work_without_dropping_device_anchor():
     assert "test/parity-cross-backend" in rest
     assert "test/parity-cross-backend/backend/test_divergent_light_parity.py" in legs["macOS ARM64 parity"]["pytest_args"]
     assert "--ignore=test/parity-cross-backend/backend/test_divergent_light_parity.py" in rest
-    assert "test/performance" in ubuntu
-    run = next(s["run"] for s in slow["steps"] if "phase1_args" in s.get("run", ""))
-    assert "--deselect=test/performance/test_metal_multi_renderer_throughput.py::test_metal_dual_renderer_throughput" in run
+    assert all("test/performance" not in leg["pytest_args"] for leg in legs.values())
+    run = named_steps(slow)["Run slow E2E tests"]["run"]
+    assert "pytest ${{ matrix.pytest_args }} -n 3 -v -m slow" in run
+    assert "e2e-slow-performance" not in run
     assert "phase2-signal" not in WORKFLOW_PATH.read_text()
     # Job-level coverage is unchanged, in particular no path-based skip guards.
     for name in ("e2e-slow", "cuda-compile"):
@@ -178,7 +180,7 @@ def test_hot_pixel_collection_retains_metal_energy_comparison(leg_name, cmf_sele
     leg = next(leg for leg in legs if leg["name"] == leg_name)
     # Use the real recursive roots and exclusions: --ignore behaves differently
     # for explicit file arguments and would hide a whole-file regression here.
-    args = [arg for arg in shlex.split(leg["pytest_args"]) if arg != "test/performance"]
+    args = shlex.split(leg["pytest_args"])
     result = subprocess.run(
         [sys.executable, "-m", "pytest", *args, "--collect-only", "-q", "-m", "slow"],
         cwd=REPO_ROOT, capture_output=True, text=True, timeout=60, check=False,
@@ -231,3 +233,49 @@ def test_lamp_physical_oracles_use_one_route_but_parity_keeps_both(tmp_path, mon
     monkeypatch.setattr(module, "_assert_replica_parity", lambda cpu, gpu: None)
     module.test_divergent_cpu_gpu_parity("wide", tmp_path)
     assert calls == ["legacy", module._GPU] * len(module._SEEDS)
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+@pytest.mark.parametrize("leg", ["Ubuntu x86_64", "macOS ARM64 parity", "macOS ARM64 rest"])
+def test_slow_duration_evidence_needs_only_correctness(tmp_path, event, leg):
+    registry = json.loads(REGISTRY_PATH.read_text())
+    job = f"E2E Slow ({leg})"
+    budgets = [b for b in registry["phase_budgets"] if b["job"] == job]
+    assert [b["phase"] for b in budgets] == ["e2e-slow-correctness"]
+    entries = [e for e in registry["entries"] if e["job"] == job]
+    assert all(not e["id"].startswith("test/performance/") for e in entries)
+    report = tmp_path / "durations-phase1.json"
+    report.write_text(json.dumps({e["id"]: 0.1 for e in entries}))
+    phases = tmp_path / "e2e-slow-phases"
+    phases.mkdir()
+    (phases / "correctness.json").write_text(json.dumps({
+        "phase": "e2e-slow-correctness", "seconds": 1, "exit_code": 0,
+    }))
+    run = named_steps(load_workflow()["jobs"]["e2e-slow"])["Check test durations"]["run"]
+    run = run.replace("${{ matrix.name }}", leg).replace("$RUNNER_TEMP", str(tmp_path))
+    assert "github.event_name" not in run and "--skip-phase" not in run
+    result = subprocess.run(["bash", "-e", "-c", run], cwd=REPO_ROOT,
+                            capture_output=True, text=True,
+                            env={**os.environ, "GITHUB_EVENT_NAME": event})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "::warning" not in result.stdout + result.stderr
+
+
+def test_metal_history_is_main_only_and_separate_from_cpu_curves():
+    jobs = load_workflow()["jobs"]
+    for name in ("bench-ipo", "benchmark-summary"):
+        assert "github.event_name == 'push' && github.ref == 'refs/heads/main'" in jobs[name]["if"]
+    collect = named_steps(jobs["bench-ipo"])["Benchmark Metal (drain-aligned trend)"]
+    assert collect["if"] == "matrix.name == 'macOS ARM64'"
+    assert collect["timeout-minutes"] == "1"
+    assert "ci_metal_benchmark.py collect" in collect["run"]
+    steps = named_steps(jobs["benchmark-summary"])
+    stores = [s["with"] for s in steps.values() if "github-action-benchmark" in s.get("uses", "")]
+    assert [s["name"] for s in stores] == [
+        "Single-worker Throughput", "Multi-worker Throughput", "Parallel Efficiency", "Metal GPU Throughput",
+    ]
+    assert all(s["benchmark-data-dir-path"] == "bench" for s in stores)
+    metal = stores[-1]
+    assert metal["output-file-path"] == "bench-metal.json"
+    assert metal["tool"] == "customBiggerIsBetter" and metal["comment-on-alert"] == "true"
+    assert metal["alert-threshold"] == "200%"

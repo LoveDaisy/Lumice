@@ -25,8 +25,8 @@ pythonpath = ["."]
 # `-p no:xdist` to guard that shared state, but that risk only applies to
 # intra-process concurrency, which xdist does not do — validated: the full slow
 # suite passes under `-n 3`.) CI's e2e-slow job runs the correctness/parity phase
-# with `-n 3` and the throughput gates serially so their measurement is not
-# deflated by concurrent GPU load. Without `-n`, xdist is inert (serial), so
+# with `-n 3`; throughput tests run serially in the local slow scope. Hosted
+# CI records a separate lightweight Metal trend on main via bench-ipo. Without `-n`, xdist is inert (serial), so
 # default `pytest` behaviour is unchanged.
 markers = [
     "slow: requires shared-lib build; excluded from CI fast path",

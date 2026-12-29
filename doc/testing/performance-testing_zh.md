@@ -226,6 +226,27 @@ GPU 吞吐唯一的判据是 `[BENCHMARK]` 行的 `rays_per_sec`，以及（kern
 临界路径（采样、独立线程、事后计数），而不是挂在它上面。
 
 
+## Metal 托管趋势采样
+
+仅 main push 的 macOS ARM64 `bench-ipo` 使用 IPO CLI 执行
+`scripts/ci_metal_benchmark.py collect`：沿用 `examples/bench_config.json` 的场景，只把
+`scene.ray_num` 改为 `"infinite"`。CLI 先 warm-up，再测十个完整 drain 窗口（约 21M rays）
+并停止。子进程限时 55s，CI step 限时一分钟；预期托管冷启动总成本约 15–30s。该短窗样本受
+共享 runner、boost 与温控噪声影响，仅用于趋势观察，不承担持续 D1 或参照机 precise 闸裁决。
+
+产物 `benchmark-metal-macos-arm64` 包含 `metal-result.json`、生成配置与原始 stdout。
+采样与汇总均要求恰好一条 `[BENCHMARK]` JSON、`mode=multi`、`backend=metal`、
+`fell_back=false`、`rate_basis=drain_aligned`、至少十个 drain 窗口及有限正速率/窗口数据。
+缺失或无效证据会显式失败，不会把 CPU fallback 发布成 Metal 吞吐。`benchmark-summary`
+新增 Metal 汇总行，并在 `bench/data.js` 以 **Metal GPU Throughput** 独立图表、
+**macOS ARM64** 平台键存储，沿用 CPU 的 200% bigger-is-better 告警约定（吞吐跌至上一点的
+一半以下即告警）。既有 CPU 图表名与平台键不变；Pages 生成逐字节保留整个 `bench/data.js`。
+
+托管 `e2e-slow` 在 PR、main/release push 上只跑正确性与 parity；原串行性能阶段在 main runs
+52525297565 / 52527188336 耗时 245–295s 且丢弃测量值，现已移除。`test/performance/`、
+本地 `./scripts/test.sh slow` / `pr` 与 `scripts/local_throughput_gate.py` 均保留，精确吞吐闸
+仍由参照机本地每日定时执行。
+
 ## 精确吞吐闸（本地定时）
 
 双 renderer 吞吐闸要求 dual rays/s 分别达到两个 single renderer 的 **0.85×**。同一测试提供两个
@@ -233,7 +254,7 @@ profile（由 `--dual-gate-profile` 选择），但两者服务不同失败路�
 
 | Profile | 阈值 × reps | 执行位置 | 红态出口 |
 |---|---|---|---|
-| `ci` 灾难地板 | **0.75 × 5** | 每个 PR 与 push 到 `main` 的 `E2E Slow (macOS ARM64 rest)` phase 2 | PR / `main` CI 红 |
+| `ci` 灾难地板 | **0.75 × 5** | 显式本地诊断调用；托管 CI 无性能阶段 | 违反阈值时调用非零退出 |
 | `precise` | **0.85**；Metal 21 次 ratio-of-medians；CUDA 63 次、10% winsorized paired-ratio mean | 参照机本地每日定时 | `[throughput-gate] <leg> fail` GitHub issue |
 
 `scripts/local_throughput_gate.py` 是唯一入口：在 gate 自有 clone 上取 `origin/main` → idle 检查 →

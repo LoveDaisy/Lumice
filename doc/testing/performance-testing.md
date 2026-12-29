@@ -421,6 +421,35 @@ itself — the act of observing changed the number being observed. Route any new
 around the critical path (sampling, a separate thread, a post-hoc counter), not through it.
 
 
+## Hosted Metal trend tracking
+
+On main pushes only, the macOS ARM64 `bench-ipo` IPO CLI runs
+`scripts/ci_metal_benchmark.py collect` using `examples/bench_config.json` with
+only `scene.ray_num` changed to `"infinite"`. The CLI performs its GPU warm-up,
+measures ten complete drain windows (about 21M rays), then stops. The subprocess
+has a 55 s timeout and its CI step a one-minute limit; the intended hosted cost
+is roughly 15–30 s including cold setup. This short, shared-runner sample is
+trend telemetry, subject to boost/thermal and runner noise, not sustained D1
+or a substitute for the reference machines' binding precise gate.
+
+The collector uploads `metal-result.json`, the generated config and raw stdout
+as `benchmark-metal-macos-arm64`. It requires exactly one `[BENCHMARK]` line,
+`mode=multi`, `backend=metal`, `fell_back=false`, `rate_basis=drain_aligned`, at
+least ten drain windows and finite positive rate/window evidence. Invalid or
+missing evidence fails visibly and is never published as Metal throughput.
+`benchmark-summary` validates again, adds a Metal row to the step summary and
+stores a separate **Metal GPU Throughput** chart in `bench/data.js` under
+**macOS ARM64**, with the same 200% bigger-is-better regression alert convention
+as CPU curves (a drop below half the preceding value alerts). Existing CPU chart
+names and platform keys are unchanged. Pages generation preserves the entire
+`bench/data.js` byte-for-byte, including the new chart.
+
+Hosted `e2e-slow` runs correctness/parity only on PR and main/release pushes.
+The former serial performance phase cost 245–295 s on main runs 52525297565 /
+52527188336 and discarded its samples. `test/performance/`, local
+`./scripts/test.sh slow` / `pr` and `scripts/local_throughput_gate.py` remain
+available; the reference machines' local daily precise gate remains binding.
+
 ## Metal D1 and sanity measurements
 
 `test/performance/test_metal_throughput.py` keeps the binding D1 bound: Metal
@@ -481,11 +510,8 @@ one to the engine. A busy-host diagnostic is not an idle calibration. The cost
 is six CLI processes per scene rather than two, plus 200M Metal windows.
 The CPU fixture already yields a valid steady window; increasing its budget
 adds cost without evidence of a measurement defect. Existing timeouts still
-apply per invocation. The duration registry prices the repeated work explicitly
-for the macOS rest job, retaining the standard 4×/180 s limits; initial budgets
-project three repetitions from main CI run 52035657940 plus 200M Metal rays
-per invocation. They are cost estimates, not new measured CI baselines or performance
-threshold calibrations.
+apply per invocation. These repeated sustained measurements remain available locally;
+they are no longer registered or executed by the hosted macOS slow job.
 
 Metal's dual-renderer gate likewise treats dual/legacy CPU as **context only**:
 its former 2.0× fallback proxy can fail solely because CPU becomes faster.
@@ -522,7 +548,7 @@ pytest option `--dual-gate-profile` (default `precise`; the numbers and the reas
 
 | Profile | Threshold × reps | Where | What catches it when red |
 |---|---|---|---|
-| `ci` — disaster floor | **0.75** × 5 | explicit diagnostic invocations; current CI phase 2 deselects the dual case (PR #643) | the invocation exits nonzero when a bound fails; no hosted CI signal today |
+| `ci` — disaster floor | **0.75** × 5 | explicit local diagnostic invocations; hosted CI has no performance phase | the invocation exits nonzero when a bound fails; no hosted CI signal today |
 | `precise` | **0.85**; Metal: 21 ratio-of-median reps; CUDA: 63 reps, 10% winsorized paired-ratio mean | the reference machines, daily (this section) | a `[throughput-gate] <leg> fail` GitHub issue (see "Where to look" below) |
 
 The floor measures the same proposition it always did — against a true ratio of 0.6 it fires with
@@ -536,12 +562,11 @@ two CI runs' median ratios differed by 0.17, which it does not cover.
 **Hosted CI history and current boundary.** The hosted floor's red used to fail the PR. PR #633
 (main@1efc673fc) is why it no longer does: a tree that changed only CI/docs read 0.695/0.706 on
 the hosted runner while the same SHA read 0.945/0.965 on the reference machine the same day, so
-the hosted ratio cannot carry a blocking verdict on its own. Since PR #643, the
-workflow deselects the dual case entirely. The `ci` profile remains available for
+the hosted ratio cannot carry a blocking verdict on its own. PR #643 removed the
+dual case from hosted CI; the workflow now runs no performance tests. The `ci` profile remains available for
 explicit diagnostics. The test's own
 asserts (routing, valid drain measurements, the dual/single ratio) stay hard; only the CI call layer
-controls whether it is executed. This correction changes neither selection nor
-blocking policy. Three boundaries remain:
+controls whether it is executed. Three boundaries remain:
 
 - **General (non-structural) regressions lost their PR-blocking discovery channel.** This ratio
   was the perf measurement that could red a PR; a dual-specific slowdown outside

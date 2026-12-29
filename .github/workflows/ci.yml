@@ -1598,8 +1598,7 @@ jobs:
         # Why the legs are expressed differently: the "rest" leg has to keep
         # picking up newly added test files on its own, so it names test ROOTS
         # and subtracts the files moved away (--ignore does apply to those, since
-        # they are reached by recursing into a root — see the phase-1 comment in
-        # the run step below for the case where --ignore does NOT apply). The
+        # they are reached by recursing into a root). The
         # other leg names files explicitly, the only way to say "just these".
         # Consequence: a new slow test file lands on the "rest" leg by default.
         #
@@ -1612,7 +1611,7 @@ jobs:
           - name: Ubuntu x86_64
             os: ubuntu-24.04
             cache_key: ubuntu-x64
-            pytest_args: "test/e2e-correctness test/parity-cross-backend test/performance test/gui test/regression-sentinel"
+            pytest_args: "test/e2e-correctness test/parity-cross-backend test/gui test/regression-sentinel"
 
           - name: macOS ARM64 parity
             os: macos-15
@@ -1626,7 +1625,7 @@ jobs:
           - name: macOS ARM64 rest
             os: macos-15
             cache_key: macos-arm64
-            pytest_args: "test/e2e-correctness test/parity-cross-backend test/performance test/gui test/regression-sentinel --ignore=test/parity-cross-backend/backend/test_metal_projection_parity.py --ignore=test/parity-cross-backend/backend/test_divergent_light_parity.py --ignore=test/regression-sentinel/test_capi_sentinel_overflow.py --ignore=test/regression-sentinel/test_gpu_color_mask_batch_leak.py --deselect=test/e2e-correctness/test_raypath_analysis_capi.py::test_adaptive_allocation_cuts_rare_row_noise_without_moving_the_means --deselect=test/e2e-correctness/test_raypath_analysis_capi.py::test_fixed_seed_analysis_is_bit_identical_across_ten_sessions_of_one_server --ignore=test/regression-sentinel/test_relative_ev_breaks_additivity.py --deselect=test/e2e-correctness/test_fp32_accum_hot_pixel.py::test_legacy_hot_pixels_hold_the_cmf_ratio"
+            pytest_args: "test/e2e-correctness test/parity-cross-backend test/gui test/regression-sentinel --ignore=test/parity-cross-backend/backend/test_metal_projection_parity.py --ignore=test/parity-cross-backend/backend/test_divergent_light_parity.py --ignore=test/regression-sentinel/test_capi_sentinel_overflow.py --ignore=test/regression-sentinel/test_gpu_color_mask_batch_leak.py --deselect=test/e2e-correctness/test_raypath_analysis_capi.py::test_adaptive_allocation_cuts_rare_row_noise_without_moving_the_means --deselect=test/e2e-correctness/test_raypath_analysis_capi.py::test_fixed_seed_analysis_is_bit_identical_across_ten_sessions_of_one_server --ignore=test/regression-sentinel/test_relative_ev_breaks_additivity.py --deselect=test/e2e-correctness/test_fp32_accum_hot_pixel.py::test_legacy_hot_pixels_hold_the_cmf_ratio"
 
     runs-on: ${{ matrix.os }}
     name: E2E Slow (${{ matrix.name }})
@@ -1728,8 +1727,8 @@ jobs:
         run: pip install -r test/requirements-e2e.txt
 
       - name: Run slow E2E tests
-        # CLI-based Darwin slow gates (test_metal_throughput, test_metal_batch_invariance
-        # exit-conservation) drive the `Lumice` CLI via runner.find_lumice_binary(), which
+        # CLI-based Darwin slow gates (test_metal_batch_invariance exit-conservation)
+        # drive the `Lumice` CLI via runner.find_lumice_binary(), which
         # looks for build/cmake_install/static/Lumice or $LUMICE_BIN. This shared-lib build does
         # not install the CLI (the packaging step above installs only the analytic component,
         # into a scratch prefix), so point LUMICE_BIN at the build-tree binary (its build-tree rpath
@@ -1748,26 +1747,8 @@ jobs:
           # The external-consumer smoke test (test_external_consumer_smoke.py) consumes the prefix the
           # packaging step above installed, rather than installing a second copy of its own.
           export LUMICE_ANALYTIC_INSTALL_DIR="$RUNNER_TEMP/analytic-install"
-          # Phase 1 — parallel (pytest-xdist, -n 3). xdist runs each test in a
-          # separate WORKER PROCESS, so capi_runner's process-global os.environ +
-          # log callback stay per-process isolated (validated: the full slow suite
-          # passes under -n 3, ~4min vs ~14min serial). Throughput gates are
-          # EXCLUDED here — they must not measure under concurrent GPU load.
-          #
-          # That exclusion is done by dropping the token from the positional list,
-          # NOT by --ignore: pytest applies --ignore only to paths it DISCOVERS by
-          # recursing into a positional argument, never to a positional argument
-          # itself. Legs that list `test/performance` positionally therefore kept
-          # running the gates here under exactly the concurrent GPU load this
-          # comment forbids (measured with --collect-only: 2 perf cases collected
-          # in phase 1). The --ignore= flags already inside pytest_args stay — they
-          # name files reached by recursion, which is the case --ignore does cover.
-          phase1_args=""
-          for arg in ${{ matrix.pytest_args }}; do
-            if [ "$arg" != "test/performance" ]; then
-              phase1_args="$phase1_args $arg"
-            fi
-          done
+          # Correctness/parity only, isolated across xdist worker processes.
+          # Throughput trends run in bench-ipo; precise gates run on reference machines.
           # -p duration_report_plugin: see the "Check test durations" step below.
           export PYTHONPATH=scripts
           rm -rf "$RUNNER_TEMP/e2e-slow-phases"
@@ -1776,49 +1757,17 @@ jobs:
           python3 scripts/measure_ci_phase.py \
             --report "$RUNNER_TEMP/e2e-slow-phases/correctness.json" \
             --phase e2e-slow-correctness -- \
-            pytest $phase1_args -n 3 -v -m slow --durations=20 \
+            pytest ${{ matrix.pytest_args }} -n 3 -v -m slow --durations=20 \
               -p duration_report_plugin --duration-report="$RUNNER_TEMP/durations-phase1.json" || rc=$?
-          # Phase 2 — serial + GPU-isolated: the sustained Metal throughput gates
-          # (~260s on macOS) run on main/release pushes rather than every PR to keep
-          # PR CI turnaround fast. Correctness/parity slow tests still run on every PR.
-          case "${{ matrix.pytest_args }}" in
-            *test/performance*)
-              if [ "${{ github.event_name }}" != "pull_request" ]; then
-                phase2_rc=0
-                python3 scripts/measure_ci_phase.py \
-                  --report "$RUNNER_TEMP/e2e-slow-phases/performance.json" \
-                  --phase e2e-slow-performance -- \
-                  pytest test/performance \
-                    --deselect=test/performance/test_metal_multi_renderer_throughput.py::test_metal_dual_renderer_throughput \
-                    -v -m slow --durations=20 -rP --dual-gate-profile=ci \
-                    -p duration_report_plugin --duration-report="$RUNNER_TEMP/durations-phase2.json" || phase2_rc=$?
-                if [ "$rc" -eq 0 ]; then rc=$phase2_rc; fi
-              else
-                echo "Skipping serial Phase 2 performance gates on pull_request (runs on main/release push)."
-              fi
-              ;;
-          esac
           exit "$rc"
         # Keep the existing whole-step timeout; timing targets warn, command failures do not.
         timeout-minutes: 25
 
       - name: Check test durations
-        # Same runtime gate as e2e-test's step of this name; phase 2 writes its
-        # report only on legs that run it, so the second --report is conditional.
         run: |
-          reports=(--report "$RUNNER_TEMP/durations-phase1.json")
-          phases=(--phase-report "$RUNNER_TEMP/e2e-slow-phases/correctness.json")
-          skip_args=()
-          if [ -f "$RUNNER_TEMP/durations-phase2.json" ]; then
-            reports+=(--report "$RUNNER_TEMP/durations-phase2.json")
-          fi
-          if [ -f "$RUNNER_TEMP/e2e-slow-phases/performance.json" ]; then
-            phases+=(--phase-report "$RUNNER_TEMP/e2e-slow-phases/performance.json")
-          elif [ "${{ github.event_name }}" = "pull_request" ]; then
-            skip_args+=(--skip-phase e2e-slow-performance)
-          fi
           python3 scripts/check_test_durations.py --job "E2E Slow (${{ matrix.name }})" \
-            "${reports[@]}" "${phases[@]}" "${skip_args[@]}"
+            --report "$RUNNER_TEMP/durations-phase1.json" \
+            --phase-report "$RUNNER_TEMP/e2e-slow-phases/correctness.json"
 
       - name: Upload slow E2E duration evidence
         if: always()
@@ -1827,7 +1776,6 @@ jobs:
           name: duration-reports-e2e-slow-${{ matrix.name }}
           path: |
             ${{ runner.temp }}/durations-phase1.json
-            ${{ runner.temp }}/durations-phase2.json
             ${{ runner.temp }}/e2e-slow-phases
           if-no-files-found: warn
           retention-days: 30
@@ -2140,6 +2088,24 @@ jobs:
           path: benchmark-result.txt
           retention-days: 30
 
+      - name: Benchmark Metal (drain-aligned trend)
+        if: matrix.name == 'macOS ARM64'
+        timeout-minutes: 1
+        run: >-
+          python3 scripts/ci_metal_benchmark.py collect
+          --binary "${{ matrix.benchmark_bin }}"
+          --config examples/bench_config.json
+          --out-dir metal-benchmark
+
+      - name: Upload Metal benchmark evidence
+        if: always() && matrix.name == 'macOS ARM64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-metal-macos-arm64
+          path: metal-benchmark
+          if-no-files-found: error
+          retention-days: 30
+
   # The `push` guard STAYS here, and now reads as "main only" — which is the
   # intent: this job publishes the benchmark history to gh-pages, and a PR must
   # not write to it. Machine-normalized headroom harvesting is retired; this
@@ -2334,6 +2300,29 @@ jobs:
           name: "Parallel Efficiency"
           tool: customBiggerIsBetter
           output-file-path: bench-efficiency.json
+          benchmark-data-dir-path: bench
+          gh-pages-branch: gh-pages
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          auto-push: true
+          alert-threshold: "200%"
+          comment-on-alert: true
+          summary-always: true
+          max-items-in-chart: 100
+
+      - name: Summarize and transform Metal benchmark
+        run: >-
+          python3 scripts/ci_metal_benchmark.py transform
+          --input benchmarks/benchmark-metal-macos-arm64/metal-result.json
+          --output bench-metal.json
+          --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Store benchmark result (Metal)
+        if: github.ref == 'refs/heads/main' && hashFiles('bench-metal.json') != ''
+        uses: benchmark-action/github-action-benchmark@v1
+        with:
+          name: "Metal GPU Throughput"
+          tool: customBiggerIsBetter
+          output-file-path: bench-metal.json
           benchmark-data-dir-path: bench
           gh-pages-branch: gh-pages
           github-token: ${{ secrets.GITHUB_TOKEN }}

@@ -48,18 +48,6 @@
       "job": "e2e-test",
       "ci_seconds": 40,
       "reason": "Colour smoke at 25M rays; unchanged 40.5 dB reference threshold with measured >3 dB margin. CI baseline scaled with the halved ray work."
-    },
-    {
-      "id": "test/performance/test_metal_throughput.py::test_metal_throughput_gate[ms_multi_crystal_complex_filter]",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 155,
-      "reason": "Three fixed interleaved Metal/real-legacy pairs preserve D1 parity while measuring 200M Metal rays beyond the short-window boost transient, with at least 7s active time. Initial cost projection from main CI run 52035657940: 3 * (14.48s old invocation pair + 200M / 5.537M rays/s Metal window), rounded up to 5s; not a newly measured CI baseline. CPU fixture and standard 4x/180s limits remain unchanged."
-    },
-    {
-      "id": "test/performance/test_metal_throughput.py::test_metal_throughput_gate[ms_multi_crystal_filtered_bd]",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 165,
-      "reason": "Three fixed interleaved Metal/real-legacy pairs preserve D1 parity while measuring 200M Metal rays beyond the short-window boost transient, with at least 7s active time. Initial cost projection from main CI run 52035657940: 3 * (11.21s old invocation pair + 200M / 4.682M rays/s Metal window), rounded up to 5s; not a newly measured CI baseline. CPU fixture and standard 4x/180s limits remain unchanged."
     }
   ],
   "phase_budgets": [
@@ -206,22 +194,6 @@
       "reason": "Parallel slow correctness pool wall-clock target."
     },
     {
-      "job": "E2E Slow (Ubuntu x86_64)",
-      "phase": "e2e-slow-performance",
-      "max_seconds": 180,
-      "reason": "Isolated performance pool wall-clock target."
-    },
-    {
-      "job": "E2E Slow (Ubuntu x86_64)",
-      "phase": "e2e-slow",
-      "members": [
-        "e2e-slow-correctness",
-        "e2e-slow-performance"
-      ],
-      "max_seconds": 600,
-      "reason": "Serial correctness plus performance wall-clock target."
-    },
-    {
       "job": "E2E Slow (macOS ARM64 parity)",
       "phase": "e2e-slow-correctness",
       "max_seconds": 600,
@@ -232,22 +204,6 @@
       "phase": "e2e-slow-correctness",
       "max_seconds": 600,
       "reason": "Parallel slow correctness pool wall-clock target."
-    },
-    {
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "phase": "e2e-slow-performance",
-      "max_seconds": 270,
-      "reason": "Isolated performance pool wall-clock target."
-    },
-    {
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "phase": "e2e-slow",
-      "members": [
-        "e2e-slow-correctness",
-        "e2e-slow-performance"
-      ],
-      "max_seconds": 780,
-      "reason": "Serial correctness plus performance wall-clock target."
     }
   ]
 }
