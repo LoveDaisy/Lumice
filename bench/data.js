@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798549218394,
+  "lastUpdate": 1798549221265,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "24450425ebdb13fe473200daa6bcffccd03fd87b",
-          "message": "Merge pull request #825 from LoveDaisy/goal/add-filter-row-toggles-and-solo\n\nAdd filter row toggles and solo",
-          "timestamp": "2026-12-20T02:31:50+08:00",
-          "tree_id": "13b93232e634dae5196f4a88846cca36a32a8cb8",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/24450425ebdb13fe473200daa6bcffccd03fd87b"
-        },
-        "date": 1797705268831,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 98.7,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 91.8,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "62863174619126f0ed213646b3d83af83a3f20f8",
           "message": "Merge pull request #826 from LoveDaisy/goal/fix-filter-unsaved-prompts-blank-rows-and-solo-p\n\nFix filter unsaved prompts, blank rows and Solo persistence",
           "timestamp": "2026-12-20T04:42:29+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e73d439c50de015bd7d18dd535241215f29f90ab",
+          "message": "Merge pull request #928 from LoveDaisy/ci/metal-session-warmup-fixture\n\nci: isolate macOS Metal warm-up in a session fixture and prune cold-start registry entries",
+          "timestamp": "2026-12-29T20:56:25+08:00",
+          "tree_id": "72627b8fa888bf8e1f89d3edd1aa9aed99ec7f3f",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/e73d439c50de015bd7d18dd535241215f29f90ab"
+        },
+        "date": 1798549220650,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 84,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 91.4,
             "unit": "%"
           }
         ]
