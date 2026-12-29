@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798545454441,
+  "lastUpdate": 1798545457224,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "ba415862133e7c1bba211d52a98b8b5ee7c0e291",
-          "message": "Merge pull request #824 from LoveDaisy/goal/fix-zenith-lut-tail-stripes-and-polar-sampling-h\n\nFix zenith LUT tail stripes and polar sampling holes",
-          "timestamp": "2026-12-20T00:25:19+08:00",
-          "tree_id": "71824c2e4d1cd62e793f085bdeb2004925f39310",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/ba415862133e7c1bba211d52a98b8b5ee7c0e291"
-        },
-        "date": 1797698130986,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 87.5,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.7,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.5,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.5,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "c090e7459378a4086369ce0cd05dba2a55154b1c",
           "message": "Merge pull request #823 from LoveDaisy/goal/implement-exclusive-colors-assignment-and-natura\n\nImplement exclusive Colors assignment and natural unpainted rays",
           "timestamp": "2026-12-20T01:06:47+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.2,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1b6f0fb5b08339c7fa1fb191f5bf7b6bcc05cf74",
+          "message": "Merge pull request #926 from LoveDaisy/goal/restore-direct-lamp-energy-for-parry-pyramid-and\n\nRestore direct Lamp energy for Parry, pyramid, and random crystals",
+          "timestamp": "2026-12-29T19:45:15+08:00",
+          "tree_id": "2734ea936d978122bc5530c60f35d12d141461fc",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/1b6f0fb5b08339c7fa1fb191f5bf7b6bcc05cf74"
+        },
+        "date": 1798545456531,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.5,
             "unit": "%"
           }
         ]
