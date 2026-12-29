@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798558695645,
+  "lastUpdate": 1798558698120,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "cbc62ab973723a20f3b91f1efb2cef0695461dfb",
-          "message": "Merge pull request #829 from LoveDaisy/goal/clarify-custom-color-controls-and-rule-symmetry\n\nClarify custom color controls and rule symmetry",
-          "timestamp": "2026-12-20T13:37:21+08:00",
-          "tree_id": "6b7503307a4964f3227a13b793d0efd9d4f0fec5",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/cbc62ab973723a20f3b91f1efb2cef0695461dfb"
-        },
-        "date": 1797745201913,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 91,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.7,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 90.4,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "c410e1315dc61d67b3f02661c97d98fd02cbd935",
           "message": "Merge pull request #830 from LoveDaisy/goal/reuse-invariant-lamp-orientation-integrals\n\nReuse invariant lamp orientation integrals",
           "timestamp": "2026-12-20T22:12:07+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "15060a7872a13539e7b406e527c94402b22bbc5b",
+          "message": "Merge pull request #931 from LoveDaisy/ci/slim-metal-cold-start-e2e\n\nci(test): hoist Metal session warm-up and cut redundant cold-start subprocesses",
+          "timestamp": "2026-12-29T23:35:29+08:00",
+          "tree_id": "ac331e2ce0c257832cb3f6087d74c4982661a25d",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/15060a7872a13539e7b406e527c94402b22bbc5b"
+        },
+        "date": 1798558697475,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 80.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.4,
             "unit": "%"
           }
         ]
