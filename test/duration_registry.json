@@ -2,34 +2,10 @@
   "version": 6,
   "entries": [
     {
-      "id": "LumiceUnitCorrectnessTest::AxisPoseDensity.TierTwoRealizedSamplerJointHistogram",
-      "job": "macOS ARM64",
-      "ci_seconds": 2,
-      "reason": "Two fixed-seed million-sample joint histograms distinguish area-LUT from legacy latitude and verify the coupled azimuth/roll pole flip; widths exceed the LUT resolution floor."
-    },
-    {
-      "id": "test/e2e-correctness/test_raypath_analysis_capi.py::test_adaptive_allocation_cuts_rare_row_noise_without_moving_the_means",
-      "job": "E2E Slow (Ubuntu x86_64)",
-      "ci_seconds": 40,
-      "reason": "Guards that adaptive allocation in an analysis run cuts the rare row's cross-session noise at least 5x without biasing any row's mean; the claim is statistical, so it needs two arms of thirty full sessions and cannot shrink without losing the power to see a 5x variance ratio."
-    },
-    {
       "id": "test/regression-sentinel/test_relative_ev_breaks_additivity.py::<fixture:anchors>",
       "job": "E2E Slow (Ubuntu x86_64)",
       "ci_seconds": 35,
       "reason": "Shared setup of the relative-anchor additivity sentinel: six runs (the whole scene and its two halves, under each exposure anchor), which the file's tests all read; the opposition between the two anchors is only visible across all six."
-    },
-    {
-      "id": "test/e2e-correctness/test_raypath_analysis_capi.py::test_fixed_seed_analysis_is_bit_identical_across_ten_sessions_of_one_server[pc_two_layer]",
-      "job": "E2E Slow (Ubuntu x86_64)",
-      "ci_seconds": 30,
-      "reason": "Guards the fixed-seed contract of analysis runs across ten sessions of one server (a worker RNG that was not re-seeded broke it); ten sessions is the shape of the defect, since it only appears after the first."
-    },
-    {
-      "id": "test/e2e-correctness/test_fp32_accum_hot_pixel.py::<fixture:legacy_run>",
-      "job": "E2E Slow (Ubuntu x86_64)",
-      "ci_seconds": 25,
-      "reason": "Shared setup of the fp32 accumulation hot-pixel test: one long legacy CPU run, because the defect (a float32 running sum drifting a hot pixel's colour) only appears once a pixel has taken about 1e7 adds; already cut to the smallest budget that still shows it."
     },
     {
       "id": "test/regression-sentinel/test_gpu_color_mask_batch_leak.py::test_multi_batch_per_class_ratio_cpu_vs_metal_within_band",
@@ -50,30 +26,6 @@
       "reason": "One-time per-worker Metal device and Sun/Lamp pipeline warm-up on macOS; isolates ~25-35s cold init so individual slow tests report warm runtime."
     },
     {
-      "id": "test/parity-cross-backend/backend/test_metal_exit_seam_parity.py::test_parity_single_ms_bd_filter",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 35,
-      "reason": "Single-scattering BD-filter parity runs legacy, Metal and CPU-backend oracles with correlation, image and energy checks; sparse filtered output needs the full ray budget. Hosted 31.64s at 9cf4d6406; the 52.5s warning line leaves 66% headroom."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_device_gen_default_path.py::test_default_path_device_gen_vs_host_gen_single_ms",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 35,
-      "reason": "Default random-mode (sim_seed=0) Metal device-gen versus host-gen distribution parity uses two independent 10M-ray runs at the unchanged 0.85 block-mean correlation floor; the separate fixed-seed activation sentinel cannot replace this stochastic check. Hosted functional passes cost 33.5s on main run 51327583065 and 34.3s / 30.2s on run 51334984880 attempts 1/2."
-    },
-    {
-      "id": "test/e2e-correctness/test_lamp.py::test_metal_builds_single_exit_only_on_demand",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 35,
-      "reason": "Runs Sun -> Filtered -> Ordinary(2 batches) in a single fresh Metal process to isolate the process-wide lazy single_exit_pso static; absorbs one cold Metal base + single-exit PSO build (~25-31s on hosted macOS, cut from three fresh CLI processes)."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_metal_exit_seam_parity.py::test_parity_multi_ms_bd_filter",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 30,
-      "reason": "Multi-scattering BD-filter parity runs legacy, Metal and CPU-backend oracles across crystal layers with correlation, image and energy checks; sparse filtered output needs the full ray budget. Hosted 26.62s at 9cf4d6406; the 45s warning line leaves 69% headroom."
-    },
-    {
       "id": "test/parity-cross-backend/backend/test_metal_exit_seam_parity.py::test_parity_multi_ms_prob08",
       "job": "E2E Slow (macOS ARM64 rest)",
       "ci_seconds": 40,
@@ -86,42 +38,6 @@
       "reason": "Per-renderer Metal-vs-legacy-CPU parity when one session serves several renderers (N device planes); the only coverage of the N-plane path. The dual scene's D65 energy gate is the pooled three-seed estimator (seeds 42/43/44, each 20M, six full arm runs; per-seed corr/PSNR/ledger stay hard), so the case costs three of its previous single-seed shape; hosted single-seed measured 17.81 s on main run 52062461961, 58.6 s locally for the three-seed form."
     },
     {
-      "id": "test/parity-cross-backend/backend/test_metal_exit_seam_parity.py::test_parity_low_symmetry_filters[parity_asymmetric_cone_b_filter]",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 55,
-      "reason": "Metal exit-seam parity against legacy CPU on a low-symmetry cone crystal with a B filter, the case where label and physical symmetry diverge; a filtered sparse scene needs this ray budget before its correlation threshold means anything."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_metal_exit_seam_parity.py::test_parity_multi_ms_complex_filter",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 50,
-      "reason": "Metal exit-seam parity against legacy CPU for multi-scattering with a compound filter expression; the only end-to-end check that both routes apply the same filter grammar across layers, on a sparse image that needs this budget."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_metal_exit_seam_parity.py::test_parity_multi_ms_prob08_filter",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 50,
-      "reason": "Metal exit-seam parity against legacy CPU for multi-scattering at ms_prob 0.8 with a raypath filter, which is where filter-fail rays must stop propagating across layers on both routes; sparse filtered output needs this budget to be judged."
-    },
-    {
-      "id": "test/e2e-correctness/test_fp32_accum_hot_pixel.py::<fixture:legacy_run>",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 30,
-      "reason": "The 10M-ray legacy fixture must run beside Metal for the hot-pixel energy comparison; only the independent CMF assertion is deduplicated to Ubuntu."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_anchor_backend_agreement.py::test_device_fused_route_agrees_within_monte_carlo_noise",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 35,
-      "reason": "Guards that the device-fused GPU route publishes the same exposure anchor as legacy CPU, judged against the anchor's own measured seed-to-seed spread; that spread has to be measured in the test, which costs several full runs per route."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_globe_far_side_backend_parity.py::test_globe_far_side_clip_matches_legacy_cpu[metal]",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 35,
-      "reason": "Guards that a device-fused GPU route hands over the globe's far-side energy plane (dropping it silently draws the wrong clip, with no error); compared on the finished CLI image against legacy CPU, which is the only place the defect is visible."
-    },
-    {
       "id": "test/parity-cross-backend/backend/test_device_gen_default_path.py::test_default_seed_fresh_process_streams[metal]",
       "job": "E2E Slow (macOS ARM64 rest)",
       "ci_seconds": 45,
@@ -132,24 +48,6 @@
       "job": "e2e-test",
       "ci_seconds": 40,
       "reason": "Colour smoke at 25M rays; unchanged 40.5 dB reference threshold with measured >3 dB margin. CI baseline scaled with the halved ray work."
-    },
-    {
-      "id": "test/e2e-correctness/test_smoke.py::TestSmoke::test_config_multi_scatter",
-      "job": "e2e-test",
-      "ci_seconds": 25,
-      "reason": "Multi-scattering smoke at 4M rays; unchanged 30.5 dB reference threshold with measured >3 dB margin. CI baseline scaled from 55s at 10M and rounded up."
-    },
-    {
-      "id": "test/e2e-correctness/test_incidence_sampling_convergence.py::TestIncidenceSamplingConvergence::test_self_consistency_halo_22",
-      "job": "e2e-test",
-      "ci_seconds": 30,
-      "reason": "End-to-end sanity for entry-point incidence sampling on the 22-degree halo scene: two independent CLI renders must agree to the Monte-Carlo noise floor; the analytic oracles are the primary judge, and this leg needs a budget where that floor is measurable."
-    },
-    {
-      "id": "test/e2e-correctness/test_incidence_sampling_convergence.py::TestIncidenceSamplingConvergence::test_self_consistency_parhelion",
-      "job": "e2e-test",
-      "ci_seconds": 30,
-      "reason": "End-to-end sanity for entry-point incidence sampling on the plate parhelion scene: two independent CLI renders must agree to the Monte-Carlo noise floor; the analytic oracles are the primary judge, and this leg needs a budget where that floor is measurable."
     },
     {
       "id": "test/performance/test_metal_throughput.py::test_metal_throughput_gate[ms_multi_crystal_complex_filter]",
