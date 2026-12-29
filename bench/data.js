@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798550930731,
+  "lastUpdate": 1798550933903,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "eba04e4a65555cf7f2834eca5ff364772d8a41e5",
-          "message": "Merge pull request #827 from LoveDaisy/goal/preserve-pending-filter-restoration-across-analy\n\nPreserve pending filter restoration across Analyze Exclude",
-          "timestamp": "2026-12-20T05:52:05+08:00",
-          "tree_id": "faf5fac618300cf501f4ddb8185f89256372c32e",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/eba04e4a65555cf7f2834eca5ff364772d8a41e5"
-        },
-        "date": 1797717265072,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 93.7,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 92.2,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "ebd2690499e8317b7a665d83f7da146c5dda66bb",
           "message": "Merge pull request #828 from LoveDaisy/goal/implement-two-pane-colors-and-population-color-s\n\nImplement two-pane Colors and population color shortcuts",
           "timestamp": "2026-12-20T08:36:37+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.6,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "91fb10ee359a4e9c35947afd26f328581e92cb28",
+          "message": "Merge pull request #925 from LoveDaisy/goal/add-lamp-outline-overlay-to-analyze-gui\n\nAdd Lamp Outline overlay to Analyze GUI",
+          "timestamp": "2026-12-29T21:25:28+08:00",
+          "tree_id": "bf0e1d495d38cb9eabea90315c8384ee79480fa3",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/91fb10ee359a4e9c35947afd26f328581e92cb28"
+        },
+        "date": 1798550933012,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 95.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.5,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 91.8,
             "unit": "%"
           }
         ]
