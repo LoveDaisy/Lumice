@@ -38,28 +38,22 @@
       "reason": "Guards against the GPU colour-mask batch leak (a layer-0 carried mask never reset between batches, which skewed per-class ratios 3-7x between CPU and Metal); the leak only shows once a run spans many dispatch batches, so the 4M-ray budget is what makes it reachable."
     },
     {
-      "id": "test/parity-cross-backend::<fixture:_metal_session_warmup>",
+      "id": "test::<fixture:_metal_session_warmup>",
       "job": "E2E Slow (macOS ARM64 parity)",
       "ci_seconds": 50,
-      "reason": "One-time per-worker Metal device and Sun/Lamp pipeline warm-up on macOS; isolates ~25-35s cold init so individual parity tests report warm runtime."
+      "reason": "One-time per-worker Metal device and Sun/Lamp pipeline warm-up on macOS; isolates ~25-35s cold init so individual slow tests report warm runtime."
     },
     {
-      "id": "test/parity-cross-backend::<fixture:_metal_session_warmup>",
+      "id": "test::<fixture:_metal_session_warmup>",
       "job": "E2E Slow (macOS ARM64 rest)",
       "ci_seconds": 50,
-      "reason": "One-time per-worker Metal device and Sun/Lamp pipeline warm-up on macOS; isolates ~25-35s cold init so individual parity tests report warm runtime."
+      "reason": "One-time per-worker Metal device and Sun/Lamp pipeline warm-up on macOS; isolates ~25-35s cold init so individual slow tests report warm runtime."
     },
     {
       "id": "test/parity-cross-backend/backend/test_metal_exit_seam_parity.py::test_parity_single_ms_bd_filter",
       "job": "E2E Slow (macOS ARM64 rest)",
       "ci_seconds": 35,
       "reason": "Single-scattering BD-filter parity runs legacy, Metal and CPU-backend oracles with correlation, image and energy checks; sparse filtered output needs the full ray budget. Hosted 31.64s at 9cf4d6406; the 52.5s warning line leaves 66% headroom."
-    },
-    {
-      "id": "test/regression-sentinel/test_benchmark_rate_not_impossible.py::test_reported_rate_is_physically_possible",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 35,
-      "reason": "Three real Metal benchmark invocations check that reported throughput cannot claim more traced work than the full wall clock permits; this guards estimator wiring, not branch reach. Hosted 30.38s at 9cf4d6406; the 52.5s warning line leaves 73% headroom."
     },
     {
       "id": "test/parity-cross-backend/backend/test_device_gen_default_path.py::test_default_path_device_gen_vs_host_gen_single_ms",
@@ -71,7 +65,7 @@
       "id": "test/e2e-correctness/test_lamp.py::test_metal_builds_single_exit_only_on_demand",
       "job": "E2E Slow (macOS ARM64 rest)",
       "ci_seconds": 35,
-      "reason": "Only this test isolates the process-wide Metal pipeline cache in three fresh CLI runs. The ordinary lamp must build the single-exit pipeline once across two batches, while filtered and Sun runs must each start cold and never build it. Reducing rays 256-fold retained all three Metal startups and cut local median CLI time only from 0.653s to 0.496s. The baseline uses the pre-reduction hosted 34.08s in run 51062414854."
+      "reason": "Runs Sun -> Filtered -> Ordinary(2 batches) in a single fresh Metal process to isolate the process-wide lazy single_exit_pso static; absorbs one cold Metal base + single-exit PSO build (~25-31s on hosted macOS, cut from three fresh CLI processes)."
     },
     {
       "id": "test/parity-cross-backend/backend/test_metal_exit_seam_parity.py::test_parity_multi_ms_bd_filter",
@@ -90,18 +84,6 @@
       "job": "E2E Slow (macOS ARM64 rest)",
       "ci_seconds": 55,
       "reason": "Per-renderer Metal-vs-legacy-CPU parity when one session serves several renderers (N device planes); the only coverage of the N-plane path. The dual scene's D65 energy gate is the pooled three-seed estimator (seeds 42/43/44, each 20M, six full arm runs; per-seed corr/PSNR/ledger stay hard), so the case costs three of its previous single-seed shape; hosted single-seed measured 17.81 s on main run 52062461961, 58.6 s locally for the three-seed form."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_metal_batch_invariance.py::test_metal_batch_invariance[parity_ms_prob05]",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 50,
-      "reason": "Three fresh-process Metal runs compare two dispatch grains plus a self-noise control, checking real grain changes, image correlation and energy conservation. Hosted 35.15s in run 48240621114 and 46.21s in run 48279260703; the 75s warning line leaves 62% headroom above the observed maximum."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_metal_batch_invariance.py::test_metal_batch_invariance[ms_multi_crystal_filtered]",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 55,
-      "reason": "Guards that changing the Metal dispatch batch does not change the statistical result and that commits conserve rays; it has to run the same scene at several batch sizes, each a full run."
     },
     {
       "id": "test/parity-cross-backend/backend/test_metal_exit_seam_parity.py::test_parity_low_symmetry_filters[parity_asymmetric_cone_b_filter]",
@@ -134,24 +116,6 @@
       "reason": "Guards that the device-fused GPU route publishes the same exposure anchor as legacy CPU, judged against the anchor's own measured seed-to-seed spread; that spread has to be measured in the test, which costs several full runs per route."
     },
     {
-      "id": "test/parity-cross-backend/backend/test_metal_filter_strong_randomization.py::test_metal_entry_exit_filter_no_collapse[025]",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 35,
-      "reason": "Metal filter parity; cold worker warm-up (30.0s cold on run 52122047608)."
-    },
-    {
-      "id": "test/parity-cross-backend/backend/test_metal_filter_strong_randomization.py::test_metal_entry_exit_filter_no_collapse[040]",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 35,
-      "reason": "Metal filter parity; cold worker warm-up (31.1s cold on run 52127546870)."
-    },
-    {
-      "id": "test/e2e-correctness/test_exclusive_colors.py::test_multi_scattering[1]",
-      "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 35,
-      "reason": "Two-layer exclusive-color Metal check (25.6s healthy on run 52148074642, >30s under load)."
-    },
-    {
       "id": "test/parity-cross-backend/backend/test_globe_far_side_backend_parity.py::test_globe_far_side_clip_matches_legacy_cpu[metal]",
       "job": "E2E Slow (macOS ARM64 rest)",
       "ci_seconds": 35,
@@ -160,8 +124,8 @@
     {
       "id": "test/parity-cross-backend/backend/test_device_gen_default_path.py::test_default_seed_fresh_process_streams[metal]",
       "job": "E2E Slow (macOS ARM64 rest)",
-      "ci_seconds": 70,
-      "reason": "Guards fresh-process default GPU stream independence: four children with seeds 0, 0, 1, 1, one server and one worker each, require default/default and default/seed-1 relative L2 > 1e-3 and seed-1 replay < 1e-5. Sibling device-gen and seed unit tests stay in-process, where counter advancement hides a repeated first-process stream; batch-invariance and strong-shape subprocess tests pin seeds 42 and 1. Four fresh interpreter, library and Metal session start-ups around 500k-ray 128x64 renders are retained because fresh invocation is the quantity under test. Hosted 67.39s in run 51716583625 at 8610eb709; the 105s warning line leaves 56% headroom. Its e2e-slow-correctness phase used 347.3/600s, so no other test needs deletion or relocation."
+      "ci_seconds": 45,
+      "reason": "Guards fresh-process default GPU stream independence: two fresh child processes with seed 0 (plus two in-process seed-1 replay controls) require default/default and default/seed-1 relative L2 > 1e-3 and seed-1 replay < 1e-5. Two fresh Metal session start-ups are retained because cross-process first-stream entropy is the quantity under test."
     },
     {
       "id": "test/e2e-correctness/test_smoke.py::TestSmoke::test_config_color",

@@ -195,6 +195,9 @@ LUMICE_BACKEND_CPU = 0
 LUMICE_BACKEND_METAL = 1
 LUMICE_BACKEND_CUDA = 2
 
+# Log level constants (LUMICE_LogLevel in lumice_base.h).
+LUMICE_LOG_VERBOSE = 2
+
 
 # Mirrors LUMICE_ServerConfig in src/include/lumice_engine.h. Must include
 # preferred_backend or LUMICE_CreateServerEx will read 4 bytes past the
@@ -647,6 +650,9 @@ def _load_lib() -> ctypes.CDLL:
 
     lib.LUMICE_SetLogCallback.restype = None
     lib.LUMICE_SetLogCallback.argtypes = [_LogCallbackProto]
+
+    lib.LUMICE_SetLogLevel.restype = None
+    lib.LUMICE_SetLogLevel.argtypes = [ctypes.c_void_p, ctypes.c_int]
 
     lib.LUMICE_StopServer.restype = None
     lib.LUMICE_StopServer.argtypes = [ctypes.c_void_p]
@@ -1253,6 +1259,7 @@ def run_scene_sequence_capi_buffered(
     preserve_dispatch_env: bool = False,
     num_workers: int = 0,
     num_renderers: int = 1,
+    log_level: Optional[int] = None,
 ) -> BufferedSimResult:
     """Commit `config_paths` in order on ONE server, and copy out the LAST one's buffers.
 
@@ -1385,6 +1392,8 @@ def run_scene_sequence_capi_buffered(
             server = lib.LUMICE_CreateServerEx(ctypes.byref(cfg))
             if not server:
                 raise RuntimeError("LUMICE_CreateServerEx returned NULL")
+            if log_level is not None:
+                lib.LUMICE_SetLogLevel(server, log_level)
 
             try:
                 # Non-final stages: commit, wait for that epoch to drain, move on. The
@@ -1541,6 +1550,7 @@ def run_scene_capi_buffered(
     preserve_dispatch_env: bool = False,
     num_workers: int = 0,
     num_renderers: int = 1,
+    log_level: Optional[int] = None,
 ) -> BufferedSimResult:
     """Run ONE config via the C API and copy out XYZ + RGB buffers.
 
@@ -1559,4 +1569,5 @@ def run_scene_capi_buffered(
         preserve_dispatch_env=preserve_dispatch_env,
         num_workers=num_workers,
         num_renderers=num_renderers,
+        log_level=log_level,
     )

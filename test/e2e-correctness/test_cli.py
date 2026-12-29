@@ -1105,8 +1105,11 @@ class TestBenchmarkIsaField(LumiceTestCase):
                 return value.strip()
         return None
 
+    _RATE_BASES = {"drain_aligned", "too_few_drains", "steady", "active_short", "wall_fallback"}
+    _MAX_WORK_RATIO = 3.0
+
     def test_isa_key_is_present_and_well_formed(self):
-        """Schema layer — runs unconditionally, independent of any build layout."""
+        """Schema and rate-estimator wiring — runs unconditionally, independent of any build layout."""
         for row in self._run_benchmark():
             self.assertIn("isa", row, f"[BENCHMARK] row lacks the isa key: {row}")
             self.assertIn(
@@ -1114,6 +1117,16 @@ class TestBenchmarkIsaField(LumiceTestCase):
                 self._ISA_VALUES,
                 f"isa={row['isa']!r} is outside {sorted(self._ISA_VALUES)}: {row}",
             )
+            basis = str(row.get("rate_basis", ""))
+            self.assertIn(basis, self._RATE_BASES, f"unknown rate_basis {basis!r} in {row}")
+            wall_sec = float(row["wall_sec"])
+            if wall_sec > 0.0:
+                work_ratio = float(row["rays_per_sec"]) * wall_sec / float(row["rays"])
+                self.assertLessEqual(
+                    work_ratio,
+                    self._MAX_WORK_RATIO,
+                    f"[BENCHMARK] claims {work_ratio:.1f}x more work than wall_sec permits: {row}",
+                )
 
     def test_isa_key_matches_the_configure_time_record(self):
         """Cross-check layer — the `isa` value against CMake's own configure record.

@@ -252,10 +252,25 @@ def test_default_seed_fresh_process_streams(backend, tmp_path):
     config["render"][0]["resolution"] = [128, 64]
     config_path = tmp_path / "scene.json"
     config_path.write_text(json.dumps(config))
-    images = [
-        _fresh_gpu_run(backend, seed, config_path, tmp_path / f"run_{i}.npy")
-        for i, seed in enumerate((0, 0, 1, 1))
+    # Only default random-mode runs (seed=0) need separate fresh processes to
+    # prove first-process OS entropy does not repeat a GPU stream. Explicit
+    # seed=1 replay runs in-process on the warmed worker to avoid two extra
+    # cold Metal startups.
+    default_images = [
+        _fresh_gpu_run(backend, 0, config_path, tmp_path / f"run_{i}.npy")
+        for i in range(2)
     ]
+    replay_images = []
+    for _ in range(2):
+        res = run_scene_capi_buffered(
+            str(config_path), sim_seed=1, backend=backend, num_workers=1, timeout_sec=_TIMEOUT,
+        )
+        assert res.routed_backend == backend and not res.fell_back, (
+            f"requested {backend}, routed={res.routed_backend}, fallback={res.fell_back}"
+        )
+        assert np.all(np.isfinite(res.flt_buf)) and np.linalg.norm(res.flt_buf) > 0
+        replay_images.append(res.flt_buf)
+    images = default_images + replay_images
 
     def relative_l2(a, b):
         return float(np.linalg.norm(a - b) / max(np.linalg.norm(a), np.linalg.norm(b)))
