@@ -32,7 +32,7 @@ def _metal_session_warmup(request, tmp_path_factory):
     tmp_dir = tmp_path_factory.mktemp("metal_warmup")
     sun_cfg = write_config_with_ray_num(
         get_project_root() / "test" / "e2e" / "configs" / "cpu_backend_route.json",
-        tmp_dir / "sun_warmup.json",
+        tmp_dir,
         1024,
     )
     run_scene_capi_buffered(str(sun_cfg), sim_seed=42, backend="metal", timeout_sec=120)
