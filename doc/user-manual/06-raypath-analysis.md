@@ -11,9 +11,26 @@ MC discovery answers the first; the Analyze v2 Inspector answers the second for 
 Lamp supports the same **Run → Analyze → Run Analyze** flow, **Whole sky** and **Point**
 cone targeting, list selection, search, physical **P/B/D** grouping, CSV and applicable
 **Exclude**. The Render picture stays on screen. A row is selected only by an explicit
-click or search action. Selecting or double-clicking a Lamp row does not start a sky
-preview, resampling or Path Inspector. Lamp has no Sun Arc/Fiber/Profile/Blur/Sky Map
-or near-eye overlays, and no finite Outline in this workflow.
+click or search action. Selecting a single-crystal Lamp row displays **Lamp Outline**
+on the sky canvas (default on) for supported 1-DOF/2-DOF paths such as Plate, Column,
+Parry, Lowitz and fixed-tilt spin. Hover a segment for its observer-distance endpoint values in **meters**.
+This read-only overlay leaves orbit, zoom and Point ROI marker/Alt-click gestures intact;
+ordinary clicks do not select analytic nodes or query Fibers. Double-click does not open
+Path Inspector: Fiber, Profile, Blur, u-Sphere and Path Density are Sun-only.
+
+**Lamp Outline approximation:** an ideal omnidirectional point source, ignoring finite
+lamp radius, orientation broadening and the beam cone (explicitly flagged when enabled).
+It uses the frozen source direction/distance and nominal crystal at n = 1.31. Fold,
+aperture, internal TIR, entry/exit grazing and corner curves are clipped to the frozen
+crystal layer `[z_min, z_max]` and observer-centered range. No extra curves are drawn
+on the clipping planes or range sphere. The finite sampled search is not a completeness
+proof; distances beyond 1000 lamp distances and non-isolated placement continua are
+omitted. Random 3-DOF, single-face paths and lamps near zenith/nadir are unavailable.
+
+**Layers → Eye-adjacent Arcs** is an independent, default-off b → 0 reference, available
+only when the frozen crystal layer contains the observer (`z = 0`, including its boundary).
+It stays read-only and supplies no Lamp brightness or distance profile. The outline
+is geometric support information, not an intensity, broadband or extinction measurement.
 
 The analysis freezes the complete submitted source, spectrum, crystals, entry proportions,
 filters, beam, sphere radius, range, crystal bounds, eye reference and extinction, together
@@ -74,7 +91,7 @@ independent of Arc Curves. They are read-only optical limits that **ignore finit
 aperture**, allow partial reflections and imply no ray, flux or Profile. They never
 intercept ordinary arc/sky picks, Point marker drags or Alt/Option ROI placement.
 Parallel slab limits coincide and appear under Entry only. Unsupported contexts
-explain disabled items; Lamp stays discovery-only. Computation starts on demand,
+explain disabled items; Lamp uses its separate Lamp Outline layer. Computation starts on demand,
 stops when both toggles or the last display host close, and rejects old
 path/skeleton/generation completions. A pending/incomplete/none-sampled legend and
 per-member Diagnostics describe the finite search; no segments is not proof of

@@ -70,27 +70,21 @@ void CloseInvalidInspector(GuiState& state) {
 }
 
 void SyncPathPreview(GuiState& state) {
-  // Both source identities matter: a cached Sun inspector is invalid while the
-  // editor shows Lamp, and frozen Lamp rows never become Sun rows after a switch.
-  if (state.use_lamp || LampAnalysis(state)) {
-    if (g_path_active || g_captured_inspector_requested || state.analysis.inspector_open || g_inspector.Busy()) {
-      g_inspector.Reset();
-      g_canvas_layers = {};
-      g_preview.ClearPathRaster();
-      g_uploaded_raster = nullptr;
-    }
+  if (LampAnalysis(state)) {
     state.analysis.inspector_open = false;
-    g_path_key.clear();
-    g_path_symmetry = 0;
-    g_path_active = g_captured_inspector_requested = false;
-    if (g_picture_press.action == "path") {
-      g_picture_press.suppressed = true;
-      g_picture_press.action.clear();
+    g_captured_inspector_requested = false;
+    if (!SceneMatches(state)) {
+      state.analysis.list.Select(std::nullopt);
+    }
+  } else if (state.use_lamp) {
+    // A frozen Sun result must never become a Lamp query after a live source switch.
+    state.analysis.inspector_open = false;
+    if (g_path_active || g_inspector.Busy()) {
+      g_inspector.Reset();
     }
     if (!SceneMatches(state)) {
       state.analysis.list.Select(std::nullopt);
     }
-    return;
   }
   if (state.analysis_result.analyzed_scene && !SceneMatches(state)) {
     g_path_scene_invalidated = true;
@@ -102,7 +96,7 @@ void SyncPathPreview(GuiState& state) {
     }
     g_captured_inspector_requested = false;
   }
-  g_inspector.SetInspectorOpen(state.analysis.inspector_open);
+  g_inspector.SetInspectorOpen(state.analysis.inspector_open && !LampAnalysis(state));
   if (g_path_scene_invalidated) {
     if (g_path_active) {
       g_path_active = false;
@@ -186,6 +180,46 @@ void SetDensityVisible(bool visible) {
 }
 
 void DrawPathControls(bool quick_toggles) {
+  if (LampAnalysis(g_state)) {
+    const char* reason = g_path_scene_invalidated ? "Scene changed. Run Analyze to refresh the Lamp Outline." :
+                                                    "Select a single-crystal path first.";
+    const auto lamp = inspector_overlays::Lamp(g_inspector.Display(), g_inspector.Model(), g_inspector.Input(),
+                                               g_path_active, reason);
+    const components::Command layers[]{
+      { "mc", "MC Image", nullptr, true, nullptr, components::Command::Role::kToggle, g_canvas_layers.show_mc,
+        "Show or hide the Monte Carlo image." },
+      lamp[0],
+      lamp[1],
+    };
+    if (quick_toggles) {
+      const components::Command toggles[]{
+        { "mc", "MC", nullptr, true, nullptr, components::Command::Role::kToggle, g_canvas_layers.show_mc },
+        lamp[0],
+      };
+      if (const auto changed = components::DrawCommands("path_display", { toggles, std::size(toggles) },
+                                                        { true, ToolbarGroupButtonWidth({ "MC", "Lamp Outline" }) })) {
+        if (*changed == "mc") {
+          g_canvas_layers.show_mc = !g_canvas_layers.show_mc;
+        } else if (const auto edit = inspector_overlays::Edit(*changed, { toggles, std::size(toggles) })) {
+          g_inspector.Apply(*edit);
+        }
+      }
+      ImGui::SameLine();
+    }
+    if (const auto changed =
+            components::DrawOverlayMenu("canvas_layers", { layers, std::size(layers) }, "Layers###canvas_layers")) {
+      if (*changed == "mc") {
+        g_canvas_layers.show_mc = !g_canvas_layers.show_mc;
+      } else if (const auto edit = inspector_overlays::Edit(*changed, { layers, std::size(layers) })) {
+        g_inspector.Apply(*edit);
+      }
+    }
+    InfoIcon("analyze_picture_gestures", "%s",
+             "Read-only Lamp Outline: hover for observer distance in meters. Drag to orbit; wheel to zoom. "
+             "Drag the Point marker or Alt/Option+click to move it. No Lamp sky path picking.");
+    return;
+  }
+
   const char* reason = g_state.use_lamp || LampAnalysis(g_state) ?
                            "Lamp discovery has no Sun path overlays or selected-path resampling." :
                        g_path_scene_invalidated ? "Scene changed. Run Analyze to refresh the path preview." :
@@ -362,7 +396,7 @@ void DrawAnalyzeToolbar(GuiState& state, float width) {
   const float run_full = ToolbarGroupButtonWidth({ "Run Analyze", "Stop" });
   const float tail = separator + components::PopupMenuButtonWidth("Layers") + InfoIconAdvance();
   const float discovery_full = region_full * 2 + components::PopupMenuButtonWidth("Options") + run_full + spacing * 2;
-  const float slot_width = ToolbarGroupButtonWidth({ "MC", "Density" });
+  const float slot_width = ToolbarGroupButtonWidth({ "MC", LampAnalysis(state) ? "Lamp Outline" : "Density" });
   const float quick = 2 * slot_width + spacing * 2;
   const bool show_quick = width >= discovery_full + tail + quick;
   const bool full = width >= discovery_full + tail;
@@ -494,7 +528,7 @@ void DrawAnalysisList(GuiState& state) {
     ImGui::TextWrapped(
         "Coverage differs from Render: direct integration is bypassed. Zero hits do not prove zero light.");
     InfoIcon("lamp_discovery_coverage", "%s",
-             "Ordinary chain tracing only; no selected-path MC, Outline or Sun Inspector. "
+             "Ordinary chain tracing only; no selected-path MC or Sun Inspector. "
              "+/- is a counting heuristic, not a confidence interval for weighted, correlated root events. "
              "P/B/D groups physical members; filters use label equivalence. "
              "Only first-layer entries contribute; entries sharing a crystal are aggregated, not separated. "
@@ -503,10 +537,13 @@ void DrawAnalysisList(GuiState& state) {
   InfoIcon("analysis_measure", "%s\n%s",
            "E % and Cum. % show energy shares and cumulative shares of the captured sky region. "
            "+/- % is relative Monte Carlo counting uncertainty; (-x) is the bounded-record takeover fraction.",
-           LampAnalysis(state) ? "Select a row for nominal intrinsic readouts; Lamp sky previews are unavailable." :
+           LampAnalysis(state) ? "Select a row for Lamp Outline on sky and nominal intrinsic readouts." :
                                  "Click a raypath to preview on sky; double-click to open Path Inspector.");
   std::string reason;
-  const bool inspectable = AnalysisInspectorInput(state, reason).has_value();
+  const bool inspectable = !LampAnalysis(state) && AnalysisInspectorInput(state, reason).has_value();
+  if (LampAnalysis(state)) {
+    reason = "Lamp Outline is on the sky canvas. Fiber, Profile, Blur and u-Sphere are Sun-only.";
+  }
   const auto document = DocumentValue(state);
   const char* exclude_reason = ExcludeReason(state, document);
   const bool busy = g_inspector.Busy();
@@ -650,10 +687,10 @@ void DrawAnalysisList(GuiState& state) {
               entry.display,
               [&](components::RowCells& row) {
                 bool activated = false;
-                if (row.Select(
-                        "path", label.c_str(), list.Selection() && *list.Selection() == entry.display, &activated,
-                        LampAnalysis(state) ? "Select for intrinsic readouts; no Lamp sky preview or Inspector." :
-                                              "Click to preview on sky; double-click to open Path Inspector.")) {
+                if (row.Select("path", label.c_str(), list.Selection() && *list.Selection() == entry.display,
+                               &activated,
+                               LampAnalysis(state) ? "Select for read-only Lamp Outline; Sun Inspector unavailable." :
+                                                     "Click to preview on sky; double-click to open Path Inspector.")) {
                   list.Select(std::string(entry.display));
                   if (activated) {
                     OpenAnalysisInspector(state);
@@ -877,7 +914,7 @@ void DrawMainPicture(GLFWwindow* window) {
   }
   const auto input = components::RoutePictureInput(
       rect, marker, point, PictureCameraGesturesLocked(g_state), mode.Is<AngularDistPick>(),
-      !LensIsFullSky(g_state.renderer.lens_type), g_picture_press, g_path_active);
+      !LensIsFullSky(g_state.renderer.lens_type), g_picture_press, g_path_active && !LampAnalysis(g_state));
   g_main_picture_hovered = input.hovered;
   const auto& event = input.event;
   if ((event.action == "direct" || event.action == "marker") && event.phase == components::CanvasPhase::kPress) {
@@ -904,7 +941,8 @@ void DrawMainPicture(GLFWwindow* window) {
   if (g_path_active) {
     views::InspectorEdits edits;
     views::DrawAnalyzeSky(PathFrame(), view, rect, gl.dpi_scale_x, gl.dpi_scale_y,
-                          { input.path_pick, input.cursor, input.hovered }, edits, g_arc_curves);
+                          { input.path_pick && !LampAnalysis(g_state), input.cursor, input.hovered }, edits,
+                          g_arc_curves);
     for (const auto& edit : edits) {
       g_inspector.Apply(edit);
     }
@@ -1099,18 +1137,20 @@ static std::optional<presenter::InspectorInput> AnalysisPathInput(const GuiState
     input.shape.upper_wedge_deg = wire.upper_wedge_angle;
     input.shape.lower_wedge_deg = wire.lower_wedge_angle;
   }
-  if (LampAnalysis(state)) {
-    const auto convert = [](const LUMICE_Distribution& distribution) {
-      return LUMICE_AnalyzeDistribution{ distribution.type, distribution.center, distribution.spread };
-    };
-    input.law = { convert(wire.azimuth), convert(wire.zenith), convert(wire.roll) };
-    input.law.latitude.center = 90.0f - wire.zenith.center;
-  } else {
-    input.law = presenter::AxisLawFromScene(wire);
-    double sun[3];
-    AltAzToDir(static_cast<double>(state.analysis.capture->document.sun.altitude), 0.0, sun);
-    // Analytic source/sky vectors point at the sky; the engine helper returns propagation.
-    std::transform(sun, sun + 3, input.sun.begin(), [](double value) { return -value; });
+  input.law = presenter::AxisLawFromScene(wire);
+  const auto& document = state.analysis.capture->document;
+  double source[3];
+  AltAzToDir(static_cast<double>(document.use_lamp ? document.lamp.altitude : document.sun.altitude), 0.0, source);
+  // Analytic source/sky vectors point at the sky; the engine helper returns propagation.
+  std::transform(source, source + 3, input.sun.begin(), [](double value) { return -value; });
+  if (document.use_lamp) {
+    presenter::InspectorLamp lamp;
+    lamp.distance = document.lamp.distance;
+    lamp.range = document.lamp.range > 0 ? document.lamp.range : std::numeric_limits<double>::infinity();
+    lamp.low = document.lamp.has_z_min ? document.lamp.z_min : -std::numeric_limits<double>::infinity();
+    lamp.high = document.lamp.has_z_max ? document.lamp.z_max : std::numeric_limits<double>::infinity();
+    lamp.beam_enabled = document.lamp.beam_enabled;
+    input.lamp = lamp;
   }
   // Explicit red/blue endpoint comparison, not a reweighting of the captured MC spectrum.
   input.wavelength_indices = { 1.307, 1.317 };
@@ -1119,8 +1159,8 @@ static std::optional<presenter::InspectorInput> AnalysisPathInput(const GuiState
 }
 
 std::optional<presenter::InspectorInput> AnalysisInspectorInput(const GuiState& state, std::string& reason) {
-  if (state.use_lamp || LampAnalysis(state)) {
-    reason = "Lamp discovery only: Sun Path Inspector, sky picks and path overlays are unavailable.";
+  if (state.use_lamp && !LampAnalysis(state)) {
+    reason = "The captured Sun result has no Lamp Outline. Run Analyze again.";
     return std::nullopt;
   }
   return AnalysisPathInput(state, reason);
@@ -1137,22 +1177,36 @@ std::string AnalysisSelectionSummary(const GuiState& state) {
   if (error != LUMICE_OK) {
     return "Path decomposition unavailable (error " + std::to_string(static_cast<int>(error)) + ").";
   }
+  const char* skeleton = presenter::SkeletonName(presenter::RecommendSkeleton(input->law).family);
+  if (input->lamp && presenter::RecommendSkeleton(input->law).family == presenter::Skeleton::kRandom) {
+    presenter::AnalyzeViewModel reference;
+    reference.SetRecommendation(input->law);
+    LUMICE_AnalyzeManifold manifold{};
+    int dimension = 0;
+    if (presenter::InspectorLampManifold(*input, reference, manifold) == LUMICE_OK &&
+        LUMICE_AnalyzeManifoldValidate(&manifold, &dimension) == LUMICE_OK && dimension == 2) {
+      skeleton = "Fixed-tilt spin";
+    }
+  }
   char text[192];
   std::snprintf(text, sizeof(text), "Wedge %.3f deg | slab %s | %s", decomposition.wedge_angle * kDegreesPerRadian,
-                decomposition.slab ? "yes" : "no",
-                presenter::SkeletonName(presenter::RecommendSkeleton(input->law).family));
+                decomposition.slab ? "yes" : "no", skeleton);
   if (LampAnalysis(state)) {
     std::vector<std::vector<int>> members;
     if (presenter::ExpandPhysicalMembers(input->ensemble, input->faces, input->symmetry, members) != LUMICE_OK) {
       return "Physical members unavailable; nominal intrinsic decomposition only. " + std::string(text);
     }
     return "Lamp | " + std::to_string(members.size()) + " physical members (including unobserved) | " + text +
-           " | nominal crystal; n=1.31; no Lamp sky/brightness solution";
+           " | nominal crystal; n=1.31; no Lamp brightness";
   }
   return text;
 }
 
 bool OpenAnalysisInspector(GuiState& state) {
+  if (LampAnalysis(state) || state.use_lamp) {
+    state.analysis.message = "Lamp Outline is on the sky canvas. Fiber, Profile, Blur and u-Sphere are Sun-only.";
+    return false;
+  }
   std::string reason;
   const auto input = AnalysisInspectorInput(state, reason);
   if (!input) {
@@ -1244,7 +1298,7 @@ bool ExcludeAnalysisSelection(GuiState& state) {
 
 void RenderAnalyzeInspectorWindow(GuiState& state) {
   SyncPathPreview(state);
-  g_inspector.SetInspectorOpen(state.analysis.inspector_open);
+  g_inspector.SetInspectorOpen(state.analysis.inspector_open && !LampAnalysis(state));
   g_inspector.SetMainSkyOpen(g_path_active && state.workspace.mode == GuiState::WorkspaceMode::kAnalyze);
   g_inspector.Poll();
   if (!state.analysis.inspector_open) {

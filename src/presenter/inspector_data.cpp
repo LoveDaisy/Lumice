@@ -1341,6 +1341,9 @@ const char* BoundaryEndName(int end) {
 }
 
 const char* InspectorGrazingUnavailable(const InspectorInput& input, const AnalyzeViewModel& model) {
+  if (input.lamp) {
+    return "Sun optical limits are unavailable for Lamp; use Lamp Outline.";
+  }
   if (input.faces.size() < 2) {
     return "Grazing limits require entry and exit faces (at least two faces).";
   }
@@ -1416,6 +1419,200 @@ std::string InspectorGrazingStatus(const GrazingOverlay* overlay, int kind, bool
     }
   }
   return "none sampled (not proof of absence)";
+}
+
+bool InspectorEyeAdjacentAvailable(const InspectorInput& input) {
+  return input.lamp && input.lamp->low <= 0 && input.lamp->high >= 0;
+}
+
+const char* InspectorLampNotice(const InspectorInput& input) {
+  return input.lamp && input.lamp->beam_enabled ?
+             "Ideal omnidirectional point source: ignores finite lamp radius, the enabled beam cone, and orientation "
+             "broadening. Sampled outlines are clipped to the frozen crystal layer and observer range; no cap curves." :
+             "Ideal omnidirectional point source: ignores finite lamp radius and orientation broadening. Sampled "
+             "outlines are clipped to the frozen crystal layer and observer range; no cap curves.";
+}
+
+LUMICE_ErrorCode InspectorLampManifold(const InspectorInput& input, const AnalyzeViewModel& model,
+                                       LUMICE_AnalyzeManifold& manifold) {
+  // Sun's conservative recommendation calls a noncanonical tilt Random. Lamp API
+  // also supports a fixed-tilt spinning axis: pin zenith to its mean, keep both
+  // periodic azimuth/roll axes. Orientation broadening remains explicitly ignored.
+  const auto& latitude = input.law.latitude;
+  const bool full_latitude = latitude.type == LUMICE_DIST_UNIFORM && latitude.spread == 180;
+  const bool full_roll = input.law.roll.type == LUMICE_DIST_UNIFORM && input.law.roll.spread == 360;
+  if (model.EffectiveSkeleton().family == Skeleton::kRandom && !full_latitude && full_roll) {
+    const auto error = LUMICE_AnalyzeManifoldFamily(2, 0, &manifold);
+    if (error == LUMICE_OK) {
+      manifold.axes[1].value = (90 - latitude.center) * 3.14159265358979323846 / 180;
+    }
+    return error;
+  }
+  return model.Manifold(manifold);
+}
+
+const char* InspectorLampUnavailable(const InspectorInput& input, const AnalyzeViewModel& model) {
+  if (!input.lamp) {
+    return "Run Analyze with a Lamp source first.";
+  }
+  if (input.faces.size() < 2) {
+    return "Lamp Outline requires entry and exit faces (at least two faces).";
+  }
+  LUMICE_AnalyzeManifold manifold{};
+  int dimension = 0;
+  if (InspectorLampManifold(input, model, manifold) != LUMICE_OK ||
+      LUMICE_AnalyzeManifoldValidate(&manifold, &dimension) != LUMICE_OK || dimension < 1 || dimension > 2) {
+    return "Lamp Outline requires one or two free axes (Plate, Column, Parry or Lowitz).";
+  }
+  if (std::hypot(input.sun[0], input.sun[1]) < 0.001) {
+    return "Lamp Outline is unavailable within 0.06 degrees of zenith or nadir.";
+  }
+  return nullptr;
+}
+
+// Adapted from GalliumBoride's 8b322c72d5. Intersect each sampled spatial chord with
+// the convex slab/ball, including chords whose two endpoints are outside.
+void AppendClippedLampLine(const LUMICE_AnalyzeLampLine& line, int member, const InspectorLamp& lamp,
+                           std::vector<LampLine>& lines) {
+  using Position = std::array<double, 3>;
+  LampLine pen{ line.kind, member, line.step, line.face, {}, {} };
+  const auto lift = [&] {
+    if (pen.sky.size() > 1) {
+      lines.push_back(std::move(pen));
+    }
+    pen = { line.kind, member, line.step, line.face, {}, {} };
+  };
+  const auto place = [&](const LUMICE_AnalyzeLampNode& n) {
+    const double distance = n.distance * lamp.distance;
+    return Position{ distance * n.sky[0], distance * n.sky[1], distance * n.sky[2] };
+  };
+  const auto finite = [](const Position& p) {
+    return std::all_of(p.begin(), p.end(), [](double v) { return std::isfinite(v); });
+  };
+  const auto append = [&](const Position& p) {
+    const double distance = std::hypot(p[0], p[1], p[2]);
+    if (!(distance > std::numeric_limits<double>::min()) || !std::isfinite(distance)) {
+      lift();
+      return;
+    }
+    pen.sky.push_back({ p[0] / distance, p[1] / distance, p[2] / distance });
+    pen.distance.push_back(distance);
+  };
+  if (!(lamp.distance > 0) || !(lamp.range > 0) || lamp.low > lamp.high) {
+    return;
+  }
+  for (int i = 1; i < line.node_count; ++i) {
+    const auto a = place(line.nodes[i - 1]), b = place(line.nodes[i]);
+    if (!finite(a) || !finite(b) || line.nodes[i - 1].distance <= 0 || line.nodes[i].distance <= 0) {
+      lift();
+      continue;
+    }
+    double first = 0, last = 1;
+    const Position delta{ b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+    if (delta[2] == 0) {
+      if (a[2] < lamp.low || a[2] > lamp.high) {
+        lift();
+        continue;
+      }
+    } else {
+      const double t0 = (lamp.low - a[2]) / delta[2], t1 = (lamp.high - a[2]) / delta[2];
+      first = std::max(first, std::min(t0, t1));
+      last = std::min(last, std::max(t0, t1));
+    }
+    if (std::isfinite(lamp.range)) {
+      // Normalize before squaring; the range and all positions share metric units.
+      const double scale = std::max({ std::hypot(a[0], a[1], a[2]), std::hypot(b[0], b[1], b[2]), lamp.range });
+      Position x{}, d{};
+      double dd = 0, xd = 0, xx = 0;
+      for (int k = 0; k < 3; ++k) {
+        x[k] = a[k] / scale;
+        d[k] = delta[k] / scale;
+        dd += d[k] * d[k];
+        xd += x[k] * d[k];
+        xx += x[k] * x[k];
+      }
+      const double radius = lamp.range / scale;
+      if (dd > std::numeric_limits<double>::min()) {
+        const double center = -xd / dd;
+        double closest2 = 0;
+        for (int k = 0; k < 3; ++k) {
+          const double v = x[k] + center * d[k];
+          closest2 += v * v;
+        }
+        const double span2 = (radius * radius - closest2) / dd;
+        if (span2 < 0) {
+          lift();
+          continue;
+        }
+        const double half = std::sqrt(span2);
+        first = std::max(first, center - half);
+        last = std::min(last, center + half);
+      } else if (xx > radius * radius) {
+        lift();
+        continue;
+      }
+    }
+    if (first > last) {
+      lift();
+      continue;
+    }
+    const auto between = [&](double t) {
+      return Position{ a[0] + t * delta[0], a[1] + t * delta[1], a[2] + t * delta[2] };
+    };
+    if (first > 0) {
+      lift();
+    }
+    if (pen.sky.empty()) {
+      append(between(first));
+    }
+    append(between(last));
+    if (last < 1) {
+      lift();
+    }
+  }
+  lift();
+}
+
+LampOverlay QueryInspectorLamp(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold,
+                               const CurveSet& curves, QueryTicket* ticket) {
+  LampOverlay overlay;
+  if (!input.lamp) {
+    return overlay;
+  }
+  for (int m = 0; m < static_cast<int>(curves.members.size()); ++m) {
+    if (QueryTicket::ShouldStop(ticket)) {
+      overlay.incomplete = true;
+      break;
+    }
+    const auto& member = curves.members[m];
+    if (member.fiber_info || member.faces.size() < 2) {
+      continue;
+    }
+    auto& report = overlay.reports.emplace_back();
+    report.member = m;
+    report.info.status = LUMICE_ANALYZE_BOUNDARY_INVALID;
+    Path path;
+    report.error = MakePath(input, member.faces, input.refractive_index, path);
+    LUMICE_AnalyzeResult* raw = nullptr;
+    if (report.error == LUMICE_OK) {
+      report.error = LUMICE_AnalyzeTraceLampOutlineControlled(path.get(), input.sun.data(), &manifold, nullptr,
+                                                              ticket ? ticket->Control() : nullptr, &raw);
+    }
+    const auto source = TakeResult(raw);
+    if (report.error == LUMICE_OK) {
+      report.error = LUMICE_AnalyzeGetLampOutline(source.get(), &report.info);
+    }
+    for (int i = 0; report.error == LUMICE_OK && i < report.info.line_count; ++i) {
+      LUMICE_AnalyzeLampLine line{};
+      report.error = LUMICE_AnalyzeGetLampLine(source.get(), i, &line);
+      if (report.error == LUMICE_OK) {
+        AppendClippedLampLine(line, m, *input.lamp, overlay.lines);
+      }
+    }
+    overlay.incomplete |= report.error != LUMICE_OK || report.info.status != LUMICE_ANALYZE_BOUNDARY_SAMPLED ||
+                          report.info.unresolved > 0 || report.info.placement_continua > 0;
+  }
+  return overlay;
 }
 
 void QueryInspectorBoundaries(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold, CurveSet& curves,

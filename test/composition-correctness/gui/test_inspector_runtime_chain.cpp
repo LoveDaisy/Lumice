@@ -13,6 +13,83 @@ namespace vm = lumice::presenter;
 namespace fixture = lumice::test;
 using Kind = gui::InspectorEdit::Kind;
 
+TEST(InspectorRuntimeChain, LampOutlineUsesFrozenMetricBoundsWithoutSunDerivedPayloads) {
+  const auto check = [](bool column, double latitude = 0) {
+    SCOPED_TRACE(column ? "2-DOF fixed-tilt spin" : "1-DOF Parry");
+    auto input = fixture::InspectorPrism();
+    if (column) {
+      input.law.roll = { 1, 0, 360 };
+      input.ensemble.roll = { 1, 0, 360 };
+      input.law.latitude.center = latitude;
+      input.ensemble.zenith.center = 90 - latitude;
+    }
+    input.lamp = vm::InspectorLamp{};
+    input.lamp->distance = 20;
+    input.lamp->range = 70;
+    input.lamp->low = -1;
+    input.lamp->high = 15;
+    gui::AnalyzeRuntime runtime;
+    runtime.SetInspectorOpen(false);
+    runtime.SetMainSkyOpen(true);
+    runtime.SetBandSumEnabled(true);  // A Sun preference must not trigger Lamp resampling.
+    runtime.Open(input, 91);
+    ASSERT_TRUE(fixture::DrainInspector(runtime));
+    ASSERT_TRUE(runtime.Snapshot().lamp);
+    const auto overlay = runtime.Snapshot().lamp;
+    ASSERT_FALSE(overlay->lines.empty());
+    EXPECT_EQ(runtime.Model().Curves().dimension, column ? 2 : 1);
+    ASSERT_FALSE(overlay->reports.empty());
+    for (const auto& report : overlay->reports) {
+      EXPECT_EQ(report.error, LUMICE_OK);
+      EXPECT_EQ(report.info.globally_complete, 0);
+      EXPECT_GT(report.info.evaluations, 0);
+    }
+    for (const auto& line : overlay->lines) {
+      EXPECT_EQ(line.distance.size(), line.sky.size());
+      for (size_t i = 0; i < line.sky.size(); ++i) {
+        const double z = line.distance[i] * line.sky[i][2];
+        EXPECT_LE(line.distance[i], 70 + 1e-9);
+        EXPECT_GE(z, -1 - 1e-9);
+        EXPECT_LE(z, 15 + 1e-9);
+      }
+    }
+    EXPECT_FALSE(runtime.Snapshot().sphere);
+    EXPECT_TRUE(runtime.Snapshot().profiles.empty());
+    EXPECT_FALSE(runtime.Snapshot().raster.requested);
+    EXPECT_FALSE(runtime.Model().Selection().arc);
+    runtime.Apply({ Kind::kSkyPoint, 0, 0, false, { 1, 0, 0 } });
+    runtime.Apply({ Kind::kProfile, static_cast<int>(gui::InspectorProfile::kFiber) });
+    EXPECT_FALSE(runtime.Busy());
+    EXPECT_FALSE(runtime.Model().Selection().sky);
+    EXPECT_FALSE(runtime.Snapshot().fiber_sky);
+    runtime.Apply({ Kind::kLampOutline });
+    runtime.Apply({ Kind::kLampOutline, 0, 0, true });
+    EXPECT_EQ(runtime.Snapshot().lamp, overlay);
+    EXPECT_FALSE(runtime.Busy());
+    input.lamp->distance = 40;
+    input.lamp->range = 140;
+    input.lamp->low = -2;
+    input.lamp->high = 30;
+    runtime.Open(input, 91);
+    ASSERT_TRUE(fixture::DrainInspector(runtime));
+    ASSERT_TRUE(runtime.Snapshot().lamp);
+    EXPECT_NE(runtime.Snapshot().lamp, overlay);
+    ASSERT_EQ(runtime.Snapshot().lamp->lines.size(), overlay->lines.size());
+    EXPECT_NEAR(runtime.Snapshot().lamp->lines.front().distance.front(), 2 * overlay->lines.front().distance.front(),
+                1e-8);
+    input.lamp->low = 1;
+    runtime.Open(input, 91);
+    runtime.Apply({ Kind::kEyeAdjacent, 0, 0, true });
+    EXPECT_FALSE(runtime.Display().eye_adjacent);
+    runtime.Cancel();
+    ASSERT_TRUE(fixture::DrainInspector(runtime));
+    EXPECT_FALSE(runtime.Snapshot().lamp);
+  };
+  check(false);
+  check(true);
+  check(true, 25);
+}
+
 TEST(InspectorRuntimeChain, GrazingEligibilityAndStoppedCoverageUseTheMergedCapability) {
   auto input = fixture::InspectorPrism();
   vm::AnalyzeViewModel model;

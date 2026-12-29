@@ -16,6 +16,9 @@ inline constexpr ImU32 kCorridorWall = IM_COL32(167, 174, 184, 190);
 // Optical limits: entry is solid green, exit is dash-dot orange (also shape-coded at point images).
 inline constexpr ImU32 kEntryGrazing = IM_COL32(90, 222, 166, 245);
 inline constexpr ImU32 kExitGrazing = IM_COL32(255, 159, 86, 245);
+inline constexpr ImU32 kLampFold = IM_COL32(255, 104, 140, 255);
+inline constexpr ImU32 kLampWall = IM_COL32(196, 204, 214, 235);
+inline constexpr ImU32 kLampCorner = IM_COL32(206, 150, 255, 245);
 
 // Recessive uncertainty envelope, distinct from the warm path-density raster.
 inline constexpr ImU32 kBlurFill = IM_COL32(105, 163, 166, 38);

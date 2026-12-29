@@ -1,8 +1,9 @@
 # Path Inspector module
 
-Lamp scenes use [frozen MC discovery](../user-manual/06-raypath-analysis.md#lamp-discovery).
-Path Inspector, its Sun-derived picks and overlays are unavailable for both live Lamp
-scenes and frozen Lamp results, including after switching the editor back to Sun.
+Lamp scenes use [frozen MC discovery](../user-manual/06-raypath-analysis.md#lamp-discovery)
+and the read-only Lamp Outline sky overlay described below. Path Inspector and its
+Fiber, Profile, Blur and u-Sphere modes remain Sun-only, including after switching
+a frozen Lamp result's live editor back to Sun.
 
 
 The Inspector shares the Analyze workspace's selected literal-path runtime.
@@ -494,3 +495,36 @@ without an exact witness leaves the crystal/ray unavailable, never relabels a
 nearby pose. Radial Summary exposes bounds, gaps, scan counters, cursor values and
 the literal/class scale distinction; every feature remains listed and selectable,
 including explicitly marked closed critical rings.
+
+
+## Outline of a path under a Lamp
+
+Selecting a frozen single-crystal Lamp row activates the shared runtime, but not the
+Sun diagnostic window. **Lamp Outline** is default on in Layers, has a stable keyed
+command, and never participates in sky picking. **Eye-adjacent Arcs** is a separate
+read-only b → 0 reference (default off), disabled when the frozen crystal layer does
+not contain z = 0. Both preferences are session-only; Sun Arc Curves remains independent.
+
+The worker uses API 508 controlled tracing over each sky-distinct literal representative
+of the captured physical P/B/D class. Its owning copied line payload retains member,
+kind, step/face, sky positions and metric observer distances. Sampled spatial chords
+are intersected with the frozen layer and range, including outside-to-outside crossings;
+no clipping-surface curves are synthesized. Metric hover gives each sampled segment's
+endpoint distances. Projection seams break ink without creating picks.
+
+The always-visible legend identifies the ideal omnidirectional point source, ignored
+finite radius and orientation broadening, and an enabled beam's ignored cone. It also
+distinguishes pending, stopped/unsearched, incomplete/refused and none-sampled states.
+No finite search proves completeness; placement continua and distances above 1000 lamp
+distances are omitted. The overlay is a geometric reference, not Lamp brightness,
+attenuation, broadband transport or an exact solution for broadened orientations.
+
+Lamp work shares the runtime's cancellation ticket, epoch fence and eight-entry LRU.
+Frozen distance, layer, range and beam-notice identity enter the cache key. Withdrawing
+the overlay or last visible sky host cancels unfinished work without adopting it;
+completed data survives a display toggle. Lamp never schedules Sun BandSum, profiles,
+Fiber, blur, sphere or radial enrichment, and never obtains an analytic sky cursor.
+
+The UI, outline payload and scientific palette selectively adapt
+[GalliumBoride's commit 8b322c72d5](https://github.com/GalliumBoride/Lumice/commit/8b322c72d5042ffaea8622cdc8b5ef9bfcc9f0f5),
+with stricter Lamp-only read-only controls and convex spatial clipping.

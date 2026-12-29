@@ -3584,6 +3584,99 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     };
   }
   {
+    auto* test = IM_REGISTER_TEST(engine, "lamp_outline", "layers_hover_and_roi_remain_read_only");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      auto& state = gui::g_state;
+      state.use_lamp = true;
+      state.lamp.has_z_min = state.lamp.has_z_max = true;
+      state.lamp.z_min = -1;
+      state.lamp.z_max = 20;
+      state.lamp.range = 80;
+      state.lamp.beam_enabled = true;
+      state.renderer.lens_type = gui::kLensTypeDualFisheyeEqualArea;
+      g_probe.upload_picture = true;
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(runtime.Snapshot().lamp && !runtime.Snapshot().lamp->lines.empty());
+      IM_CHECK(runtime.Display().lamp_outline && !runtime.Display().eye_adjacent);
+      IM_CHECK(!Enabled(ctx, kInspect));
+      IM_CHECK(DrawnAscii(*ActiveWindow("##AnalyzePanorama")->DrawList).find("Idealomnidirectionalpointsource") !=
+               std::string::npos);
+      IM_CHECK(DrawnAscii(*ActiveWindow("##AnalyzePanorama")->DrawList).find("Beamconeignored") != std::string::npos);
+      ctx->ItemClick(kLayers);
+      ctx->SetRef("//$FOCUSED");
+      IM_CHECK(Enabled(ctx, "###lamp_outline") && Enabled(ctx, "###eye_adjacent"));
+      IM_CHECK(!ctx->ItemInfo("###blur", ImGuiTestOpFlags_NoError).ID);
+      ctx->ItemClick("###eye_adjacent");
+      ClosePopup(ctx);
+      IM_CHECK(runtime.Display().eye_adjacent);
+      const auto overlay = runtime.Snapshot().lamp;
+      ToggleCanvasLayer(ctx, "lamp_outline");
+      IM_CHECK(!runtime.Display().lamp_outline);
+      ToggleCanvasLayer(ctx, "lamp_outline");
+      IM_CHECK(runtime.Display().lamp_outline && runtime.Snapshot().lamp == overlay);
+      ctx->SetRef("//##AnalyzePanorama");
+      const auto rect = ctx->ItemInfo("mc_picture").RectFull;
+      const auto& vp = gui::g_panorama_vp;
+      const auto view = gui::PreviewAnnotationView(state, vp.vp_w, vp.vp_h);
+      bool hovered = false;
+      for (const auto& line : overlay->lines) {
+        for (const auto& sky : line.sky) {
+          const float direction[]{ -static_cast<float>(sky[0]), -static_cast<float>(sky[1]),
+                                   -static_cast<float>(sky[2]) };
+          float x = 0, y = 0;
+          int valid = 0;
+          LUMICE_ProjectDirection(&view, direction, &x, &y, &valid);
+          const ImVec2 point(rect.Min.x + x / vp.dpi_scale_x, rect.Min.y + y / vp.dpi_scale_y);
+          // Stay clear of the persistent legend; one real visible segment suffices.
+          if (!valid || !rect.Contains(point) || point.y < rect.Min.y + 250) {
+            continue;
+          }
+          ctx->MouseMoveToPos(point);
+          ctx->Yield(2);
+          if (RenderedText(ctx).find("observer distance") != std::string::npos) {
+            hovered = true;
+            ctx->MouseClick(0);
+            ctx->Yield(2);
+            break;
+          }
+        }
+        if (hovered || ctx->IsError()) {
+          break;
+        }
+      }
+      IM_CHECK(hovered);
+      IM_CHECK(!runtime.Model().Selection().arc && !runtime.Model().Selection().sky);
+      IM_CHECK(!runtime.Busy() && runtime.Snapshot().profiles.empty());
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_outline_clipped.png"));
+      state.renderer.lens_type = gui::kLensTypeFisheyeEqualArea;
+      state.renderer.fov = 120;
+      ctx->ItemClick(kPoint);
+      ctx->Yield(3);
+      IM_CHECK(DragLampMarkerAndCamera(ctx));
+      state.lamp.z_min = 1;
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
+      ctx->SetRef(kList);
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(!runtime.Display().eye_adjacent);
+      ctx->ItemClick(kLayers);
+      ctx->SetRef("//$FOCUSED");
+      IM_CHECK(!Enabled(ctx, "###eye_adjacent"));
+      ctx->MouseMove("###eye_adjacent");
+      ctx->Yield(3);
+      IM_CHECK(RenderedText(ctx).find("does not contain the observer") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_outline_observer_outside.png"));
+      ClosePopup(ctx);
+    };
+  }
+  {
     auto* test = IM_REGISTER_TEST(engine, "lamp_discovery", "held_marker_and_orbit_keep_independent_ownership");
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
@@ -3805,7 +3898,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->SetRef(kList);
       ctx->ItemClick(RowRef(row.display).c_str());
       IM_CHECK(list.SelectedEntry());
-      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      IM_CHECK(gui::AnalysisPathPreviewActive());
       IM_CHECK(!state.analysis.inspector_open);
       IM_CHECK(gui::AnalysisSelectionSummary(state).find("Wedge") != std::string::npos);
       ctx->ItemDoubleClick(RowRef(row.display).c_str());
@@ -3942,7 +4035,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->KeyPress(ImGuiKey_Enter);
       ctx->Yield(2);
       IM_CHECK(list.SelectedEntry());
-      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      IM_CHECK(gui::AnalysisPathPreviewActive());
       ctx->KeyPress(ImGuiKey_Escape);
       ctx->Yield(2);
       const auto before = list.Payload();

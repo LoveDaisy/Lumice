@@ -1352,14 +1352,25 @@ TEST_F(AnalyzeWorkspaceChain, LampCaptureRetainsSubmittedValuesAndNeverSuppliesA
   EXPECT_NE(summary.find("Wedge"), std::string::npos);
   EXPECT_NE(summary.find("physical members"), std::string::npos);
   std::string reason;
-  EXPECT_FALSE(gui::AnalysisInspectorInput(state, reason));
+  const auto outline = gui::AnalysisInspectorInput(state, reason);
+  ASSERT_TRUE(outline && outline->lamp);
+  EXPECT_DOUBLE_EQ(outline->lamp->distance, expected.distance);
+  EXPECT_DOUBLE_EQ(outline->lamp->range, expected.range);
+  EXPECT_DOUBLE_EQ(outline->lamp->low, expected.z_min);
+  EXPECT_DOUBLE_EQ(outline->lamp->high, expected.z_max);
+  EXPECT_TRUE(outline->lamp->beam_enabled);
+  EXPECT_NEAR(outline->sun[2], std::sin(expected.altitude * 3.14159265358979323846 / 180), 1e-12);
   EXPECT_FALSE(gui::OpenAnalysisInspector(state));
   state.use_lamp = false;
   state.lamp = {};
   state.layers.clear();
   EXPECT_EQ(capture->document.lamp, expected);
   EXPECT_FALSE(capture->document.layers.empty());
-  EXPECT_FALSE(gui::AnalysisInspectorInput(state, reason)) << "frozen Lamp cannot turn into Sun";
+  const auto frozen_input = gui::AnalysisInspectorInput(state, reason);
+  ASSERT_TRUE(frozen_input && frozen_input->lamp);
+  EXPECT_EQ(*frozen_input->lamp, *outline->lamp);
+  EXPECT_EQ(frozen_input->sun, outline->sun);
+  EXPECT_FALSE(gui::OpenAnalysisInspector(state)) << "frozen Lamp cannot turn into Sun";
   EXPECT_EQ(gui::AnalysisSelectionSummary(state), summary);
   EXPECT_NE(state.analysis.list.Csv("t").find("not Render-equivalent"), std::string::npos);
 }
