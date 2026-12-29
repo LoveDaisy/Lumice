@@ -182,13 +182,14 @@ naming convention / physical location**. Cadence names refer to the five actual 
   baseline (see §4.1). Report `median` + `CoV` across repeats.
 - **Threshold convention**: ratio-to-legacy-CPU floor; statistics reported with `median` and
   coefficient of variation; floors tightened once a committed bench harness provides `CoV`.
-- **Cadence**: the `ci` throughput profile runs in the PR layer as a disaster floor, reported as a
-  non-blocking warning since PR #633 (§7.0's PR row is the authority on that disposition); the
-  `precise` profile runs on the reference machines' local daily schedule. `Lumice benchmark`
-  history runs on pushes to `main`. §7.0 is the authority for these execution tiers; there is no
-  nightly tier. The committed `scripts/bench_throughput.py` harness remains the standard tool for
-  any `Lumice benchmark`-based throughput claim in this repo; ad-hoc one-off scripts in ignored
-  working directories are not authoritative.
+- **Cadence**: hosted CI runs slow correctness/parity on PRs and main/release pushes;
+  it does not run `test/performance/`. The `precise` throughput profile runs on the
+  reference machines' local daily schedule. Main-only `bench-ipo` records CPU curves
+  and a short Metal trend sample in gh-pages through `benchmark-summary`. The Metal
+  curve is telemetry, not a sustained D1 or precise-gate verdict. §7.0 owns these
+  execution tiers; there is no nightly tier. Use `scripts/bench_throughput.py` for
+  comparative throughput claims and `scripts/ci_metal_benchmark.py` for the hosted
+  trend sample; ad-hoc scripts in ignored directories are not authoritative.
 - **Naming**: `test_<backend>_throughput.py`; `scripts/bench_throughput.py` is the committed
   harness (matrix = {legacy, cpu_backend, metal} × heavy configs × Metal dispatch sweep,
   median+CoV, ratio denominator locked to legacy CPU).
@@ -1652,8 +1653,8 @@ saying so.
 
 | Tier | Trigger | What runs there and nowhere cheaper | What a red produces |
 |---|---|---|---|
-| PR | every commit of a pull request (`ci.yml`, and once more on the push to `main`) | the platform matrix, the fast e2e set, the three `E2E Slow` legs — including the throughput gate's `ci` profile, the disaster floor, reported as a non-blocking warning since PR #633 (the parity battery stays blocking) — and the duration registry (§7.7) | a red PR; the throughput ratio's red annotates the run instead |
-| `main` only | the push to `main` of a merge (`ci.yml` jobs guarded to `push`) | `bench-ipo`: the `Lumice benchmark` run, from an IPO build on the four platforms, feeding `benchmark-summary`'s gh-pages history | a red `main` run; the benchmark curve |
+| PR | every commit of a pull request (`ci.yml`, and once more on the push to `main`) | the platform matrix, the fast e2e set, the three `E2E Slow` correctness/parity legs (also on release pushes), and the duration registry (§7.7) | a red PR |
+| `main` only | the push to `main` of a merge (`ci.yml` jobs guarded to `push`) | `bench-ipo`: the `Lumice benchmark` run, from an IPO build on the four platforms, plus a lightweight drain-aligned Metal pass on macOS ARM64, feeding separate CPU and Metal charts through `benchmark-summary` into gh-pages | a red `main` run; benchmark curves and regression alerts |
 | Local schedule | daily, on the reference machines (`doc/testing/performance-testing.md`, "Precise throughput gate (local schedule)") | the throughput gate's `precise` profile (threshold 0.85; Metal uses 21 ratio-of-median reps, CUDA uses a 63-rep winsorized paired-ratio mean), Metal on the Metal reference machine and CUDA on a CUDA reference machine when it is reachable; a leg the idle check finds busy is skipped and recorded | a `[throughput-gate] <leg> fail` GitHub issue, and a staleness alert when a leg has not really run for too long |
 | Release | a `v*` tag (`release.yml`) | every release artifact, built with IPO; the export-surface check on each packaged engine file | no release |
 | Developer machine | `./scripts/test.sh {quick,gui,slow,full,pr}` and, during iteration, `inner` (§7.10) | the 36 `gui_test` categories CI never runs, the `parity` tag (§7.5) and the real-timing pool | whatever the developer does next |
@@ -1891,8 +1892,10 @@ threshold or timing budget changes with it.
 positional arguments with `-n 3 -m slow`. Phase 2 runs `pytest test/performance -m slow`
 without xdist. Thus a new configured correctness root joins phase 1 automatically; no second
 root list needs updating. A root named positively in `testpaths` is not excluded by `--ignore`
-— that option only excludes discovered children. CI already filters its positive matrix roots
-for the same reason; its file-level ignores and duration reports remain separate concerns.
+— that option only excludes discovered children. Hosted CI names only correctness/parity
+roots in its matrix and records only
+`e2e-slow-correctness`; it has no serial performance phase. Local slow/pr retain both
+pools and the throughput tests unchanged.
 The two slow node-id sets must be disjoint and their union must equal bare
 `pytest --collect-only -m slow`. The script prints each pool's exit code and elapsed time,
 runs phase 2 even after a phase-1 failure, and retains the first failing pool's code in the
@@ -2300,9 +2303,10 @@ figure does not hinge on which granularity is chosen.
    leg's old floor — `test_capi_sentinel_overflow`, one pytest case pinning an xdist worker for
    ~204s — is gone: that case now runs a smaller fixture that still reproduces its defect, and the
    whole parity leg's test step is 81–91s. What sits on the rest leg now is the sum of many
-   reduced fixtures under `-n 3`, plus a serial phase 2 whose throughput gate cannot run under load
-   and costs 104–124s of it at the `ci` profile's 5 reps. Quote any per-test cost here **with its
-   grouping**: the same case has measured nearly twice as long beside a different co-tenant, so
+   reduced fixtures under `-n 3`. The former serial throughput phase was later measured at
+   245–295s on main runs 52525297565 / 52527188336 and retired from hosted CI; Metal
+   trend tracking now belongs to main-only `bench-ipo`, and precise gates to reference machines.
+   Quote any per-test cost here **with its grouping**: the same case has measured nearly twice as long beside a different co-tenant, so
    costs do not survive a regrouping and have to be re-derived after one.
 
 ### §7.2 What each scope catches that the one below it cannot

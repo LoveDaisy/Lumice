@@ -45,7 +45,12 @@ def world(tmp_path):
     subprocess.run(["git", "clone", str(remote), str(pages)], check=True)
     git(pages, "checkout", "--orphan", "gh-pages")
     git(pages, "rm", "-rf", ".")
-    for rel, content in {"bench/data.js": "window.BENCHMARK_DATA = {entries:{}};\n",
+    history = "window.BENCHMARK_DATA = " + json.dumps({"entries": {
+        name: [{"date": 1, "benches": [{"name": "macOS ARM64", "unit": "rays/sec", "value": 100}]}]
+        for name in ("Single-worker Throughput", "Multi-worker Throughput",
+                     "Parallel Efficiency", "Metal GPU Throughput")
+    }}) + ";\n"
+    for rel, content in {"bench/data.js": history,
                          "headroom/data.js": "retired", "unrelated.txt": "preserve"}.items():
         path = pages / rel
         path.parent.mkdir(parents=True, exist_ok=True)

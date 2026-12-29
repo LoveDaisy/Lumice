@@ -139,10 +139,12 @@ purpose 本身不足以完全分开八层中的两层：`unit-correctness`、`co
   绝不可作 perf 基线（见 §4.1）。报告跨重复的 `median` + `CoV`。
 - **阈值约定**：对 legacy CPU 的比值地板；统计以 `median` 与变异系数报告；有 committed bench
   harness 提供 `CoV` 后收紧地板。
-- **节奏**：`ci` 吞吐 profile 作为灾难地板运行在 PR 层；`precise` profile 每日在参照机的本地
-  定时层运行；`Lumice benchmark` 历史在 push 到 `main` 时运行。§7.0 是这些执行层的权威，本仓没有
-  nightly 层。仓内所有 `Lumice benchmark` 类吞吐声明统一使用 committed
-  `scripts/bench_throughput.py` harness；ignored 工作目录里的临时脚本不具权威性。
+- **节奏**：托管 CI 在 PR 与 main/release push 上只跑 slow correctness/parity，不跑
+  `test/performance/`。`precise` profile 每日在参照机本地定时执行；仅 main push 的
+  `bench-ipo` 记录 CPU 曲线与 macOS ARM64 的轻量 Metal 趋势样本，经 `benchmark-summary`
+  存入 gh-pages 的独立图表。短窗趋势不是持续 D1 或 precise 闸的裁决。§7.0 是执行层的权威，
+  本仓没有 nightly 层。对照吞吐声明使用 `scripts/bench_throughput.py`，托管趋势采样使用
+  `scripts/ci_metal_benchmark.py`；ignored 目录下的临时脚本不具权威性。
 - **命名**：`test_<backend>_throughput.py`；`scripts/bench_throughput.py` 是 committed harness
   （矩阵 = {legacy, cpu_backend, metal} × heavy config × Metal dispatch sweep，median+CoV，
   比值分母锁 legacy CPU）。
@@ -1059,6 +1061,12 @@ parity 相关（次）。
 - **防测试与 `quick` 膨胀**：`test.sh inner` 已退役；保护 `quick` 维持在几分钟内——非交互 GUI 逻辑优先放
   `gui_unit_test`（秒级且上 CI），`gui_test` 仅放真需 `ImGuiTestContext` 交互的用例；测公开契约与核心物理
   不变量，不为对抗性评审机械堆砌内部细节夹具，一次性统计/数值证明不自动沉淀为永久慢测试或 GUI 用例。
+
+托管 `e2e-slow` 的矩阵只包含 correctness/parity 根目录，PR、main 与 release push
+均只产生 `e2e-slow-correctness` 耗时报告；registry 不再保留 performance ID、phase 2
+预算或含该阶段的聚合预算。本地 `./scripts/test.sh slow` / `pr` 仍先并行正确性、再串行
+`test/performance/`，不受此迁移影响。main-only `bench-ipo` / `benchmark-summary` 的
+Metal 图表契约见 [性能测试](performance-testing_zh.md#metal-托管趋势采样)。
 
 ## §7.6 撞线预算红了：该做什么、不该做什么
 
