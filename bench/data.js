@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798536975427,
+  "lastUpdate": 1798536978607,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "2797266642e2685d0e4a39c3cf0ee6ae6f3d088e",
-          "message": "Merge pull request #816 from LoveDaisy/goal/create-the-output-directory-when-it-is-missing\n\nCreate the output directory when it is missing",
-          "timestamp": "2026-12-18T15:52:31+08:00",
-          "tree_id": "8d4e711a4a9ae94ad9ec36748c8b05996bf21dec",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/2797266642e2685d0e4a39c3cf0ee6ae6f3d088e"
-        },
-        "date": 1797580537431,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 101,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "1cf6008f77022844f06e71b1ba459175864567f6",
           "message": "Merge pull request #817 from LoveDaisy/goal/drop-the-stale-tag-placement-restatement-in-agen\n\nDrop the stale tag-placement restatement in AGENTS.md",
           "timestamp": "2026-12-18T16:10:22+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.2,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e43389ba62ff0f3d671b4430ce264b1f95e789c4",
+          "message": "Merge pull request #922 from LoveDaisy/ci/rebalance-macos-e2e-slow\n\nci: rebalance macOS e2e-slow legs, add ccache, and gate Phase 2 perf to push",
+          "timestamp": "2026-12-29T17:31:00+08:00",
+          "tree_id": "42457e2031961d6bfd64bc908ab9907b47db77e8",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/e43389ba62ff0f3d671b4430ce264b1f95e789c4"
+        },
+        "date": 1798536977970,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 87.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.1,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.6,
             "unit": "%"
           }
         ]
