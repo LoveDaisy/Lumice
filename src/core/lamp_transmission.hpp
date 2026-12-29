@@ -31,14 +31,18 @@ bool HasSingleLampEntry(const SceneConfig& scene);
 uint32_t TransmissionMask(const Crystal& crystal, const DeviceFilterDesc& filter, uint32_t eligible = 255u,
                           const ComplexFilterParam* compound = nullptr);
 
+struct ParallelFaces;
+
 struct TransmissionPlan {
-  uint32_t mask = 0;
+  uint64_t mask = 0;
   float height = 0;
   size_t roots = 0;
   size_t attempts = 0;
   size_t equator_attempts = 0;
   size_t entry = 0;
   double correction = 1;
+  // Null where the folded regular-prism integrals apply.
+  std::shared_ptr<const ParallelFaces> faces;
   size_t TotalAttempts() const { return attempts + equator_attempts; }
 };
 

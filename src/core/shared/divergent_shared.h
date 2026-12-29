@@ -838,7 +838,14 @@ LM_FN bool OwnsTransmission(uint32_t mask, uint32_t length, uint32_t entry, uint
 // external reflection. At later hits only transmission leaves the prism.
 // Low byte: straight pairs. Next two pairs of bits: 1/2 and 121/212.
 // Bits 12..23: two basal choices per side, followed by the opposite side.
-LM_FN uint32_t LampExitBit(uint32_t length, uint32_t first, uint32_t second, uint32_t third) {
+LM_FN uint64_t LampExitBit(uint32_t length, uint32_t first, uint32_t second, uint32_t third) {
+  // Bits 24..35: opposite upper/lower pyramid faces, disjoint from every
+  // prism family. All backends consume this same complete exit predicate.
+  const bool upper = first >= 13 && first <= 18, lower = first >= 23 && first <= 28;
+  if (length == 2 && (upper || lower)) {
+    const uint32_t side = first - (upper ? 13u : 23u);
+    return second == (upper ? 23u : 13u) + (side + 3u) % 6u ? uint64_t(1) << (24u + side + (upper ? 0u : 6u)) : 0;
+  }
   if (first < 1 || first > 8)
     return 0;
   if (length == 1 && first <= 2)
@@ -853,7 +860,7 @@ LM_FN uint32_t LampExitBit(uint32_t length, uint32_t first, uint32_t second, uin
 }
 
 struct DeviceParams {
-  uint32_t transmission_mask;
+  uint64_t transmission_mask;
   Lamp lamp;
   Beam beam;
   Medium medium;

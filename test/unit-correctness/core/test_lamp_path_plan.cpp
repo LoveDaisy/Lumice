@@ -191,7 +191,7 @@ TEST(LampTransmission, EquatorialExitPartition) {
   EXPECT_EQ(mask(), 255u);
   axis.latitude_dist = s.axis.latitude_dist;
   axis.roll_dist = { DistributionType::kNoRandom, 0, 0 };
-  EXPECT_EQ(mask(), 0u);
+  EXPECT_EQ(mask(), 255u);
 }
 
 TEST(LampTransmission, DeviceMomentBandsSpanFinitePlacementWeights) {
@@ -295,10 +295,10 @@ TEST(LampTransmission, MixtureEntryKeepsItsOwnAxisCorrectionAndMoments) {
     entry.crystal_.param_ = s.prism;
     entry.crystal_.axis_ = s.axis;
   }
-  // Unsupported sibling must not veto a valid entry or supply its axis.
+  // A general-pose sibling must not supply the folded entry's axis.
   settings[0].crystal_.axis_.roll_dist.spread = 180;
   settings[1].crystal_.axis_.latitude_dist = { DistributionType::kNoRandom, 90, 0 };
-  EXPECT_EQ(PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, 65, 0).mask, 0u);
+  EXPECT_EQ(PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, 65, 0).mask, 252u);
   for (size_t roots : { 0u, 1u, 7u, 65u, 65536u }) {
     const auto plan = PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, roots, 1, .25);
     if (!roots) {
@@ -368,7 +368,7 @@ TEST(LampTransmission, OnlyDirectedIncidenceRequiresModerateHeight) {
   }
 }
 
-TEST(LampTransmission, HighBudgetDoesNotBroadenEligibility) {
+TEST(LampTransmission, HighBudgetKeepsPhysicalEligibility) {
   Scene s({ 3, 6 });
   s.prism.h_ = { DistributionType::kNoRandom, 1, 0 };
   SceneConfig base{};
@@ -409,7 +409,7 @@ TEST(LampTransmission, HighBudgetDoesNotBroadenEligibility) {
         std::get<PrismCrystalParam>(crystal.param_).d_[0].center = 1.1f;
         break;
     }
-    EXPECT_EQ(mask(scene), constraint == 4 ? 252u : 0u);
+    EXPECT_EQ(mask(scene), constraint == 2 || constraint == 3 || constraint == 4 || constraint == 6 ? 252u : 0u);
   }
   base.light_source_.spectrum_ = IlluminantType::kD65;
   base.ms_[0].setting_[0].filter_.param_ = SimpleFilterParam{ NoneFilterParam{} };
@@ -417,6 +417,112 @@ TEST(LampTransmission, HighBudgetDoesNotBroadenEligibility) {
     base.max_hits_ = hits;
     EXPECT_EQ(SupportsSingleExit(base, false, dv::Sampler::kPose), hits <= 8);
     EXPECT_EQ(SupportsCpuSingleExit(base, false, dv::Sampler::kPose), hits <= 8);
+  }
+}
+
+TEST(LampTransmission, GeneralPosesAndParallelPyramidFaces) {
+  Scene s({ 13, 26 });
+  s.filter.symmetry_ = sym::kSymNone;
+  SceneConfig scene{};
+  scene.max_hits_ = 64;
+  scene.light_source_.lamp_.emplace().distance_ = 20;
+  auto& setting = scene.ms_.emplace_back().setting_.emplace_back();
+  setting.crystal_proportion_ = 1;
+  setting.crystal_.axis_ = s.axis;
+  PyramidCrystalParam pyramid{};
+  pyramid.h_prs_.center = .2f;
+  pyramid.h_pyr_u_.center = pyramid.h_pyr_l_.center = .8f;
+  for (auto& d : pyramid.d_)
+    d.center = 1;
+  const auto plan = [&]() {
+    setting.crystal_.param_ = pyramid;
+    RandomNumberGenerator rng{ 0u };
+    s.crystal = MakeCrystal(rng, setting.crystal_.param_);
+    return PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, 65);
+  };
+  uint64_t seen = 0;
+  for (uint32_t first : { 13u, 14u, 15u, 16u, 17u, 18u, 23u, 24u, 25u, 26u, 27u, 28u }) {
+    const auto second = (first < 20 ? 23u : 13u) + (first % 10) % 6;
+    const auto bit = dv::LampExitBit(2, first, second, 0);
+    EXPECT_NE(bit, 0u);
+    EXPECT_EQ(seen & bit, 0u);
+    seen |= bit;
+    EXPECT_EQ(dv::LampExitBit(3, first, second, first), 0u);
+  }
+  EXPECT_EQ(seen, uint64_t(0xfff) << 24);
+  auto direct = plan();
+  EXPECT_EQ(direct.mask, uint64_t(1) << 24);
+  ASSERT_TRUE(direct.faces);
+  // Normal incidence on 13: two centrally inverted trapezoids overlap in
+  // a symmetric strip. Integrate its linear width independently of clipping.
+  setting.crystal_.axis_.latitude_dist = { DistributionType::kNoRandom, 90, 0 };
+  setting.crystal_.axis_.azimuth_dist = setting.crystal_.axis_.roll_dist = { DistributionType::kNoRandom, 0, 0 };
+  scene.light_source_.lamp_->altitude_ = 28;
+  scene.light_source_.lamp_->azimuth_ = 180;
+  direct = plan();
+  std::optional<RandomNumberGenerator> stream;
+  const auto samples = SampleTransmission(scene, direct, s.pool, 42, stream);
+  const double w = 28 * math::kDegreeToRadD, a = std::sqrt(3.) / 4, h = .2, f = .8;
+  const double u0 = -a * std::sin(w) + h / 2 * std::cos(w);
+  const double u1 = u0 + a * f / (std::sin(w));
+  const double limit = std::min(-u0, u1), offset = a * std::cos(w) + h / 2 * std::sin(w);
+  const double overlap = 4 / std::sqrt(3.) * (std::cos(w) * offset * limit - .5 * std::sin(w) * limit * limit);
+  const double hex_area = 3 * std::sqrt(3.) / 8;
+  const double surface = 3 * h + 2 * hex_area * ((1 - f) * (1 - f) + (1 - (1 - f) * (1 - f)) / std::sin(w));
+  const double expected = overlap * prism_transmission::ProjectedTransmission(1, s.pool[0].n_idx) / (surface / 2) / 20;
+  double sum = 0;
+  for (const auto& sample : samples)
+    sum += sample.weight;
+  EXPECT_NEAR(sum / direct.roots, expected, expected * 2e-6);
+  s.filter.action_ = FilterConfig::kFilterOut;
+  EXPECT_EQ(plan().mask, (uint64_t(0xfff) << 24 | 255u) ^ direct.mask);
+  s.filter.action_ = FilterConfig::kFilterIn;
+  pyramid.wedge_angle_l_ = 35;
+  EXPECT_EQ(plan().mask, 0u);
+  pyramid.wedge_angle_l_ = std::nextafter(pyramid.wedge_angle_u_, 90.f);
+  EXPECT_EQ(plan().mask, 0u);
+  pyramid.wedge_angle_l_ = pyramid.wedge_angle_u_;
+  pyramid.h_pyr_l_.center = 0;
+  EXPECT_EQ(plan().mask, 0u);
+  pyramid.h_pyr_l_.center = .8f;
+  scene.max_hits_ = 1;
+  EXPECT_EQ(plan().mask, 0u);
+}
+
+TEST(LampTransmission, FixedPoseParallelFluxMatchesRectangleOverlap) {
+  Scene s({ 3, 6 });
+  s.filter.symmetry_ = sym::kSymNone;
+  s.axis.latitude_dist = { DistributionType::kNoRandom, 0, 0 };
+  s.axis.azimuth_dist = s.axis.roll_dist = { DistributionType::kNoRandom, 0, 0 };
+  s.prism.h_.center = 2;
+  s.crystal = Crystal::CreatePrism(2);
+  SceneConfig scene{};
+  scene.max_hits_ = 2;
+  auto& light = scene.light_source_.lamp_.emplace();
+  light.distance_ = 20;
+  light.altitude_ = 60;
+  auto& setting = scene.ms_.emplace_back().setting_.emplace_back();
+  setting.crystal_proportion_ = 1;
+  setting.crystal_.param_ = s.prism;
+  setting.crystal_.axis_ = s.axis;
+  const auto plan = PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, 512);
+  EXPECT_EQ(plan.mask, 4u);
+  ASSERT_TRUE(plan.faces);
+  std::optional<RandomNumberGenerator> stream;
+  const auto samples = SampleTransmission(scene, plan, s.pool, 42, stream);
+  ASSERT_EQ(samples.size(), plan.attempts);
+  const double mu = std::sin(math::kPiD / 3), axial = .5, n = s.pool[0].n_idx;
+  const double expected =
+      prism_transmission::SideAperture(axial, mu, 0, 2, n, false) / (1.5 * (prism_transmission::kApothem + 2)) / 20;
+  double sum = 0;
+  for (const auto& sample : samples)
+    sum += sample.weight;
+  EXPECT_NEAR(sum / plan.roots, expected, expected * 2e-6);
+  light.altitude_ = 0;
+  for (float roll : { 0.f, 180.f, -180.f }) {
+    setting.crystal_.axis_.roll_dist.center = roll;
+    const auto grazing = PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, 512);
+    EXPECT_TRUE(SampleTransmission(scene, grazing, s.pool, 42, stream).empty());
   }
 }
 

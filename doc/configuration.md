@@ -725,20 +725,26 @@ selection correction. It can differ from the all-exit sum. Neither
 extra placements nor integration attempts add roots. A camera edit can
 reuse the tally. Changing entries or proportions starts a new tally.
 
-Each integrated entry must be a fixed regular hexagonal prism with six unit face
-distances and no synchronized scalars. Any finite nonzero absolute height
-that produces eight faces qualifies. All sampled refractive indices must
-lie strictly between 1.2 and 1.4. Use free azimuth and roll, fixed,
-`gauss` or `gauss_legacy` zenith, 2–64 hits and
-one view. Use an omnidirectional point or ball with radius at most 10%
-of the distance. The limit is inclusive. It compares the shortest decimal
-representations that round back to the stored single-precision values,
+Each integrated entry must have a fixed prism or pyramid shape, with no
+synchronized scalars. Any supported Lamp orientation law can contribute, including
+Parry columns and random orientations. Only physically parallel face pairs
+contribute: opposite prism sides, present bases, and opposite upper/lower
+pyramid faces when both wedge angles are equal. Unequal wedge angles keep
+the pyramidal paths in residual tracing. For regular unit-distance prisms
+with free azimuth and roll and fixed, `gauss` or `gauss_legacy` zenith, the
+folded integrals below reduce noise. Other shapes and poses use the finite
+polygon overlap at each sampled pose.
+All sampled refractive indices must lie strictly between 1.2 and 1.4.
+Use 2–64 hits, one view, and an omnidirectional point or ball with radius
+at most 10% of the distance. The limit is inclusive. It compares the shortest
+decimal representations that round back to the stored single-precision values,
 so a radius of 0.33 at a distance of 3.3 qualifies.
 The complete face-only filter decides which integrated paths contribute:
 `raypath`, `entry_exit` (including its length bounds), Boolean OR/AND clauses
 and top-level exclusions are supported. Overlapping clauses count each exit
 once. Symmetry selects distinct directed paths among 12, 21, 36,
-47, 58, 63, 74 and 85. A two-hit exit remains eligible at every legal budget
+47, 58, 63, 74 and 85, plus 13–26 through 18–25 and their reverse
+pyramid paths where those faces are present and parallel. A two-hit exit remains eligible at every legal budget
 from 2 through 64; this does not broaden single-exit sampling eligibility.
 The integral is independent of side-entry sampling
 and joins the image and exposure anchor once per batch. Other exits,
@@ -756,7 +762,7 @@ planes. A batch still contributes to the image and exposure anchor
 when none of its roots generate a traced ray segment.
 
 Grouping, capture, analysis, direction/crystal predicates (including those in
-compound filters), multiple configured layers, other crystal families, beams and other
+compound filters), multiple configured layers, stochastic shapes, beams and other
 unsupported combinations retain the previous estimator, which can miss
 parallel transmission or produce large weights. These restrictions apply to
 CPU, CUDA and Metal alike. A missing integration mask alone does not prove an
