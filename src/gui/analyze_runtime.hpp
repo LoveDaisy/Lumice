@@ -21,6 +21,7 @@ struct InspectorDisplay {
   bool collapsed_density = false, sky_map = true;
   bool tir_markers = false, optical_bounds = false, corridor_walls = false;
   bool entry_grazing = false, exit_grazing = false;
+  bool lamp_outline = true, eye_adjacent = false;  // Independent Lamp-only display preferences.
   bool ShowGrazing() const { return entry_grazing || exit_grazing; }
   int active_event = -1, hovered_event = -1;  // Transient indices in the selected curve's spectral snapshot.
   int pinned_step = -1, preview_step = -1;    // Literal interface indices; not cached with query results.
@@ -45,6 +46,7 @@ struct InspectorRaster {
 };
 struct InspectorSnapshot {
   std::shared_ptr<const presenter::GrazingOverlay> grazing;
+  std::shared_ptr<const presenter::LampOverlay> lamp;
   std::map<int, presenter::CurveDetails> profiles;
   presenter::PointPayload point;
   std::shared_ptr<const presenter::CollapsedSection> collapsed;
@@ -101,6 +103,8 @@ struct InspectorEdit {
     kCorridorWalls,
     kEntryGrazing,
     kExitGrazing,
+    kLampOutline,
+    kEyeAdjacent,
     kActiveEvent,
     kHoveredEvent,
     kPinStep,
@@ -161,6 +165,7 @@ class AnalyzeRuntime {
     kTrace,
     kBoundaries,
     kGrazing,
+    kLampOutline,
     kSelection,
     kFiber,
     kDensityProfile,
@@ -180,10 +185,13 @@ class AnalyzeRuntime {
     InspectorProfile profile;
     std::string status;
   };
-  bool BandSumEnabled() const { return band_sum_enabled_ || (inspector_sky_requested_ && display_.sky_map); }
+  bool BandSumEnabled() const {
+    return !input_.lamp && (band_sum_enabled_ || (inspector_sky_requested_ && display_.sky_map));
+  }
   bool SpectralEnabled() const { return display_.rgb_transmission || display_.tir_markers; }
   bool IndependentWork() const;
   bool GrazingWanted() const;
+  bool LampWanted() const;
   void WithdrawGrazing();
   void SaveCache();
   void ResetPointDerivedSnapshot();

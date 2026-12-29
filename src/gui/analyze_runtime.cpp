@@ -62,7 +62,7 @@ bool SameInput(const presenter::InspectorInput& a, const presenter::InspectorInp
          std::equal(std::begin(a.shape.face_distance), std::end(a.shape.face_distance), b.shape.face_distance) &&
          axis(a.law.azimuth) == axis(b.law.azimuth) && axis(a.law.latitude) == axis(b.law.latitude) &&
          axis(a.law.roll) == axis(b.law.roll) && a.faces == b.faces && a.refractive_index == b.refractive_index &&
-         a.sun == b.sun && a.wavelength_indices == b.wavelength_indices;
+         a.sun == b.sun && a.lamp == b.lamp && a.wavelength_indices == b.wavelength_indices;
 }
 bool SameSkeleton(presenter::SkeletonChoice a, presenter::SkeletonChoice b) {
   return a.family == b.family && a.roll_rad == b.roll_rad;
@@ -203,6 +203,9 @@ void AnalyzeRuntime::Reset() {
   opened_ = cancelled_ = ready_ = band_complete_ = terrain_complete_ = false;
   cache_.clear();
   model_ = {};
+  input_ = {};
+  display_.eye_adjacent = false;
+  display_.lamp_outline = true;
   snapshot_ = std::make_shared<InspectorSnapshot>();
   display_.active_event = display_.hovered_event = -1;
   display_.pinned_step = display_.preview_step = -1;
@@ -270,7 +273,14 @@ void AnalyzeRuntime::Open(presenter::InspectorInput input, std::uint64_t generat
   if (generation != generation_) {
     cache_.clear();
   }
+  const bool source_changed = input_.lamp.has_value() != input.lamp.has_value();
   input_ = std::move(input);
+  if (source_changed || generation != generation_) {
+    display_.eye_adjacent = false;
+  }
+  if (!presenter::InspectorEyeAdjacentAvailable(input_)) {
+    display_.eye_adjacent = false;
+  }
   generation_ = generation;
   model_.SetRecommendation(input_.law);
   opened_ = true;
@@ -292,13 +302,20 @@ void AnalyzeRuntime::SetMainSkyOpen(bool open) {
 }
 bool AnalyzeRuntime::IndependentWork() const {
   return active_work_ == Work::kBandSum || active_work_ == Work::kTerrain || active_work_ == Work::kSphere ||
-         active_work_ == Work::kBoundaries || active_work_ == Work::kGrazing;
+         active_work_ == Work::kBoundaries || active_work_ == Work::kGrazing || active_work_ == Work::kLampOutline;
 }
 bool AnalyzeRuntime::GrazingWanted() const {
   return opened_ && (main_sky_open_ || inspector_open_) && display_.ShowGrazing() &&
          !presenter::InspectorGrazingUnavailable(input_, model_);
 }
+bool AnalyzeRuntime::LampWanted() const {
+  return opened_ && (main_sky_open_ || inspector_open_) && display_.lamp_outline &&
+         !presenter::InspectorLampUnavailable(input_, model_);
+}
 void AnalyzeRuntime::WithdrawGrazing() {
+  if (worker_.valid() && active_work_ == Work::kLampOutline && !LampWanted() && ticket_) {
+    ticket_->RequestStop();
+  }
   if (worker_.valid() && active_work_ == Work::kGrazing && !GrazingWanted() && ticket_) {
     ticket_->RequestStop();
   }
@@ -306,7 +323,8 @@ void AnalyzeRuntime::WithdrawGrazing() {
 bool AnalyzeRuntime::MainViewBusy() const {
   const auto relevant = [](Work work) {
     return work == Work::kTrace || work == Work::kBoundaries || work == Work::kSelection || work == Work::kFiber ||
-           work == Work::kBandSum || work == Work::kRandomRadial || work == Work::kGrazing;
+           work == Work::kBandSum || work == Work::kRandomRadial || work == Work::kGrazing ||
+           work == Work::kLampOutline;
   };
   return !cancelled_ &&
          ((pending_ && relevant(*pending_)) || (worker_.valid() && worker_epoch_ == epoch_ && relevant(active_work_)));
@@ -322,6 +340,9 @@ void AnalyzeRuntime::SetBandSumEnabled(bool enabled) {
   }
 }
 std::string AnalyzeRuntime::BandSumStatus() const {
+  if (input_.lamp) {
+    return "Path Density is Sun-only; Lamp Outline is a geometric reference without brightness.";
+  }
   const auto& raster = snapshot_->raster;
   if (!raster.requested) {
     return "BandSum not requested (Path Density off)";
@@ -411,7 +432,7 @@ void AnalyzeRuntime::Request(Work work) {
 }
 bool AnalyzeRuntime::NeedsEnrichment() const {
   const auto selection = model_.Selection().arc;
-  if (!selection || status_.rfind("Query failed:", 0) == 0) {
+  if (input_.lamp || !selection || status_.rfind("Query failed:", 0) == 0) {
     return false;
   }
   const auto p = snapshot_->profiles.find(selection->curve);
@@ -435,15 +456,17 @@ void AnalyzeRuntime::Start() {
   if (pending_ == Work::kTrace) {
     work = Work::kTrace;
     pending_.reset();
-  } else if (ready_ && !model_.Curves().boundaries_attempted) {
+  } else if (ready_ && !input_.lamp && !model_.Curves().boundaries_attempted) {
     // Before Fiber sources can be appended: ordinary curve indices never move.
     work = Work::kBoundaries;
+  } else if (ready_ && LampWanted() && !snapshot_->lamp) {
+    work = Work::kLampOutline;
   } else if (ready_ && GrazingWanted() && !snapshot_->grazing) {
     work = Work::kGrazing;
-  } else if (ready_ && model_.EffectiveSkeleton().family == presenter::Skeleton::kRandom &&
+  } else if (ready_ && !input_.lamp && model_.EffectiveSkeleton().family == presenter::Skeleton::kRandom &&
              (!snapshot_->radial || (!snapshot_->radial_initialized && display_.profile != InspectorProfile::kFiber))) {
     work = Work::kRandomRadial;
-  } else if (ready_ && inspector_open_ &&
+  } else if (ready_ && !input_.lamp && inspector_open_ &&
              (!snapshot_->sphere ||
               (SpectralEnabled() && !snapshot_->sphere->spectral_requested && snapshot_->sphere->error == LUMICE_OK))) {
     work = Work::kSphere;
@@ -454,7 +477,7 @@ void AnalyzeRuntime::Start() {
     pending_.reset();
   } else if (ready_ && NeedsEnrichment()) {
     work = Work::kDensityProfile;
-  } else if (ready_ && display_.terrain && !terrain_complete_) {
+  } else if (ready_ && !input_.lamp && display_.terrain && !terrain_complete_) {
     work = Work::kTerrain;
   } else {
     return;
@@ -469,7 +492,7 @@ void AnalyzeRuntime::Start() {
   const auto previous = snapshot_;
   const auto ticket = ticket_;
   // Independent grazing withdrawal discards its completion, so retain the settled path status.
-  if (work != Work::kGrazing) {
+  if (work != Work::kGrazing && work != Work::kLampOutline) {
     status_ =
         work == Work::kBandSum ? "Computing path density (BandSum); arcs are available" : "Computing literal-path data";
   }
@@ -515,6 +538,8 @@ void AnalyzeRuntime::Poll() {
           }
           model_.Adopt(std::move(curves));
           RestoreSelection(model_, cursor);  // Boundary arrival never chooses a piece for the user.
+        } else if (result->work == Work::kLampOutline) {
+          snapshot_->lamp = std::move(result->snapshot->lamp);
         } else if (result->work == Work::kGrazing) {
           snapshot_->grazing = std::move(result->snapshot->grazing);
         } else if (result->work == Work::kBandSum) {
@@ -571,6 +596,11 @@ void AnalyzeRuntime::Poll() {
         curves.boundaries_attempted = true;
         model_.Adopt(std::move(curves));
         RestoreSelection(model_, result_cursor);
+      } else if (active_work_ == Work::kLampOutline) {
+        snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
+        auto failed = std::make_shared<presenter::LampOverlay>();
+        failed->incomplete = true;
+        snapshot_->lamp = std::move(failed);
       } else if (active_work_ == Work::kGrazing) {
         snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
         auto failed = std::make_shared<presenter::GrazingOverlay>();
@@ -613,7 +643,7 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
   const bool standalone_after_trace = work == Work::kTrace && requested_selection.sky && !requested_selection.arc;
   auto next = std::make_shared<InspectorSnapshot>(*previous);
   LUMICE_AnalyzeManifold manifold{};
-  out.error = model.Manifold(manifold);
+  out.error = input.lamp ? presenter::InspectorLampManifold(input, model, manifold) : model.Manifold(manifold);
   const auto stopped = [&] { return presenter::QueryTicket::ShouldStop(ticket.get()) != 0; };
   out.member_faces = ActiveFaces(input, model, *next);
   if (work == Work::kSphere || work == Work::kTerrain) {
@@ -650,6 +680,16 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     }
     const auto mesh_shape = MeshShape(input.shape);
     LUMICE_GetCrystalMesh(&mesh_shape, 0, &next->mesh);
+  }
+  if (input.lamp) {
+    if (work == Work::kLampOutline) {
+      next->lamp = std::make_shared<presenter::LampOverlay>(
+          presenter::QueryInspectorLamp(input, manifold, model.Curves(), ticket.get()));
+    }
+    model.ClearSelection();
+    out.model = std::move(model);
+    out.snapshot = std::move(next);
+    return out;
   }
   if (work == Work::kBoundaries) {
     auto curves = model.Curves();
@@ -1043,6 +1083,10 @@ void AnalyzeRuntime::ResetPointDerivedSnapshot() {
 
 void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
   using Kind = InspectorEdit::Kind;
+  if (input_.lamp && edit.kind != Kind::kLampOutline && edit.kind != Kind::kEyeAdjacent && edit.kind != Kind::kCancel &&
+      edit.kind != Kind::kRetry) {
+    return;  // Lamp outlines and eye-adjacent references never acquire a Sun cursor or query.
+  }
   if (edit.kind == Kind::kMember || edit.kind == Kind::kSkeleton || edit.kind == Kind::kFollow ||
       edit.kind == Kind::kSkyPoint || edit.kind == Kind::kProfile || edit.kind == Kind::kFiber ||
       edit.kind == Kind::kRetry || edit.kind == Kind::kArcNode) {
@@ -1365,6 +1409,14 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
       }
       break;
     }
+    case Kind::kLampOutline:
+      display_.lamp_outline = edit.enabled;
+      WithdrawGrazing();
+      Start();
+      break;
+    case Kind::kEyeAdjacent:
+      display_.eye_adjacent = edit.enabled && presenter::InspectorEyeAdjacentAvailable(input_);
+      break;
     case Kind::kBlur:
       display_.blur = edit.enabled;
       break;

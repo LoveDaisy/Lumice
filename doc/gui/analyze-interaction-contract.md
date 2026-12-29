@@ -14,12 +14,16 @@ Lamp admits independent CPU discovery over the first scattering layer. The host 
 an immutable submitted scene/document/request and run identity; the presenter retains
 same-frame literal words alongside physical P/B/D rows. Lamp selection gives nominal
 intrinsic crystal readouts, search, CSV and applicable Exclude. Scene/ROI/symmetry changes
-withdraw that selection. The preview and Inspector rules below apply to Sun: every Lamp
-Inspector/sky-pick entry is refused using both live and captured source identity, including
-a frozen Lamp result after switching to Sun. The Render picture is retained; no Lamp
-selected-path resampling, Sun/near-eye overlay or finite Outline is implied. See
-[Lamp discovery](../user-manual/06-raypath-analysis.md#lamp-discovery) for direct-signal
-coverage and uncertainty limits.
+withdraw that selection. Lamp selection also activates a read-only **Lamp Outline** sky overlay (default on)
+for supported 1/2-DOF single-crystal paths. It clips existing sampled curves to frozen
+layer/range, reports metric observer-distance endpoint values on hover, and leaves ROI and
+camera input owners intact. **Eye-adjacent Arcs** is a separate default-off reference
+requiring z = 0 inside the frozen layer. The legend explains the ideal omnidirectional
+point source, ignored radius/orientation broadening, and ignored beam cone when enabled.
+The Inspector rules below apply to Sun: Lamp refuses Fiber/Profile/Blur/u-Sphere and
+selected-path brightness/resampling, including after switching the editor back to Sun.
+See [Lamp discovery](../user-manual/06-raypath-analysis.md#lamp-discovery) for coverage
+and approximation limits.
 
 - The scene crystal list shares the Render document model; it is not a second
   editable scene. Scene changes and Exclude write through the document owner.

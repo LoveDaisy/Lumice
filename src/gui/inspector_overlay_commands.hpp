@@ -16,6 +16,8 @@ struct Definition {
   bool InspectorDisplay::*value;
 };
 inline constexpr Definition kDefinitions[]{
+  { InspectorEdit::Kind::kLampOutline, "lamp_outline", "Lamp Outline", &InspectorDisplay::lamp_outline },
+  { InspectorEdit::Kind::kEyeAdjacent, "eye_adjacent", "Eye-adjacent Arcs", &InspectorDisplay::eye_adjacent },
   { InspectorEdit::Kind::kBlur, "blur", "Blur Band", &InspectorDisplay::blur },
   { InspectorEdit::Kind::kChromatic, "dispersion", "Dispersion", &InspectorDisplay::chromatic },
   { InspectorEdit::Kind::kTirMarkers, "tir_markers", "TIR Markers", &InspectorDisplay::tir_markers },
@@ -62,6 +64,20 @@ inline std::array<components::Command, 2> Grazing(const InspectorDisplay& displa
       "No ray, flux or Profile; a sampled search can miss components. See Diagnostics for coverage.";
   return { Describe(InspectorEdit::Kind::kEntryGrazing, display, model, notice, available, reason),
            Describe(InspectorEdit::Kind::kExitGrazing, display, model, notice, available, reason) };
+}
+
+inline std::array<components::Command, 2> Lamp(const InspectorDisplay& display,
+                                               const presenter::AnalyzeViewModel& model,
+                                               const presenter::InspectorInput& input, bool active = true,
+                                               const char* reason = nullptr) {
+  const char* outline_reason = active ? presenter::InspectorLampUnavailable(input, model) : reason;
+  const bool eye = active && presenter::InspectorEyeAdjacentAvailable(input);
+  return { Describe(InspectorEdit::Kind::kLampOutline, display, model, presenter::InspectorLampNotice(input),
+                    active && !outline_reason, outline_reason),
+           Describe(InspectorEdit::Kind::kEyeAdjacent, display, model,
+                    "Read-only b -> 0 reference arcs for crystals at the eye; no Fiber, Profile or brightness.", eye,
+                    active ? "The frozen crystal layer does not contain the observer (z = 0); no eye-adjacent limit." :
+                             reason) };
 }
 
 // Resolve only an action actually offered by this surface. Unknown, absent and disabled

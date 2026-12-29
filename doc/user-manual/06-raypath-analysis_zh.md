@@ -9,8 +9,21 @@ Analyze 分开回答两个问题：**这个场景或天空区域的光由哪些�
 
 Lamp 支持 **Run → Analyze → Run Analyze**、**Whole sky** 和 **Point** 视锥、选行、
 搜索、物理 **P/B/D** 归并、CSV 与适用的 **Exclude**。保留 Render 画面；只有明确选行或
-搜索操作才会选择路径。单击、双击 Lamp 行均不启动天空预览、独立重采样或 Path Inspector。
-本阶段没有 Sun Arc/Fiber/Profile/Blur/Sky Map、贴眼覆盖层或有限距离 Outline。
+搜索操作才选中行。选择单晶体 Lamp 路径后，天空画布默认显示 **Lamp Outline**，
+支持 Plate、Column、Parry、Lowitz、固定倾角自转等 1/2 自由度参考族。悬停线段可读其冰晶到观察者的
+线段端点距离（**米**）。覆盖层只读，不劫持相机拖动、缩放、Point 标记拖动或 Alt/Option 选区；
+普通点击不选择解析节点或查询 Fiber。双击不会打开 Inspector；Fiber、Profile、Blur、
+u-Sphere 和 Path Density 仅适用于 Sun。
+
+**Lamp Outline 近似**：理想全向点光源，忽略灯的有限半径、取向展宽和光束锥；启用 beam 时
+画布会明确提示未按光束裁切。使用冻结灯的方向/距离与标称晶体（n = 1.31），对 Fold、
+孔径、内部 TIR、入/出射掠射和 Corner 曲线按冻结晶层 `[z_min, z_max]` 和观察者中心射程裁剪。
+不会额外绘制晶层平面或射程球面的截边。有限采样不证明完备；超过灯距 1000 倍的距离和
+非孤立放置连续族会被省略。Random 3 自由度、单面路径及接近天顶/天底的灯不可用。
+
+**Layers → Eye-adjacent Arcs** 为独立、默认关闭的 b → 0 贴眼参考弧，仅在冻结晶层包含
+观察者（`z = 0`，包含边界）时可用。参考弧仍只读，不给出 Lamp 亮度或距离剖面；
+轮廓是几何支持信息，不是光强、宽谱或消光测量。
 
 分析冻结完整提交场景：光源与光谱、晶体、条目比例与过滤器、光束、球灯半径、射程、晶层边界、
 眼高参考、消光，以及 ROI 和运行身份。编辑不会重新解释旧行；改场景后先 Run，再 Run Analyze。
@@ -52,7 +65,7 @@ Sun 的 **Entry Grazing** 与 **Exit Grazing** 在 **Layers** 和 Inspector **Ov
 Q² 参考流形（Column 或 Lowitz）。绿色实线表示入射极限，橙色点划线表示出射极限，独立于
 Arc Curves。这些只读光学极限**忽略有限孔径**，允许部分反射，不提供有效光线、通量或 Profile，
 不拦截普通弧/天空拾取、Point 标记拖动及 Alt/Option 放置 ROI。平行 slab 的两种极限重合，只在
-Entry 下报告。不支持的上下文显示禁用原因，Lamp 保留仅发现边界。计算按需启动；两个开关都撤回或
+Entry 下报告。不支持的上下文显示禁用原因，Lamp 使用独立的 Lamp Outline 图层。计算按需启动；两个开关都撤回或
 最后一个显示宿主关闭时取消，旧路径/骨架/代次的完成结果被拒收。图例区分 pending、incomplete、
 none sampled 等状态，Diagnostics 保留逐成员有限采样覆盖；没有采样线段不等于极限不存在。
 隐藏图层保留 Inspector 选择与已有曲线图。

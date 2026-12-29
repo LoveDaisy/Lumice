@@ -37,6 +37,17 @@ struct FiberFocus {
 // Missing integrals rank below available ones; ties retain member/component/native order.
 FiberFocus RankFiberContributions(const PointPayload& point);
 
+// The lamp that lights the scene. Lengths share one unit; heights are measured from the eye.
+struct InspectorLamp {
+  bool beam_enabled = false;
+  double distance = 0;
+  double range = std::numeric_limits<double>::infinity();  // no crystals farther from the eye
+  double low = -std::numeric_limits<double>::infinity(), high = std::numeric_limits<double>::infinity();
+  friend bool operator==(const InspectorLamp& a, const InspectorLamp& b) {
+    return a.distance == b.distance && a.range == b.range && a.low == b.low && a.high == b.high &&
+           a.beam_enabled == b.beam_enabled;
+  }
+};
 struct InspectorInput {
   LUMICE_AnalyzeCrystal shape{};
   LUMICE_AnalyzeAxisLaw law{};
@@ -44,7 +55,8 @@ struct InspectorInput {
   int symmetry = 0;
   std::vector<int> faces;
   double refractive_index = 1.31;
-  std::array<double, 3> sun{};
+  std::array<double, 3> sun{};  // Toward the frozen source, including Lamp.
+  std::optional<InspectorLamp> lamp;
   // Explicit n values, in caller order. All enter Profile; first/last are the
   // red/blue pair for the local chromatic corrector. Empty means main optics only.
   std::vector<double> wavelength_indices;
@@ -65,6 +77,35 @@ void QueryInspectorBoundaries(const InspectorInput& input, const LUMICE_AnalyzeM
                               QueryTicket* ticket = nullptr);
 const char* BoundaryStatusName(int status);
 const char* BoundaryEndName(int end);
+
+// Where the light of the path ends in the sky, for the crystals the scene has: lines are cut where
+// they leave its layer or range. The edges such a cut makes itself are not among them.
+struct LampLine {
+  int kind, member, step, face;
+  std::vector<std::array<double, 3>> sky;
+  std::vector<double> distance;  // eye to crystal, in the unit of InspectorLamp
+};
+struct LampReport {
+  int member = 0;
+  LUMICE_ErrorCode error = LUMICE_OK;
+  LUMICE_AnalyzeLampOutline info{};
+};
+struct LampOverlay {
+  std::vector<LampLine> lines;
+  std::vector<LampReport> reports;
+  bool incomplete = false;
+};
+LampOverlay QueryInspectorLamp(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold,
+                               const CurveSet& curves, QueryTicket* ticket = nullptr);
+
+// Clips sampled outline segments in metric position space; never adds cap curves.
+void AppendClippedLampLine(const LUMICE_AnalyzeLampLine& line, int member, const InspectorLamp& lamp,
+                           std::vector<LampLine>& lines);
+LUMICE_ErrorCode InspectorLampManifold(const InspectorInput& input, const AnalyzeViewModel& model,
+                                       LUMICE_AnalyzeManifold& manifold);
+const char* InspectorLampUnavailable(const InspectorInput& input, const AnalyzeViewModel& model);
+bool InspectorEyeAdjacentAvailable(const InspectorInput& input);
+const char* InspectorLampNotice(const InspectorInput& input);
 
 struct ChromaticData {
   int internal_index = -1;  // -1 position; >=1 internal TIR onset, never merged
