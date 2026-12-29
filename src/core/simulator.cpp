@@ -910,7 +910,8 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
   // fate is decided (CollectData), and the next layer's entry resets it before
   // anything else could.
   const auto kNoPaths = RayBuffer::RecorderColumn::kNone;
-  init_data[1].Reset(ray_num * config.max_hits_, chain_ids_on, kNoPaths);
+  // Single-ray EmplaceBack reserves one slot beyond the maximum exit count.
+  init_data[1].Reset(ray_num * config.max_hits_ + 1, chain_ids_on, kNoPaths);
 
   std::vector<Crystal> all_crystals;
   all_crystals.reserve(16);

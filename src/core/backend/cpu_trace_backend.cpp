@@ -332,7 +332,8 @@ LayerHandlePtr CpuTraceBackend::TraceLayer(const RootRaySource& roots) {
   // carries rays to the next layer, whose entry resets the path, so it stores
   // no face-sequence column.
   RayBuffer cont_collect;
-  cont_collect.Reset(total_ray_num * spec_.scene->max_hits_, /*chain_id_enabled=*/false,
+  // Single-ray EmplaceBack reserves one slot beyond the maximum exit count.
+  cont_collect.Reset(total_ray_num * spec_.scene->max_hits_ + 1, /*chain_id_enabled=*/false,
                      RayBuffer::RecorderColumn::kNone);
 
   std::vector<ExitRayRecord> outgoing_records;

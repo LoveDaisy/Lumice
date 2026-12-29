@@ -21,6 +21,7 @@
 #include "config/light_config.hpp"
 #include "config/proj_config.hpp"
 #include "config/sim_data.hpp"
+#include "core/backend/cpu_trace_backend.hpp"
 #include "core/crystal.hpp"
 #include "core/filter_spec.hpp"
 #include "core/geo3d.hpp"
@@ -28,6 +29,7 @@
 #include "core/optics.hpp"
 #include "core/ray_allocation.hpp"
 #include "core/raypath.hpp"
+#include "core/scatter_accum.hpp"
 #include "core/shared/lat_path_selection.hpp"
 #include "core/simulator.hpp"
 #include "core/trace_ops.hpp"
@@ -3885,6 +3887,111 @@ void ExpectSameSunBatch(const SimData& a, const SimData& b) {
   EXPECT_EQ(a.stochastic_orientation_sample_count_, b.stochastic_orientation_sample_count_);
   EXPECT_EQ(a.deterministic_crystal_count_, b.deterministic_crystal_count_);
   EXPECT_EQ(a.deterministic_orientation_count_, b.deterministic_orientation_count_);
+}
+
+// At one hit every root has exactly one eligible exit: its external reflection.
+// Layer zero continues all of them and layer one emits all of them.
+SceneConfig MakeOneHitContinuationScene() {
+  auto scene = MakeTwoEntryScene(SceneConfig::RayAllocationMode::kProportional, 1.0f);
+  scene.max_hits_ = 1;
+  scene.ms_[0].setting_.resize(1);
+  auto& axis = scene.ms_[0].setting_[0].crystal_.axis_;
+  axis.azimuth_dist = { DistributionType::kUniform, 0.0f, 360.0f };
+  axis.roll_dist = axis.azimuth_dist;
+  scene.ms_.push_back(scene.ms_.front());
+  scene.ms_[1].prob_ = 0.0f;
+  return scene;
+}
+
+TEST(OrderedSun, OneHitContinuationKeepsEveryRootOnFreshAndReusedWorkspaces) {
+  const auto scene = MakeOneHitContinuationScene();
+  RenderConfig render;
+  render.lens_ = { LensParam::kRectangular, 0.0f };
+  render.resolution_[0] = 32;
+  render.resolution_[1] = 16;
+  render.visible_ = RenderConfig::kFull;
+  for (bool observe : { true, false }) {
+    SCOPED_TRACE(observe);
+    // The observer forces batch tracing; the unobserved pool uses ordered Sun
+    // on macOS ARM64 and batch tracing on the other CPU platforms.
+    for (const auto& schedule :
+         std::vector<std::vector<size_t>>{ { 1 }, { 2 }, { 32 }, { 256 }, { 1, 2, 32, 256, 32, 2, 1 } }) {
+      const auto run = RunLegacy(scene, 0, schedule.size(), 17, nullptr, observe, false, schedule);
+      if (run.batches.size() != schedule.size()) {
+        ADD_FAILURE() << "Expected " << schedule.size() << " batches, got " << run.batches.size();
+        continue;
+      }
+      size_t roots = 0;
+      for (size_t i = 0; i < schedule.size(); ++i) {
+        SCOPED_TRACE(i);
+        const auto n = schedule[i];
+        const auto& batch = run.batches[i];
+        roots += n;
+        EXPECT_EQ(batch.root_ray_count_, n);
+        EXPECT_EQ(batch.stochastic_orientation_sample_count_, 2 * n);
+        EXPECT_EQ(batch.outgoing_w_.size(), n);
+        EXPECT_EQ(batch.outgoing_d_.size(), 3 * n);
+        for (float weight : batch.outgoing_w_) {
+          EXPECT_GT(weight, 0.0f);
+        }
+        std::vector<float> xyz(32 * 16 * 3);
+        ScatterOutgoingToXyz(batch.outgoing_d_.data(), batch.outgoing_w_.data(), batch.outgoing_w_.size(), render,
+                             MakeCameraRotation(render), batch.curr_wl_, xyz.data());
+        EXPECT_GT(std::accumulate(xyz.begin(), xyz.end(), 0.0f), 0.0f);
+      }
+      if (DefaultPoolSchedule(false, observe, false, false) == HitSchedule::kOrderedSun) {
+        EXPECT_EQ(run.ordered_roots, 2 * roots);
+      } else {
+        EXPECT_EQ(run.ordered_roots, 0u);
+      }
+    }
+  }
+}
+
+TEST(OrderedSun, CpuBackendOneHitContinuationKeepsEveryRootAcrossSessions) {
+  const auto scene = MakeOneHitContinuationScene();
+  RenderConfig render;
+  render.lens_ = { LensParam::kRectangular, 0.0f };
+  render.resolution_[0] = 32;
+  render.resolution_[1] = 16;
+  render.visible_ = RenderConfig::kFull;
+  SessionSpec spec;
+  spec.scene = &scene;
+  spec.renders = { &render };
+  spec.wl = { 550.0f, 1.0f };
+  spec.seed = 17;
+  const auto check = [&](CpuTraceBackend& cpu, size_t n) {
+    SCOPED_TRACE(n);
+    cpu.BeginSession(spec);
+    HostRayBatch host;
+    host.count = n;
+    auto layer = cpu.TraceLayer(RootRaySource::FromHost(host));
+    EXPECT_EQ(layer->ContinuationCount(), n);
+    const auto continuation = cpu.Recombine(std::move(layer), RecombineSpec{});
+    EXPECT_EQ(continuation.device.count, n);
+    layer = cpu.TraceLayer(continuation);
+    EXPECT_EQ(layer->ContinuationCount(), 0u);
+    EXPECT_EQ(cpu.GetLastBatchStochasticOrientationSampleCount(), 2 * n);
+    std::vector<ExitRayRecord> records;
+    EXPECT_EQ(cpu.ReadbackExitRays(records), n);
+    for (const auto& record : records) {
+      EXPECT_EQ(record.ms_layer_idx, 1u);
+      EXPECT_GT(record.weight, 0.0f);
+    }
+    std::vector<float> xyz(32 * 16 * 3);
+    XyzImageData image{ xyz.data(), 32, 16 };
+    cpu.ReadbackImage(image);
+    EXPECT_GT(std::accumulate(xyz.begin(), xyz.end(), 0.0f), 0.0f);
+    cpu.EndSession();
+  };
+  for (size_t n : { 1u, 2u, 32u, 256u }) {
+    CpuTraceBackend fresh;
+    check(fresh, n);
+  }
+  CpuTraceBackend reused;
+  for (size_t n : { 1u, 2u, 32u, 256u, 32u, 2u, 1u }) {
+    check(reused, n);
+  }
 }
 
 TEST(OrderedSun, UnobservedPoolPreservesLayerReplayWithoutAnalysis) {
