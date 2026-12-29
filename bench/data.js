@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798565951214,
+  "lastUpdate": 1798565953885,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "bd0d2c453e509e1929aec754655cc075ecef2ad2",
-          "message": "Merge pull request #832 from LoveDaisy/goal/accelerate-filtered-lamps-on-native-cuda\n\nSample filtered lamp paths directly on native CUDA",
-          "timestamp": "2026-12-21T03:02:31+08:00",
-          "tree_id": "2f17dfe2c26aef49fe70ddb8f0371293367aa8e9",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/bd0d2c453e509e1929aec754655cc075ecef2ad2"
-        },
-        "date": 1797793535903,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 78.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.7,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.5,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "a7aa0f4160973afdc818df4e1f64825c1badf67f",
           "message": "Merge pull request #833 from LoveDaisy/goal/accelerate-filtered-lamps-on-cpu\n\nSample filtered prism lamp paths directly on CPU",
           "timestamp": "2026-12-21T04:17:19+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6f6912c78b317a462daa85aaa583a88f98382313",
+          "message": "Merge pull request #934 from LoveDaisy/goal/run-globe-far-side-parity-in-process-to-avoid-co\n\nRun globe far-side parity in-process to avoid cold Metal CLI startup",
+          "timestamp": "2026-12-30T01:36:11+08:00",
+          "tree_id": "89c0abe71ad556fbf3083bcd9971ff7daa059ed2",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/6f6912c78b317a462daa85aaa583a88f98382313"
+        },
+        "date": 1798565953160,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 95.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.8,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.3,
             "unit": "%"
           }
         ]
