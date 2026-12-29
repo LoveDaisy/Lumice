@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798563881015,
+  "lastUpdate": 1798563884233,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -13987,6 +13987,38 @@ window.BENCHMARK_DATA = {
             "name": "Windows MSVC x86_64",
             "value": 93.1,
             "unit": "%"
+          }
+        ]
+      }
+    ],
+    "Metal GPU Throughput": [
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2f55a652c4a112e2192945f1d559060b8e8475a6",
+          "message": "Merge pull request #933 from LoveDaisy/goal/move-metal-throughput-tracking-to-bench-ipo-gh-p\n\nMove Metal throughput tracking to bench-ipo gh-pages and retire CI Phase 2",
+          "timestamp": "2026-12-30T01:00:44+08:00",
+          "tree_id": "60b7d1018c658c1b3de57882431cf87a320b5086",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/2f55a652c4a112e2192945f1d559060b8e8475a6"
+        },
+        "date": 1798563883280,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 8016139,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
           }
         ]
       }
