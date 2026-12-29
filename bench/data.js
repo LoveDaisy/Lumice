@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798542628258,
+  "lastUpdate": 1798542631376,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "d3100c182c711b94a59e623db9611ac5219ab854",
-          "message": "Merge pull request #822 from LoveDaisy/goal/restore-windows-cpu-startup-without-dynamic-cuda\n\nRestore Windows CPU startup without dynamic CUDA runtime",
-          "timestamp": "2026-12-19T22:02:15+08:00",
-          "tree_id": "7e970191c8aff60070479f3bc052a663f4dae9fc",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/d3100c182c711b94a59e623db9611ac5219ab854"
-        },
-        "date": 1797689119401,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 96.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 92.6,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "ba415862133e7c1bba211d52a98b8b5ee7c0e291",
           "message": "Merge pull request #824 from LoveDaisy/goal/fix-zenith-lut-tail-stripes-and-polar-sampling-h\n\nFix zenith LUT tail stripes and polar sampling holes",
           "timestamp": "2026-12-20T00:25:19+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.4,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "70909881772e50d85294089a7ddf7e9a418684a2",
+          "message": "Merge pull request #924 from LoveDaisy/goal/fix-off-by-one-continuation-drop-in-dual-layer-m\n\nFix off-by-one continuation drop in dual-layer max_hits=1 Sun",
+          "timestamp": "2026-12-29T19:07:12+08:00",
+          "tree_id": "497b2d757929eb1999671da24d8fad61e1e092ff",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/70909881772e50d85294089a7ddf7e9a418684a2"
+        },
+        "date": 1798542630619,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 70.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.5,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95.2,
             "unit": "%"
           }
         ]
