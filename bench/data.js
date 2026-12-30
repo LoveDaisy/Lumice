@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798594137982,
+  "lastUpdate": 1798594140431,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "a7aa0f4160973afdc818df4e1f64825c1badf67f",
-          "message": "Merge pull request #833 from LoveDaisy/goal/accelerate-filtered-lamps-on-cpu\n\nSample filtered prism lamp paths directly on CPU",
-          "timestamp": "2026-12-21T04:17:19+08:00",
-          "tree_id": "02afc7066842223dc5f477f07c0a27ae0bfbae76",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/a7aa0f4160973afdc818df4e1f64825c1badf67f"
-        },
-        "date": 1797798110579,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 88.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.8,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "b21daedb18063f84420378b39e1c8ca6150434b4",
           "message": "Merge pull request #834 from LoveDaisy/goal/upgrade-overlay-circle-editing-and-line-style-de\n\nUpgrade overlay circle editing and line style defaults",
           "timestamp": "2026-12-21T04:54:19+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.3,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0db913308b4353ac23d09701d9061ab6807fb51a",
+          "message": "Merge pull request #939 from LoveDaisy/goal/fix-gui-analyze-doc-facts-and-deduplicate-analyz\n\nFix GUI/Analyze doc facts and deduplicate Analyze prose (EN/ZH)",
+          "timestamp": "2026-12-30T09:24:59+08:00",
+          "tree_id": "0fc5ed63c51564f0e68fd5f2d32ec2ecd0fa36c1",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/0db913308b4353ac23d09701d9061ab6807fb51a"
+        },
+        "date": 1798594139722,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 85.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.5,
             "unit": "%"
           }
         ]
