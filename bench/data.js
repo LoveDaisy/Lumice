@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798623112406,
+  "lastUpdate": 1798623115272,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "01f366b42f64b2eb3949e79216036d2e1d9b5b6b",
-          "message": "Merge pull request #843 from LoveDaisy/goal/cut-release-5-2-0\n\nchore(release): cut 5.2.0",
-          "timestamp": "2026-12-21T20:33:51+08:00",
-          "tree_id": "9e9bcdb5fae977525072cd0041fc1eef9cb6d8f1",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/01f366b42f64b2eb3949e79216036d2e1d9b5b6b"
-        },
-        "date": 1797856625124,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 90.5,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 96.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "bec99d26ad3dcc1f415e7840dfdf0cb3885a40d8",
           "message": "Merge pull request #844 from LoveDaisy/goal/improve-unfiltered-cuda-lamp-quality-through-wav\n\nImprove unfiltered CUDA lamp quality through wavelength sampling",
           "timestamp": "2026-12-22T10:06:54+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.2,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1883014152dc800ddd2fa8495157e52af2c2d4f7",
+          "message": "Merge pull request #949 from LoveDaisy/goal/wire-selected-lamp-mc-sky-preview-into-analyze\n\nWire selected Lamp MC sky preview into Analyze",
+          "timestamp": "2026-12-30T17:27:40+08:00",
+          "tree_id": "f727b190ea992f1e8c7442d27dc956d0ef5173f6",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/1883014152dc800ddd2fa8495157e52af2c2d4f7"
+        },
+        "date": 1798623114578,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 94.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.8,
             "unit": "%"
           }
         ]
