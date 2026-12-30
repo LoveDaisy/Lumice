@@ -209,8 +209,6 @@ add_executable(unit_correctness_test
   # workspace composition tests cover the presenter-to-document handoff.
   "${PROJ_TEST_DIR}/unit-correctness/util/test_sky_direction.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/util/test_raypath_analysis_display.cpp"
-  # Framework-free document values are also used by the non-GUI snapshot tests.
-  "${PROJ_SRC_DIR}/presenter/scene_document.cpp"
   # gui/
   "${PROJ_TEST_DIR}/unit-correctness/gui/test_axis_presets.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/gui/test_filter_sop_grammar.cpp"
@@ -320,21 +318,11 @@ target_include_directories(unit_correctness_test
   PRIVATE ${PROJ_TEST_DIR})
 target_compile_definitions(unit_correctness_test PRIVATE
   LUMICE_DIAGNOSTIC_FIXTURE_DIR="${PROJ_TEST_DIR}/fixtures/raypath-diagnostics")
-# The standalone presenter has no dependency on the GUI target; build it in this
-# native unit target on every platform, including BUILD_GUI=OFF configurations.
-# The live GUI will register the same source when its thin rendering layer adopts it.
-target_link_libraries(unit_correctness_test PRIVATE lumice_lamp_scene)
+include("${PROJ_TEST_DIR}/unit-correctness/presenter/CMakeLists.txt")
+target_link_libraries(unit_correctness_test PRIVATE lumice_presenter_obj)
+target_include_directories(unit_correctness_test PRIVATE "${stb_SOURCE_DIR}")
 target_sources(unit_correctness_test PRIVATE
-  "${PROJ_TEST_DIR}/unit-correctness/gui/test_lamp_scene.cpp"
-  "${PROJ_SRC_DIR}/presenter/analyze_viewmodel.cpp"
-  "${PROJ_SRC_DIR}/presenter/analyze_session.cpp"
-  "${PROJ_SRC_DIR}/presenter/analysis_list.cpp"
-  "${PROJ_SRC_DIR}/presenter/inspector_data.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/analytic/test_dp_critical.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/gui/test_presenter_analysis_list.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/gui/test_analyze_band_map.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/gui/test_analyze_session.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/gui/test_analyze_viewmodel.cpp")
+  "${PROJ_TEST_DIR}/unit-correctness/analytic/test_dp_critical.cpp")
 # The Analyze C API tests need its bridge objects as well as the analytic kernel.
 target_link_libraries(unit_correctness_test
   PRIVATE GTest::gtest ${CMAKE_THREAD_LIBS_INIT} lumice_obj lumice_foundation_obj lumice_analytic_kernel lumice_analyze_capi_obj)
@@ -514,12 +502,10 @@ set_tests_properties("LumiceGoldenAnalyticTest" PROPERTIES LABELS "golden-analyt
 # to link instead. The stubs are unreachable here in practice — this target never creates an
 # ImGui context, let alone renders a frame.
 if(BUILD_GUI)
-  include("${PROJ_TEST_DIR}/unit-correctness/gui/CMakeLists.txt")
   add_executable(gui_unit_test
     "${PROJ_TEST_DIR}/test_main.cpp"
     "${PROJ_SRC_DIR}/gui/imgui_te_stubs.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/gui_unit_test_env.cpp"
-    ${LUMICE_DOCUMENT_UNIT_TESTS}
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_entry_editor_presenter.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_inspector_overlay_commands.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_defaults_diff.cpp"
@@ -637,7 +623,7 @@ if(BUILD_GUI)
   #
   # gui_test does NOT need this exemption — it links plain `lumice` (see test/gui/CMakeLists.txt).
   target_link_libraries(gui_unit_test
-    PRIVATE GTest::gtest ${CMAKE_THREAD_LIBS_INIT} lumice_gui_obj lumice_obj lumice_foundation_obj
+    PRIVATE GTest::gtest ${CMAKE_THREAD_LIBS_INIT} lumice_gui_obj lumice_presenter_obj lumice_obj lumice_foundation_obj
             lumice_analytic_kernel lumice_analyze_capi_obj)
   set_target_properties(gui_unit_test PROPERTIES
     BUILD_RPATH "$<TARGET_FILE_DIR:GTest::gtest>")
@@ -734,7 +720,7 @@ if(BUILD_GUI)
   # symbols that liblumice.dylib's -fvisibility=hidden does not export.
   # The Analyze bridge and kernel objects provide the retained v2 query definitions.
   target_link_libraries(composition_correctness_test
-    PRIVATE GTest::gtest ${CMAKE_THREAD_LIBS_INIT} lumice_gui_obj lumice_obj lumice_foundation_obj
+    PRIVATE GTest::gtest ${CMAKE_THREAD_LIBS_INIT} lumice_gui_obj lumice_presenter_obj lumice_obj lumice_foundation_obj
             lumice_analytic_kernel lumice_analyze_capi_obj)
   set_target_properties(composition_correctness_test PROPERTIES
     BUILD_RPATH "$<TARGET_FILE_DIR:GTest::gtest>")

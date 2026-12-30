@@ -2,7 +2,7 @@
 #
 # test.sh — one entry point for the local test scopes.
 #
-#   quick : build + install + gui_unit_test + parallel gui_test correctness pool (+ opt-in Windows)
+#   quick : build + install + gui_unit_test + composition_correctness_test + parallel gui_test correctness pool (+ opt-in Windows)
 #   gui   : standalone parallel GUI correctness evidence, no build/install
 #   slow  : shared-lib freshness (all required libs) + slow e2e only, no GUI/CTest/fast-e2e
 #   full  : build + install + ctest + fast e2e + parallel GUI correctness + serial real-timing GUI
@@ -131,7 +131,7 @@ quick_run_layer() { # name command...; repeat the identical complete layer at mo
       return 0
     fi
     case "${name}" in
-      ctest|fast-e2e|gui-unit|gui-correctness)
+      ctest|fast-e2e|gui-unit|composition|gui-correctness)
         if [[ ${attempt} -eq 1 ]]; then
           printf 'quick: %s red (exit=%s); logs retained; retrying the complete layer once\n' "${name}" "${rc}"
           continue
@@ -356,7 +356,7 @@ usage() {
   echo "  ./scripts/test.sh pr [--skip-gui]"
   echo ""
   echo "SCOPES:"
-  echo "  quick:  build + install + gui_unit_test + parallel gui_test correctness pool (--fixed-dt)"
+  echo "  quick:  build + install + gui_unit_test + composition_correctness_test + parallel gui_test correctness pool (--fixed-dt)"
   echo "          + optional native Windows build/ctest leg, in parallel (quick only)"
   echo "  gui:    standalone parallel correctness pool; requires an already built gui_test"
   echo "  slow:   Release shared-build freshness check (liblumice, liblumice_testapi,"
@@ -732,7 +732,7 @@ build_static_tests() {
   # Lumice/GUI are the static install dependencies: e2e's loader prefers the
   # install tree, so compiling tests alone would leave a stale CLI there.
   if [[ ${SCOPE} == quick ]]; then
-    run_layer build cmake --build build/cmake_build/static --parallel --target Lumice LumiceGUI gui_unit_test gui_test \
+    run_layer build cmake --build build/cmake_build/static --parallel --target Lumice LumiceGUI gui_unit_test composition_correctness_test gui_test \
       || return $?
   else
     run_layer build cmake --build build/cmake_build/static --parallel --target \
@@ -1160,6 +1160,9 @@ fi
 if [[ ${SCOPE} == quick ]]; then
   if [[ ${QUICK_STOP} -eq 0 ]]; then
     run_layer gui-unit "build/${BUILD_TYPE}/static/bin/gui_unit_test" || QUICK_STOP=1
+  fi
+  if [[ ${QUICK_STOP} -eq 0 ]]; then
+    run_layer composition "build/${BUILD_TYPE}/static/bin/composition_correctness_test" || QUICK_STOP=1
   fi
   if [[ ${QUICK_STOP} -eq 0 ]]; then run_gui_layer gui-correctness fixed || QUICK_STOP=1; fi
 else

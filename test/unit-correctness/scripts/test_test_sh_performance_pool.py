@@ -78,6 +78,9 @@ Path("gui-command").write_text(json.dumps(sys.argv[1:]))
     gui_unit = tmp_path / "build/Release/static/bin/gui_unit_test"
     _write(gui_unit, "#!/bin/sh\nprintf 'headless executed\\n' > gui-unit-command\nexit 0\n")
     gui_unit.chmod(0o755)
+    composition = tmp_path / "build/Release/static/bin/composition_correctness_test"
+    _write(composition, "#!/bin/sh\nprintf 'composition executed\\n' > composition-command\nexit 0\n")
+    composition.chmod(0o755)
     _write(tmp_path / "load-mode", "idle")
     _write(bin_dir / "ps", "#!/bin/sh\n"
            'printf "probed\\n" >> ps-probed\n'
@@ -234,15 +237,20 @@ def test_busy_quick_and_gui_run_without_probing_or_waiting(tree, scope, load_axi
     assert gui_args[2].startswith("-perf_test,")
     assert gui_args[3:] == ["--no-user-config"]
     run, = (root / "build/quick-gate/runs").iterdir()
-    layers = ["build", "install", "gui-unit", "gui-correctness"] if scope == "quick" else ["gui-correctness"]
+    layers = ["build", "install", "gui-unit", "composition", "gui-correctness"] if scope == "quick" else ["gui-correctness"]
     if scope == "quick":
         build = json.loads((run / "build.attempt-1.command.json").read_text())["argv"]
         assert "gui_unit_test" in build
+        assert "composition_correctness_test" in build
+        assert (root / "composition-command").exists()
+        composition = json.loads((run / "composition.attempt-1.command.json").read_text())
+        assert composition["argv"] == ["build/Release/static/bin/composition_correctness_test"]
         assert (root / "gui-unit-command").exists()
         unit = json.loads((run / "gui-unit.attempt-1.command.json").read_text())
         assert unit["argv"] == ["build/Release/static/bin/gui_unit_test"]
     if scope == "gui":
         assert not (root / "gui-unit-command").exists()
+        assert not (root / "composition-command").exists()
         assert not (root / "build-commands").exists()
         assert not (run / "configure.attempt-1.command.json").exists()
         for layer in ("build", "install"):
@@ -413,10 +421,12 @@ def test_unreadable_testpaths_fails_before_any_layer(tree, setting):
 
 
 @pytest.mark.parametrize("recovers", [False, True])
-def test_quick_headless_unit_red_retries_and_controls_later_layers(tree, recovers):
+@pytest.mark.parametrize("layer,binary", [("gui-unit", "gui_unit_test"),
+                                          ("composition", "composition_correctness_test")])
+def test_quick_headless_unit_red_retries_and_controls_later_layers(tree, recovers, layer, binary):
     root, env = tree
     env.update(CI="", LUMICE_SKIP_GUI_TESTS="")
-    stub = root / "build/Release/static/bin/gui_unit_test"
+    stub = root / f"build/Release/static/bin/{binary}"
     _write(stub, python_script("""from pathlib import Path
 import sys
 counter = Path("unit-invocations")
@@ -429,6 +439,20 @@ counter.write_text(str(count))
     assert (root / "unit-invocations").read_text() == "2"
     assert (root / "gui-command").exists() == recovers
     run, = (root / "build/quick-gate/runs").iterdir()
-    attempts = [json.loads((run / f"gui-unit.attempt-{n}.command.json").read_text()) for n in (1, 2)]
+    attempts = [json.loads((run / f"{layer}.attempt-{n}.command.json").read_text()) for n in (1, 2)]
     assert attempts[0]["argv"] == attempts[1]["argv"]
     assert attempts[0]["rc"] == 9 and attempts[1]["rc"] == (0 if recovers else 9)
+
+
+@pytest.mark.parametrize("skip_env", ["LUMICE_SKIP_GUI_TESTS", "CI"])
+def test_quick_runs_both_headless_layers_when_frame_pool_is_skipped(tree, skip_env):
+    root, env = tree
+    env.update(CI="", LUMICE_SKIP_GUI_TESTS="")
+    env[skip_env] = "1"
+    result, _ = _run(tree, "quick")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (root / "gui-unit-command").exists()
+    assert (root / "composition-command").exists()
+    assert not (root / "gui-command").exists()
+    assert "[SKIP] gui-correctness" in result.stdout
+    assert "RESULT: PASS" in result.stdout

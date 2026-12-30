@@ -1,12 +1,13 @@
 #pragma once
 
+#include <cfloat>
 #include <string>
 
 #include "imgui_internal.h"
 
 namespace lumice::test {
 // Decode submitted font quads independently of the status-message builder; spaces emit no quad.
-inline std::string DrawnAscii(const ImDrawList& draw, ImRect rect) {
+inline std::string DrawnAscii(const ImDrawList& draw, ImRect rect = ImRect(-FLT_MAX, -FLT_MAX, FLT_MAX, FLT_MAX)) {
   std::string text;
   const auto* font = ImGui::GetFont();
   for (int i = 0; i + 3 < draw.VtxBuffer.Size; ++i) {

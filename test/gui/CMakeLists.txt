@@ -103,7 +103,7 @@ target_include_directories(gui_test PRIVATE
 # The one target that genuinely cannot do this is gui_unit_test — see the named exemption at its
 # link line in test/CMakeLists.txt. lumice_gui_obj declares no core dependency of its own; see
 # src/gui/CMakeLists.txt.
-target_link_libraries(gui_test PRIVATE lumice_gui_obj lumice)
+target_link_libraries(gui_test PRIVATE lumice_gui_obj lumice_presenter_obj lumice)
 
 target_compile_definitions(gui_test PRIVATE
     IMGUI_ENABLE_TEST_ENGINE
