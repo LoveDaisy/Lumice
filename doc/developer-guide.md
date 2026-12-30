@@ -8,7 +8,7 @@ This guide is the practical entry point for contributors. Architecture decisions
 
 Lumice is a C++17 CMake project built with Ninja. A normal development machine needs:
 
-- Apple Clang 14+, GCC 11+, or MSVC 2022;
+- GCC 13+, Clang 15+, Apple Clang 15+, or MSVC 2022;
 - CMake 3.14+;
 - Ninja 1.10+;
 - Python 3.9+ (used during every build to embed assets and by E2E tooling);
@@ -43,7 +43,7 @@ Paths:
 | Install tree | `build/cmake_install/<static|shared>/` |
 | Compiler output | `build/<BUILD_TYPE>/<static|shared>/{bin,lib}/` |
 | CLI | `build/cmake_install/static/Lumice` |
-| GUI | `build/cmake_install/static/LumiceGUI` after a `-g` build |
+| GUI | `build/cmake_install/static/LumiceGUI.app` on macOS (`open` to launch), `build/cmake_install/static/LumiceGUI` on Linux/Windows, after a `-g` build |
 
 For the complete current option text, run `./scripts/build.sh -h` rather than copying flags from this page into another specification.
 

@@ -28,17 +28,17 @@
 
 | 文件 | 镜头 / 视图 | 说明 |
 |------|-------------|------|
-| `img_01.jpg` | 等积双鱼眼，全天空 | 默认的"全天看光晕"视图 |
-| `img_02.jpg` | 线性镜头，较窄视场 | 接近"普通相机去畸变"的视图 |
-| `img_03.jpg` | 等距鱼眼 | 适合按角度量取光晕半径 |
-| `img_04.jpg` | 立体投影鱼眼 | 靠近地平线区域圆形保持得好 |
+| `img_01.jpg` | 线性镜头，`f: 14` | 1920 × 1080；仰角 20°、方位角 −10°；垂直镜头偏移 200 px |
+| `img_02.jpg` | 等面积双鱼眼，全天 | 2048 × 1024；双鱼眼忽略 `fov` |
+| `img_03.jpg` | 线性镜头，FOV 40° | 1920 × 1080；仰角 30°、方位角 −50°；带网格 |
+| `img_04.jpg` | 等面积鱼眼，FOV 120° | 1920 × 1080；仰角 30° |
 
 ![示例输出 1](../figs/example_img_01.jpg)
 ![示例输出 2](../figs/example_img_02.jpg)
 ![示例输出 3](../figs/example_img_03.jpg)
 ![示例输出 4](../figs/example_img_04.jpg)
 
-控制台还会打印一段 `Stats:` 总结（光线数、耗时、按波长累积等）。想要复现某次跑出的图，把这段保存下来即可。
+每轮保存还会打印一行 `Stats:`：`sim_rays`（已追踪光线数）、`crystals`（已采样的不同晶体几何数）、`orientations`（已采样取向数）、`backend`（实际追踪后端）与 `fell_back`（请求的后端是否发生回退）。该行没有耗时或逐波长总数。复现时应同时保留配置和命令。
 
 两条流是有意分开的：产品输出——这里的 `Saved:` / `Stats:`、`benchmark` 的 `[BENCHMARK]` JSON、`analyze` 的 CSV——走 **stdout**；所有诊断日志（`-v` 打开的和引擎自己的消息）走 **stderr**。所以 `Lumice -f config.json -o out 2>/dev/null` 只打印产品行；想把凭据和日志放进同一个文件，用 `> run.log 2>&1`。CLI 与 GUI 程序自己的日志行（`GUI_LOG_*`）都走 stderr——GUI 的 stdout 上没有产品输出要跟日志行抢占。
 
@@ -49,15 +49,17 @@
 ./build/cmake_install/static/Lumice -f config.json -d   # debug 级日志
 ```
 
-`-v` 大致是"按 batch 显示生成进度"；`-d` 额外输出 RNG seed、散射层调度等诊断信息。先用 `-v`，只在追 bug 时再上 `-d`。
+`-v` 选择 VERBOSE 级日志，普通 Sun 运行可能只多出一行启动确认。`-d` 选择 DEBUG 级，包含仿真器入口/出口及消费端的批次诊断，如 `ConsumeData: batch rays=... outgoing=...` 与 `0-exit batch`。排查没有出射光的批次时用 `-d`。
 
 显式的级别旗标会在启动时自报：紧跟版本行之后，`-v` 打一行 INFO（`Log level set to verbose`），`-d` 打 `Log level set to debug`。默认运行两行都没有——这行确认行本身就是旗标在其级别自身消息之外的可观测差异。
+
+Windows 发布包的加载器另支持 `--isa=baseline` 和 `--isa=x86-64-v3`，在引擎启动前消费，因此不出现在下方引擎帮助中。默认自动检测；若需强制基础引擎，可运行 `Lumice.exe --isa=baseline -f config.json`。仅在 CPU 与系统支持时强制 x86-64-v3。
 
 ## 4. 完整 flag 一览
 
 CLI 有三个子命令：`render`、`benchmark` 与 `analyze`。`render` 是默认值：`Lumice -f config.json` 与 `Lumice render -f config.json` 是同一条命令，所以上面所有示例跑的都是 render。每个子命令只接受自己的选项；`Lumice <子命令> -h` 打印该子命令的帮助页。
 
-`Lumice -h` 打印的完整列表（事实锚：`./build/cmake_install/static/Lumice -h`）：
+下方选项依据 `Lumice -h` 整理，界面名称与说明按本手册更新。当前构建的原始帮助以 `./build/cmake_install/static/Lumice <子命令> -h` 为准：
 
 ```text
 Usage: ./build/cmake_install/static/Lumice [render] -f <config_file> [options]
@@ -150,14 +152,14 @@ Examples:
   ./build/cmake_install/static/Lumice benchmark -f examples/bench_config.json --backend metal
 ```
 
-`Lumice analyze -h`——把 GUI「Raypath Analysis」窗口做的光路分析（结果怎么读见 [`06-raypath-analysis_zh.md`](06-raypath-analysis_zh.md)）搬到命令行，输出与该窗口「Export CSV」相同的 CSV：
+`Lumice analyze -h`——把 GUI 的 Analyze 工作区做的光路分析（结果怎么读见 [`06-raypath-analysis_zh.md`](06-raypath-analysis_zh.md)）搬到命令行，输出与该工作区「Export CSV」相同的 CSV：
 
 ```text
 Usage: ./build/cmake_install/static/Lumice analyze -f <config_file> [options]
 
 Trace the scene and list the raypath chains that delivered energy into a region
-of the sky, most energetic first, as CSV — the same file the GUI's Raypath
-Analysis window exports. The config is the scene; the question asked of it is
+of the sky, most energetic first, as CSV — the same file the GUI's Analyze
+workspace exports. The config is the scene; the question asked of it is
 given by the options below and never read from the config. The analysis always
 traces on the CPU (the chain record exists on that route only).
 
@@ -180,7 +182,8 @@ Options:
   --center <alt>,<az>
                      cone only (required): the cone's centre as the altitude and
                      azimuth, in degrees, of the sky point — azimuth measured as the
-                     sun's is, so the sun sits at --center <sun_altitude>,0.
+                     sun's is, so the sun sits at
+                     --center <sun_altitude>,<sun_azimuth>.
   --radius <deg>     cone only (required): the cone's angular radius in degrees.
   --symmetry <spec>  Merge chains that are the same path up to crystal symmetry when
                      listing: any combination of P, B, D (case-insensitive) or
@@ -201,14 +204,13 @@ Options:
                      workers is ~140 MB and the maximum is several GB; --workers
                      above the automatic count multiplies the first term.
   --seed <N>         Fix the simulation's random seed (a positive integer) so two
-                     runs of one question are the same run; this also sizes the pool
+                     runs of the same config are the same run; this also sizes the pool
                      to one worker (a seeded run is single-threaded by contract).
                      Default: random.
   --csv <path>       Write the CSV to this file instead of stdout.
-  --backend <name>   Trace backend: auto, cpu, metal, or cuda (default: auto).
-                     'auto' and 'cpu' both select the CPU route today; 'metal'
-                     falls back to CPU if unavailable. The LUMICE_TRACE_BACKEND
-                     env var, if set, still overrides this (debug/CI only).
+  --backend <name>   Accepted for shared command-line compatibility; analyze
+                     always forces the CPU route, regardless of this option or
+                     LUMICE_TRACE_BACKEND.
   --workers <N>      Number of CPU simulation worker threads (default: automatic —
                      one per physical core on Linux/macOS, one per logical core on
                      Windows, each capped at a measured per-platform ceiling; an

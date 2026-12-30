@@ -6,25 +6,30 @@ A grab bag of "things that surprise new users". Skim the headings and dive into 
 
 ## 1. Default config quick reference
 
-Lumice's JSON schema requires only a handful of fields; the rest fall back to defaults. The table below summarises the most-asked-about ones (full spec: [`../configuration.md`](../configuration.md)).
+The [configuration reference](../configuration.md) is the single authority for fields, required conditions and defaults. This runnable Sun skeleton needs all four top-level sections: `crystal`, `filter`, `scene` and `render`. Keep `"filter": []` even when no filters are used.
 
-| Field | Required? | Default | Notes |
-|-------|-----------|---------|-------|
-| `scene.ray_num` | yes | — | **Total** ray budget across every spectrum wavelength; can be `"infinite"` for an open-ended run |
-| `scene.max_hits` | yes | — | Maximum number of faces a ray may interact with (entry face included) before it is dropped |
-| `scene.light_source.type` | yes | — | Explicit `"sun"` or `"lamp"`; no parser default. Lamp-only geometry / medium fields: [finite-distance lamp](../configuration.md#finite-distance-lamp-type-lamp). |
-| `scene.light_source.altitude` | yes | — | Sun altitude above horizon (degrees) |
-| `scene.light_source.azimuth` | no | `0.0` | Sun azimuth (degrees) |
-| `scene.light_source.diameter` | no | `0` | Point source. Set `0.5` explicitly for the disc used by new GUI scenes at factory settings. |
-| `scene.light_source.spectrum` | yes | — | Either a CIE illuminant name (`"D65"`, …) or a `[{wavelength, weight}, …]` array |
-| `crystal[].axis` | no | `{zenith: 90, azimuth: 0, roll: 0}` | "Horizontal" (column) orientation |
-| `render[].lens.type` | no | `"linear"` | Other choices include the `fisheye_*` and `dual_fisheye_*` projections |
-| `render[].lens.fov` | no | `90.0` | Field of view covering the output's short edge (`min(width,height)`), in degrees — not diagonal; ignored for `rectangular` and `dual_*` lenses |
-| `render[].view.{azimuth,elevation,roll}` | no | `0.0` each | Camera direction relative to the world frame |
-| `render[].visible` | no | `"upper"` | Hemisphere mask: `"upper"`, `"lower"`, or `"full"` |
-| `render[].background` | no | `[0, 0, 0]` | RGB background |
+```json
+{
+  "crystal": [{ "id": 1, "type": "prism", "shape": { "height": 1.2 } }],
+  "filter": [],
+  "scene": {
+    "ray_num": 1000000,
+    "max_hits": 7,
+    "light_source": { "type": "sun", "altitude": 20, "spectrum": "D65" },
+    "scattering": [{ "prob": 0, "entries": [{ "crystal": 1 }] }]
+  },
+  "render": [{ "id": 1, "resolution": [800, 800] }]
+}
+```
 
-> All field names are exactly as accepted by the JSON parser. The C API mirrors a subset of these — see [`../c_api.md`](../interfaces/c_api.md).
+This skeleton omits `axis`, fixing the crystal at `zenith=0, azimuth=0, roll=0` rather than randomizing it. `max_hits` limits face interactions within each crystal (1–64). Lamp sources have different required geometry and medium fields; see [finite-distance lamp](../configuration.md#finite-distance-lamp-type-lamp).
+
+Two common differences between hand-written JSON and GUI factory defaults follow. Saved personal defaults can further override the GUI values.
+
+| Field | When omitted from JSON | New GUI document at factory settings |
+|-------|------------------------|--------------------------------------|
+| `scene.ray_allocation` | `"proportional"` | `"adaptive"` |
+| `scene.light_source.diameter` (Sun) | `0` (point source) | `0.5` (degrees) |
 
 ## 2. `ray_num` × wavelength semantics — what does "ray count" really mean?
 
@@ -48,7 +53,7 @@ inline std::size_t PerWavelengthRayNum(std::size_t total, std::size_t n_wl) {
 So both spectrum modes have the same cost profile — `ray_num` is the total either way:
 
 - **Discrete spectrum** (`spectrum: [{wavelength, weight}, ...]`): cost ≈ `ray_num` (the ceiling division spreads it evenly across the N bands; the actual simulated total is `⌈ray_num/N⌉ × N ≥ ray_num`, a small overshoot). The bundled `examples/config_example.json` sets `ray_num` to `4.5e8` (`450000000`) for its 9-band spectrum — ~5×10⁷ rays per band.
-- **Standard illuminant** (`spectrum: "D65"`, `"D50"`, …): cost ≈ `ray_num`. Each batch picks one wavelength uniformly from `[380, 780]` weighted by the SPD (`n_wl = 1`, so the division above is the identity).
+- **Standard illuminant** (`spectrum: "D65"`, `"D50"`, …): cost ≈ `ray_num`. Each physics batch samples a wavelength uniformly over `[380, 780)` nm, then applies the SPD as the ray's energy weight (`n_wl = 1`, so the division above is the identity).
 
 **Practical advice**:
 
@@ -62,11 +67,11 @@ The GUI wraps the same engine as the CLI but is **not a complete superset** of J
 
 | Feature | GUI | JSON / CLI | Notes |
 |---------|-----|------------|-------|
-| Multiple `render` entries | ❌ (only one preview) | ✅ | A JSON config can declare any number of `render: [...]` entries; CLI emits one image per entry. |
+| Multiple `render` entries | ❌ (only one preview) | ✅ | A JSON config can declare up to **4** `render: [...]` entries; CLI emits one image per entry. |
 | Multi-layer scattering (≥ 2 `scattering` entries) | ✅ | ✅ | The GUI's `+ Layer` control edits the same ordered layer model that JSON stores in `scene.scattering`. |
-| Finite-distance lamp | ✅ (Light Source → Lamp; Lamp Scene (3D) tool) | ✅ (`scene.light_source.type: "lamp"`) | **Current limits:** first scattering layer only; continuation probabilities ignored. GUI add/delete-layer and all Prob. controls are disabled; later layers are visible but read-only. Layers, links and probabilities remain stored for returning to Sun. Participating orientations need continuous azimuth; near overhead/underfoot, zenith and roll must also be continuous. Active-layer direction filters are unsupported; GUI import also refuses filters its editor cannot represent. Analyze / Path Inspector are unavailable for Lamp. A narrow downward beam can remove plate refraction (try Omni); an equal-height point lamp has known sampling degeneracy, so darkness need not mean zero physical light. Unfiltered direct-through light can dominate or leak into the image (use a raypath filter). See [GUI Scene](../gui/gui-guide.md#scene) and [lamp configuration](../configuration.md#finite-distance-lamp-type-lamp). |
+| Finite-distance lamp | ✅ (Light Source → Lamp; Lamp Scene (3D) tool) | ✅ (`scene.light_source.type: "lamp"`) | **Current limits:** first scattering layer only; continuation probabilities ignored. GUI add/delete-layer and all Prob. controls are disabled; later layers are visible but read-only. Layers, links and probabilities remain stored for returning to Sun. Participating orientations need continuous azimuth; near overhead/underfoot, zenith and roll must also be continuous. Active-layer direction filters are unsupported; GUI import also refuses filters its editor cannot represent. Lamp supports Analyze path discovery and the read-only **Lamp Outline** (since v5.2.3). **Path Inspector**, Fiber, Profile, Blur, u-Sphere and Path Density remain Sun-only; Lamp Outline is a geometric reference, not a brightness map. A narrow downward beam can remove plate refraction (try Omni); an equal-height point lamp has known sampling degeneracy, so darkness need not mean zero physical light. Unfiltered direct-through light can dominate or leak into the image (use a raypath filter). See [GUI Scene](../gui/gui-guide.md#scene) and [lamp configuration](../configuration.md#finite-distance-lamp-type-lamp). |
 | Lens projection switch | ✅ (Right Panel → View → Lens Type) | ✅ (`render[].lens.type`) | GUI re-projects on the fly; JSON sets it once per render entry. |
-| Overlay grid / circles / reference points | ✅ (live) | ✅ (`render[].grid`) | Both sides draw them. The GUI saves every overlay switch, colour and angle list into the `.lmc`, and **Save ▶ Config JSON...** writes them out as `render[].grid`; the CLI composites the same lines, circles, labels and markers onto its output image (since v4.18). See [`../configuration.md`](../configuration.md) "grid". |
+| Overlay grid / circles / reference points | ✅ (live) | ✅ (`render[].grid`) | Both sides draw overlays. The GUI saves overlay switches, colours and circle angle lists into `.lmc`; grid spacing adapts to the FOV. **Save ▶ Config JSON...** exports them as `render[].grid`, which the CLI draws (since v4.18). Opening JSON in the GUI **ignores `render[].grid`**, reports this and keeps the current overlay settings. See [`../configuration.md`](../configuration.md) "grid". |
 | Crystal preview style (Wireframe / Hidden Line / X-Ray / Shaded) | ✅ (Edit Entry → preview style selector) | ❌ | Pure GUI state; not part of the simulation. |
 | Save/load `.lmc` | ✅ | ❌ | `.lmc` is the GUI's binary project container (JSON document state plus an optional preview payload). Export **Config JSON** for the CLI. |
 
@@ -88,11 +93,11 @@ If you hit "I set X in the JSON and nothing happened", check this list first, th
 
 ## 6. "My halo looks faint / noisy / wrong" — checklist
 
-1. **Faint?** First distinguish brightness from noise. In the default `relative` EV mode, adding rays should stabilize the image rather than systematically brighten it; raise EV if the exposure is too low. In `absolute` mode an undersampled scene can genuinely accumulate too little landed energy, so raising `scene.ray_num` may change both visibility and convergence.
+1. **Faint?** First distinguish brightness from noise. In the default `relative` EV mode, adding rays should stabilize the image rather than systematically brighten it; raise EV if the exposure is too low. `absolute` mode also normalizes by emitted energy: more rays improve coverage and reduce noise, rather than systematically increasing mean brightness. Sparse samples can still make a faint feature hard to see in either mode.
 2. **Noisy?** Increase `scene.ray_num`, or narrow the wavelength band if the colour fringing dominates. If one halo's edge is rougher than the rest of the image (a faint halo next to bright ones), make sure `scene.ray_allocation` is `"adaptive"` — in the GUI that is Settings' `sim.ray_allocation`, default `adaptive`, switchable to `proportional`.
 3. **No halo at all?** Verify the camera points at the sun: set `render[].view.elevation` ≈ `scene.light_source.altitude` and `view.azimuth` ≈ `light_source.azimuth`.
 4. **Wrong shape?** Check `crystal[].axis` — random orientation gives circles; oriented plates give arcs and spots.
-5. **Still stuck?** Re-run with `-v` and inspect the per-batch logs for unexpected zero-hit batches.
+5. **Still stuck?** Re-run with `-d` and inspect batch diagnostics such as `ConsumeData: batch rays=... outgoing=...` or `0-exit batch`. `-v` selects VERBOSE; ordinary Sun runs may show only its startup confirmation beyond the default logs.
 
 ## 7. The interface is too small (or too large) — can I change the text size?
 

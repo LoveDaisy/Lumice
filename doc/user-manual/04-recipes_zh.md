@@ -13,13 +13,13 @@
 
 ## 配方 1 — 22° 光晕（最经典）
 
-最常见的光晕：太阳周围 22° 的明亮圆环，由光线穿过随机取向的六棱柱晶体的 60° 棱面折射而成。
+最常见的光晕：太阳周围内缘约在 22° 的明亮圆环，由光线穿过随机取向的六棱柱晶体的 60° 棱面折射而成。
 
 **预期输出**：以太阳为中心的连续圆环，内边缘最亮，向外渐暗。下方为 50M 光线下的参考渲染：
 
 ![22° 光晕参考渲染](../figs/sim05E_50M.jpg)
 
-**配置**（`recipes/22-halo.json`，inline）：
+**配置**（将下方 JSON 保存为 `22-halo.json`）：
 
 ```json
 {
@@ -60,12 +60,12 @@
 }
 ```
 
-三个欧拉角各自配 `uniform`（`mean=0, std=360`）让晶体取向在球面上各向同性。`src/core/random.cpp` 的 `AxisDistribution::IsFullSphereUniform` 识别该情形，`src/core/shared/lat_path_selection.hpp` 的 `lat_path::SelectLatPath` 再选择三后端共用的全球面路径。如果省略 `axis` 块，晶体会默认为单一固定取向，输出只会是弧线或亮斑，无法形成完整的 22° 圆环。单条 `scattering` 配 `prob: 0.0` 表示每条出射光线直接射出（单次散射 recipe）；多次散射写法见配方 3。
+三个朝向角各自配 `uniform`（`mean=0, std=360`）让晶体取向在球面上各向同性。`src/core/random.cpp` 的 `AxisDistribution::IsFullSphereUniform` 识别该情形，`src/core/shared/lat_path_selection.hpp` 的 `lat_path::SelectLatPath` 再选择三后端共用的全球面路径。如果省略 `axis` 块，晶体会默认为单一固定取向，输出只会是弧线或亮斑，无法形成完整的 22° 圆环。单条 `scattering` 配 `prob: 0.0` 表示每条出射光线直接射出（单次散射 recipe）；多次散射写法见配方 3。
 
 跑（输出目录不存在时自动创建）：
 
 ```bash
-./build/cmake_install/static/Lumice -f recipes/22-halo.json -o /tmp/out
+./build/cmake_install/static/Lumice -f 22-halo.json -o /tmp/out
 ```
 
 棱柱字段语义见 [`../configuration_zh.md`](../configuration_zh.md) §`crystal`。
@@ -76,9 +76,9 @@
 
 太阳左右两侧约 22° 的明亮光斑，由 c 轴垂直（基底面水平）取向的六角片晶折射形成。日出日落时太阳低角度时常见。
 
-**预期输出**：在太阳高度上、左右两侧 ~22° 方位的两团亮斑。`sun.altitude=10` 是教科书构图。
+**预期输出**：在太阳高度上、左右两侧 ~22° 方位的两团亮斑。`scene.light_source.altitude=10` 是教科书构图。
 
-**配置**（`recipes/sun-dogs.json`，inline）：
+**配置**（将下方 JSON 保存为 `sun-dogs.json`）：
 
 ```json
 {
@@ -122,7 +122,7 @@
 
 - `height: 0.3` 让晶体成为扁平片状（低长径比）。
 - `axis.zenith ~ Gauss(0, 1°)` 把 c 轴近似垂直（片状取向），加点小抖动模拟现实。
-- `roll ~ Uniform(0, 360°)` 让棱柱绕垂直轴自由旋转。
+- `roll` 使用均匀分布，`mean: 0`、全宽 `std: 360` 度（−180° 到 +180°），让晶体绕竖直轴自由旋转。
 
 完整分布语法（`gauss`、`uniform`、`laplacian`、`zigzag`）见 [`../crystal-orientation-sampling_zh.md`](../geometry/crystal-orientation-sampling_zh.md)。
 
@@ -139,7 +139,7 @@ GUI 也能用 **+ Layer** 搭出同一场景；下方 JSON 是便于复现的 CL
 ![44° parhelia 参考](../figs/44-degree%20parhelia.jpg)
 ![GUI 中预览的多层片晶散射](../figs/gui_plate_multi_scatter.jpg)
 
-**配置**（`recipes/44-parhelia.json`，inline）：
+**配置**（将下方 JSON 保存为 `44-parhelia.json`）：
 
 ```json
 {
@@ -183,7 +183,7 @@ GUI 也能用 **+ Layer** 搭出同一场景；下方 JSON 是便于复现的 CL
 要点：
 
 - **两个 scattering 条目** 表达"每条光线先打一片，部分光线继续打第二片"。`scattering[i].prob` 是从层 `i` 的出射光线*继续*进入层 `i+1` 的概率（最后一条 entry 的 `prob` 决定该光线是否最终射出，因此设为 `0.0`）。`[0.5, 0.0]` 表示一半光线单次散射后射出（贡献 22° 主环），一半继续二次散射（贡献 44° 暗环）——详见 [`../configuration_zh.md`](../configuration_zh.md) §`scattering`。
-- `max_hits` 提到 `12`，因为双次散射的光线在出射前可能多反射几次。
+- `max_hits: 12` 限制光线在**每个单独晶体内**与面的作用次数（含入口面），到下一晶体重新计数；散射阶次由层及其 `prob` 决定，不由 `max_hits` 决定。
 - 44° 环本身较暗，`ray_num=5e6` 已能看到轮廓；想拿干净图请升到 `5e7`。
 
 ---
