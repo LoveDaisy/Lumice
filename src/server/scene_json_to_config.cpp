@@ -5,6 +5,7 @@
 // Registered at the scene layer in cmake/lumice_layers.cmake, so it may include nothing above it.
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -32,18 +33,49 @@
 namespace ns = lumice;
 
 
+// Keep diagnostics at the decode site, before field identity is lost at the C ABI boundary.
+static LUMICE_ErrorCode ConfigError(LUMICE_ErrorCode code, const char* path, const char* reason) {
+  LOG_ERROR("{}: {}", path, reason);
+  return code;
+}
+
+template <typename T>
+static T ReadConfigValue(const nlohmann::json& value, const char* path) {
+  try {
+    return value.get<T>();
+  } catch (const std::exception& e) {
+    LOG_ERROR("{}: {}", path, e.what());
+    throw;
+  }
+}
+
+template <typename Decode>
+static LUMICE_ErrorCode DecodeConfigAt(const std::string& path, Decode decode) {
+  try {
+    const auto err = decode();
+    if (err != LUMICE_OK) {
+      LOG_ERROR("{}: configuration rejected", path);
+    }
+    return err;
+  } catch (const std::exception& e) {
+    LOG_ERROR("{}: {}", path, e.what());
+    throw;
+  }
+}
+
 LUMICE_ErrorCode JsonToLightGeometry(const nlohmann::json& light, LUMICE_LightGeometry* out) {
   if (!out) {
     return LUMICE_ERR_NULL_ARG;
   }
   if (!light.contains("type") || !light.contains("altitude")) {
-    return LUMICE_ERR_MISSING_FIELD;
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "scene.light_source", "missing required type or altitude");
   }
   const auto& type = light.at("type");
   if (type != "sun" && type != "lamp") {
-    return LUMICE_ERR_INVALID_VALUE;
+    return ConfigError(LUMICE_ERR_INVALID_VALUE, "scene.light_source.type", "expected sun or lamp");
   }
   try {
+    ReadConfigValue<float>(light.at("altitude"), "scene.light_source.altitude");
     auto input = light;
     input["spectrum"] = "D65";  // Geometry decoding never depends on the spectral axis.
     const auto parsed = input.get<ns::LightSourceConfig>();
@@ -71,9 +103,11 @@ LUMICE_ErrorCode JsonToLightGeometry(const nlohmann::json& light, LUMICE_LightGe
     }
     *out = result;
     return LUMICE_OK;
-  } catch (const nlohmann::json::out_of_range&) {
+  } catch (const nlohmann::json::out_of_range& e) {
+    LOG_ERROR("scene.light_source: {}", e.what());
     return LUMICE_ERR_MISSING_FIELD;
-  } catch (const std::exception&) {
+  } catch (const std::exception& e) {
+    LOG_ERROR("scene.light_source: {}", e.what());
     return LUMICE_ERR_INVALID_VALUE;
   }
 }
@@ -144,7 +178,7 @@ static LUMICE_ErrorCode JsonToDistribution(const nlohmann::json& j, LUMICE_Distr
     return LUMICE_OK;
   }
   if (!j.is_object()) {
-    return LUMICE_ERR_INVALID_VALUE;
+    return ConfigError(LUMICE_ERR_INVALID_VALUE, "distribution", "expected a number or distribution object");
   }
   // "type" is required, mirroring core's Distribution::from_json. This must be rejected HERE and
   // not left to core: the CLI reaches core only through this parser, whose output is re-serialized
@@ -152,12 +186,9 @@ static LUMICE_ErrorCode JsonToDistribution(const nlohmann::json& j, LUMICE_Distr
   // key would already have been filled in before core ever saw it. A check living only in core
   // would leave core's own test green while the CLI silently accepted the document.
   //
-  // Reporting is by return code alone, as everywhere else in this function; the three axis call
-  // sites in JsonToCrystal add the LOG_ERROR that carries the migration guidance, because only
-  // they know which crystal and which slot. This one cannot: the shape scalars parse through here
-  // too, and it has no way to tell them apart.
+  // Axis call sites in JsonToCrystal also add migration guidance naming the crystal and slot.
   if (!j.contains("type")) {
-    return LUMICE_ERR_MISSING_FIELD;
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "distribution.type", "missing required field");
   }
   auto type_str = j.at("type").get<std::string>();
   // Defensive: tolerate an explicit {"type":"no_random", ...} object on the READ side even though
@@ -183,7 +214,7 @@ static LUMICE_ErrorCode JsonToDistribution(const nlohmann::json& j, LUMICE_Distr
     // Core maps an unrecognized type string to the FIRST entry of its
     // NLOHMANN_JSON_SERIALIZE_ENUM table (a silent misread), which is not a tolerance worth
     // mirroring; rejecting is the deliberate exception to "align with core".
-    return LUMICE_ERR_INVALID_VALUE;
+    return ConfigError(LUMICE_ERR_INVALID_VALUE, "distribution.type", "unknown distribution type");
   }
   if (j.contains("mean")) {
     out->center = j.at("mean").get<float>();
@@ -204,18 +235,18 @@ const char* MapSpectrumString(const std::string& s) {
 
 static LUMICE_ErrorCode JsonToCrystal(const nlohmann::json& cj, LUMICE_CrystalParam* cr) {
   if (!cj.contains("id") || !cj.contains("type")) {
-    return LUMICE_ERR_MISSING_FIELD;
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "crystal[].id/type", "missing required field");
   }
-  cr->id = cj.at("id").get<int>();
+  cr->id = ReadConfigValue<int>(cj.at("id"), "crystal[].id");
 
   // Type is dispatched BEFORE "shape" is required: core only reaches j.at("shape") inside a
   // recognized type branch, so an unknown type is an invalid VALUE, not a missing field.
-  auto type_str = cj.at("type").get<std::string>();
+  auto type_str = ReadConfigValue<std::string>(cj.at("type"), "crystal[].type");
   if (type_str != "prism" && type_str != "pyramid") {
-    return LUMICE_ERR_INVALID_VALUE;
+    return ConfigError(LUMICE_ERR_INVALID_VALUE, "crystal[].type", "expected prism or pyramid");
   }
   if (!cj.contains("shape")) {
-    return LUMICE_ERR_MISSING_FIELD;  // core: j.at("shape")
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "crystal[].shape", "missing required field");  // core: j.at("shape")
   }
   // One derivation for the whole function: the check above already narrowed type_str to the two
   // known spellings, so every key query below — per-type and type-independent alike — asks core's
@@ -228,7 +259,9 @@ static LUMICE_ErrorCode JsonToCrystal(const nlohmann::json& cj, LUMICE_CrystalPa
     cr->height = LUMICE_Distribution{ LUMICE_DIST_NO_RANDOM, 1.0f, 0.0f };
     const char* height_key = ns::ShapeScalarSyncKeyName(kind, LUMICE_SHAPE_SCALAR_HEIGHT);
     if (cj.at("shape").contains(height_key)) {
-      if (auto err = JsonToDistribution(cj.at("shape").at(height_key), &cr->height); err != LUMICE_OK) {
+      if (auto err = DecodeConfigAt(std::string("shape.") + height_key,
+                                    [&] { return JsonToDistribution(cj.at("shape").at(height_key), &cr->height); });
+          err != LUMICE_OK) {
         return err;
       }
     }
@@ -239,22 +272,28 @@ static LUMICE_ErrorCode JsonToCrystal(const nlohmann::json& cj, LUMICE_CrystalPa
     // default to a deterministic 0.0 (PyramidCrystalParam::h_pyr_u_ / h_pyr_l_).
     const char* prism_h_key = ns::ShapeScalarSyncKeyName(kind, LUMICE_SHAPE_SCALAR_PRISM_H);
     if (!shape.contains(prism_h_key)) {
-      return LUMICE_ERR_MISSING_FIELD;
+      return ConfigError(LUMICE_ERR_MISSING_FIELD, "crystal[].shape.prism_h", "missing required field");
     }
-    if (auto err = JsonToDistribution(shape.at(prism_h_key), &cr->prism_h); err != LUMICE_OK) {
+    if (auto err = DecodeConfigAt(std::string("shape.") + prism_h_key,
+                                  [&] { return JsonToDistribution(shape.at(prism_h_key), &cr->prism_h); });
+        err != LUMICE_OK) {
       return err;
     }
     cr->upper_h = LUMICE_Distribution{ LUMICE_DIST_NO_RANDOM, 0.0f, 0.0f };
     cr->lower_h = LUMICE_Distribution{ LUMICE_DIST_NO_RANDOM, 0.0f, 0.0f };
     const char* upper_h_key = ns::ShapeScalarSyncKeyName(kind, LUMICE_SHAPE_SCALAR_UPPER_H);
     if (shape.contains(upper_h_key)) {
-      if (auto err = JsonToDistribution(shape.at(upper_h_key), &cr->upper_h); err != LUMICE_OK) {
+      if (auto err = DecodeConfigAt(std::string("shape.") + upper_h_key,
+                                    [&] { return JsonToDistribution(shape.at(upper_h_key), &cr->upper_h); });
+          err != LUMICE_OK) {
         return err;
       }
     }
     const char* lower_h_key = ns::ShapeScalarSyncKeyName(kind, LUMICE_SHAPE_SCALAR_LOWER_H);
     if (shape.contains(lower_h_key)) {
-      if (auto err = JsonToDistribution(shape.at(lower_h_key), &cr->lower_h); err != LUMICE_OK) {
+      if (auto err = DecodeConfigAt(std::string("shape.") + lower_h_key,
+                                    [&] { return JsonToDistribution(shape.at(lower_h_key), &cr->lower_h); });
+          err != LUMICE_OK) {
         return err;
       }
     }
@@ -297,7 +336,7 @@ static LUMICE_ErrorCode JsonToCrystal(const nlohmann::json& cj, LUMICE_CrystalPa
       }
     }
   } else {
-    return LUMICE_ERR_INVALID_VALUE;
+    return ConfigError(LUMICE_ERR_INVALID_VALUE, "crystal[].type", "unknown crystal type");
   }
 
   // face_distance: every element defaults to a deterministic 1.0 (regular hexagon). A shorter
@@ -310,11 +349,13 @@ static LUMICE_ErrorCode JsonToCrystal(const nlohmann::json& cj, LUMICE_CrystalPa
   if (cj.at("shape").contains(fd_key)) {
     const auto& fd = cj.at("shape").at(fd_key);
     if (!fd.is_array()) {
-      return LUMICE_ERR_INVALID_VALUE;
+      return ConfigError(LUMICE_ERR_INVALID_VALUE, "crystal[].shape.face_distance", "expected an array");
     }
     const int n = std::min(6, static_cast<int>(fd.size()));
     for (int k = 0; k < n; k++) {
-      if (auto err = JsonToDistribution(fd[k], &cr->face_distance[k]); err != LUMICE_OK) {
+      if (auto err = DecodeConfigAt("shape.face_distance[" + std::to_string(k) + "]",
+                                    [&] { return JsonToDistribution(fd[k], &cr->face_distance[k]); });
+          err != LUMICE_OK) {
         return err;
       }
     }
@@ -390,22 +431,22 @@ static LUMICE_ErrorCode JsonToCrystal(const nlohmann::json& cj, LUMICE_CrystalPa
 
 static LUMICE_ErrorCode JsonToFilter(const nlohmann::json& fj, LUMICE_FilterParam* f) {
   if (!fj.contains("id") || !fj.contains("type")) {
-    return LUMICE_ERR_MISSING_FIELD;
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "filter[].id/type", "missing required field");
   }
-  f->id = fj.at("id").get<int>();
+  f->id = ReadConfigValue<int>(fj.at("id"), "filter[].id");
 
   // action is OPTIONAL and defaults to filter_in (core FilterConfig::from_json). An unrecognized
   // action string is still rejected here: core silently keeps filter_in for one, which turns a
   // typo into a wrong-but-running filter.
   f->action = 0;
   if (fj.contains("action")) {
-    auto action_str = fj.at("action").get<std::string>();
+    auto action_str = ReadConfigValue<std::string>(fj.at("action"), "filter[].action");
     if (action_str == "filter_in") {
       f->action = 0;
     } else if (action_str == "filter_out") {
       f->action = 1;
     } else {
-      return LUMICE_ERR_INVALID_VALUE;
+      return ConfigError(LUMICE_ERR_INVALID_VALUE, "filter[].action", "expected filter_in or filter_out");
     }
   }
 
@@ -416,7 +457,7 @@ static LUMICE_ErrorCode JsonToFilter(const nlohmann::json& fj, LUMICE_FilterPara
   // an absent optional (wildcard / no bound).
   // SYNC: the per-type field list here mirrors the emit side in ConfigToJson (above);
   // adding/removing a filter type or field requires updating both.
-  auto type_str = fj.at("type").get<std::string>();
+  auto type_str = ReadConfigValue<std::string>(fj.at("type"), "filter[].type");
   if (type_str == "none") {
     f->type = LUMICE_FILTER_TYPE_NONE;
   } else if (type_str == "raypath") {
@@ -424,33 +465,40 @@ static LUMICE_ErrorCode JsonToFilter(const nlohmann::json& fj, LUMICE_FilterPara
     // Required (core: j.at("raypath")). Accepting it as absent used to produce an empty raypath
     // filter that matches nothing, for a config core would have refused outright.
     if (!fj.contains("raypath")) {
-      return LUMICE_ERR_MISSING_FIELD;
+      return ConfigError(LUMICE_ERR_MISSING_FIELD, "filter[].raypath", "missing required field");
     }
     if (!fj.at("raypath").is_array()) {
-      return LUMICE_ERR_INVALID_VALUE;
+      return ConfigError(LUMICE_ERR_INVALID_VALUE, "filter[].raypath", "expected an array");
     }
     const auto& rp = fj.at("raypath");
     f->raypath_count = static_cast<int>(rp.size());
     if (f->raypath_count > LUMICE_MAX_CONFIG_RAYPATH_LEN) {
-      return LUMICE_ERR_INVALID_CONFIG;
+      return ConfigError(LUMICE_ERR_INVALID_CONFIG, "filter[].raypath", "too many faces");
     }
     for (int k = 0; k < f->raypath_count; k++) {
       f->raypath[k] = rp[k].get<int>();
     }
   } else if (type_str == "entry_exit") {
     f->type = LUMICE_FILTER_TYPE_ENTRY_EXIT;
-    f->ee_entry = (fj.contains("entry") && !fj.at("entry").is_null()) ? fj.at("entry").get<int>() : -1;
-    f->ee_exit = (fj.contains("exit") && !fj.at("exit").is_null()) ? fj.at("exit").get<int>() : -1;
-    f->ee_min_len = (fj.contains("min_len") && !fj.at("min_len").is_null()) ? fj.at("min_len").get<int>() : 1;
-    f->ee_max_len = (fj.contains("max_len") && !fj.at("max_len").is_null()) ? fj.at("max_len").get<int>() : -1;
+    f->ee_entry = (fj.contains("entry") && !fj.at("entry").is_null()) ?
+                      ReadConfigValue<int>(fj.at("entry"), "filter[].entry") :
+                      -1;
+    f->ee_exit =
+        (fj.contains("exit") && !fj.at("exit").is_null()) ? ReadConfigValue<int>(fj.at("exit"), "filter[].exit") : -1;
+    f->ee_min_len = (fj.contains("min_len") && !fj.at("min_len").is_null()) ?
+                        ReadConfigValue<int>(fj.at("min_len"), "filter[].min_len") :
+                        1;
+    f->ee_max_len = (fj.contains("max_len") && !fj.at("max_len").is_null()) ?
+                        ReadConfigValue<int>(fj.at("max_len"), "filter[].max_len") :
+                        -1;
   } else if (type_str == "direction") {
     f->type = LUMICE_FILTER_TYPE_DIRECTION;
-    f->dir_az = fj.at("az").get<float>();
-    f->dir_el = fj.at("el").get<float>();
-    f->dir_radii = fj.at("radii").get<float>();
+    f->dir_az = ReadConfigValue<float>(fj.at("az"), "filter[].az");
+    f->dir_el = ReadConfigValue<float>(fj.at("el"), "filter[].el");
+    f->dir_radii = ReadConfigValue<float>(fj.at("radii"), "filter[].radii");
   } else if (type_str == "crystal") {
     f->type = LUMICE_FILTER_TYPE_CRYSTAL;
-    f->crystal_id = fj.at("crystal_id").get<int>();
+    f->crystal_id = ReadConfigValue<int>(fj.at("crystal_id"), "filter[].crystal_id");
   } else if (type_str == "complex") {
     // Placeholder: type is set here, but composition + composition_index are resolved by
     // the second pass in JsonToConfig (needs all simple filters parsed first so composition
@@ -458,11 +506,13 @@ static LUMICE_ErrorCode JsonToFilter(const nlohmann::json& fj, LUMICE_FilterPara
     f->type = LUMICE_FILTER_TYPE_COMPLEX;
     f->composition_index = -1;
   } else {
-    return LUMICE_ERR_INVALID_VALUE;  // unknown type string
+    return ConfigError(LUMICE_ERR_INVALID_VALUE, "filter[].type", "unknown filter type");  // unknown type string
   }
 
   // Symmetry: common field for all types. "PBD" -> bitmask.
-  f->symmetry = fj.contains("symmetry") ? SymmetryStringToBits(fj.at("symmetry").get<std::string>()) : 0;
+  f->symmetry = fj.contains("symmetry") ?
+                    SymmetryStringToBits(ReadConfigValue<std::string>(fj.at("symmetry"), "filter[].symmetry")) :
+                    0;
   return LUMICE_OK;
 }
 
@@ -490,7 +540,7 @@ static LUMICE_ErrorCode JsonToColorPredicate(const nlohmann::json& j, LUMICE_Col
         const auto& rp = j.at("raypath");
         p->raypath_count = static_cast<int>(rp.size());
         if (p->raypath_count > LUMICE_MAX_CONFIG_RAYPATH_LEN) {
-          return LUMICE_ERR_INVALID_CONFIG;
+          return ConfigError(LUMICE_ERR_INVALID_CONFIG, "raypath_color.classes[].match[].raypath", "too many faces");
         }
         for (int k = 0; k < p->raypath_count; k++) {
           p->raypath[k] = rp[k].get<int>();
@@ -512,7 +562,8 @@ static LUMICE_ErrorCode JsonToColorPredicate(const nlohmann::json& j, LUMICE_Col
       p->crystal_id = j.at("crystal_id").get<int>();
     } else {
       // Anything else (including "complex") is not a legal color predicate.
-      return LUMICE_ERR_INVALID_VALUE;
+      return ConfigError(LUMICE_ERR_INVALID_VALUE, "raypath_color.classes[].match[].type",
+                         "unknown color predicate type");
     }
   }
   // Symmetry: common field for all arms (including match-all). Missing key => 0 / kSymNone.
@@ -529,7 +580,8 @@ static LUMICE_ErrorCode JsonToColorClass(const nlohmann::json& j, LUMICE_ColorCl
   cls->combine = LUMICE_COLOR_COMBINE_ANY;
 
   if (!j.contains("color") || !j.at("color").is_array() || j.at("color").size() != 3) {
-    return LUMICE_ERR_MISSING_FIELD;
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "raypath_color.classes[].color",
+                       "required RGB array must contain three numbers");
   }
   const auto& jc = j.at("color");
   cls->color[0] = jc.at(0).get<float>();
@@ -543,7 +595,7 @@ static LUMICE_ErrorCode JsonToColorClass(const nlohmann::json& j, LUMICE_ColorCl
     } else if (s == "all") {
       cls->combine = LUMICE_COLOR_COMBINE_ALL;
     } else {
-      return LUMICE_ERR_INVALID_VALUE;
+      return ConfigError(LUMICE_ERR_INVALID_VALUE, "raypath_color.classes[].combine", "expected any or all");
     }
   }
   if (j.contains("visible")) {
@@ -554,21 +606,22 @@ static LUMICE_ErrorCode JsonToColorClass(const nlohmann::json& j, LUMICE_ColorCl
   }
 
   if (!j.contains("match") || !j.at("match").is_array()) {
-    return LUMICE_ERR_MISSING_FIELD;
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "raypath_color.classes[].match", "required field must be an array");
   }
   const auto& match = j.at("match");
   if (static_cast<int>(match.size()) > LUMICE_MAX_CONFIG_COLOR_REFS) {
-    return LUMICE_ERR_INVALID_CONFIG;
+    return ConfigError(LUMICE_ERR_INVALID_CONFIG, "raypath_color.classes[].match", "too many predicates");
   }
   cls->match_count = static_cast<int>(match.size());
   for (int k = 0; k < cls->match_count; k++) {
     const auto& jr = match[k];
     auto& ref = cls->match[k];
     if (!jr.contains("layer") || !jr.contains("crystal")) {
-      return LUMICE_ERR_MISSING_FIELD;
+      return ConfigError(LUMICE_ERR_MISSING_FIELD, "raypath_color.classes[].match[].layer/crystal",
+                         "missing required field");
     }
-    ref.layer = jr.at("layer").get<int>();
-    ref.crystal = jr.at("crystal").get<int>();
+    ref.layer = ReadConfigValue<int>(jr.at("layer"), "raypath_color.classes[].match[].layer");
+    ref.crystal = ReadConfigValue<int>(jr.at("crystal"), "raypath_color.classes[].match[].crystal");
     auto err = JsonToColorPredicate(jr, &ref.predicate);
     if (err != LUMICE_OK) {
       return err;
@@ -595,7 +648,7 @@ static LUMICE_ErrorCode JsonToRaypathColor(const nlohmann::json& j, ConfigScratc
       classes_arr = &j.at("classes");
     }
   } else {
-    return LUMICE_ERR_INVALID_VALUE;
+    return ConfigError(LUMICE_ERR_INVALID_VALUE, "raypath_color", "expected an array or object");
   }
 
   if (mode_str == "dominant") {
@@ -614,7 +667,7 @@ static LUMICE_ErrorCode JsonToRaypathColor(const nlohmann::json& j, ConfigScratc
     return LUMICE_OK;
   }
   if (static_cast<int>(classes_arr->size()) > LUMICE_MAX_CONFIG_COLOR_CLASSES) {
-    return LUMICE_ERR_INVALID_CONFIG;
+    return ConfigError(LUMICE_ERR_INVALID_CONFIG, "raypath_color.classes", "too many color classes");
   }
   const int count = static_cast<int>(classes_arr->size());
   if (count == 0) {
@@ -628,7 +681,7 @@ static LUMICE_ErrorCode JsonToRaypathColor(const nlohmann::json& j, ConfigScratc
   LUMICE_ColorClass* classes = ConfigCreateColorClasses(out, count);
   if (!classes) {
     // count is bounded above by LUMICE_MAX_CONFIG_COLOR_CLASSES; only OOM reaches here.
-    return LUMICE_ERR_INVALID_CONFIG;
+    return ConfigError(LUMICE_ERR_INVALID_CONFIG, "raypath_color.classes", "could not allocate color classes");
   }
   // Validate/fill each class. On mid-array failure release the allocation so the caller
   // does not observe a half-populated array (mirrors the spectrum_entries discipline).
@@ -681,11 +734,12 @@ static LUMICE_ErrorCode JsonToSceneParams(const nlohmann::json& scene, ConfigScr
   // physical schema; spectral validation below retains the existing preset/custom rules.
   {
     if (!scene.contains("light_source")) {
-      return LUMICE_ERR_MISSING_FIELD;
+      return ConfigError(LUMICE_ERR_MISSING_FIELD, "scene.light_source", "missing required field");
     }
     const auto& ls = scene.at("light_source");
     if (!ls.contains("type") || !ls.contains("altitude") || !ls.contains("spectrum")) {
-      return LUMICE_ERR_MISSING_FIELD;
+      return ConfigError(LUMICE_ERR_MISSING_FIELD, "scene.light_source.type/altitude/spectrum",
+                         "missing required field");
     }
     const auto geometry_err = JsonToLightGeometry(ls, &out->light_geometry);
     if (geometry_err != LUMICE_OK) {
@@ -701,13 +755,13 @@ static LUMICE_ErrorCode JsonToSceneParams(const nlohmann::json& scene, ConfigScr
       if (sp.is_string()) {
         out->spectrum = MapSpectrumString(sp.get<std::string>());
         if (!out->spectrum) {
-          return LUMICE_ERR_INVALID_VALUE;
+          return ConfigError(LUMICE_ERR_INVALID_VALUE, "scene.light_source.spectrum", "unknown spectrum preset");
         }
         out->spectrum_count = 0;
       } else if (sp.is_array()) {
         const int count = static_cast<int>(sp.size());
         if (count > LUMICE_MAX_CONFIG_SPECTRUM_ENTRIES) {
-          return LUMICE_ERR_INVALID_CONFIG;
+          return ConfigError(LUMICE_ERR_INVALID_CONFIG, "scene.light_source.spectrum", "too many spectrum entries");
         }
         // Validate + fill every entry BEFORE publishing spectrum_count, so a mid-array failure returns
         // an error without leaving the struct claiming N entries with only some slots written (callers
@@ -716,47 +770,52 @@ static LUMICE_ErrorCode JsonToSceneParams(const nlohmann::json& scene, ConfigScr
         for (int i = 0; i < count; i++) {
           const auto& e = sp[i];
           if (!e.is_object() || !e.contains("wavelength") || !e.contains("weight")) {
-            return LUMICE_ERR_MISSING_FIELD;
+            return ConfigError(LUMICE_ERR_MISSING_FIELD, "scene.light_source.spectrum[].wavelength/weight",
+                               "required entry must contain wavelength and weight");
           }
-          out->spectrum_entries[i].wavelength = e.at("wavelength").get<float>();
-          out->spectrum_entries[i].weight = e.at("weight").get<float>();
+          out->spectrum_entries[i].wavelength =
+              ReadConfigValue<float>(e.at("wavelength"), "scene.light_source.spectrum[].wavelength");
+          out->spectrum_entries[i].weight =
+              ReadConfigValue<float>(e.at("weight"), "scene.light_source.spectrum[].weight");
         }
         out->spectrum_count = count;
         out->spectrum = "D65";  // fallback string kept for downstream defaults
       } else {
-        return LUMICE_ERR_INVALID_VALUE;
+        return ConfigError(LUMICE_ERR_INVALID_VALUE, "scene.light_source.spectrum",
+                           "expected a preset string or array");
       }
     }
   }
 
   // Ray num: required (core: j_scene.at("ray_num")).
   if (!scene.contains("ray_num")) {
-    return LUMICE_ERR_MISSING_FIELD;
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "scene.ray_num", "missing required field");
   }
   {
     const auto& rn = scene.at("ray_num");
     if (rn.is_string() && rn.get<std::string>() == "infinite") {
       out->infinite = 1;
       out->ray_num = 0;
-    } else if (rn.is_number()) {
+    } else if (rn.is_number_integer() && (rn.is_number_unsigned() ? rn.get<uint64_t>() > 0 : rn.get<int64_t>() > 0)) {
       out->infinite = 0;
       out->ray_num = rn.get<LUMICE_RayCount>();
     } else {
-      return LUMICE_ERR_INVALID_VALUE;
+      return ConfigError(LUMICE_ERR_INVALID_VALUE, "scene.ray_num",
+                         "expected \"infinite\" or a positive integer (> 0)");
     }
   }
 
   // max_hits: required (core: j_scene.at("max_hits")). Its RANGE check stays single-source in
   // core and fires at commit, matching the geom_clock convention below.
   if (!scene.contains("max_hits")) {
-    return LUMICE_ERR_MISSING_FIELD;
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "scene.max_hits", "missing required field");
   }
-  out->max_hits = scene.at("max_hits").get<int>();
+  out->max_hits = ReadConfigValue<int>(scene.at("max_hits"), "scene.max_hits");
 
   // geom_clock: lossless parse only, no range check (range {0}∪[1,64] is validated single-source
-  // in core config_manager.cpp at commit, matching the ray_num/max_hits convention here).
+  // in core config_manager.cpp at commit, matching the max_hits convention here).
   if (scene.contains("geom_clock")) {
-    out->geom_clock = scene.at("geom_clock").get<int>();
+    out->geom_clock = ReadConfigValue<int>(scene.at("geom_clock"), "scene.geom_clock");
   }
 
   // ray_allocation: verbatim pass-through (see ConfigScratch::ray_allocation). Only its TYPE is
@@ -765,7 +824,7 @@ static LUMICE_ErrorCode JsonToSceneParams(const nlohmann::json& scene, ConfigScr
   if (scene.contains("ray_allocation")) {
     const auto& ra = scene.at("ray_allocation");
     if (!ra.is_string()) {
-      return LUMICE_ERR_INVALID_VALUE;
+      return ConfigError(LUMICE_ERR_INVALID_VALUE, "scene.ray_allocation", "expected a string");
     }
     const std::string spelled = ra.get<std::string>();
     std::snprintf(out->ray_allocation, sizeof(out->ray_allocation), "%s", spelled.c_str());
@@ -777,15 +836,15 @@ static LUMICE_ErrorCode JsonToSceneParams(const nlohmann::json& scene, ConfigScr
   // That check is only possible here because crystals and filters are parsed before the scene
   // block, the same order core uses.
   if (!scene.contains("scattering")) {
-    return LUMICE_ERR_MISSING_FIELD;
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "scene.scattering", "missing required field");
   }
   {
     const auto& scat = scene.at("scattering");
     if (!scat.is_array()) {
-      return LUMICE_ERR_INVALID_VALUE;
+      return ConfigError(LUMICE_ERR_INVALID_VALUE, "scene.scattering", "expected an array");
     }
     if (static_cast<int>(scat.size()) > LUMICE_MAX_CONFIG_SCATTER_LAYERS) {
-      return LUMICE_ERR_INVALID_CONFIG;
+      return ConfigError(LUMICE_ERR_INVALID_CONFIG, "scene.scattering", "too many layers");
     }
     out->scatter_count = static_cast<int>(scat.size());
     for (int i = 0; i < out->scatter_count; i++) {
@@ -805,9 +864,8 @@ static LUMICE_ErrorCode JsonToSceneParams(const nlohmann::json& scene, ConfigScr
       // "prob" is required, mirroring core's ParseScatteringInfo. This must be checked HERE and
       // not left to core: the CLI reaches core only via this function, which then re-serializes
       // the parsed struct through ConfigToJson — and that writer emits `prob` unconditionally,
-      // so a missing key would be silently filled in before core ever saw it. Unlike the other
-      // missing-field branches in this function (which report through the return code alone),
-      // this one also logs: the message IS the migration guidance for a contract narrowing.
+      // so a missing key would be silently filled in before core ever saw it. The diagnostic
+      // also gives migration guidance for a contract narrowing.
       if (!lj.contains("prob")) {
         LOG_ERROR(
             "JsonToSceneParams: scene.scattering[{}] is missing required field \"prob\" "
@@ -816,13 +874,13 @@ static LUMICE_ErrorCode JsonToSceneParams(const nlohmann::json& scene, ConfigScr
             i);
         return LUMICE_ERR_MISSING_FIELD;
       }
-      layer.probability = lj.at("prob").get<float>();
+      layer.probability = ReadConfigValue<float>(lj.at("prob"), "scene.scattering[].prob");
       if (!lj.contains("entries") || !lj.at("entries").is_array()) {
-        return LUMICE_ERR_MISSING_FIELD;
+        return ConfigError(LUMICE_ERR_MISSING_FIELD, "scene.scattering[].entries", "required field must be an array");
       }
       const auto& entries = lj.at("entries");
       if (static_cast<int>(entries.size()) > LUMICE_MAX_CONFIG_SCATTER_ENTRIES) {
-        return LUMICE_ERR_INVALID_CONFIG;
+        return ConfigError(LUMICE_ERR_INVALID_CONFIG, "scene.scattering[].entries", "too many entries");
       }
       layer.entry_count = static_cast<int>(entries.size());
       for (int k = 0; k < layer.entry_count; k++) {
@@ -831,23 +889,24 @@ static LUMICE_ErrorCode JsonToSceneParams(const nlohmann::json& scene, ConfigScr
         if (ej.contains("population"))
           out->populations[i][k] = ns::ColorId(ej.at("population"));
         if (!ej.contains("crystal")) {
-          return LUMICE_ERR_MISSING_FIELD;
+          return ConfigError(LUMICE_ERR_MISSING_FIELD, "scene.scattering[].entries[].crystal",
+                             "missing required field");
         }
-        e.crystal_id = ej.at("crystal").get<int>();
+        e.crystal_id = ReadConfigValue<int>(ej.at("crystal"), "scene.scattering[].entries[].crystal");
         if (!ConfigHasCrystal(*out, e.crystal_id)) {
-          return LUMICE_ERR_INVALID_CONFIG;
+          return ConfigError(LUMICE_ERR_INVALID_CONFIG, "scene.scattering[].entries[].crystal", "unknown crystal id");
         }
         // proportion defaults to 100 (core ScatteringSetting's crystal_proportion_); the zeroed
         // struct would mean "this crystal never gets picked".
         e.proportion = 100.0f;
         if (ej.contains("proportion")) {
-          e.proportion = ej.at("proportion").get<float>();
+          e.proportion = ReadConfigValue<float>(ej.at("proportion"), "scene.scattering[].entries[].proportion");
         }
         e.filter_id = -1;
         if (ej.contains("filter")) {
-          e.filter_id = ej.at("filter").get<int>();
+          e.filter_id = ReadConfigValue<int>(ej.at("filter"), "scene.scattering[].entries[].filter");
           if (!ConfigHasFilter(*out, e.filter_id)) {
-            return LUMICE_ERR_INVALID_CONFIG;
+            return ConfigError(LUMICE_ERR_INVALID_CONFIG, "scene.scattering[].entries[].filter", "unknown filter id");
           }
         }
       }
@@ -940,12 +999,14 @@ static bool IsKnownDisplayModeString(const std::string& s) {
 // taxonomy onto C API error codes: a missing key (out_of_range id 403) is MISSING_FIELD,
 // everything else (type mismatch, out-of-range fov, too-short focal length) is INVALID_VALUE.
 template <typename T>
-static LUMICE_ErrorCode DecodeCoreField(const nlohmann::json& j, T& dst) {
+static LUMICE_ErrorCode DecodeCoreField(const nlohmann::json& j, T& dst, const std::string& path) {
   try {
     j.get_to(dst);
   } catch (const nlohmann::json::out_of_range& e) {
+    LOG_ERROR("{}: {}", path, e.what());
     return e.id == 403 ? LUMICE_ERR_MISSING_FIELD : LUMICE_ERR_INVALID_VALUE;
-  } catch (const nlohmann::json::exception&) {
+  } catch (const nlohmann::json::exception& e) {
+    LOG_ERROR("{}: {}", path, e.what());
     return LUMICE_ERR_INVALID_VALUE;
   }
   return LUMICE_OK;
@@ -955,15 +1016,15 @@ static LUMICE_ErrorCode DecodeCoreField(const nlohmann::json& j, T& dst) {
 // fixed-capacity C array.
 static LUMICE_ErrorCode JsonToGridLines(const nlohmann::json& arr_j, LUMICE_GridLine* out, int* out_count) {
   if (!arr_j.is_array()) {
-    return LUMICE_ERR_INVALID_VALUE;
+    return ConfigError(LUMICE_ERR_INVALID_VALUE, "render[].grid", "expected an array of grid lines");
   }
   if (static_cast<int>(arr_j.size()) > LUMICE_MAX_CONFIG_GRID_LINES) {
-    return LUMICE_ERR_INVALID_CONFIG;
+    return ConfigError(LUMICE_ERR_INVALID_CONFIG, "render[].grid", "too many grid lines");
   }
   *out_count = static_cast<int>(arr_j.size());
   for (int k = 0; k < *out_count; k++) {
     ns::GridLineParam g;
-    const LUMICE_ErrorCode err = DecodeCoreField(arr_j[k], g);
+    const LUMICE_ErrorCode err = DecodeCoreField(arr_j[k], g, "render[].grid[]");
     if (err != LUMICE_OK) {
       return err;
     }
@@ -989,19 +1050,19 @@ static LUMICE_ErrorCode JsonToGridLines(const nlohmann::json& arr_j, LUMICE_Grid
 //     calls, so the two decoders cannot drift into two answers.
 static LUMICE_ErrorCode JsonToMarkerStyles(const nlohmann::json& arr_j, LUMICE_MarkerStyle* out, int* out_count) {
   if (!arr_j.is_array()) {
-    return LUMICE_ERR_INVALID_VALUE;
+    return ConfigError(LUMICE_ERR_INVALID_VALUE, "render[].grid.markers", "expected an array");
   }
   // Length first, so an over-long list is one comparison rather than six decodes. It is nearly
   // unreachable given the duplicate rule below — with only six legal ids, a seventh entry must
   // repeat one — but "nearly" is doing work that a bounds check should not have to delegate.
   if (static_cast<int>(arr_j.size()) > LUMICE_MAX_CONFIG_MARKERS) {
-    return LUMICE_ERR_INVALID_CONFIG;
+    return ConfigError(LUMICE_ERR_INVALID_CONFIG, "render[].grid.markers", "too many markers");
   }
   std::vector<ns::MarkerStyleParam> core_markers;
   core_markers.reserve(arr_j.size());
   for (const auto& entry : arr_j) {
     ns::MarkerStyleParam m;
-    const LUMICE_ErrorCode err = DecodeCoreField(entry, m);
+    const LUMICE_ErrorCode err = DecodeCoreField(entry, m, "render[].grid.markers[]");
     if (err != LUMICE_OK) {
       return err;
     }
@@ -1009,7 +1070,7 @@ static LUMICE_ErrorCode JsonToMarkerStyles(const nlohmann::json& arr_j, LUMICE_M
   }
   ns::MarkerRefId dup{};
   if (ns::HasDuplicateMarkerId(core_markers, &dup)) {
-    return LUMICE_ERR_INVALID_CONFIG;
+    return ConfigError(LUMICE_ERR_INVALID_CONFIG, "render[].grid.markers", "duplicate marker id");
   }
   *out_count = static_cast<int>(core_markers.size());
   for (int k = 0; k < *out_count; k++) {
@@ -1032,35 +1093,36 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
   auto& r = *out;
   // id and resolution are both required (core ParseRenderConfig: j.at("id") / j.at("resolution")).
   if (!rj.contains("id") || !rj.contains("resolution")) {
-    return LUMICE_ERR_MISSING_FIELD;
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "render[].id/resolution", "missing required field");
   }
-  r.id = rj.at("id").get<int>();
+  r.id = ReadConfigValue<int>(rj.at("id"), "render[].id");
   if (!rj.at("resolution").is_array() || rj.at("resolution").size() != 2) {
-    return LUMICE_ERR_INVALID_VALUE;
+    return ConfigError(LUMICE_ERR_INVALID_VALUE, "render[].resolution", "expected an array of two integers");
   }
-  r.resolution_w = rj.at("resolution")[0].get<int>();
-  r.resolution_h = rj.at("resolution")[1].get<int>();
+  r.resolution_w = ReadConfigValue<int>(rj.at("resolution")[0], "render[].resolution[0]");
+  r.resolution_h = ReadConfigValue<int>(rj.at("resolution")[1], "render[].resolution[1]");
   // intensity_factor defaults to 1.0 in core RenderConfig; the zeroed struct would mean a
   // zero-brightness renderer.
   r.intensity_factor = 1.0f;
   if (rj.contains("intensity_factor")) {
-    r.intensity_factor = rj.at("intensity_factor").get<float>();
+    r.intensity_factor = ReadConfigValue<float>(rj.at("intensity_factor"), "render[].intensity_factor");
   }
   if (rj.contains("overlap")) {
-    r.overlap = std::max(0.0f, rj.at("overlap").get<float>());
+    r.overlap = std::max(0.0f, ReadConfigValue<float>(rj.at("overlap"), "render[].overlap"));
   }
   if (rj.contains("globe_back_fade")) {
-    r.globe_back_fade = std::max(0.0f, rj.at("globe_back_fade").get<float>());
+    r.globe_back_fade = std::max(0.0f, ReadConfigValue<float>(rj.at("globe_back_fade"), "render[].globe_back_fade"));
   }
   // Mirrors core RenderConfig::ev_mode_'s member initializer (kRelative); the zeroed struct
   // already holds it, but stating it keeps this decoder's defaults readable in one place.
   r.ev_mode = LUMICE_EV_MODE_RELATIVE;
   if (rj.contains("ev_mode")) {
-    if (!rj.at("ev_mode").is_string() || !IsKnownEvModeString(rj.at("ev_mode").get<std::string>())) {
-      return LUMICE_ERR_INVALID_VALUE;
+    if (!rj.at("ev_mode").is_string() ||
+        !IsKnownEvModeString(ReadConfigValue<std::string>(rj.at("ev_mode"), "render[].ev_mode"))) {
+      return ConfigError(LUMICE_ERR_INVALID_VALUE, "render[].ev_mode", "unknown exposure mode");
     }
     auto ev_mode = ns::RenderConfig::kRelative;
-    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("ev_mode"), ev_mode);
+    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("ev_mode"), ev_mode, "render[].ev_mode");
     if (err != LUMICE_OK) {
       return err;
     }
@@ -1071,11 +1133,12 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
   // place.
   r.tone = LUMICE_TONE_SCREEN;
   if (rj.contains("tone")) {
-    if (!rj.at("tone").is_string() || !IsKnownToneString(rj.at("tone").get<std::string>())) {
-      return LUMICE_ERR_INVALID_VALUE;
+    if (!rj.at("tone").is_string() ||
+        !IsKnownToneString(ReadConfigValue<std::string>(rj.at("tone"), "render[].tone"))) {
+      return ConfigError(LUMICE_ERR_INVALID_VALUE, "render[].tone", "unknown tone");
     }
     auto tone = ns::RenderConfig::kScreen;
-    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("tone"), tone);
+    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("tone"), tone, "render[].tone");
     if (err != LUMICE_OK) {
       return err;
     }
@@ -1084,11 +1147,12 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
   // Mirrors core RenderConfig::display_mode_'s member initializer, same shape as `tone` above.
   r.display_mode = LUMICE_DISPLAY_MODE_NORMAL;
   if (rj.contains("display_mode")) {
-    if (!rj.at("display_mode").is_string() || !IsKnownDisplayModeString(rj.at("display_mode").get<std::string>())) {
-      return LUMICE_ERR_INVALID_VALUE;
+    if (!rj.at("display_mode").is_string() ||
+        !IsKnownDisplayModeString(ReadConfigValue<std::string>(rj.at("display_mode"), "render[].display_mode"))) {
+      return ConfigError(LUMICE_ERR_INVALID_VALUE, "render[].display_mode", "unknown display mode");
     }
     auto display_mode = ns::RenderConfig::kDisplayNormal;
-    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("display_mode"), display_mode);
+    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("display_mode"), display_mode, "render[].display_mode");
     if (err != LUMICE_OK) {
       return err;
     }
@@ -1102,16 +1166,16 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
   if (rj.contains("lens")) {
     const auto& lens_j = rj.at("lens");
     if (!lens_j.is_object()) {
-      return LUMICE_ERR_INVALID_VALUE;
+      return ConfigError(LUMICE_ERR_INVALID_VALUE, "render[].lens", "expected an object");
     }
     // Core's LensParam::from_json does j.at("type") — the key is required, not optional.
     if (!lens_j.contains("type")) {
-      return LUMICE_ERR_MISSING_FIELD;
+      return ConfigError(LUMICE_ERR_MISSING_FIELD, "render[].lens.type", "missing required field");
     }
     if (!lens_j.at("type").is_string() || !ns::FindLensId(lens_j.at("type").get_ref<const std::string&>())) {
-      return LUMICE_ERR_INVALID_VALUE;
+      return ConfigError(LUMICE_ERR_INVALID_VALUE, "render[].lens.type", "unknown lens type");
     }
-    const LUMICE_ErrorCode err = DecodeCoreField(lens_j, lens);
+    const LUMICE_ErrorCode err = DecodeCoreField(lens_j, lens, "render[].lens");
     if (err != LUMICE_OK) {
       return err;
     }
@@ -1122,7 +1186,7 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
   r.lens_shift[0] = 0;
   r.lens_shift[1] = 0;
   if (rj.contains("lens_shift")) {
-    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("lens_shift"), r.lens_shift);
+    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("lens_shift"), r.lens_shift, "render[].lens_shift");
     if (err != LUMICE_OK) {
       return err;
     }
@@ -1130,7 +1194,7 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
 
   ns::ViewParam view{};
   if (rj.contains("view")) {
-    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("view"), view);
+    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("view"), view, "render[].view");
     if (err != LUMICE_OK) {
       return err;
     }
@@ -1141,11 +1205,12 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
 
   r.visible = LUMICE_VISIBLE_UPPER;
   if (rj.contains("visible")) {
-    if (!rj.at("visible").is_string() || !IsKnownVisibleString(rj.at("visible").get<std::string>())) {
-      return LUMICE_ERR_INVALID_VALUE;
+    if (!rj.at("visible").is_string() ||
+        !IsKnownVisibleString(ReadConfigValue<std::string>(rj.at("visible"), "render[].visible"))) {
+      return ConfigError(LUMICE_ERR_INVALID_VALUE, "render[].visible", "unknown visibility mode");
     }
     auto visible = ns::RenderConfig::kUpper;
-    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("visible"), visible);
+    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("visible"), visible, "render[].visible");
     if (err != LUMICE_OK) {
       return err;
     }
@@ -1157,7 +1222,7 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
   r.front = 0;
   if (rj.contains("front")) {
     bool front = false;
-    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("front"), front);
+    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("front"), front, "render[].front");
     if (err != LUMICE_OK) {
       return err;
     }
@@ -1177,7 +1242,7 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
   // RendererToJson, and of core's own conversion in config_manager.cpp::ParseRenderConfig.
   r.background[0] = r.background[1] = r.background[2] = 0.0f;
   if (rj.contains("background")) {
-    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("background"), r.background);
+    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("background"), r.background, "render[].background");
     if (err != LUMICE_OK) {
       return err;
     }
@@ -1193,7 +1258,7 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
   // subtractive operator an all-black page. Same linear-struct / sRGB-key split as `background`.
   r.paper[0] = r.paper[1] = r.paper[2] = 1.0f;
   if (rj.contains("paper")) {
-    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("paper"), r.paper);
+    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("paper"), r.paper, "render[].paper");
     if (err != LUMICE_OK) {
       return err;
     }
@@ -1205,7 +1270,7 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
   // Core's default is the {-1,-1,-1} "use the natural spectral color" sentinel, NOT black.
   std::fill_n(r.ray_color, 3, LUMICE_RAY_COLOR_NATURAL);
   if (rj.contains("ray_color")) {
-    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("ray_color"), r.ray_color);
+    const LUMICE_ErrorCode err = DecodeCoreField(rj.at("ray_color"), r.ray_color, "render[].ray_color");
     if (err != LUMICE_OK) {
       return err;
     }
@@ -1259,7 +1324,7 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
   if (rj.contains("grid")) {
     const auto& gj = rj.at("grid");
     if (!gj.is_object()) {
-      return LUMICE_ERR_INVALID_VALUE;
+      return ConfigError(LUMICE_ERR_INVALID_VALUE, "render[].grid", "expected an object");
     }
     // "central" is the pre-rename spelling of "angular_dist"; read it as an alias with the new
     // key winning, exactly as ParseRenderConfig does. The two decoders have to agree — that is
@@ -1297,7 +1362,7 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
     }
     if (gj.contains("horizon_style")) {
       ns::HorizonStyle h;
-      const auto err = DecodeCoreField(gj.at("horizon_style"), h);
+      const auto err = DecodeCoreField(gj.at("horizon_style"), h, "render[].grid.horizon_style");
       if (err != LUMICE_OK)
         return err;
       r.custom_horizon_style = 1;
@@ -1307,7 +1372,7 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
     }
     if (gj.contains("horizon")) {
       bool outline = true;
-      const LUMICE_ErrorCode err = DecodeCoreField(gj.at("horizon"), outline);
+      const LUMICE_ErrorCode err = DecodeCoreField(gj.at("horizon"), outline, "render[].grid.horizon");
       if (err != LUMICE_OK) {
         return err;
       }
@@ -1328,7 +1393,7 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
           continue;
         }
         bool on = false;
-        const LUMICE_ErrorCode err = DecodeCoreField(gj.at(key), on);
+        const LUMICE_ErrorCode err = DecodeCoreField(gj.at(key), on, std::string("render[].grid.") + key);
         if (err != LUMICE_OK) {
           return err;
         }
@@ -1350,7 +1415,7 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
           continue;
         }
         bool on = false;
-        const LUMICE_ErrorCode err = DecodeCoreField(gj.at(key), on);
+        const LUMICE_ErrorCode err = DecodeCoreField(gj.at(key), on, std::string("render[].grid.") + key);
         if (err != LUMICE_OK) {
           return err;
         }
@@ -1365,7 +1430,7 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
       zn.radius_px_ = r.zenith_nadir_radius_px;
       zn.opacity_ = r.zenith_nadir_opacity;
       std::copy(std::begin(r.zenith_nadir_color), std::end(r.zenith_nadir_color), std::begin(zn.color_));
-      const LUMICE_ErrorCode err = DecodeCoreField(gj.at("zenith_nadir"), zn);
+      const LUMICE_ErrorCode err = DecodeCoreField(gj.at("zenith_nadir"), zn, "render[].grid.zenith_nadir");
       if (err != LUMICE_OK) {
         return err;
       }
@@ -1383,13 +1448,15 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
     // The two family-wide appearance keys, siblings of the array rather than members of it —
     // the shape core's to_json writes, which is what test_json_parser_parity.cpp compares.
     if (gj.contains("markers_opacity")) {
-      const LUMICE_ErrorCode err = DecodeCoreField(gj.at("markers_opacity"), r.markers_opacity);
+      const LUMICE_ErrorCode err =
+          DecodeCoreField(gj.at("markers_opacity"), r.markers_opacity, "render[].grid.markers_opacity");
       if (err != LUMICE_OK) {
         return err;
       }
     }
     if (gj.contains("markers_radius_px")) {
-      const LUMICE_ErrorCode err = DecodeCoreField(gj.at("markers_radius_px"), r.markers_radius_px);
+      const LUMICE_ErrorCode err =
+          DecodeCoreField(gj.at("markers_radius_px"), r.markers_radius_px, "render[].grid.markers_radius_px");
       if (err != LUMICE_OK) {
         return err;
       }
@@ -1407,7 +1474,9 @@ static LUMICE_ErrorCode JsonToRenderers(const nlohmann::json& render_arr, Config
   }
   out->renderer_count = render_count;
   for (int i = 0; i < out->renderer_count; i++) {
-    if (const LUMICE_ErrorCode err = JsonToRenderer(render_arr[i], &out->renderers[i]); err != LUMICE_OK) {
+    if (const LUMICE_ErrorCode err = DecodeConfigAt("render[" + std::to_string(i) + "]",
+                                                    [&] { return JsonToRenderer(render_arr[i], &out->renderers[i]); });
+        err != LUMICE_OK) {
       return err;
     }
   }
@@ -1420,7 +1489,7 @@ static LUMICE_ErrorCode JsonToRenderers(const nlohmann::json& render_arr, Config
 // bounds. Must run after all simple filters are parsed (two-pass, mirrors config_manager.cpp).
 static LUMICE_ErrorCode JsonToComplexComposition(const nlohmann::json& fj, ConfigScratch* out, LUMICE_FilterParam* f) {
   if (!fj.contains("composition") || !fj.at("composition").is_array()) {
-    return LUMICE_ERR_MISSING_FIELD;
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "filter[].composition", "required field must be an array");
   }
   const auto& cmp = fj.at("composition");
   // v4.9: build the full (term_counts, term_ids) triple on the
@@ -1429,7 +1498,7 @@ static LUMICE_ErrorCode JsonToComplexComposition(const nlohmann::json& fj, Confi
   // per-clause validation" partial-write hazard (§3.5 in the plan).
   const int clause_count = static_cast<int>(cmp.size());
   if (out->composition_count >= LUMICE_MAX_CONFIG_COMPLEX || clause_count > LUMICE_MAX_CONFIG_CLAUSES) {
-    return LUMICE_ERR_INVALID_CONFIG;
+    return ConfigError(LUMICE_ERR_INVALID_CONFIG, "filter[].composition", "too many compositions or clauses");
   }
   std::vector<int> term_counts_vec;
   std::vector<int> term_ids_vec;
@@ -1440,7 +1509,7 @@ static LUMICE_ErrorCode JsonToComplexComposition(const nlohmann::json& fj, Confi
     if (clause.is_array()) {
       const int tn = static_cast<int>(clause.size());
       if (tn > LUMICE_MAX_CONFIG_TERMS) {
-        return LUMICE_ERR_INVALID_CONFIG;
+        return ConfigError(LUMICE_ERR_INVALID_CONFIG, "filter[].composition[]", "too many terms");
       }
       term_counts_vec.push_back(tn);
       for (int t = 0; t < tn; t++) {
@@ -1463,7 +1532,8 @@ static LUMICE_ErrorCode JsonToComplexComposition(const nlohmann::json& fj, Confi
       }
     }
     if (!found_simple) {
-      return LUMICE_ERR_INVALID_CONFIG;
+      return ConfigError(LUMICE_ERR_INVALID_CONFIG, "filter[].composition",
+                         "term must reference an existing simple filter");
     }
   }
   const int comp_idx = out->composition_count;
@@ -1491,15 +1561,16 @@ LUMICE_ErrorCode JsonToConfig(const nlohmann::json& root, ConfigScratch* out) {
 
   // Crystals (required)
   if (!root.contains("crystal") || !root.at("crystal").is_array()) {
-    return LUMICE_ERR_MISSING_FIELD;
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "crystal", "required field must be an array");
   }
   const auto& crystals = root.at("crystal");
   if (static_cast<int>(crystals.size()) > LUMICE_MAX_CONFIG_CRYSTALS) {
-    return LUMICE_ERR_INVALID_CONFIG;
+    return ConfigError(LUMICE_ERR_INVALID_CONFIG, "crystal", "too many crystals");
   }
   out->crystal_count = static_cast<int>(crystals.size());
   for (int i = 0; i < out->crystal_count; i++) {
-    auto err = JsonToCrystal(crystals[i], &out->crystals[i]);
+    auto err = DecodeConfigAt("crystal[" + std::to_string(i) + "]",
+                              [&] { return JsonToCrystal(crystals[i], &out->crystals[i]); });
     if (err != LUMICE_OK) {
       return err;
     }
@@ -1507,19 +1578,20 @@ LUMICE_ErrorCode JsonToConfig(const nlohmann::json& root, ConfigScratch* out) {
 
   // Filters: the key is required (core iterates j.at("filter")), though an empty array is fine.
   if (!root.contains("filter") || !root.at("filter").is_array()) {
-    return LUMICE_ERR_MISSING_FIELD;
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "filter", "required field must be an array");
   }
   {
     const auto& filters = root.at("filter");
     if (static_cast<int>(filters.size()) > LUMICE_MAX_CONFIG_FILTERS) {
-      return LUMICE_ERR_INVALID_CONFIG;
+      return ConfigError(LUMICE_ERR_INVALID_CONFIG, "filter", "too many filters");
     }
     out->filter_count = static_cast<int>(filters.size());
     // Two-pass (mirrors core config_manager.cpp): pass 1 parses simple filters and marks
     // complex ones as placeholders; pass 2 resolves complex compositions once every simple
     // filter's id/type is known (needed to validate composition references).
     for (int i = 0; i < out->filter_count; i++) {
-      auto err = JsonToFilter(filters[i], &out->filters[i]);
+      auto err = DecodeConfigAt("filter[" + std::to_string(i) + "]",
+                                [&] { return JsonToFilter(filters[i], &out->filters[i]); });
       if (err != LUMICE_OK) {
         return err;
       }
@@ -1537,18 +1609,18 @@ LUMICE_ErrorCode JsonToConfig(const nlohmann::json& root, ConfigScratch* out) {
 
   // Scene (required)
   if (!root.contains("scene")) {
-    return LUMICE_ERR_MISSING_FIELD;
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "scene", "missing required field");
   }
-  auto err = JsonToSceneParams(root.at("scene"), out);
+  auto err = DecodeConfigAt("scene", [&] { return JsonToSceneParams(root.at("scene"), out); });
   if (err != LUMICE_OK) {
     return err;
   }
 
   // Renderers: required (core iterates j.at("render")).
   if (!root.contains("render") || !root.at("render").is_array()) {
-    return LUMICE_ERR_MISSING_FIELD;
+    return ConfigError(LUMICE_ERR_MISSING_FIELD, "render", "required field must be an array");
   }
-  err = JsonToRenderers(root.at("render"), out);
+  err = DecodeConfigAt("render", [&] { return JsonToRenderers(root.at("render"), out); });
   if (err != LUMICE_OK) {
     return err;
   }
@@ -1560,7 +1632,7 @@ LUMICE_ErrorCode JsonToConfig(const nlohmann::json& root, ConfigScratch* out) {
       out->exclusive_colors = colors.get<ns::RaypathColorConfig>();
       return LUMICE_OK;
     }
-    err = JsonToRaypathColor(colors, out);
+    err = DecodeConfigAt("raypath_color", [&] { return JsonToRaypathColor(colors, out); });
     if (err != LUMICE_OK) {
       return err;
     }
@@ -1581,9 +1653,11 @@ LUMICE_ErrorCode ParseConfigString(const char* json_str, ConfigScratch* out) {
   try {
     auto root = nlohmann::json::parse(json_str);
     return JsonToConfig(root, out);
-  } catch (const nlohmann::json::parse_error&) {
+  } catch (const nlohmann::json::parse_error& e) {
+    LOG_ERROR("config JSON syntax: {}", e.what());
     return LUMICE_ERR_INVALID_JSON;
-  } catch (const std::exception&) {
+  } catch (const std::exception& e) {
+    LOG_ERROR("config: {}", e.what());
     // Catches nlohmann::json::exception (malformed/out-of-range values) AND std::invalid_argument
     // from JsonToConfig's decode-direction Map*ToCApi calls (unmapped core enumerator) — both are
     // "the document decoded to something invalid", not a parse-syntax error.

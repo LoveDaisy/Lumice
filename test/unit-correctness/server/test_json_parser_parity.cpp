@@ -940,6 +940,34 @@ TEST(JsonParserParity, LightSourceIsRequiredWithTypeAltitudeAndSpectrum) {
   }
 }
 
+TEST(JsonParserParity, RayNumRejectsNonPositiveAndNonIntegerValues) {
+  for (const auto* value : { "0", "-1", "-5", "1.5", "2.0", "true", "null", "\"100\"", "\"forever\"" }) {
+    auto root = nlohmann::json::parse(Document(kCrystalBlock, kFilterBlock, kMinimalSceneBlock, kMinimalRenderBlock));
+    root["scene"]["ray_num"] = nlohmann::json::parse(value);
+    const auto text = root.dump();
+    EXPECT_FALSE(ParseWithCore(text).ok) << value;
+    ConfigScratch cfg{};
+    ConfigScratchGuard guard(cfg);
+    EXPECT_EQ(ParseConfigString(text.c_str(), &cfg), LUMICE_ERR_INVALID_VALUE) << value;
+  }
+}
+
+TEST(JsonParserParity, RayNumAcceptsPositiveIntegersAndInfiniteWithoutLosingValue) {
+  for (const auto* value : { "1", "100", "9223372036854775808", "\"infinite\"" }) {
+    auto root = nlohmann::json::parse(Document(kCrystalBlock, kFilterBlock, kMinimalSceneBlock, kMinimalRenderBlock));
+    root["scene"]["ray_num"] = nlohmann::json::parse(value);
+    BothParsed parsed;
+    if (!ParseWithBoth(root.dump(), &parsed)) {
+      ADD_FAILURE() << value;
+      continue;
+    }
+    const auto expected =
+        root["scene"]["ray_num"].is_string() ? lumice::kInfSize : root["scene"]["ray_num"].get<size_t>();
+    EXPECT_EQ(parsed.core.scene_.ray_num_, expected);
+    EXPECT_EQ(parsed.via_capi.scene_.ray_num_, expected);
+  }
+}
+
 TEST(JsonParserParity, SceneRayNumAndMaxHitsAndScatteringAreRequired) {
   const char* kBadScenes[] = {
     R"("scene": { "max_hits": 4, "light_source": { "type": "sun", "altitude": 20, "spectrum": "D65" },

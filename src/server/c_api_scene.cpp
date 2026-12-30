@@ -789,9 +789,11 @@ LUMICE_ErrorCode LUMICE_SceneFromJson(const char* json_str, LUMICE_Scene** out_s
   try {
     auto root = nlohmann::json::parse(json_str);
     return JsonToScene(root, out_scene);
-  } catch (const nlohmann::json::parse_error&) {
+  } catch (const nlohmann::json::parse_error& e) {
+    LOG_ERROR("config JSON syntax: {}", e.what());
     return LUMICE_ERR_INVALID_JSON;
-  } catch (const std::exception&) {
+  } catch (const std::exception& e) {
+    LOG_ERROR("config: {}", e.what());
     // See ParseConfigString for why this is std::exception, not nlohmann::json::exception:
     // JsonToScene's inner JsonToConfig call runs the same decode-direction Map*ToCApi throws.
     return LUMICE_ERR_INVALID_VALUE;
@@ -809,15 +811,18 @@ LUMICE_ErrorCode LUMICE_SceneFromJsonFile(const char* filename, LUMICE_Scene** o
 
   std::ifstream file(lumice::PathFromU8(filename));
   if (!file.is_open()) {
+    LOG_ERROR("config file \"{}\": could not open for reading", filename);
     return LUMICE_ERR_FILE_NOT_FOUND;
   }
 
   try {
     auto root = nlohmann::json::parse(file);
     return JsonToScene(root, out_scene);
-  } catch (const nlohmann::json::parse_error&) {
+  } catch (const nlohmann::json::parse_error& e) {
+    LOG_ERROR("config JSON syntax: {}", e.what());
     return LUMICE_ERR_INVALID_JSON;
-  } catch (const std::exception&) {
+  } catch (const std::exception& e) {
+    LOG_ERROR("config: {}", e.what());
     // See ParseConfigString for why this is std::exception, not nlohmann::json::exception.
     return LUMICE_ERR_INVALID_VALUE;
   }

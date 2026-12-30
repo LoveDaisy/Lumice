@@ -11,7 +11,8 @@
 #include "include/lumice_render.h"
 #include "include/lumice_scene.h"
 #include "server/c_api_internal.hpp"  // ConfigScratch(+Guard) + ConfigToJson + SceneRoot (internal)
-#include "util/color_space.hpp"       // LinearToSrgb (the struct-is-linear / key-is-sRGB split)
+#include "support/log_capture.hpp"
+#include "util/color_space.hpp"  // LinearToSrgb (the struct-is-linear / key-is-sRGB split)
 #include "util/lens_types.hpp"
 
 // White-box tests for the LUMICE_Scene opaque handle (type + lifecycle + Add*/Set* build API).
@@ -785,6 +786,8 @@ TEST(SceneAddRenderer, FrontIsItsOwnWireKeyAndRoundTrips) {
   r.front = 1;
 
   SceneGuard g;
+
+  ASSERT_EQ(LUMICE_SceneSetSimParams(g.get(), 0, 100, 8, 0), LUMICE_OK);
   int id = -1;
   ASSERT_EQ(LUMICE_SceneAddRenderer(g.get(), &r, &id), LUMICE_OK);
   const auto& jr = SceneRoot(g.get()).at("render").at(0);
@@ -796,8 +799,18 @@ TEST(SceneAddRenderer, FrontIsItsOwnWireKeyAndRoundTrips) {
   ExpectLosslessRoundTrip(g.get());
 }
 
-TEST(SceneRoundTrip, EmptyScene) {
+TEST(SceneRoundTrip, UnconfiguredZeroRayBudgetIsRejectedOnImport) {
   SceneGuard g;
+  const auto text = SceneToJsonString(g.get());
+  LUMICE_Scene* parsed = nullptr;
+  EXPECT_EQ(LUMICE_SceneFromJson(text.c_str(), &parsed), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(parsed, nullptr);
+  LUMICE_SceneDestroy(parsed);
+}
+
+TEST(SceneRoundTrip, EmptyGeometryWithFiniteRayBudget) {
+  SceneGuard g;
+  ASSERT_EQ(LUMICE_SceneSetSimParams(g.get(), 0, 100, 8, 0), LUMICE_OK);
   ExpectLosslessRoundTrip(g.get());
 }
 
@@ -808,6 +821,10 @@ TEST(SceneRoundTrip, CrystalEveryDistributionType) {
                              LUMICE_DIST_ZIGZAG,    LUMICE_DIST_LAPLACIAN, LUMICE_DIST_GAUSS_LEGACY };
   for (int dt : dist_types) {
     SceneGuard g;
+    if (LUMICE_SceneSetSimParams(g.get(), 0, 100, 8, 0) != LUMICE_OK) {
+      ADD_FAILURE() << "failed to configure finite simulation parameters";
+      continue;
+    }
     const float spread = (dt == LUMICE_DIST_NO_RANDOM) ? 0.0f : 0.5f;
     LUMICE_CrystalParam p = MakePrismParam(1.5f);
     p.height = Dist(dt, 2.0f, spread);
@@ -822,6 +839,7 @@ TEST(SceneRoundTrip, CrystalEveryDistributionType) {
 
 TEST(SceneRoundTrip, PyramidCrystal) {
   SceneGuard g;
+  ASSERT_EQ(LUMICE_SceneSetSimParams(g.get(), 0, 100, 8, 0), LUMICE_OK);
   LUMICE_CrystalParam p{};
   p.type = 1;  // pyramid
   p.prism_h = DetDist(1.0f);
@@ -840,6 +858,7 @@ TEST(SceneRoundTrip, PyramidCrystal) {
 
 TEST(SceneRoundTrip, SimpleFilters) {
   SceneGuard g;
+  ASSERT_EQ(LUMICE_SceneSetSimParams(g.get(), 0, 100, 8, 0), LUMICE_OK);
   int id = -1;
   const LUMICE_CrystalParam cr = MakePrismParam(1.0f);
   ASSERT_EQ(LUMICE_SceneAddCrystal(g.get(), &cr, &id), LUMICE_OK);
@@ -866,6 +885,7 @@ TEST(SceneRoundTrip, ComplexFilterComposition) {
   // validator, which cross-checks those references (stricter than Add-time, which only validates
   // each item's shape) — so the referenced simple filters must exist for a lossless round-trip.
   SceneGuard g;
+  ASSERT_EQ(LUMICE_SceneSetSimParams(g.get(), 0, 100, 8, 0), LUMICE_OK);
   int id = -1;
   LUMICE_FilterParam s0{};
   s0.type = LUMICE_FILTER_TYPE_RAYPATH;
@@ -899,6 +919,7 @@ TEST(SceneRoundTrip, ComplexFilterComposition) {
 
 TEST(SceneRoundTrip, RendererAndScatterLayer) {
   SceneGuard g;
+  ASSERT_EQ(LUMICE_SceneSetSimParams(g.get(), 0, 100, 8, 0), LUMICE_OK);
   int id = -1;
   const LUMICE_CrystalParam cr = MakePrismParam(1.0f);
   ASSERT_EQ(LUMICE_SceneAddCrystal(g.get(), &cr, &id), LUMICE_OK);
@@ -968,6 +989,10 @@ TEST(SceneRoundTrip, EveryLensTypeAndVisibleRange) {
     ++expected_id;
     for (int visible : visibles) {
       SceneGuard g;
+      if (LUMICE_SceneSetSimParams(g.get(), 0, 100, 8, 0) != LUMICE_OK) {
+        ADD_FAILURE() << "failed to configure finite simulation parameters";
+        continue;
+      }
       int id = -1;
       LUMICE_RenderParam r{};
       r.resolution_w = 256;
@@ -994,6 +1019,7 @@ TEST(SceneRoundTrip, EveryLensTypeAndVisibleRange) {
 
 TEST(SceneRoundTrip, ColorClasses) {
   SceneGuard g;
+  ASSERT_EQ(LUMICE_SceneSetSimParams(g.get(), 0, 100, 8, 0), LUMICE_OK);
   ASSERT_EQ(LUMICE_SceneSetColorMode(g.get(), LUMICE_COLOR_MODE_DOMINANT), LUMICE_OK);
   LUMICE_ColorClass cls{};
   cls.color[0] = 0.2f;
@@ -1792,6 +1818,26 @@ TEST(SceneSerializeNegative, SyntaxErrorClearsOutScene) {
   LUMICE_Scene* scene = Sentinel();
   EXPECT_EQ(LUMICE_SceneFromJson("{ not valid json", &scene), LUMICE_ERR_INVALID_JSON);
   EXPECT_EQ(scene, nullptr) << "*out_scene must be NULL on failure";
+}
+
+TEST(SceneSerializeNegative, DecodeFailuresLogFieldOrSyntaxReason) {
+  struct Case {
+    const char* text;
+    LUMICE_ErrorCode code;
+    const char* diagnostic;
+  };
+  for (const auto& c : {
+           Case{ "{ invalid", LUMICE_ERR_INVALID_JSON, "parse error" },
+           Case{ "{}", LUMICE_ERR_MISSING_FIELD, "crystal" },
+           Case{ R"({"crystal":[{"id":"bad","type":"prism","shape":{}}]})", LUMICE_ERR_INVALID_VALUE, "crystal[].id" },
+       }) {
+    lumice::test::LogCapture capture;
+    LUMICE_Scene* scene = nullptr;
+    EXPECT_EQ(LUMICE_SceneFromJson(c.text, &scene), c.code);
+    EXPECT_EQ(scene, nullptr);
+    EXPECT_NE(capture.Text().find(c.diagnostic), std::string::npos) << capture.Text();
+    LUMICE_SceneDestroy(scene);
+  }
 }
 
 TEST(SceneSerializeNegative, MissingCrystalField) {

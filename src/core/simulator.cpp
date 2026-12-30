@@ -647,7 +647,8 @@ void Simulator::Run() {
         std::optional<LayerRayDeal> lamp_deal;
         auto prepare_wavelength = [&](size_t line) {
           // Admission owns the wavelength boundary, including its allocation
-          // mutation. Rejected or cancelled batches cannot advance shared carry.
+          // mutation. Pre-admission rejection/cancellation leaves shared carry unchanged;
+          // cancellation after Deal does not roll back its allocation.
           if (selected_lamp_) {
             if (selected_lamp_->StopRequested()) {
               stop_ = true;
