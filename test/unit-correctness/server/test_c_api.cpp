@@ -3426,6 +3426,7 @@ TEST(GeomClockStructPath, OmittedWhenZero) {
 
 TEST(GeomClockStructPath, RoundTrip) {
   ConfigScratch cfg{};
+  cfg.ray_num = 100;
   ConfigScratchGuard cfg_guard(cfg);
   cfg.geom_clock = 16;
   const std::string text = ScratchToJson(cfg);

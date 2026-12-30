@@ -104,6 +104,7 @@ TEST(LightGeometryApi, SwitchingBackToLegacySunErasesLampFieldsButPreservesCusto
 
 TEST(LightGeometryApi, InvalidGeometryAndPresetAreAtomicAndOptionalFieldsAreNotSentinels) {
   auto scene = MakeScene();
+  ASSERT_EQ(LUMICE_SceneSetSimParams(scene.get(), 0, 100, 8, 0), LUMICE_OK);
   auto lamp = LampGeometry();
   const auto old = SceneRoot(scene.get());
   lamp.u.lamp.distance = 0;
