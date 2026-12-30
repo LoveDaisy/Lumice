@@ -10,11 +10,14 @@ This document describes the Lumice GUI application — an interactive graphical 
 # Build the GUI application
 ./scripts/build.sh -gj release
 
-# Run
+# macOS
+open ./build/cmake_install/static/LumiceGUI.app
+
+# Linux
 ./build/cmake_install/static/LumiceGUI
 ```
 
-The GUI requires a display server and a GPU with OpenGL 3.2 Core Profile support.
+The GUI requires a display server and a GPU with OpenGL 3.3 Core Profile support.
 
 ## UI Layout
 
@@ -26,9 +29,9 @@ The main window is split into six regions. The same numbering is used in the lab
 |---|--------|---------|
 | 1 | Top Bar | File operations (New / Open / Save), simulation Run / Stop / Continue / Revert, panel collapse toggles |
 | 2 | Left Panel — Crystal Parameters | Scattering layers and the crystal cards inside each layer (geometry / axis / filter / proportion) |
-| 3 | Right Panel — View Parameters | Scene (Sun or Lamp + Simulation), View (Projection + Camera), Display (Resolution / EV / Background, incl. the aspect combo), Overlay |
+| 3 | Right Panel — View Parameters | Scene (Sun or Lamp + Simulation), View (Projection + Pose), Display (Resolution / EV / Background, incl. the aspect combo), Overlay |
 | 4 | Render Preview | The lens-projected halo image accumulated as rays land |
-| 5 | Status Bar | Simulation state badge, ray count, current resolution / lens / FOV, file name, log toggle |
+| 5 | Status Bar | Simulation state, analysis activity, ray count, sampling density, current resolution / lens / FOV, file name, log toggle |
 | 6 | Popup Editor | Non-modal Edit Entry window opened from a crystal card; edits Crystal / Axis / Filter |
 
 The left and right side panels can be collapsed independently — useful when you want a wider Render Preview during simulation.
@@ -86,14 +89,7 @@ From left to right, the Top Bar exposes:
   your operating system's screenshot tool (⌘⇧4 on macOS, Win+Shift+S on Windows, or your
   desktop's equivalent on Linux); **Copy as text** on its version line puts the same page on the
   clipboard as tab-separated text. See [User Manual — Configuration Summary](../user-manual/07-config-summary.md).
-- **Render | Analyze**: the two-cell workspace switch, its own group between the feature buttons
-  and Settings. The current mode's cell has a solid accent fill and contrasting text (as on the
-  Axis label chips); clicking it does nothing. The other cell moves between the render layout and the Analyze workspace (scene and observation editors
-  in a fixed left column, the large main view showing the traced sky through the renderer's own
-  lens with the analysis depths beneath it, the analysis request's controls on an operation bar
-  under that view, and the share list and diagnostics in the right column — see
-  [User Manual — Raypath Analysis](../user-manual/06-raypath-analysis.md)). Switching is view
-  state: it never dirties the document and never starts or stops a run.
+- **Render | Analyze**: switches between rendering and analysis without changing the document or starting/stopping a run. See [User Manual — Raypath Analysis](../user-manual/06-raypath-analysis.md) for discovery and Inspector use, and the [interaction contract](analyze-interaction-contract.md) for gestures and availability.
 - **Settings** (gear icon, with its word when wide; always named in its tooltip): the personal-defaults editor — what a *new* document starts from, plus the
   `Application preferences` rows at the top, which describe this machine rather than any document:
   the GPU backend and worker count a new document starts with, and **UI scale**, a multiplier
@@ -107,9 +103,9 @@ From left to right, the Top Bar exposes:
 
   **Entry Edit startup style** chooses Wireframe / Hidden Line / X-Ray / Shaded for the next
   application start. **Save as my defaults** persists it; neither editing nor saving changes the
-  current session. **Factory** removes only this preference on Save (Hidden Line on the next
-  start); closing without saving discards that edit. The `Custom/Factory` and `session` note
-  distinguish the working default from the live preview. The style combo inside Entry Edit remains
+  current session. **Factory preview style** removes only this preference on Save (Hidden Line on the next
+  start); closing without saving discards that edit. The `Custom startup style` / `Factory startup style` and
+  `this window: GPU …, … workers, UI …%, preview …` note distinguish the working default from the current window settings. The style combo inside Entry Edit remains
   temporary across editor reopen, New/Open/Revert and Reset View; it never writes defaults.
   **Reset all my defaults** affects the document-default checkboxes, not application preferences.
 
@@ -162,7 +158,7 @@ Each crystal card reflects one entry in the scattering layer:
 - **Weight slider**: how this entry shares its layer's ray budget (0–100). It is retained but becomes inert while the entry is excluded.
 - **Action rail** (right): four always-visible slots for participation, Link, Duplicate, and Delete.
 
-The thumbnail can be drawn in four render styles. The style selector lives in the Popup Editor's preview pane, which both of that editor's shapes keep on screen the whole time — see the [Popup Editor](#popup-editor) section.
+The Popup Editor's **Axes** checkbox shows or hides its coordinate axes. The thumbnail can be drawn in four render styles. The style selector lives in the Popup Editor's preview pane, which both of that editor's shapes keep on screen the whole time — see the [Popup Editor](#popup-editor) section.
 
 ![Crystal preview styles: wireframe, hidden line, x-ray, shaded](../figs/gui_crystal_styles_combined.jpg)
 
@@ -238,13 +234,15 @@ The right panel groups every parameter that influences how the simulated rays ar
 
   The GUI fixes the lamp at azimuth 0. Importing a nonzero lamp azimuth rotates the camera and crystal world-azimuth centers by its negative, preserving their relative directions and the beam's local azimuth; a full-circle uniform azimuth law is unchanged. Panorama seams can move. Source-relative Look At targets, angular-distance rings and markers follow the **active** source (the existing Sun-named reference labels refer to the lamp while Lamp is active). The 22° ring is a measuring reference, not a promised lamp-halo position.
 
-  **Current simulation limits:** Lamp uses the first scattering layer only and ignores continuation probabilities. **+ Layer**, every layer-delete button and every **Prob.** are disabled; later layers stay visible, dimmed and read-only (including card gestures and links). Hover these controls or a later layer's title for the limitation and the reminder to switch back to Sun. An Edit Entry targeting a later layer closes on switching to Lamp; first-layer crystal operations remain available. Existing cross-layer crystal/filter sharing is retained: editing a shared crystal through the first layer also updates its stored siblings. Switching Sun → Lamp → Sun, saving/reopening `.lmc`, and JSON export preserve all layers, links and probabilities. Structural checks still cover all layers; Lamp-specific orientation and filter compatibility checks cover only the participating first layer. The CLI can retain an inactive layer's direction filter, but GUI import refuses filters the editor cannot represent rather than silently deleting them. Orientation restrictions remain the engine's: azimuth must be continuous, and near overhead/underfoot zenith and roll must also be continuous. A narrow downward beam can physically remove the plate refraction path: start with Omni if the image is black. An equal-height point lamp has known sampling degeneracy; a dark image there is not proof of physically zero light. Unfiltered direct-through light can dominate or leak into the image; use an explicit raypath filter to isolate the halo. Lamp supports independent CPU path discovery in Analyze; see [Lamp discovery](../user-manual/06-raypath-analysis.md#lamp-discovery) for coverage and uncertainty limits. Selecting a supported Lamp path shows default-on, read-only **Lamp Outline** curves, clipped to the frozen crystal layer and range, with metric observer-distance hover. The canvas labels the ideal omnidirectional point-source approximation, ignoring radius, beam and orientation broadening. **Eye-adjacent Arcs** defaults off and requires the observer inside the frozen layer. Path Inspector, Fiber/Profile/Blur/u-Sphere and Path Density remain Sun-only. See [Lamp Outline](path-inspector.md#outline-of-a-path-under-a-lamp).
-- **Simulation**: `Infinite rays` checkbox (let the simulator keep accumulating until you stop it), `Rays(M)` count in millions when bounded (0.1 to 100 000 M, i.e. 1e5 to 1e11 rays, on a logarithmic slider so both ends of the range are reachable by hand; the box beside it takes a typed value), and `Max hits` per ray (1 – 20). The Settings modal's `sim.ray_allocation` — default `adaptive`, switchable to `proportional` — deals each crystal's rays by its measured per-ray energy variance instead of its population share (`scene.ray_allocation` in `configuration.md`): the expected image is unchanged, but noise is made more even across crystals, so a faint halo's edge no longer looks rougher than the rest. The same setting governs the raypath analysis window's own runs (`06-raypath-analysis.md`): a rare raypath on a low-proportion crystal gets a far less noisy row. The choice is saved in the `.lmc` and written to an exported config; a document saved before the setting existed opens on `adaptive`.
+  **Current simulation limits:** Lamp uses the first scattering layer only and ignores continuation probabilities. **+ Layer**, every layer-delete button and every **Prob.** are disabled; later layers stay visible, dimmed and read-only (including card gestures and links). Hover these controls or a later layer's title for the limitation and the reminder to switch back to Sun. An Edit Entry targeting a later layer closes on switching to Lamp; first-layer crystal operations remain available. Existing cross-layer crystal/filter sharing is retained: editing a shared crystal through the first layer also updates its stored siblings. Switching Sun → Lamp → Sun, saving/reopening `.lmc`, and JSON export preserve all layers, links and probabilities. Structural checks still cover all layers; Lamp-specific orientation and filter compatibility checks cover only the participating first layer. The CLI can retain an inactive layer's direction filter, but GUI import refuses filters the editor cannot represent rather than silently deleting them. Orientation restrictions remain the engine's: azimuth must be continuous, and near overhead/underfoot zenith and roll must also be continuous. A narrow downward beam can physically remove the plate refraction path: start with Omni if the image is black. An equal-height point lamp has known sampling degeneracy; a dark image there is not proof of physically zero light. Unfiltered direct-through light can dominate or leak into the image; use an explicit raypath filter to isolate the halo. For Lamp Analyze discovery and read-only **Lamp Outline**, see the [user manual](../user-manual/06-raypath-analysis.md#lamp-discovery); selection and availability rules live in the [interaction contract](analyze-interaction-contract.md#1-workspace-discover-and-select).
+- **Simulation**: `Infinite rays` checkbox (let the simulator keep accumulating until you stop it), `Rays(M)` count in millions when bounded (0.1 to 100 000 M, i.e. 1e5 to 1e11 rays, on a logarithmic slider so both ends of the range are reachable by hand; the box beside it takes a typed value), and `Max hits` per ray within one crystal trace (1 – 64). The Settings modal's `sim.ray_allocation` — default `adaptive`, switchable to `proportional` — deals each crystal's rays by its measured per-ray energy variance instead of its population share (`scene.ray_allocation` in `configuration.md`): the expected image is unchanged, but noise is made more even across crystals, so a faint halo's edge no longer looks rougher than the rest. The same setting governs the raypath analysis window's own runs (`06-raypath-analysis.md`): a rare raypath on a low-proportion crystal gets a far less noisy row. The choice is saved in the `.lmc` and written to an exported config; a document saved before the setting existed opens on `adaptive`.
+
+  **Use GPU** appears only when a Metal or CUDA backend is available and is disabled while simulating or draining Stop. Changing it rebuilds the backend and resets the accumulated image on the next configuration apply/Run; incompatible configurations fall back to CPU.
 
 ### View
 
 - **Projection**: `Lens Type` chooses among 11 lens projections — Linear, Rectangular, Globe, Fisheye (Equidistant / Equal Area / Stereographic / Orthographic), and Dual Fisheye (Equidistant / Equal Area / Stereographic / Orthographic). The combo presents them grouped so orthographic variants sit next to their siblings. `FOV` is clamped per lens. Under `Visibility`, `Upper` / `Full` / `Lower` select the vertical sky range, while the separate `Front` checkbox clips to the camera-facing hemisphere; full-sky lenses disable both controls, and Globe disables `Front`. Under Globe a `Back fade` slider appears: it lets the far side of the sphere — light and grid alike — show through the near side with fog-like attenuation (0–2; 0 shows only the near side).
-- **Camera**: `Elevation`, `Azimuth`, `Roll`. The dual-fisheye full-sky lenses disable them and use the canonical zero pose.
+- **Pose**: `Elevation`, `Azimuth`, `Roll`. The dual-fisheye full-sky lenses disable them and use the canonical zero pose.
   The bottom row is `Reset` → `Look At` → `Lock`. The `Look At` combo points the camera at a named direction immediately: the six reference points the Overlay panel can draw (Zenith, Nadir, Sun, Subsun, Anthelion, Antisolar), and a **Horizon** series of four level bearings relative to the sun — `Toward sun`, `Sun +90°`, `Away from sun`, `Sun -90°` (elevation 0; the number is what the `Azimuth` slider will read, since the sun sits at azimuth 0). The choice writes only `Elevation` and `Azimuth`; `Roll` and `FOV` remain as framed. With `Lock` checked, the camera keeps following the selected direction as scene values such as Sun altitude change, without requiring Run. Editing `Elevation` or `Azimuth`, or left-dragging the preview to orbit it, turns Lock off and keeps that manual view; changing `Roll` (slider or right drag), `FOV`, or preview zoom does not. The selected target is retained after manual takeover so checking Lock again resumes it. Initially, `Look At` shows `None`: no target is assigned and Lock is disabled until you choose one. Choosing `None` clears the target and Lock without moving the camera. `Reset` also returns to None and resets FOV/Az/El/Roll for the current lens. New, successful Open, and Revert with a committed snapshot clear the target to None; cancelled or failed Open and Revert without a snapshot leave it alone. A different lens only turns Lock off and retains the target. Full-sky lenses disable both controls.
 
 The lens choice changes the geometry of the projected image dramatically:
@@ -253,8 +251,10 @@ The lens choice changes the geometry of the projected image dramatically:
 
 ### Display
 
-- **Rendering**: `Resolution` (512 / 1024 / 2048 / 4096; changing it re-runs the simulation — the control's tooltip says so), and `EV` (-6 to +6 stops of exposure offset).
-- **Adaptive Brightness**: always on — no toggle. Relative mode uses the scene's fixed all-sky P99 radiance (`anchor_l99_sky`), independent of lens / FOV / camera / visible range / output resolution; the applied offset is shown as `+N.NN EV auto` next to the manual EV slider. Filter switches do not jump the anchor. See [`doc/rendering/adaptive-brightness.md`](../rendering/adaptive-brightness.md) for the full algorithm and additivity invariant.
+- **Rendering**: `Resolution` (512 / 1024 / 2048 / 4096; changing it re-runs the simulation), and `EV` (−8 to +16 stops of exposure offset).
+- **EV Anchor**: `Relative` (factory default) adds manual EV to the automatic brightness anchor; `Absolute` anchors to emitted source energy and does not apply the auto offset, allowing scene comparisons at the same EV. Switching anchors changes display only, without a new simulation. The permanent readout below EV is `Relative | EV +a + auto +b = +c` or `Absolute | EV +a vs physical`, with signed two-decimal values. See [adaptive brightness](../rendering/adaptive-brightness.md) for the auto-anchor algorithm.
+- **Mode**: `Screen` adds light to **Sky Color**; `Print` lays the halo down as ink on **Paper Color**, darkening where the halo is strongest. The panel shows the swatch used by the current mode and retains both colors when switching. The Screen eyedropper samples sky color from a visible background photo.
+- **Normal / Channel B-R**: the switch at the preview's upper right, called **Show As** in Settings. Channel B-R shows halo blue minus red: mid-grey means no difference, lighter means bluer and darker means redder; it hides the background photo and colored composite. Print disables the switch while retaining its value.
 - **Background**: `Load Bg...`, `Clear`, the `Show` checkbox, and an `Alpha` slider for compositing the loaded background under the rendered halo. The section also hosts the `Aspect` combo, which lists every reachable preset-and-orientation pair in one menu — Free, 16:9, 16:9 Portrait, 3:2, 3:2 Portrait, 4:3, 4:3 Portrait, 1:1, 2:1, 2:1 Portrait, Match Background. `Match Background` is selectable even with no image loaded — it then behaves like `Free` until one is, which a hover on the item says — which is why the combo lives here. When the requested aspect cannot be honoured (window too small) a warning row reports the achieved versus requested ratio.
 
 ### Overlay
@@ -284,17 +284,7 @@ The preview is also the camera's pointing surface. Dragging with the **left** bu
 
 ![Render Preview with halo](../figs/gui_screenshot_example_04.jpg)
 
-Analyze v2 uses the main MC picture for discovery and ROI selection. Choose a path
-in AnalysisList and use **Inspect Path** for the separate, shared-cursor Inspector.
-Sun **Layers** and Inspector **Overlays** share default-off **Entry Grazing** and
-**Exit Grazing** for paths with entry/exit faces and a two-free-axis reference
-(Column or Lowitz). Green solid entry and orange dash-dot exit are read-only
-optical limits that ignore finite aperture, allow partial reflections and imply
-no ray, flux or Profile. Disabled items explain unsupported contexts; Lamp keeps
-its separate Lamp Outline layer. Tracing is lazy and cancellable, with per-member
-sampled coverage in Diagnostics.
-The former class-map window and its coupled camera are retired; see the
-[current interaction boundary](analyze-interaction-contract.md) and [Inspector guide](path-inspector.md).
+For Analyze's main picture, Inspector, Lamp Outline and Sun Entry/Exit Grazing, see [User Manual — Raypath Analysis](../user-manual/06-raypath-analysis.md); the [interaction contract](analyze-interaction-contract.md) defines gesture priority and availability.
 
 ## Popup Editor
 
@@ -319,9 +309,10 @@ Edit Entry is an independent OS tool window; drag its title bar to move it besid
 
 Geometry of the crystal:
 
+- **Name**: an optional crystal name shown on its card and color-class references; an unnamed crystal uses its pool id, and duplicate names remain distinguishable by that id.
 - **Type**: `Prism` (hexagonal prism) or `Pyramid` (hexagonal pyramid with truncated upper / lower wedges).
-- **Shape parameters**: `height` for prisms; `prism_h`, `upper_h`, `lower_h`, and the wedge angles `upper_alpha` / `lower_alpha` for pyramids (the defaults map to Miller indices `{1, 0, -1, 1}`). That four-index label `{h, k, i, l}` and the three integers a config file's `upper_indices` / `lower_indices` carry are the same face written two ways: the third of the four is derived, `i = -(h + k)`, so a JSON document holds only `(h, k, l)` and rejects a four-element array. The rules, and what the wedge angle is measured from, are in [configuration.md](../configuration.md#11-reading-the-miller-index-fallback-warning).
-- **Face distance**: six values, one for each prism face, allowing irregular hexagonal cross-sections.
+- **Shape parameters**: **Height** (JSON `height`) for prisms; **Prism H**, **Upper H**, **Lower H** (`prism_h`, `upper_h`, `lower_h`), and **Upper A** / **Lower A** (`upper_wedge_angle` / `lower_wedge_angle`) for pyramids (the defaults map to Miller indices `{1, 0, -1, 1}`). That four-index label `{h, k, i, l}` and the three integers a config file's `upper_indices` / `lower_indices` carry are the same face written two ways: the third of the four is derived, `i = -(h + k)`, so a JSON document holds only `(h, k, l)` and rejects a four-element array. The rules, and what the wedge angle is measured from, are in [configuration.md](../configuration.md#11-reading-the-miller-index-fallback-warning).
+- **Face Distance**: six values, one for each prism face, allowing irregular hexagonal cross-sections.
 - **Tab order**: in the shape-parameter table and the Face Distance table, `Tab` / `Shift+Tab` move between the input boxes by column — down every Value box (both tables), then down every Spread box whose row has Rand on — wrapping from the last back to the first. Click into any box to start; the sliders, Sync cells and Rand checkboxes are not stops.
 
 ### Axis Tab
@@ -332,8 +323,8 @@ Three sections top to bottom: the Label row switches between named orientations,
 
 Three independent angular distributions controlling crystal orientation: `zenith`, `azimuth`, `roll`. Each distribution has:
 
-- A type radio: `Gauss`, `Uniform`, `Zigzag`, `Laplacian`, or the legacy `GaussLegacy`.
-- A `mean` (the centre angle) and a `std` whose meaning depends on the type — standard deviation for Gauss, full range for Uniform, amplitude for Zigzag, and scale for Laplacian.
+- Distribution type: `Gauss`, `Uniform`, `Zigzag`, `Laplacian`, or the legacy `Gauss (legacy)`.
+- **Mean** is the centre angle. The spread label follows the type: **Std** (standard deviation) for Gauss / Gauss (legacy), **Range** (full range) for Uniform, **Amplitude** for Zigzag, and **Scale** for Laplacian.
 
 - **Reset All**: the tab's tail row — one fixed-width button, the same family as the Crystal tab's `Reset All` and the Filter tab's `Remove Filter`. It reloads the current label's definition into the three distributions above, your retuned values from the preset library where you saved any. Nothing else moves: the label stays, the remembered parameters stay, and the preview's view does not move. It is disabled under `Custom`, which has no definition to reset to.
 
@@ -408,10 +399,12 @@ For the filter architecture behind this editor (physical gate semantics, the `Co
 From left to right:
 
 - **Simulation state**: `Ready` (good/green), `Simulating...` (accent), `Stopping...` (dimmed), `Done` (neutral), `Modified` (warning).
+- **Analysis activity**: `Analyzing...` is appended after the simulation state while Inspector background queries are active.
 - **Rays accumulated** (when non-zero): scaled to `x10^3 / x10^6 / x10^9`.
+- **Sampling density** (when the ray count is non-zero): `shape … · orient …` reports shape and orientation draw frequencies; hover for raw counts and explanations.
 - **Resolution / lens / FOV**: e.g. `1024x512 Fisheye Equal Area FOV:180`.
 - **File name** with `*` indicator when the project has unsaved changes.
-- **Log toggle** (right-aligned): `Log [>]` opens / closes the log panel along the bottom of the window.
+- **Log toggle** (right-aligned): an arrow icon + **Log** opens / closes the log panel along the bottom of the window.
 
 ## File Operations
 

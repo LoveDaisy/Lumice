@@ -104,7 +104,7 @@ cover more paths on a restricted crystal or orientation law.
 
 Search filters positive-energy rows by case-insensitive substring without changing
 the captured shares or cumulative percentages. Enter selects/reveals the first match;
-typing alone leaves selection unchanged. Clear the search to restore all rows and Other.
+typing alone leaves selection unchanged. Clear the search to restore all rows and **other (not recorded)**.
 **Export CSV** exports the captured table, not only the search matches. **Exclude**
 writes a selected eligible path's filter through the shared scene document; it is
 not a new analytic query. Multiple-scattering rows, stale scenes and incompatible In
@@ -142,11 +142,12 @@ shared cursor drives all views:
   in **World** or **Crystal** coordinates, with cumulative **Energy %** and optional
   face tags under Overlays. Orbit/zoom/reset change observation, not the physical
   pose. A refused recovery does not produce an approximate replacement ray.
-- **1D Contribution Curve**: in ordinary Arc/Fiber profiles, Total and toggleable native density, area, transmission
-  and applicable geometric factors share a log10 axis with **Fit** / **Full** ranges.
+- **Arc** / Fiber plot: the header reads **Arc**, **TIR / local sheet**, or a
+  coordinate-labeled Fiber title according to context. In ordinary Arc/Fiber profiles,
+  Total and toggleable native density, area, transmission and applicable geometric factors share a log10 axis with **Fit** / **Full** ranges.
   Poles are labeled, physical zeros stay explicit and unavailable stretches break
   ink. Hover previews a node; click/drag locks it and moves the sky, globe and ray
-  together. **RGB** adds the blue/red transmission ratio on its own right axis and
+  together. **T_B/T_R** adds the blue/red transmission ratio on its own right axis and
   links spectral-event marks across views; these compare explicit refractive indices,
   not an integration of the MC spectrum.
 - **Text Information**: decomposition, qualified current-node optics, blur and
@@ -159,6 +160,7 @@ shared cursor drives all views:
 For a **Random 3D** reference, the profile automatically shows **Radial I(delta)**, the single
 literal path's Haar-uniform SO(3) radiance versus deflection; click/drag to link the sky ring,
 u-Sphere contour and crystal witness, or select an entry in **Text Information → Radial Features**.
+The radial legend's **I_R / I_B** toggles the red/blue comparison radiance curves.
 **Overlays → Optical Bounds** adds optical bounds and closed critical rings; an independent
 empty-sky Fiber pick offers **Back to Radial** to restore the saved radial cursor.
 
@@ -175,8 +177,12 @@ partial answers retain their qualifications; rank-zero answers retain total powe
 For a **Collapsed Arc**, the default profile is the whole-fiber average area ×
 transmission, with area and effective-transmission components. **Weighted density**
 uses the captured orientation law; Text Information retains the separate whole-fiber
-integral and dominant witness. **Inspect Fiber** enters **Family fiber (Q²)** at the
-selected base node; the domain selector also offers **Full SO(3) Fiber**. **Back to Arc**
+integral and dominant witness. **Inspect Fiber** queries the selected base node;
+the curve selector distinguishes **Family (Q^2) / Sky-point fiber #n** from
+**Off-family SO(3) / Sky-point fiber #n**, selecting an available in-family branch first.
+The header follows the branch: **Fiber (Q^2)**, **Off-family SO(3) Fiber** or
+**Full SO(3) Fiber**, followed by sky altitude and azimuth; there is no separate domain selector.
+If no selectable branch is discovered, the evaluated Q² section remains inspectable. **Back to Arc**
 restores the saved branch/node. Independent sky picks instead discover full-dimensional
 Fibers; empty-result explanations and contribution shares describe finite discovered
 support, not guaranteed completeness or whole-sky extinction.
@@ -192,9 +198,16 @@ cannot turn its obsolete answer into a new success.
 `Lumice analyze` retains CPU Monte Carlo discovery and CSV output:
 
 ```bash
-Lumice analyze -f config.json --roi cone --center 43,0 --radius 2 --csv out.csv
+Lumice analyze -f examples/config_example.json --roi cone --center 43,0 --radius 2 --csv out.csv
 Lumice analyze -f config.json --symmetry none --rays 5M --seed 7
 ```
+
+`--center <alt>,<az>` takes one comma-separated argument: the sky point's **absolute
+altitude and azimuth** in degrees, not an offset from the Sun. The Sun is at
+`<sun_altitude>,0`; `--roi cone` requires both `--center` and `--radius`.
+The example targets altitude 43°, azimuth 0° in the bundled example scene; for another
+scene, choose the sky direction of the halo you want to analyze. An empty table means
+this discovery run recorded no paths in that region, not proof of physically zero light.
 
 The CLI additionally supports `--roi frame`; see the [CLI quickstart](03-cli-quickstart.md)
 for budgets, record capacity and reproducibility. `render` and `benchmark` also remain.

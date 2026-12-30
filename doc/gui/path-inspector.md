@@ -1,22 +1,29 @@
 # Path Inspector module
 
-Lamp scenes use [frozen MC discovery](../user-manual/06-raypath-analysis.md#lamp-discovery)
-and the read-only Lamp Outline sky overlay described below. Path Inspector and its
-Fiber, Profile, Blur and u-Sphere modes remain Sun-only, including after switching
-a frozen Lamp result's live editor back to Sun.
+This document owns the Sun Path Inspector's runtime, query architecture, numerical
+measures and drawing implementation. User workflows live in the
+[user manual](../user-manual/06-raypath-analysis.md); observable gestures, defaults
+and eligibility live in the [interaction contract](analyze-interaction-contract.md).
+Lamp geometry and its approximation limits are defined in
+[finite-distance point-lamp outline](../raypath/lamp-outline.md); the Lamp section
+below covers only its runtime integration.
 
-
-The Inspector shares the Analyze workspace's selected literal-path runtime.
-Selecting a single-crystal AnalysisList row previews it on the main picture;
-**Inspect Path** or a double-click opens/focuses the diagnostic window without
-restarting the query. A host owns
-`gui::AnalyzeRuntime`, calls `Open` with a literal path input, and calls
+The Inspector shares the Analyze workspace's selected literal-path runtime. A host
+owns `gui::AnalyzeRuntime`, calls `Open` with a literal path input, and calls
 `views::DrawPathInspector` inside an ImGui window. Closing a
 window need not destroy the runtime; a document/path replacement calls `Open` or
 `Reset`. No scene fields, dirty bits, analysis-list rows or old panel state are
 owned by this module.
 
 ## Ownership and query boundaries
+
+The presenter owns identity, result interpretation and selection semantics. The
+runtime owns worker lifetime, cancellation and revision-fenced adoption. The host
+owns document edits, filesystem actions and window lifetime; shared controls borrow
+drawing data and return admitted edits/hits. Analyze integration consumes the
+presenter and v2 public capability surface (`lumice_analyze.h`, engine/editor capabilities as needed), never legacy
+`lumice_raypath.h` or internal raypath code. See [shared GUI controls](gui-components.md)
+for adapters and the [visual language](gui-visual-language.md) for appearance.
 
 - The owner thread alone writes `AnalyzeViewModel`, display preferences and the
   adopted snapshot. Draw adapters borrow const values and return commands.
@@ -87,12 +94,9 @@ retains the physical maximum in power per steradian. This is not an exposure or
 convergence certificate. Unavailable cells are hatched. Pinned and truncated
 answers show their own explanation instead of a false black raster. Rank-zero
 answers additionally retain total power, refinement change and convergence flag.
-The main picture's Layers menu holds independent toggles — MC Image (default on),
-Path Density (the selected physical class's on-demand BandSum raster), Arc Curves,
-Blur Band and Dispersion. MC Image and Path Density together blend 25% MC image
-with 75% path brightness; MC off leaves the dark sky carrying only the enabled
-density and vector layers, and Density off restores the plain MC image. Raster
-lookup uses each fragment's world direction, independent of lens projection.
+Canvas layer defaults, blending, input routing and export isolation are specified
+in the [interaction contract](analyze-interaction-contract.md#1-workspace-discover-and-select).
+Raster lookup uses each fragment's world direction, independent of lens projection.
 Valid-only bilinear sampling excludes negative unavailable sentinels before weight
 normalization; a warm plum/crimson/amber/gold relative-log ramp distinguishes
 brightness from blue UI/blur ink. Unavailable cells are hatched, including
@@ -160,7 +164,7 @@ workspace, screenshots and full-sky exports never inherit them.
   makes the near surface follow left-drag motion, clamps pitch clear of the poles,
   zooms the camera stand-off with the wheel, and restores yaw/pitch/zoom defaults
   on double-click. These inputs do not change the exact physical pose or cursor.
-- **1D Contribution Curve** uses one unnormalized **log10 left axis in every mode**,
+- **Profile drawing** uses one unnormalized **log10 left axis in every mode**,
   with **Total** and individually toggled components. Axes adapt to visible factors:
   Fit uses a peak-anchored **3–10 decade** span; Full uses **3–16 decades**.
   Geometric and product poles reach the upper edge with explicit divergence labels,
@@ -170,11 +174,12 @@ workspace, screenshots and full-sky exports never inherit them.
   fold concentration, using `abs(beta)`, not signed beta as a log factor; signed
   lateral beta remains a diagnostic readout. Collapsed Arc and sampled fallback
   sections have no geometric factor.
-  **RGB** compares the first/last explicit indices via the transmission ratio;
+  The **T_B/T_R** legend item compares the first/last explicit indices via the
+  transmission ratio;
   red circles and blue squares retain spectral-event identity without color alone.
   An independent right axis shows `T_B/T_R` on a reciprocal-symmetric log span
   around 1, with a minimum factor of **1.25** and a cap of **50** in either direction.
-  RGB and this transmission ratio do not depend on the T component toggle.
+  This spectral comparison does not depend on the T component toggle.
   Positive segments crossing a left-axis bound are clipped at the exact log-space
   intersection; physical zeros break log ink and remain explicit in hover/readouts.
   A one-sided zero transmission clamps the ratio
@@ -231,14 +236,14 @@ workspace, screenshots and full-sky exports never inherit them.
   cursor, never an older query's target. **Back to Arc** restores the exact saved
   base branch/node, including while a Fiber query is pending.
 - **Spectral events** are roots on the fixed reference curve, not same-seed
-  chromatic position retracing. RGB shows the ratio of effective whole-fiber
+  chromatic position retracing. Spectral comparison shows the ratio of effective whole-fiber
   transmissions on Collapsed Arc, and single-pose transmissions on Q² Fiber. Worker-owned
   comparison summaries and TIR roots retain native branch/member identity;
   controlled operations share the query ticket and revision fence. Spectral roots,
-  comparison kink searches and comparison-fiber integration are lazy: RGB enables
-  them, while weighted density alone evaluates only the reference fiber. Each
+  comparison kink searches and comparison-fiber integration are lazy: the
+  `rgb_transmission` display flag enables them, while weighted density alone evaluates only the reference fiber. Each
   adoption/cache activation reconciles current display intent with retained payloads,
-  including RGB enabled during an initial query; warm toggles reuse completed work.
+  including spectral comparison enabled during an initial query; warm toggles reuse completed work.
   The profile's wavelength lanes retain coincident marks. Hover previews their
   face, index, transition direction and pose/shared-fiber/witness attribution;
   repeated clicks cycle coincident identities and lock the nearest native node.
@@ -323,39 +328,24 @@ reference-step interactions, retaining repeated-face step identity.
 
 ### Sun Entry Grazing and Exit Grazing
 
-**Entry Grazing** and **Exit Grazing** are separate, default-off toggles in the
-main Analyze **Layers** and Inspector profile **Overlays** menus. Both project the
-same runtime preferences and eligibility. They require a Sun path with at least
-entry and exit faces and an actual Q² reference manifold with exactly two free
-axes (Column or Lowitz). Zero-width scene axes are translated to explicit pinned
-Analyze coordinates; positive-width distributions retain their original law.
-Other skeletons, missing/multiple-scattering selections,
-Lamp discovery and stale main-picture paths show disabled items with reasons.
-The u-Sphere and Crystal menus omit these sky-only commands.
+Toggle eligibility, ink, gesture routing and visible cancellation behavior belong
+to the [interaction contract](analyze-interaction-contract.md#1-workspace-discover-and-select).
+The [user manual](../user-manual/06-raypath-analysis.md#discover-contributing-paths)
+explains the optical interpretation.
 
-Entry uses solid green ink; Exit uses orange dash-dot ink. Point images use a
-circle and square respectively. The legend identifies each enabled layer and its
-pending, unsearched/stopped, incomplete/refused, sampled or none-sampled state.
-They are independent of **Arc Curves**, TIR Arcs, Corridor Walls and TIR Markers.
-These are **read-only optical limits: finite aperture is ignored**, and partial
-reflections are allowed. They do not imply a valid ray, flux, finite corridor or
-Profile. Parallel slab entry and exit coincide; the capability reports that limit
-as Entry only. Zero sampled pieces does not prove that a limit is absent.
+`inspector_overlays::Grazing` projects the same runtime preferences and presenter
+eligibility into both hosts. Zero-width scene axes become explicit pinned Analyze
+coordinates; positive-width distributions retain their law. The controlled worker
+produces one immutable per-path/skeleton/generation payload for all sky-distinct
+literal members, independent of ordinary curves and profiles. Adoption appends only
+that payload, never the worker's captured cursor. Demand withdrawal cancels its ticket
+and rejects completion; path, skeleton and generation replacement invalidate it.
+Stop remains latched until explicit retry, while closing Inspector retains work
+needed by the visible main canvas.
 
-The controlled grazing job starts only when an eligible visible host requests a
-layer. The two toggles share one immutable per-path/skeleton/generation payload,
-traced for each literal sky-distinct member without changing ordinary curves,
-profiles or selections. Cursor/member/ROI edits cannot adopt an old cursor from
-the result. Withdrawing both toggles or closing the last host stops the job and
-rejects its completion; reopening can request it again. Path, skeleton and
-generation replacement reject superseded results. Stop remains latched until an
-explicit retry. Closing Inspector keeps work needed by the visible main canvas.
-
-Hover explains optical scope; ink adds no hit target, Arc entry or independent
-cursor. Ordinary point/arc picks, Point-cone marker drags and Alt/Option placement
-retain their existing routes even over the reference lines. Diagnostics records
-each member's API error, trace status, grid, work counters and unresolved cells;
-small loops or tangencies can escape this finite sampled search.
+Diagnostics copies each member's API error, trace status, grid, work counters and
+unresolved cells from the payload. These describe finite sampling; small loops or
+tangencies can escape the search.
 
 ### Q² TIR Arcs and Corridor Walls
 
@@ -462,7 +452,7 @@ A Random skeleton schedules the existing controlled radial query immediately aft
 class tracing, for the active literal representative. Its copied bins, comparison
 wavelengths and feature loci share the runtime snapshot/LRU; class multiplicity
 never scales this single-path Haar reference. Explicit comparison indices enter
-the initial query even with RGB disabled. A non-uniform law manually displayed
+the initial query even with spectral comparison disabled. A non-uniform law manually displayed
 with a Random skeleton receives a warning: the radial plot is Haar-uniform while
 Sky Density retains the actual law.
 
@@ -499,31 +489,22 @@ including explicitly marked closed critical rings.
 
 ## Outline of a path under a Lamp
 
-Selecting a frozen single-crystal Lamp row activates the shared runtime, but not the
-Sun diagnostic window. **Lamp Outline** is default on in Layers, has a stable keyed
-command, and never participates in sky picking. **Eye-adjacent Arcs** is a separate
-read-only b → 0 reference (default off), disabled when the frozen crystal layer does
-not contain z = 0. Both preferences are session-only; Sun Arc Curves remains independent.
+The [interaction contract](analyze-interaction-contract.md#1-workspace-discover-and-select)
+owns Lamp selection, layer defaults, input routing and Sun-only Inspector gates.
+The engine's [Lamp outline specification](../raypath/lamp-outline.md) owns the
+point-source model, supported manifolds, geometry, numerical limits and provenance.
 
-The worker uses API 508 controlled tracing over each sky-distinct literal representative
+The worker uses controlled tracing over each sky-distinct literal representative
 of the captured physical P/B/D class. Its owning copied line payload retains member,
 kind, step/face, sky positions and metric observer distances. Sampled spatial chords
 are intersected with the frozen layer and range, including outside-to-outside crossings;
-no clipping-surface curves are synthesized. Metric hover gives each sampled segment's
-endpoint distances. Projection seams break ink without creating picks.
-
-The always-visible legend identifies the ideal omnidirectional point source, ignored
-finite radius and orientation broadening, and an enabled beam's ignored cone. It also
-distinguishes pending, stopped/unsearched, incomplete/refused and none-sampled states.
-No finite search proves completeness; placement continua and distances above 1000 lamp
-distances are omitted. The overlay is a geometric reference, not Lamp brightness,
-attenuation, broadband transport or an exact solution for broadened orientations.
+no clipping-surface curves are synthesized. Projection seams split the draw payload.
 
 Lamp work shares the runtime's cancellation ticket, epoch fence and eight-entry LRU.
 Frozen distance, layer, range and beam-notice identity enter the cache key. Withdrawing
-the overlay or last visible sky host cancels unfinished work without adopting it;
-completed data survives a display toggle. Lamp never schedules Sun BandSum, profiles,
-Fiber, blur, sphere or radial enrichment, and never obtains an analytic sky cursor.
+demand cancels unfinished work without adopting it; completed data survives a display
+toggle. Lamp dispatch never schedules Sun BandSum, profiles, Fiber, blur, sphere or
+radial enrichment, and never creates an analytic sky cursor.
 
 The UI, outline payload and scientific palette selectively adapt
 [GalliumBoride's commit 8b322c72d5](https://github.com/GalliumBoride/Lumice/commit/8b322c72d5042ffaea8622cdc8b5ef9bfcc9f0f5),

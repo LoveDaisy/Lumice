@@ -10,11 +10,14 @@
 # 构建 GUI 应用
 ./scripts/build.sh -gj release
 
-# 运行
+# macOS
+open ./build/cmake_install/static/LumiceGUI.app
+
+# Linux
 ./build/cmake_install/static/LumiceGUI
 ```
 
-GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
+GUI 需要 display server 和支持 OpenGL 3.3 Core Profile 的 GPU。
 
 ## 界面布局
 
@@ -26,9 +29,9 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
 |---|------|------|
 | 1 | Top Bar（顶栏） | 文件操作（New / Open / Save）、模拟控制（Run / Stop / Continue / Revert）、面板折叠按钮 |
 | 2 | Left Panel — Crystal Parameters（左侧面板，晶体参数） | 散射层及每层中的晶体卡片（几何 / 取向 / 过滤器 / 占比） |
-| 3 | Right Panel — View Parameters（右侧面板，视觉参数） | Scene（Sun 或 Lamp 光源 + 模拟）、View（投影 + 相机）、Display（分辨率 / EV / 背景，含长宽比组合框）、Overlay（辅助线） |
+| 3 | Right Panel — View Parameters（右侧面板，视觉参数） | Scene（Sun 或 Lamp 光源 + 模拟）、View（Projection + Pose）、Display（分辨率 / EV / 背景，含长宽比组合框）、Overlay（辅助线） |
 | 4 | Render Preview（渲染预览） | 光线累计形成的、按 lens 投影的冰晕图像 |
-| 5 | Status Bar（状态栏） | 模拟状态徽标、光线总数、当前分辨率 / lens / FOV、文件名、Log 切换 |
+| 5 | Status Bar（状态栏） | 模拟状态、分析活动、光线总数、采样密度、当前分辨率 / lens / FOV、文件名、Log 切换 |
 | 6 | Popup Editor（编辑弹窗） | 从晶体卡片打开的非模态 Edit Entry 窗口；编辑 Crystal / Axis / Filter |
 
 左侧栏与右侧栏都可独立折叠 — 模拟过程中想让 Render Preview 占据更宽空间时很有用。
@@ -72,9 +75,7 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
   （macOS ⌘⇧4、Windows Win+Shift+S、Linux 用桌面环境的等价快捷键）；版本行上的 **Copy as text**
   把同一页以制表符分隔的纯文本放进剪贴板。详见
   [用户手册 — 配置总结](../user-manual/07-config-summary_zh.md)。
-- **Render | Analyze**：双格工作区切换，自成一组，位于功能按钮与 Settings 之间。当前模式的格以 axis 标签同款实填强调色和对比字色高亮、点击无动作；
-  另一格在渲染布局与 Analyze 工作区（左侧场景编辑器、中间与右侧分析，见
-  [用户手册 — 光路分析](../user-manual/06-raypath-analysis_zh.md)）之间移动。切换是纯视图状态：不置 dirty、不启停任何运行。
+- **Render | Analyze**：切换渲染与分析工作区，不改变文档、不启停运行。发现光路与 Inspector 用法见[用户手册 — 光路分析](../user-manual/06-raypath-analysis_zh.md)，手势与可用条件见[交互合同](analyze-interaction-contract.md)。
 - **Settings**（齿轮图标，宽档显示文字，悬停始终有名称）：个人默认值编辑器——决定**新**文档从什么起步，另加顶部的 `Application preferences`
   几行，它们描述的是这台机器而不是任何文档：新文档起步用的 GPU 后端与 worker 数，以及 **UI scale**——
   一个叠在显示器自身缩放之上的倍率（75% – 200%），作用于整套界面：文字、控件、面板一起放大缩小。
@@ -84,9 +85,9 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
   控件旁的 `(this window: N%)` 标注显示的就是当前窗口实际在用的值。
 
   **Entry Edit startup style** 可选 Wireframe / Hidden Line / X-Ray / Shaded，供下一次应用启动使用。
-  **Save as my defaults** 才持久化，编辑和保存都不改变当前会话样式。**Factory** 仅在副本移除这项覆盖，
-  Save 后下次启动回 Hidden Line；不保存就关闭则丢弃该编辑。旁边的 `Custom/Factory` 与 `session`
-  分别显示工作默认来源和当前预览。Entry Edit 内的样式 Combo 仍是临时会话选择，关闭重开、New/Open/Revert
+  **Save as my defaults** 才持久化，编辑和保存都不改变当前会话样式。**Factory preview style** 仅在副本移除这项覆盖，
+  Save 后下次启动回 Hidden Line；不保存就关闭则丢弃该编辑。旁边的 `Custom startup style` /
+  `Factory startup style` 与 `this window: GPU …, … workers, UI …%, preview …` 分别显示工作默认来源和当前窗口设置。Entry Edit 内的样式 Combo 仍是临时会话选择，关闭重开、New/Open/Revert
   及 Reset View 都不重置，也不会反写默认。**Reset all my defaults** 只清文档默认勾选，不清应用偏好。
 
   几乎所有列出的设置都可就地编辑。存值在当前配置下暂不消费的字段——另一色调下的地面色、非 Globe
@@ -133,7 +134,7 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
 - **占比滑块**（`Weight`）：本条目在所属 Layer 中的光线预算权重（0–100）；条目被排除时数值保留但不参与分配。
 - **操作轨**（右侧）：四个常驻槽位依次为参与开关、Link、Duplicate、Delete。
 
-缩略图支持 4 种渲染风格。风格选择器位于 Popup Editor 的预览面板里，两种形态下它都常驻可见 —— 详见下文 [Popup Editor](#popup-editor编辑弹窗) 节。
+Popup Editor 预览中的 **Axes** 复选框控制坐标轴显隐。缩略图支持 4 种渲染风格。风格选择器位于 Popup Editor 的预览面板里，两种形态下它都常驻可见 —— 详见下文 [Popup Editor](#popup-editor编辑弹窗) 节。
 
 ![晶体预览 4 种风格：线框 / 隐藏线 / 透视 / 着色](../figs/gui_crystal_styles_combined.jpg)
 
@@ -194,13 +195,15 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
   - **Lamp 的无限范围**：Range 与 Extinction 都为 0 且高度有一侧开放时，两处编辑器会以非模态提示说明远处可能出现稀疏而明亮的贡献。可在 **Lamp Scene** 选择符合物理场景的 **Range**（如 100 m）、**Extinction**（如 1 /km），或调整晶层高度界和光束。严格向下的锥束配合下界、严格向上的锥束配合上界已能限定照明区域，不显示这条提示。光束本身不是距离限制，两个高度界也仍允许水平方向延伸。提示是保守提醒，不预言能量发散或彩色亮点必然出现；晶体取向和接受光路同样影响结果。更多光线可能降低采样噪声；修改范围或消光会改变物理场景，也可能改变晕的亮度。极小正消光仍可能保留很长光程的贡献，无提示不保证低噪声。提示不修写已有工程或导入 JSON，**Run** 仍可使用；高度顺序错误优先显示。米与千米的换算见[路灯配方](../user-manual/04-recipes_zh.md#配方-4--路灯光晕)。
   - 坐标试用：眼高 1.6 m、水平距 20 m、灯高 6 m、晶层 0–30 m，对应眼距约 20.4783 m、仰角约 12.4074°。把水平距改为 10 m，灯高仍为 6 m。模拟和 JSON 保持相对眼高，因此初始晶层导出 −1.6/28.4 m。眼高存入 `.lmc`，旧工程及物理 JSON 导入补 1.6 m、不改原物理场景；工厂默认仍为仰角 12°、斜距 20 m，并非试用例。
   - Save `.lmc`（v8 起）并重开会保留两种光源及未启用的备选值；旧 Sun 工程仍可读取，旧版程序会拒绝 v8，避免把 Lamp 静默读成 Sun。导出 JSON 只写当前光源的物理值。导入非零灯方位时，相机和晶体世界方位统一减去灯方位，局部光束方位不变。
-  - 目前 Lamp 只用首散射层、忽略续传概率。**+ Layer**、所有层删除按钮及全部 **Prob.** 禁用；后续层保留显示、置灰且不可操作（包括卡片手势和链接）。悬停禁用控件或后续层标题可读当前限制及切回 Sun 恢复编辑的说明。切到 Lamp 时，指向后续层的 Edit Entry 会关闭，首层晶体仍可编辑。跨层共享晶体/过滤器不拆开：从首层修改共享晶体仍会更新其存储的关联条目。Sun → Lamp → Sun、保存重开 `.lmc` 和 JSON 往返均保留全部层、链接及概率。结构完整性仍全工程检查，Lamp 专属取向和过滤器兼容性只检查参与的首层；CLI 可保留后续层的方向过滤器，GUI 仍拒绝编辑器无法表示的过滤器，不会静默删除规则。Lamp 支持 Analyze 独立 CPU 光路发现，覆盖与误差限制见[使用手册](../user-manual/06-raypath-analysis_zh.md#lamp-光路发现)；选择支持的 Lamp 路径会默认显示只读 **Lamp Outline**，按冻结晶层和射程裁剪，悬停读观察者距离（米）。画布标明理想全向点源近似，忽略半径、光束和取向展宽。**Eye-adjacent Arcs** 默认关闭，且要求观察者在冻结晶层内；Inspector、Fiber/Profile/Blur/u-Sphere 和 Path Density 仍仅适用于 Sun。详见 [Lamp Outline](path-inspector.md#outline-of-a-path-under-a-lamp)。等高点灯有已知采样退化，直通漏光也可能压过晕形；先用全向和示例中的未过滤预览确认有光，需要隔离折射晕时再添加 3–5 过滤（接受光线会更少），黑图不一定意味着物理零光。完整边界、光束方向和坐标说明见[英文版 Scene](gui-guide.md#scene)。
-- **Simulation**：`Infinite rays` 复选框（让模拟器持续累计直到手动停止）、有限模式下的 `Rays(M)`（单位：百万，范围 0.1 – 100 000 M 即 1e5 – 1e11 条光线，滑杆按对数刻度，两端都能用手拖到；旁边的输入框接受直接键入）、以及 `Max hits`（每条光线最多碰撞次数，1 – 20）。Settings 里的 `sim.ray_allocation`——默认 `adaptive`，可切到 `proportional`——按各晶体实测的逐光线能量方差而非人口占比分配光线（对应 `configuration.md` 的 `scene.ray_allocation`）：期望画面不变，噪声在晶体之间更均匀，弱晕的边缘不再比其余部分显得更粗糙。同一个设置也管光路分析窗口自己的运行（`06-raypath-analysis.md`）：落在低占比晶体上的稀有光路会得到噪声小得多的一行。这个选择会保存进 `.lmc`，也会写进导出的 config；这个设置出现之前保存的文档打开后视为 `adaptive`。
+  - 目前 Lamp 只用首散射层、忽略续传概率。**+ Layer**、所有层删除按钮及全部 **Prob.** 禁用；后续层保留显示、置灰且不可操作（包括卡片手势和链接）。悬停禁用控件或后续层标题可读当前限制及切回 Sun 恢复编辑的说明。切到 Lamp 时，指向后续层的 Edit Entry 会关闭，首层晶体仍可编辑。跨层共享晶体/过滤器不拆开：从首层修改共享晶体仍会更新其存储的关联条目。Sun → Lamp → Sun、保存重开 `.lmc` 和 JSON 往返均保留全部层、链接及概率。结构完整性仍全工程检查，Lamp 专属取向和过滤器兼容性只检查参与的首层；CLI 可保留后续层的方向过滤器，GUI 仍拒绝编辑器无法表示的过滤器，不会静默删除规则。Lamp 的 Analyze 发现与只读 **Lamp Outline** 用法见[使用手册](../user-manual/06-raypath-analysis_zh.md#lamp-光路发现)，选择与可用条件见[交互合同](analyze-interaction-contract.md#1-workspace-discover-and-select)。等高点灯有已知采样退化，直通漏光也可能压过晕形；先用全向和示例中的未过滤预览确认有光，需要隔离折射晕时再添加 3–5 过滤（接受光线会更少），黑图不一定意味着物理零光。完整边界、光束方向和坐标说明见[英文版 Scene](gui-guide.md#scene)。
+- **Simulation**：`Infinite rays` 复选框（让模拟器持续累计直到手动停止）、有限模式下的 `Rays(M)`（单位：百万，范围 0.1 – 100 000 M 即 1e5 – 1e11 条光线，滑杆按对数刻度，两端都能用手拖到；旁边的输入框接受直接键入）、以及 `Max hits`（每条光线在一次晶体追迹中的最多面碰撞次数，1 – 64）。Settings 里的 `sim.ray_allocation`——默认 `adaptive`，可切到 `proportional`——按各晶体实测的逐光线能量方差而非人口占比分配光线（对应 `configuration.md` 的 `scene.ray_allocation`）：期望画面不变，噪声在晶体之间更均匀，弱晕的边缘不再比其余部分显得更粗糙。同一个设置也管光路分析窗口自己的运行（`06-raypath-analysis.md`）：落在低占比晶体上的稀有光路会得到噪声小得多的一行。这个选择会保存进 `.lmc`，也会写进导出的 config；这个设置出现之前保存的文档打开后视为 `adaptive`。
+
+  **Use GPU** 仅在 Metal 或 CUDA 后端可用时显示，模拟或 Stop 排空期间禁用。切换后，下次应用配置/Run 会重建后端并清空累计图像；配置不兼容时回退 CPU。
 
 ### View（视图）
 
 - **Projection**：`Lens Type` 提供 11 种 lens 投影 —— Linear、Rectangular、Globe、Fisheye（Equidistant / Equal Area / Stereographic / Orthographic）以及 Dual Fisheye（Equidistant / Equal Area / Stereographic / Orthographic）。Combo 中按分组排序，使 Orthographic 变体紧邻其 fisheye / dual-fisheye 同族；`FOV` 由具体 lens 限定上限。`Visibility` 中 `Upper` / `Full` / `Lower` 选择天空的垂直范围，独立的 `Front` 复选框再裁掉相机背向半球；full-sky lens 同时禁用两者，Globe 则禁用 `Front`。Globe 下另显示 `Back fade`：让球体背面的光与网格像雾一样透过近侧（0–2；0 只显示近侧）。
-- **Camera**：`Elevation`、`Azimuth`、`Roll`。Dual-fisheye 这些 full-sky lens 会禁用三者并使用规范化的零姿态。
+- **Pose**：`Elevation`、`Azimuth`、`Roll`。Dual-fisheye 这些 full-sky lens 会禁用三者并使用规范化的零姿态。
   底行依次为 `Reset` → `Look At` → `Lock`。`Look At` 下拉框会立即把相机指向一个具名方向：Overlay 面板能画出的六个参考点（Zenith、Nadir、Sun、Subsun、Anthelion、Antisolar），以及一组相对太阳的 **Horizon** 地平线方位——`Toward sun`、`Sun +90°`、`Away from sun`、`Sun -90°`（仰角 0；标签里的数就是选中后 `Azimuth` 滑条会显示的数，因为太阳固定在方位角 0）。选择只写 `Elevation` 与 `Azimuth`，`Roll` 与 `FOV` 保持原取景。勾选 `Lock` 后，太阳高度等场景值变化时相机会持续跟随所选方向，无须先 Run。手动修改 `Elevation` / `Azimuth` 或在预览中**左键拖动**旋转（orbit）会关闭 Lock 并保留本次手动视角；修改 `Roll`（滑条或右键拖动）、`FOV` 或滚轮缩放不会解锁。手动接管后所选目标仍会保留，再次勾选 Lock 即可恢复跟随。初始 `Look At` 显示 `None`，表示尚未指定目标，此时 Lock 禁用，须先选择目标。选择 `None` 只清目标并关闭 Lock，不移动相机；`Reset` 同样回到 None，并按当前 lens 重置 FOV/Az/El/Roll。New、成功 Open 及有提交快照的 Revert 会清目标到 None；取消或失败的 Open、无快照的 Revert 保留原意图。切换到不同 lens 则只关闭 Lock、保留目标。Full-sky lens 下两个控件均禁用。
 
 不同 lens 的成像几何差异显著：
@@ -209,8 +212,10 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
 
 ### Display（显示）
 
-- **Rendering**：`Resolution`（512 / 1024 / 2048 / 4096；更改会触发重新模拟，控件悬停提示会说明）；`EV`（曝光偏移，-6 ~ +6 stops）。
-- **Adaptive Brightness（自适应亮度）**：始终启用，无开关。Relative 模式使用场景固定全天平面的 P99 天空辐亮度 `anchor_l99_sky`，不受 lens / FOV / 相机 / visible 范围 / 输出分辨率影响；偏移量以 `+N.NN EV auto` 显示在手动 EV 滑条旁。切换 filter 不会改变锚点。完整算法与可加性不变量见 [`doc/rendering/adaptive-brightness.zh.md`](../rendering/adaptive-brightness.zh.md)。
+- **Rendering**：`Resolution`（512 / 1024 / 2048 / 4096；更改会触发重新模拟）；`EV`（曝光偏移，−8 ~ +16 stops）。
+- **EV Anchor**：`Relative`（出厂默认）在自动亮度锚点上叠加手动 EV；`Absolute` 以光源发射能量为基准，不应用自动偏移，相同 EV 下可比较不同场景。两者切换只改变显示，不重新模拟。EV 下方常驻读数分别为 `Relative | EV +a + auto +b = +c` 或 `Absolute | EV +a vs physical`（数值带符号、保留两位小数）。自动锚点算法见[自适应亮度](../rendering/adaptive-brightness.zh.md)。
+- **Mode**：`Screen` 在 **Sky Color** 上叠加光；`Print` 把晕形作为墨色落在 **Paper Color** 上，晕形越强处越暗。面板只显示当前模式使用的色块，切换保留两种颜色。Screen 下的吸管可从已显示的背景照片取天空色。
+- **Normal / Channel B-R**：预览右上角切换，Settings 中字段名为 **Show As**。Channel B-R 显示晕形蓝减红的通道差：中灰表示无差，较亮偏蓝、较暗偏红；该模式隐藏背景照片与染色合成图。Print 下禁用并保留选值。
 - **Background（背景）**：`Load Bg...`、`Clear`、`Show` 复选框、以及 `Alpha` 滑块（控制背景在渲染图下的合成透明度）。该段还承载 `Aspect` 组合框：一个菜单列出全部可达的「预设 × 方向」条目——Free、16:9、16:9 Portrait、3:2、3:2 Portrait、4:3、4:3 Portrait、1:1、2:1、2:1 Portrait、Match Background。未加载图片时 `Match Background` 仍可选择——此时行为等同 `Free`，条目悬停有说明；这也是该组合框放在本段的原因。请求的长宽比无法满足（窗口太小）时会出现提示行，显示实际可用比与请求比。
 
 ### Overlay（叠加）
@@ -240,15 +245,7 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
 
 ![Render Preview 渲染示例](../figs/gui_screenshot_example_04.jpg)
 
-Analyze v2 在 MC 主图上发现光路、选择 ROI。AnalysisList 选中光路后，经 **Inspect Path** 打开共用游标的
-独立 Inspector。旧类级地图窗及其耦合相机已退役；见[现役交互边界](analyze-interaction-contract.md)
-与 [Inspector 模块](path-inspector.md)。
-
-Sun 的 **Layers** 与 Inspector 的 **Overlays** 共用默认关闭的 **Entry Grazing** 和
-**Exit Grazing**。它们要求有入射、出射面的路径以及恰有两个自由轴的参考流形（Column 或 Lowitz）。
-绿色实线为入射极限，橙色点划线为出射极限；都是只读光学参考，**忽略有限孔径**，允许部分反射，
-不代表有效光线、通量或 Profile。不支持的上下文显示禁用原因；Lamp 使用独立的 Lamp Outline 图层。
-计算按需启动、可取消，Diagnostics 保留逐成员的有限采样覆盖说明。
+Analyze 的主图、Inspector、Lamp Outline 与 Sun Entry/Exit Grazing 用法见[用户手册 — 光路分析](../user-manual/06-raypath-analysis_zh.md)；手势优先级和可用条件由[交互合同](analyze-interaction-contract.md)说明。
 
 ## Popup Editor（编辑弹窗）
 
@@ -273,9 +270,10 @@ Edit Entry 是独立的 OS 工具窗；拖动标题栏可将其移到预览旁�
 
 晶体几何参数：
 
+- **Name**：可选晶体名称，显示在卡片与颜色类引用处；空名称显示 pool id，重名仍以 pool id 区分。
 - **Type**：`Prism`（六棱柱）或 `Pyramid`（带上下截顶楔形的六棱锥）。
-- **形状参数**：Prism 用 `height`；Pyramid 用 `prism_h`、`upper_h`、`lower_h` 以及楔角 `upper_alpha` / `lower_alpha`（默认值对应 Miller 指数 `{1, 0, -1, 1}`）。这里显示的四指数标号 `{h, k, i, l}` 与配置文件里 `upper_indices` / `lower_indices` 的三个整数，是同一个面的两种写法：四个数里的第三个是推导出来的，`i = -(h + k)`，所以 JSON 文档只写 `(h, k, l)`，写成四个元素会被拒绝。完整规则以及楔角是从哪儿量起的，见 [configuration_zh.md](../configuration_zh.md#12-读懂-miller-指数回退警告)。
-- **Face distance**：六个值，分别对应六个棱面，用于支持非规则六棱截面。
+- **形状参数**：Prism 用 **Height**（JSON `height`）；Pyramid 用 **Prism H**、**Upper H**、**Lower H**（`prism_h`、`upper_h`、`lower_h`）及 **Upper A** / **Lower A**（`upper_wedge_angle` / `lower_wedge_angle`）（默认值对应 Miller 指数 `{1, 0, -1, 1}`）。这里显示的四指数标号 `{h, k, i, l}` 与配置文件里 `upper_indices` / `lower_indices` 的三个整数，是同一个面的两种写法：四个数里的第三个是推导出来的，`i = -(h + k)`，所以 JSON 文档只写 `(h, k, l)`，写成四个元素会被拒绝。完整规则以及楔角是从哪儿量起的，见 [configuration_zh.md](../configuration_zh.md#12-读懂-miller-指数回退警告)。
+- **Face Distance**：六个值，分别对应六个棱面，用于支持非规则六棱截面。
 - **Tab 顺序**：形状参数表与 Face Distance 表里，`Tab` / `Shift+Tab` 在输入框之间**按列**移动——先自上而下走完所有 Value 输入框（两张表），再走勾了 Rand 的行的 Spread 输入框，到末尾回绕到开头。先点进任意一格即可开始；滑杆、Sync 格与 Rand 复选框不在这条顺序里。
 
 ### Axis Tab
@@ -286,8 +284,8 @@ Edit Entry 是独立的 OS 工具窗；拖动标题栏可将其移到预览旁�
 
 3 组互相独立的角度分布，控制晶体取向：`zenith`、`azimuth`、`roll`。每组分布包含：
 
-- 类型 RadioButton：`Gauss`、`Uniform`、`Zigzag`、`Laplacian`，以及保留兼容的 `GaussLegacy`。
-- `mean`（中心角）和 `std`（含义随类型而变 —— Gauss 时是标准差、Uniform 时是全范围、Zigzag 时是振幅、Laplacian 时是 scale）。
+- 分布类型：`Gauss`、`Uniform`、`Zigzag`、`Laplacian`，以及保留兼容的 `Gauss (legacy)`。
+- **Mean** 为中心角；离散度标签随类型变化：Gauss / Gauss (legacy) 用 **Std**（标准差），Uniform 用 **Range**（全范围），Zigzag 用 **Amplitude**（振幅），Laplacian 用 **Scale**（尺度参数）。
 
 - **Reset All**：tab 的尾行——一颗定宽按钮，与 Crystal tab 的 `Reset All`、Filter tab 的 `Remove Filter` 同族。它把当前标签的定义重新载入上方三组分布——在 preset 库里重调过的轴与面用重调后的值。其余一切不动：标签不动，记住的参数不动，预览视角也不动。在 `Custom` 下禁用（Custom 没有定义可回到）。
 
@@ -346,10 +344,12 @@ Edit Entry 是独立的 OS 工具窗；拖动标题栏可将其移到预览旁�
 从左到右：
 
 - **模拟状态徽标**：`Ready`（good/绿色）、`Simulating...`（强调色）、`Stopping...`（暗淡）、`Done`（中性）、`Modified`（warning）。
+- **分析活动**：Inspector 有后台查询时，在模拟状态后追加 `Analyzing...`。
 - **累计光线数**（仅在非 0 时显示）：按数量级缩放为 `x10^3 / x10^6 / x10^9`。
+- **采样密度**（光线总数非 0 时）：`shape … · orient …` 报告形状和取向的抽样频率；悬停查看原始计数与说明。
 - **分辨率 / lens / FOV**：例如 `1024x512 Fisheye Equal Area FOV:180`。
 - **文件名**，未保存的修改用 `*` 标记。
-- **Log 切换按钮**（右对齐）：`Log [>]` 打开 / 收起底部日志面板。
+- **Log 切换按钮**（右对齐）：箭头图标 + **Log** 打开 / 收起底部日志面板。
 
 ## 文件操作
 

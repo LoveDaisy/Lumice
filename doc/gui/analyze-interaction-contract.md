@@ -3,32 +3,34 @@
 This is the current product boundary for the MC discovery workspace and its
 Path Inspector. It replaces the [historical workspace contract](../archive/analyze-interaction-contract-2026-11-04.md),
 whose automatic diagnostics, two inspection windows and detailed layout rules
-are not compatibility requirements. This contract is not a verification report.
+are not compatibility requirements. This contract owns user-observable action routing,
+eligibility and result-lifetime boundaries. The [user manual](../user-manual/06-raypath-analysis.md)
+owns workflows and interpretation; the [Inspector module](path-inspector.md) owns
+runtime architecture and numerical measures. This contract is not a verification report.
 
 ## 1. Workspace: discover and select
 
 The workspace answers one question: which raypaths contribute to this scene or
 selected sky region?
 
-Lamp admits independent CPU discovery over the first scattering layer. The host retains
-an immutable submitted scene/document/request and run identity; the presenter retains
-same-frame literal words alongside physical P/B/D rows. Lamp selection gives nominal
-intrinsic crystal readouts, search, CSV and applicable Exclude. Scene/ROI/symmetry changes
-withdraw that selection. Lamp selection also activates a read-only **Lamp Outline** sky overlay (default on)
-for supported 1/2-DOF single-crystal paths. It clips existing sampled curves to frozen
-layer/range, reports metric observer-distance endpoint values on hover, and leaves ROI and
-camera input owners intact. **Eye-adjacent Arcs** is a separate default-off reference
-requiring z = 0 inside the frozen layer. The legend explains the ideal omnidirectional
-point source, ignored radius/orientation broadening, and ignored beam cone when enabled.
-The Inspector rules below apply to Sun: Lamp refuses Fiber/Profile/Blur/u-Sphere and
-selected-path brightness/resampling, including after switching the editor back to Sun.
-See [Lamp discovery](../user-manual/06-raypath-analysis.md#lamp-discovery) for coverage
-and approximation limits.
+Lamp admits independent CPU discovery over the first scattering layer. Results
+retain the submitted scene and request identity; live edits never reinterpret them.
+Selection exposes nominal crystal readouts, search, CSV and applicable Exclude.
+Scene/ROI/symmetry changes withdraw that selection. Selecting a supported 1/2-DOF
+single-crystal row activates **Lamp Outline** (default on); hovering its read-only
+segments reports observer-distance endpoint values in meters. **Eye-adjacent Arcs**
+is separate and default off, enabled only when the frozen layer contains z = 0,
+including its boundary. Both leave camera/ROI gestures intact and supply no arc-node
+or Fiber picks. Lamp double-click cannot open Inspector; Fiber, Profile, Blur,
+u-Sphere and Path Density remain Sun-only even after switching the live editor to Sun.
+The legend identifies approximation and search status. See
+[Lamp discovery](../user-manual/06-raypath-analysis.md#lamp-discovery) for scientific
+coverage and [Lamp outline geometry](../raypath/lamp-outline.md) for the engine model.
 
 - The scene crystal list shares the Render document model; it is not a second
   editable scene. Scene changes and Exclude write through the document owner.
 - Analyze Run/Stop is explicit. Run Analyze requires a clean completed, stopped or
-  loaded MC picture (`sim_state == kDone`); a new or modified scene must Run first
+  loaded MC picture; a new or modified scene must Run first
   (or Revert its edits). A busy slot remains Stop. ROI changes and repeated Analyze
   runs do not modify the MC lifecycle. The host owns the MC discovery run and stop
   handshake. Producer completion keeps Run, Continue and document replacement
@@ -53,14 +55,18 @@ and approximation limits.
   list entries or profiles. Both obey Arc Curves; neither is TIR Markers. Wall
   toggles preserve selection, and wall-only clicks follow the empty-sky Fiber rule.
   **Entry Grazing** and **Exit Grazing** are independent default-off Sun overlays,
-  shared with Inspector Overlays. They require an entry/exit path on an actual Q²
-  reference (Column or Lowitz); disabled items explain missing eligibility. Green
-  solid entry and orange dash-dot exit are read-only optical limits, ignoring
-  finite aperture and allowing partial reflections. They remain independent of
+  shared between main Layers and Inspector profile Overlays, and absent from the
+  u-Sphere and Crystal menus. They require at least two path faces and an actual Q²
+  reference with exactly two free axes (Column or Lowitz); disabled items explain
+  missing eligibility. Entry is solid green (a circle for a point image); Exit is
+  orange dash-dot (a square for a point image). These read-only optical limits
+  ignore finite aperture and allow partial reflections. They remain independent of
   Arc Curves, never supply picks or Profile/flux, and never enter Lamp discovery.
-  Computation is lazy and controlled; withdrawing both toggles or the last host
-  cancels and rejects completion. Path/skeleton/generation epochs reject stale
-  payloads; cursor, member and ROI changes retain their own selection owners.
+  Enabling an eligible visible layer requests computation. Turning both off or
+  closing the last display host cancels pending work; obsolete results never
+  reappear. Hiding these layers preserves the selected node and existing plots.
+  The legend distinguishes pending, stopped, incomplete and none-sampled results;
+  Diagnostics retains coverage. Zero sampled segments does not prove absence.
   Point selection and cone-radius visualization refer to sky directions, not
   window pixels. Camera/layout changes do not silently redefine the ROI.
 - Three columns retain Render's spatial roles: scene crystals, Sun and View/Display
@@ -84,11 +90,10 @@ and approximation limits.
   Search live-filters positive-energy rows by case-insensitive substring, showing
   matched / full row counts and an explicit no-match message. Original E %, Cum. %
   and +/- % remain tied to the full captured payload; filtering never renormalizes
-  them. A non-empty query hides the Other summary. Typing does not change selection
+  them. A non-empty query hides **other (not recorded)**. Typing does not change selection
   or start preview work; Enter selects/reveals the first match and keeps input focus.
   Escape while editing, the inline clear button, or empty input restores all rows
-  and Other. Filtered rows retain click-to-preview and double-click-to-inspect.
-  Shared components emit text/Enter and reveal requests, not list semantics.
+  and **other (not recorded)**. Filtered rows retain click-to-preview and Sun double-click-to-inspect.
 - Exclude writes the selected path's filter through the scene owner. CSV exports
   the presenter's rows through host file I/O, not a second table formatter.
 - A selected path has a compact identity summary: algebraic decomposition,
@@ -119,7 +124,6 @@ and approximation limits.
   Row hover explains preview/Inspector activation; Point help names marker drag and
   Alt/Option+click. Compact InfoIcons explain captured shares/MC uncertainty and
   linked-view gestures, with short action hints on symmetry, commands and layers.
-  Scientific ink is defined in `src/gui/viz_palette.hpp`, not UI accents.
 - A live scene mismatch cancels the main-picture path preview and clears its raster back
   to MC until another explicit Analyze capture. Run MC does not refresh that identity.
   The captured table remains readable with a warning-color/icon refresh banner, independently
@@ -132,32 +136,22 @@ and approximation limits.
 
 ## 2. Inspector: one path, one cursor
 
-The Inspector is one explicit window, not separate Raypath view and Pose & trace
-windows. Its runtime owns analytical queries and adoption; it does not own the
-scene document or MC list. The [Inspector module contract](path-inspector.md)
-owns detailed runtime, measure and display-lifetime rules.
+The Sun Inspector is one explicit window sharing the workspace selection and
+preview, rather than separate Raypath view and Pose & trace windows.
 
-- The host passes a literal path, full captured ensemble, requested physical P/B/D
-  bits and frozen input identity to the runtime. The Inspector traces sky-distinct
-  representatives and sums their physical brightness with conserving multiplicity;
-  only proven proper shape/pose symmetries justify deduplication. Replacing the
-  document/path/symmetry invalidates the previous intent.
+- Inspector results use the captured path, scene and physical P/B/D selection.
+  Replacing the document/path/symmetry invalidates the previous intent; frozen
+  results must not be relabeled as a later edited scene.
 - One result-bound arc/sky cursor drives all views. Arc selection keeps the real
   native member and node; an independent sky selection does not invent a seed.
 - The Inspector's bottom-left pane defaults to Sky Map, sharing the workspace
   sky camera. Arcs render while its on-demand BandSum density is pending, with
   density-computation status in the bottom bar. u-Sphere remains one click away.
-  Crystal & Ray Trace, Physical Profile and Structured Readouts share the same cursor.
-- Family / Caustic / Collapsed / Fiber retain their native curve semantics. The
-  additional TIR layer retains its distinct BoundaryTrace/piece provenance, not
-  a fabricated legacy Curve source. Hiding a layer removes its ink and hit targets,
-  not the shared cursor. These are not mappings of the former overlay groups.
-- A selected TIR piece uses its stored native poses and free-angle arclength.
-  Profile factors describe one local sheet under dq, not an along-line density,
-  all preimages, or BandSum. The literal step/table, pin/preview, u-Sphere trajectory
-  and crystal use that same native node. Exact ray refusal clears ray/contact ink
-  without discarding valid pose/Profile data. Coverage, piece ends and completed
-  Profile prefix remain separate; sampled zero segments never proves absence.
+  Crystal & Ray Trace, the profile and Text Information share the same cursor.
+- Hiding Family / Caustic / Collapsed / Fiber or TIR ink removes its hit targets,
+  preserving the shared cursor. A selected TIR piece keeps its profile, step/table,
+  pin/preview, u-Sphere and crystal linked to the same node. Refused ray recovery
+  clears ray/contact ink without discarding valid pose or profile data.
 - The reference display manifold follows the axis-law recommendation, never a GUI
   override; this does not replace actual axis density or literal-path identity.
 - The unified layout has draggable pane dividers and a right information sidebar.
@@ -175,16 +169,11 @@ owns detailed runtime, measure and display-lifetime rules.
 
 ## 3. Ownership and dependency boundary
 
-The new Analyze path consumes the presenter and the v2 public capability surface
-(`lumice_analyze.h`, engine/editor capabilities as needed). It must not reconnect
-legacy `lumice_raypath.h` or internal raypath code to preserve an old reading.
-
-The presenter owns identity, result interpretation and selection semantics. The
-runtime owns worker lifetime, cancellation and revision-fenced adoption. The host
-owns document edits, filesystem actions and window lifetime. Shared controls
-borrow drawing data and return admitted edits/hits; they own none of those
-semantics. See [shared GUI controls](gui-components.md) for that boundary and the
-[visual language](gui-visual-language.md) for appearance.
+Scene edits and Exclude change the shared Render document. Path selection, Inspector
+pane layout, crystal/u-Sphere cameras and diagnostic overlay visibility remain
+session display state and do not dirty the document. Implementation ownership,
+worker/capability dependencies and drawing
+adapters are defined once in the [Inspector module](path-inspector.md#ownership-and-query-boundaries).
 
 ## 4. Retirement boundary
 
