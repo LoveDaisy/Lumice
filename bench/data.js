@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798598795455,
+  "lastUpdate": 1798598797914,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "3e8f03561e06ebb0d39c1539448e5407c28bcb10",
-          "message": "Merge pull request #837 from LoveDaisy/goal/reduce-filtered-lamp-noise-on-cuda\n\nReduce CUDA noise for directed lamp paths with joint wavelength and height sampling",
-          "timestamp": "2026-12-21T12:18:34+08:00",
-          "tree_id": "b66a733e04c1d555f561f5b1ff93e390746fb9f3",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/3e8f03561e06ebb0d39c1539448e5407c28bcb10"
-        },
-        "date": 1797826913418,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 98.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 90.8,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "720c3188f67519f36608a0a0a84798943dc2d306",
           "message": "Merge pull request #838 from LoveDaisy/goal/improve-ordinary-metal-lamp-quality-through-wave\n\nImprove ordinary Metal lamp quality through wavelength sampling",
           "timestamp": "2026-12-21T13:18:56+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.3,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5823a5503335cab666daa352e9db8c4fa8624c7a",
+          "message": "Merge pull request #943 from LoveDaisy/goal/fix-cli-config-error-reporting-ray-num-validatio\n\nFix CLI config error reporting, ray_num validation, and help text",
+          "timestamp": "2026-12-30T10:42:32+08:00",
+          "tree_id": "feddc3aa9f607a66d9e56d041442f0671b926f5c",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/5823a5503335cab666daa352e9db8c4fa8624c7a"
+        },
+        "date": 1798598797328,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 77.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.5,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.4,
             "unit": "%"
           }
         ]
