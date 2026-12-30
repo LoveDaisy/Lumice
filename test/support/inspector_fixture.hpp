@@ -31,6 +31,25 @@ inline presenter::InspectorInput InspectorPrism(bool random = false) {
   return input;
 }
 
+inline presenter::FrozenLampScene InspectorLampScene() {
+  const char* json = R"({"crystal":[{"id":7,"type":"prism","shape":{"height":1},
+    "axis":{"zenith":90,"roll":0,"azimuth":{"type":"uniform","mean":0,"std":360}}}],
+    "filter":[],"render":[],"scene":{"ray_num":2048,"max_hits":8,
+    "light_source":{"type":"lamp","altitude":20,"azimuth":0,"distance":20,"radius":0.15,"range":0,"extinction":0,
+    "spectrum":[{"wavelength":550.2,"weight":1}]},
+    "scattering":[{"prob":0,"entries":[{"crystal":7,"proportion":1}]}]}})";
+  LUMICE_Scene* raw = nullptr;
+  presenter::FrozenLampScene frozen;
+  if (LUMICE_SceneFromJson(json, &raw) == LUMICE_OK) {
+    frozen.scene = { raw, [](const LUMICE_Scene* p) { LUMICE_SceneDestroy(const_cast<LUMICE_Scene*>(p)); } };
+  }
+  frozen.capture_id = 71;
+  frozen.discovery_generation = 19;
+  frozen.crystal_id = 7;
+  frozen.physical_symmetry = 7;
+  return frozen;
+}
+
 inline gui::InspectorEdit InspectorCommand(gui::InspectorEdit::Kind kind, int index = 0, int node = 0) {
   gui::InspectorEdit edit;
   edit.kind = kind;

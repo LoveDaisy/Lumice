@@ -11,6 +11,7 @@
 
 #include "include/lumice_analyze.h"
 #include "include/lumice_editor.h"
+#include "include/lumice_query.h"
 
 namespace lumice {
 namespace presenter {
@@ -221,11 +222,13 @@ struct QueryTicket {
   std::string key;
   void RequestStop();
   const LUMICE_AnalyzeControl* Control() const { return control_.get(); }
+  const LUMICE_QueryControl* SpatialControl() const { return spatial_control_.get(); }
   static int ShouldStop(void* context);
 
  private:
   std::atomic<bool> stop_{ false };
   std::shared_ptr<LUMICE_AnalyzeControl> control_;
+  std::shared_ptr<LUMICE_QueryControl> spatial_control_;
 };
 class QuerySession {
  public:
