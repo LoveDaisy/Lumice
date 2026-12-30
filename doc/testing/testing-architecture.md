@@ -1561,7 +1561,7 @@ The as-built tree keeps three naming systems aligned:
   Pytest-only purposes such as `e2e-correctness`, `performance`, and `regression-sentinel` are
   selected by path/marker rather than invented CTest labels.
   `ctest -L "unit-correctness|composition-correctness|parity|golden-analytic"` is the selector
-  `scripts/test.sh`'s `quick`/`full`/`pr` modes use to pick up all four compiled correctness layers
+  `scripts/test.sh`'s `full`/`pr` modes use to pick up all four compiled correctness layers
   with no per-target knowledge.
 - **pytest markers**: `slow` (requires shared-lib build; excluded from CI fast path) is the one
   run-cadence marker and stays. A second marker, `heavy`, was registered until 2026-08-11: it
@@ -1694,14 +1694,22 @@ cost distribution and states the tail it did not look at:
   a test item is invisible to the scheduler, and a report that shows N sub-cases does not mean
   the runner sees N items.**
 
+Presenter contracts live in `test/unit-correctness/presenter/` and run in
+`unit_correctness_test` with either `BUILD_GUI` setting. `lumice_presenter_obj`
+compiles the Presenter layer independently of ImGui/GL; GUI and composition targets
+reuse those objects. GUI functional cases cover distinct input/render wiring defects,
+not a second copy of Presenter rule matrices through DrawList inspection.
+
 ### §7.0.1 Local quick: build + whole GUI correctness, complementary to PR CI
 
 `quick` runs **without load windows or load probes**, at any machine load: build,
-install, **headless `gui_unit_test`**, then the **whole GUI correctness pool**, in that order
-(configure first if needed). Only the product installation dependencies, `gui_unit_test`
-and `gui_test` are built. The headless binary is the fast base of the GUI
-pyramid (§1.7.1), printed as `gui-unit` in the unified summary; it still executes when
-CI / `LUMICE_SKIP_GUI_TESTS` explicitly skips the real-GL pool. It uses the same retained
+install, **headless `gui_unit_test` and `composition_correctness_test`**, then the
+**whole GUI correctness pool**, in that order
+(configure first if needed). Only the product installation dependencies, `gui_unit_test`,
+`composition_correctness_test` and `gui_test` are built. The headless binaries form the
+fast base of the GUI pyramid (§1.7.1), printed as `gui-unit` and `composition` in the
+unified summary; both still execute when
+CI / `LUMICE_SKIP_GUI_TESTS` explicitly skips the real-GL pool. They use the same retained
 logs, complete-layer retry and failure propagation as the GUI pool. Broad CTest and fast E2E
 are not local quick layers: CI already covers them, alongside the platform compilation,
 slow E2E, policy and format checks. Removing their duplicate local execution does not
@@ -1772,7 +1780,7 @@ The runner removes the probe entirely rather than maintaining an unused load cla
 The former `--window-budget`, `--quiet-seconds` and `--probe-interval` options are removed;
 passing one is an explicit usage error (exit 2), not an ignored scheduling request.
 
-**Retry and incomplete evidence.** A nonzero `gui-unit` or GUI-correctness exit in `quick` or `gui`
+**Retry and incomplete evidence.** A nonzero `gui-unit`, `composition` or GUI-correctness exit in `quick` or `gui`
 retains its original raw log, then immediately runs the **identical complete layer command
 once**, with no partial-result reuse. A green retry permits the remaining requested layers
 to run; a second red is `FAIL`/exit **1** and stops later local layers. There is no
@@ -1825,7 +1833,7 @@ scheduled reference-machine throughput checks remain the slower drift backstop w
 their documented scope, not a substitute for unexecuted GUI correctness. This change
 alters no test body, pool filter, CI selection or duration-report attribution. The registry's
 `local-quick` phase account still names only `build-install` and `gui-correctness`, plus their
-aggregate; the separate `gui-unit` summary layer does not change that observational registry; there was no local account before this change (the old `ctest`/`e2e` budgets
+aggregate; the separate headless summary layers do not change that observational registry; there was no local account before this change (the old `ctest`/`e2e` budgets
 belong to CI and remain untouched). Its 180s GUI / 300s hot-closing figures are engineering
 targets recorded with evidence, not new correctness vetoes; cold builds are reported
 separately. No local duration-check invocation turns an exceeded target into PASS or FAIL.
@@ -1918,7 +1926,7 @@ not current quick membership.
 
 | Scope | Current requested layers | GUI execution |
 |---|---|---|
-| `quick` | build + install + headless gui-unit + whole GUI correctness; opt-in Windows leg unchanged | four isolated processes (`gui_parallel.py`) |
+| `quick` | build + install + headless gui-unit/composition + whole GUI correctness; opt-in Windows leg unchanged | four isolated processes (`gui_parallel.py`) |
 | `gui` | whole GUI correctness only, requires current binaries | four isolated processes (`gui_parallel.py`) |
 | `slow` | shared-lib freshness (`liblumice`, `liblumice_testapi`, non-CUDA `liblumice_analytic`) + slow correctness/performance | none |
 | `full` | build + install + CTest + fast E2E + GUI correctness + real-timing | correctness in four isolated processes (`gui_parallel.py`); real-timing serial |

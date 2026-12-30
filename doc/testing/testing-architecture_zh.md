@@ -984,7 +984,7 @@ PSNR 看不见"的缺陷——每一对因场景改动而变化的读数，都�
   同样截断）与 `gui`。只由 pytest 承载的 `e2e-correctness`、`performance`、
   `regression-sentinel` 通过路径/marker 选择，不虚构 CTest label。
   `ctest -L "unit-correctness|composition-correctness|parity|golden-analytic"` 是
-  `scripts/test.sh` 的 `quick`/`full`/`pr` 模式用来一次选中四个 compiled correctness 层的选择器，
+  `scripts/test.sh` 的 `full`/`pr` 模式用来一次选中四个 compiled correctness 层的选择器，
   不需要任何 per-target 知识。
 - **pytest marker**：`slow`（需 shared-lib 构建；排除出 CI 快路径）是**唯一**的运行节奏 marker，
   保留。另一个 marker `heavy` 注册到 2026-08-11 为止：它命名的是「本地/nightly 跑」这一从未有任何
@@ -1043,6 +1043,14 @@ parity 相关（次）。
 
 > **legacy CPU 红线**：legacy CPU 是 parity ground truth（§1.4、§4.2）与 perf 分母（§1.6、§4.1）。
 > 它及其测试在任何层都**绝不**是清理目标。
+
+Presenter 规则测试放在 `test/unit-correctness/presenter/`，由 `unit_correctness_test` 链接
+独立于 ImGui/GL 的 `lumice_presenter_obj`，在 `BUILD_GUI=ON/OFF` 两种配置下执行。
+`gui/functional` 验证不同的输入/渲染接线缺陷，不通过 DrawList 抓取重复 Presenter 规则矩阵。
+
+`./scripts/test.sh quick` 依次构建、安装，执行无窗口的 `gui_unit_test` 与
+`composition_correctness_test`，再运行完整 GUI correctness pool。前两层在
+`LUMICE_SKIP_GUI_TESTS=1` 或 CI 跳过 GL pool 时仍执行，并沿用完整层重试一次的证据与失败传播规则。
 
 ## §7.0.2 本地验证策略与防膨胀纪律
 

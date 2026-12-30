@@ -69,14 +69,6 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/views/inspector_crystal.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_profile.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_readouts.cpp
-    ${PROJ_SRC_DIR}/presenter/color_class_presenter.cpp
-    ${PROJ_SRC_DIR}/presenter/render_session_presenter.cpp
-    ${PROJ_SRC_DIR}/presenter/scene_document.cpp
-    ${PROJ_SRC_DIR}/presenter/entry_editor_presenter.cpp
-    ${PROJ_SRC_DIR}/presenter/analysis_list.cpp
-    ${PROJ_SRC_DIR}/presenter/analyze_viewmodel.cpp
-    ${PROJ_SRC_DIR}/presenter/analyze_session.cpp
-    ${PROJ_SRC_DIR}/presenter/inspector_data.cpp
     ${PROJ_SRC_DIR}/gui/analyze_workspace.cpp
     ${PROJ_SRC_DIR}/gui/annotation_anchors.cpp
     ${PROJ_SRC_DIR}/gui/angular_dist_picker.cpp
@@ -91,10 +83,8 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/components/object_orbit.cpp
     ${PROJ_SRC_DIR}/gui/components/picture_input.cpp
     ${PROJ_SRC_DIR}/gui/components/workspace_shell.cpp
-    ${PROJ_SRC_DIR}/presenter/config_summary_presenter.cpp
     ${PROJ_SRC_DIR}/gui/config_summary_window.cpp
     ${PROJ_SRC_DIR}/gui/crystal_preview.cpp
-    ${PROJ_SRC_DIR}/presenter/field_schema.cpp
     ${PROJ_SRC_DIR}/gui/defaults_panel.cpp
     ${PROJ_SRC_DIR}/gui/destructive_style.cpp
     ${PROJ_SRC_DIR}/gui/diagnostics_platform.cpp
@@ -107,9 +97,6 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/panels.cpp
     ${PROJ_SRC_DIR}/gui/file_io.cpp
     ${PROJ_SRC_DIR}/gui/file_dialogs.cpp
-    ${PROJ_SRC_DIR}/presenter/core_json_importer.cpp
-    ${PROJ_SRC_DIR}/presenter/engine_scene_bridge.cpp
-    ${PROJ_SRC_DIR}/presenter/project_codec.cpp
     ${PROJ_SRC_DIR}/gui/preview_renderer.cpp
     ${PROJ_SRC_DIR}/gui/screenshot_export_options.cpp
     ${PROJ_SRC_DIR}/gui/semantic_colors.cpp
@@ -120,13 +107,11 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/gui_state_reconcile.cpp
     ${PROJ_SRC_DIR}/gui/overlay_labels.cpp
     ${PROJ_SRC_DIR}/gui/server_poller.cpp
-    ${PROJ_SRC_DIR}/gui/stb_impl.cpp
     ${PROJ_SRC_DIR}/gui/symmetry_ui.cpp
     ${PROJ_SRC_DIR}/gui/table_focus_ring.cpp
     ${PROJ_SRC_DIR}/gui/theme.cpp
     ${PROJ_SRC_DIR}/gui/tooltip.cpp
     ${PROJ_SRC_DIR}/gui/ui_scale.cpp
-    ${PROJ_SRC_DIR}/presenter/defaults_presenter.cpp
     ${PROJ_SRC_DIR}/gui/user_defaults.cpp
     ${PROJ_SRC_DIR}/gui/view_look_at.cpp
     ${PROJ_SRC_DIR}/gui/window_sizing.cpp
@@ -169,7 +154,7 @@ endif()
 target_link_libraries(lumice_gui_obj PUBLIC
     nlohmann_json::nlohmann_json
     spdlog::spdlog_header_only
-    lumice_lamp_scene)
+    lumice_presenter_obj)
 
 # GLFW_INCLUDE_NONE: prevent GLFW from including GL headers — gl_common.h provides them
 # per platform (macOS: gl3.h, Linux: GL/gl.h+glext.h, Windows: glad/gl.h)
@@ -211,7 +196,7 @@ else()
 endif()
 # `lumice` (shared: the dylib; static: the archive) — the product keeps reaching core
 # through the C API only.
-target_link_libraries(LumiceGUI PRIVATE lumice_gui_obj lumice)
+target_link_libraries(LumiceGUI PRIVATE lumice_gui_obj lumice_presenter_obj lumice)
 # Windows shared builds: the same delay-load wiring as the CLI (defined in src/CMakeLists.txt,
 # which is processed before this directory). The loader TU is C with no engine dependency, so
 # the GUI's C-API-only boundary is intact: it is the code that BRINGS the C API's provider in.

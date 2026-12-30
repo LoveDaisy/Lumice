@@ -8,6 +8,15 @@ plumbing, and the reference-regeneration workflow.
 
 ## Where a new test goes
 
+Presenter rules belong in `test/unit-correctness/presenter/`, registered in
+`unit_correctness_test` and linked through the framework-independent
+`lumice_presenter_obj`. They must build and run with `BUILD_GUI=OFF` as well as ON.
+Keep input/output, state-transition and rule matrices here. `gui/functional` owns
+distinct ImGui/GL wiring defects: event routing, frame publication, clipping and
+rendering. Do not re-assert Presenter matrices by scraping DrawLists; add a GUI
+case only when a concrete wiring defect can escape the Presenter contract.
+Shared Analyze/Inspector fixture setup lives in `test/gui/analyze_test_helpers.hpp`.
+
 Chain length (how many `src/gui/` units a proposition needs) and mechanical need
 (rendered frame / synthesized input) are independent axes — the full argument is
 `doc/testing/testing-architecture.md` §1/§2/§5. Rule of thumb for a new
@@ -25,7 +34,7 @@ Link boundary, not a layer boundary: the `gui` half of unit-correctness is
 split on "does the case call into `file_io.cpp` / `user_defaults.cpp`?" —
 `gui_unit_test` links `lumice_gui_obj` with no window, no GL context and no
 ImGui test engine, so its cases run in CI on every platform that builds the
-GUI. `composition_correctness_test` links `lumice_gui_obj` + `lumice_obj` (the
+GUI. `composition_correctness_test` links `lumice_gui_obj` + `lumice_presenter_obj` + `lumice_obj` (the
 CMake-commented cross-layer oracle exemption) and is not split further — every
 case there already needs `lumice_gui_obj`.
 

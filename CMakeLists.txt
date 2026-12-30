@@ -1376,12 +1376,27 @@ endif()
 
 
 # ==================================================================================================
-# Framework-independent Lamp Scene capability, also usable with BUILD_GUI=OFF.
-add_library(lumice_lamp_scene STATIC
-  src/presenter/lamp_scene_geometry.cpp
-  src/presenter/lamp_scene_camera.cpp
-  src/presenter/lamp_scene_interaction.cpp)
-target_include_directories(lumice_lamp_scene PUBLIC "${PROJ_SRC_DIR}")
+# Framework-independent Presenter sources have one owner in every build flavor. The layer
+# manifest also drives the policy checker; no second hand-maintained source list here.
+set(lumice_presenter_src)
+foreach(_rel IN LISTS LUMICE_LAYER_presenter_FILES)
+  if(_rel MATCHES "\\.cpp$")
+    list(APPEND lumice_presenter_src "${PROJ_SRC_DIR}/${_rel}")
+  endif()
+endforeach()
+add_library(lumice_presenter_obj OBJECT ${lumice_presenter_src})
+set_target_properties(lumice_presenter_obj PROPERTIES EXCLUDE_FROM_ALL TRUE)
+# The document codec uses stb's framework-free implementation, also needed by GUI image IO.
+# Compile it once here so document tests have no dependency on lumice_gui_obj.
+target_sources(lumice_presenter_obj PRIVATE "${PROJ_SRC_DIR}/gui/stb_impl.cpp")
+target_include_directories(lumice_presenter_obj PUBLIC "${PROJ_SRC_DIR}" "${PROJ_SRC_DIR}/include")
+target_include_directories(lumice_presenter_obj PRIVATE "${stb_SOURCE_DIR}")
+target_link_libraries(lumice_presenter_obj PUBLIC
+  nlohmann_json::nlohmann_json spdlog::spdlog_header_only Threads::Threads)
+target_compile_definitions(lumice_presenter_obj PRIVATE SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_DEBUG)
+if(NOT MSVC)
+  target_compile_options(lumice_presenter_obj PRIVATE -Wall -Wextra)
+endif()
 
 # Add subdirectory
 add_subdirectory(src)

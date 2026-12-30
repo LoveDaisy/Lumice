@@ -20,8 +20,8 @@ Core conventions: namespace `lumice`; source layout `.hpp`/`.cpp`; build CMake +
 ./build/cmake_install/static/Lumice -f config.json -v
 
 # Tests — scripts/test.sh is the recommended entry; see the test-scope table under "Testing and Platform Notes".
-LUMICE_SKIP_GUI_TESTS=1 ./scripts/test.sh quick         # headless: build tests, skip GUI execution
-./scripts/test.sh quick                   # build + install + parallel full GUI correctness pool
+LUMICE_SKIP_GUI_TESTS=1 ./scripts/test.sh quick         # headless: build tests, run headless GUI unit/composition tests, skip GL execution
+./scripts/test.sh quick                   # build + install + headless GUI unit/composition + parallel full GUI correctness pool
 ./scripts/test.sh gui                     # GUI correctness evidence only; requires current binaries
 ./scripts/test.sh slow                    # shared-lib freshness + slow e2e only (no GUI/CTest/fast-e2e)
 ./scripts/test.sh full                    # build + install + ctest + fast e2e + parallel GUI correctness + serial real-timing
@@ -205,7 +205,7 @@ fails the check.
   policy and measurement boundaries: `doc/testing/testing-architecture.md` §7.7–7.8.
 - E2E split essentials: `./scripts/test.sh <quick|gui|slow|full|pr>` is the recommended entry point for a
   local run (one call, a single per-layer summary ending in one `RESULT:` line). `quick` builds and
-  installs the products plus `gui_test`, then runs `gui_unit_test` and the whole GUI correctness pool
+  installs the products plus `gui_test`, then runs `gui_unit_test`, `composition_correctness_test` and the whole GUI correctness pool
   in four isolated processes (`scripts/gui_parallel.py`); `gui` runs only that pool against current
   binaries. `slow` runs only the shared-library freshness check (`liblumice`, `liblumice_testapi`, and
   `liblumice_analytic` for non-CUDA builds) plus `slow-e2e` (parallel correctness + serial performance)
