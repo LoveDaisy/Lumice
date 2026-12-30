@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798598797914,
+  "lastUpdate": 1798598800619,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14167,6 +14167,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 7997071.8,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5823a5503335cab666daa352e9db8c4fa8624c7a",
+          "message": "Merge pull request #943 from LoveDaisy/goal/fix-cli-config-error-reporting-ray-num-validatio\n\nFix CLI config error reporting, ray_num validation, and help text",
+          "timestamp": "2026-12-30T10:42:32+08:00",
+          "tree_id": "feddc3aa9f607a66d9e56d041442f0671b926f5c",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/5823a5503335cab666daa352e9db8c4fa8624c7a"
+        },
+        "date": 1798598799930,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 5395799.2,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
