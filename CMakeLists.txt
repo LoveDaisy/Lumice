@@ -799,6 +799,7 @@ set(lumice_server_src
   "${PROJ_SRC_DIR}/server/c_api_engine.cpp"
   "${PROJ_SRC_DIR}/server/c_api_render.cpp"
   "${PROJ_SRC_DIR}/server/c_api_scene.cpp"
+  "${PROJ_SRC_DIR}/server/c_api_selected_lamp.cpp"
   "${PROJ_SRC_DIR}/server/component_compositor.cpp"
   "${PROJ_SRC_DIR}/server/render.cpp"
   "${PROJ_SRC_DIR}/server/scene_config_to_json.cpp"

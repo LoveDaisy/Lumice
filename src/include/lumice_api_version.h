@@ -659,6 +659,8 @@
 // Existing symbols, layouts and the standalone analytic ABI remain unchanged.
 // ADDED (v5.08): finite-distance Lamp outline controlled query and frozen readers.
 // Existing layouts and the standalone analytic ABI are unchanged.
-#define LUMICE_API_VERSION 508
+// ADDED (v5.09): frozen-scene CPU selected Lamp capture, spatial reductions,
+// paged points and event replay in lumice_query.h. Standalone analytic ABI unchanged.
+#define LUMICE_API_VERSION 509
 
 #endif  // LUMICE_API_VERSION_H_

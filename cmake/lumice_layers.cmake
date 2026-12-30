@@ -344,6 +344,8 @@ set(LUMICE_LAYER_engine_FILES
 )
 
 set(LUMICE_LAYER_capi_FILES
+  include/lumice_query.h
+  server/c_api_selected_lamp.cpp
   include/lumice_analyze.h
   server/c_api_analyze.cpp
   server/c_api_internal.hpp

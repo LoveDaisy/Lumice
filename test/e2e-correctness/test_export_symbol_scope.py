@@ -13,7 +13,7 @@ parse of the headers. Reading the table and computing both sides is scripts/chec
 the same code the release workflow runs on every engine file it packages; every file a lookup
 finds is checked, so a tree holding more than one engine (one DLL per ISA tier) has each compared:
 
-    liblumice           == LUMICE_ENGINE_SURFACE_HEADERS   (six lumice_*.h + lumice_analytic_core.h)
+    liblumice           == LUMICE_ENGINE_SURFACE_HEADERS   (seven capability headers + lumice_analytic_core.h)
     liblumice_testapi   == LUMICE_TESTAPI_SURFACE_HEADERS  (the engine's + lumice_test_api.h)
     liblumice_analytic  == LUMICE_ANALYTIC_SURFACE_HEADERS (lumice_analytic.h + its core header),
                            every name LUMICE_ANALYTIC_*, and at least one
