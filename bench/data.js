@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798605787229,
+  "lastUpdate": 1798605789567,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14257,6 +14257,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 7286628.9,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1144bbf200582a207d6c5332e8a5e687bb499692",
+          "message": "Merge pull request #946 from LoveDaisy/goal/refactor-analyzeruntime-onto-unified-derivedquer\n\nRefactor AnalyzeRuntime onto unified DerivedQueryNode model",
+          "timestamp": "2026-12-30T12:39:44+08:00",
+          "tree_id": "31ea36774e2c1135f081ee8336441c69d8f3be22",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/1144bbf200582a207d6c5332e8a5e687bb499692"
+        },
+        "date": 1798605788892,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 7430276.9,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
