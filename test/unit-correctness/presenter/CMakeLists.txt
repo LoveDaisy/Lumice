@@ -14,4 +14,5 @@ target_sources(unit_correctness_test PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/test_analyze_band_map.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/test_analyze_session.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/test_analyze_viewmodel.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/test_inspector_presentation.cpp"
 )

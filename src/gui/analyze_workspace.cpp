@@ -51,7 +51,7 @@ int g_path_symmetry = 0;
 bool g_path_active = false, g_inspector_focus = false;
 AnalyzeCanvasLayers g_canvas_layers;
 bool g_arc_curves = true, g_main_picture_hovered = false;
-const void* g_uploaded_raster = nullptr;
+presenter::SkyRasterLayer g_uploaded_raster;
 bool g_raster_dirty = true;
 bool g_path_scene_invalidated = false;
 bool g_captured_inspector_requested = false;
@@ -62,6 +62,24 @@ bool LampAnalysis(const GuiState& state) {
   return state.analysis.capture && state.analysis.capture->document.use_lamp;
 }
 
+presenter::InspectorLamp AnalysisLampInput(const LampConfig& source) {
+  presenter::InspectorLamp lamp;
+  lamp.distance = source.distance;
+  lamp.range = source.range > 0 ? source.range : std::numeric_limits<double>::infinity();
+  lamp.low = source.has_z_min ? source.z_min : -std::numeric_limits<double>::infinity();
+  lamp.high = source.has_z_max ? source.z_max : std::numeric_limits<double>::infinity();
+  lamp.beam_enabled = source.beam_enabled;
+  return lamp;
+}
+
+presenter::InspectorCapabilities AnalysisCapabilities(const GuiState& state) {
+  presenter::InspectorInput input;
+  if (LampAnalysis(state)) {
+    input.lamp = AnalysisLampInput(state.analysis.capture->document.lamp);
+  }
+  return presenter::DeriveInspectorCapabilities(input);
+}
+
 void CloseInvalidInspector(GuiState& state) {
   state.analysis.inspector_open = false;
   g_captured_inspector_requested = g_inspector_focus = false;
@@ -70,7 +88,7 @@ void CloseInvalidInspector(GuiState& state) {
 }
 
 void SyncPathPreview(GuiState& state) {
-  if (LampAnalysis(state)) {
+  if (!AnalysisCapabilities(state).HasInspectorPanes()) {
     state.analysis.inspector_open = false;
     g_captured_inspector_requested = false;
     if (!SceneMatches(state)) {
@@ -96,13 +114,13 @@ void SyncPathPreview(GuiState& state) {
     }
     g_captured_inspector_requested = false;
   }
-  g_inspector.SetInspectorOpen(state.analysis.inspector_open && !LampAnalysis(state));
+  g_inspector.SetInspectorOpen(state.analysis.inspector_open && AnalysisCapabilities(state).HasInspectorPanes());
   if (g_path_scene_invalidated) {
     if (g_path_active) {
       g_path_active = false;
       g_canvas_layers = {};
       g_preview.ClearPathRaster();
-      g_uploaded_raster = nullptr;
+      g_uploaded_raster = {};
       g_raster_dirty = true;
       g_inspector.Cancel();
       g_picture_press.suppressed |= !g_picture_press.action.empty();
@@ -180,7 +198,7 @@ void SetDensityVisible(bool visible) {
 }
 
 void DrawPathControls(bool quick_toggles) {
-  if (LampAnalysis(g_state)) {
+  if (AnalysisCapabilities(g_state).has_lamp_outline) {
     const char* reason = g_path_scene_invalidated ? "Scene changed. Run Analyze to refresh the Lamp Outline." :
                                                     "Select a single-crystal path first.";
     const auto lamp = inspector_overlays::Lamp(g_inspector.Display(), g_inspector.Model(), g_inspector.Input(),
@@ -220,7 +238,7 @@ void DrawPathControls(bool quick_toggles) {
     return;
   }
 
-  const char* reason = g_state.use_lamp || LampAnalysis(g_state) ?
+  const char* reason = g_state.use_lamp || !AnalysisCapabilities(g_state).can_select_sky ?
                            "Lamp discovery has no Sun path overlays or selected-path resampling." :
                        g_path_scene_invalidated ? "Scene changed. Run Analyze to refresh the path preview." :
                                                   "Select an inspectable single-crystal path first.";
@@ -280,7 +298,7 @@ void DrawPathControls(bool quick_toggles) {
     }
   }
   InfoIcon("analyze_picture_gestures", "%s",
-           g_state.use_lamp || LampAnalysis(g_state) ?
+           g_state.use_lamp || !AnalysisCapabilities(g_state).can_select_sky ?
                "Drag to orbit; wheel to zoom. Drag the Point marker or Alt/Option+click to move it. "
                "Lamp sky path picks and overlays are unavailable." :
                "Drag to orbit; wheel to zoom.\nClick an arc to pick a node, or empty sky for a 3D Fiber.\n"
@@ -396,7 +414,8 @@ void DrawAnalyzeToolbar(GuiState& state, float width) {
   const float run_full = ToolbarGroupButtonWidth({ "Run Analyze", "Stop" });
   const float tail = separator + components::PopupMenuButtonWidth("Layers") + InfoIconAdvance();
   const float discovery_full = region_full * 2 + components::PopupMenuButtonWidth("Options") + run_full + spacing * 2;
-  const float slot_width = ToolbarGroupButtonWidth({ "MC", LampAnalysis(state) ? "Lamp Outline" : "Density" });
+  const float slot_width =
+      ToolbarGroupButtonWidth({ "MC", AnalysisCapabilities(state).has_lamp_outline ? "Lamp Outline" : "Density" });
   const float quick = 2 * slot_width + spacing * 2;
   const bool show_quick = width >= discovery_full + tail + quick;
   const bool full = width >= discovery_full + tail;
@@ -540,8 +559,9 @@ void DrawAnalysisList(GuiState& state) {
            LampAnalysis(state) ? "Select a row for Lamp Outline on sky and nominal intrinsic readouts." :
                                  "Click a raypath to preview on sky; double-click to open Path Inspector.");
   std::string reason;
-  const bool inspectable = !LampAnalysis(state) && AnalysisInspectorInput(state, reason).has_value();
-  if (LampAnalysis(state)) {
+  const bool inspectable =
+      AnalysisCapabilities(state).HasInspectorPanes() && AnalysisInspectorInput(state, reason).has_value();
+  if (!AnalysisCapabilities(state).HasInspectorPanes()) {
     reason = "Lamp Outline is on the sky canvas. Fiber, Profile, Blur and u-Sphere are Sun-only.";
   }
   const auto document = DocumentValue(state);
@@ -689,8 +709,9 @@ void DrawAnalysisList(GuiState& state) {
                 bool activated = false;
                 if (row.Select("path", label.c_str(), list.Selection() && *list.Selection() == entry.display,
                                &activated,
-                               LampAnalysis(state) ? "Select for read-only Lamp Outline; Sun Inspector unavailable." :
-                                                     "Click to preview on sky; double-click to open Path Inspector.")) {
+                               !AnalysisCapabilities(state).HasInspectorPanes() ?
+                                   "Select for read-only Lamp Outline; Sun Inspector unavailable." :
+                                   "Click to preview on sky; double-click to open Path Inspector.")) {
                   list.Select(std::string(entry.display));
                   if (activated) {
                     OpenAnalysisInspector(state);
@@ -789,15 +810,13 @@ void DrawRoi(const LUMICE_AnnotationView& view, const components::CanvasRect& re
 }
 
 void UploadPathRaster() {
-  const auto map = g_inspector.Snapshot().raster.map.View();
-  const void* raster_id = map ? map->brightness : nullptr;
-  if (g_raster_dirty || raster_id != g_uploaded_raster) {
+  const auto layer = g_inspector.Snapshot().raster.Layer();
+  if (g_raster_dirty || layer != g_uploaded_raster) {
     g_preview.ClearPathRaster();
-    if (map && !map->pinned && !map->truncated && g_inspector.Snapshot().raster.error == LUMICE_OK) {
-      const std::vector<double> pixels(map->brightness, map->brightness + map->pixel_count);
-      g_preview.SetPathRaster(pixels, InspectorRaster::kWidth, InspectorRaster::kHeight);
+    if (layer.Valid()) {
+      g_preview.SetPathRaster(layer);
     }
-    g_uploaded_raster = raster_id;
+    g_uploaded_raster = layer;
     g_raster_dirty = false;
   }
 }
@@ -912,9 +931,10 @@ void DrawMainPicture(GLFWwindow* window) {
     g_picture_press.suppressed = true;
     g_picture_press.action.clear();
   }
-  const auto input = components::RoutePictureInput(
-      rect, marker, point, PictureCameraGesturesLocked(g_state), mode.Is<AngularDistPick>(),
-      !LensIsFullSky(g_state.renderer.lens_type), g_picture_press, g_path_active && !LampAnalysis(g_state));
+  const auto input =
+      components::RoutePictureInput(rect, marker, point, PictureCameraGesturesLocked(g_state),
+                                    mode.Is<AngularDistPick>(), !LensIsFullSky(g_state.renderer.lens_type),
+                                    g_picture_press, g_path_active && g_inspector.Capabilities().can_select_sky);
   g_main_picture_hovered = input.hovered;
   const auto& event = input.event;
   if ((event.action == "direct" || event.action == "marker") && event.phase == components::CanvasPhase::kPress) {
@@ -941,8 +961,8 @@ void DrawMainPicture(GLFWwindow* window) {
   if (g_path_active) {
     views::InspectorEdits edits;
     views::DrawAnalyzeSky(PathFrame(), view, rect, gl.dpi_scale_x, gl.dpi_scale_y,
-                          { input.path_pick && !LampAnalysis(g_state), input.cursor, input.hovered }, edits,
-                          g_arc_curves);
+                          { input.path_pick && g_inspector.Capabilities().can_select_sky, input.cursor, input.hovered },
+                          edits, g_arc_curves);
     for (const auto& edit : edits) {
       g_inspector.Apply(edit);
     }
@@ -970,7 +990,7 @@ void ResetAnalyzeWorkspace(bool revert) {
   g_path_active = g_inspector_focus = g_captured_inspector_requested = false;
   g_canvas_layers = {};
   g_arc_curves = true;
-  g_uploaded_raster = nullptr;
+  g_uploaded_raster = {};
   g_raster_dirty = true;
   g_preview.ClearPathRaster();
   if (!revert) {
@@ -1144,13 +1164,7 @@ static std::optional<presenter::InspectorInput> AnalysisPathInput(const GuiState
   // Analytic source/sky vectors point at the sky; the engine helper returns propagation.
   std::transform(source, source + 3, input.sun.begin(), [](double value) { return -value; });
   if (document.use_lamp) {
-    presenter::InspectorLamp lamp;
-    lamp.distance = document.lamp.distance;
-    lamp.range = document.lamp.range > 0 ? document.lamp.range : std::numeric_limits<double>::infinity();
-    lamp.low = document.lamp.has_z_min ? document.lamp.z_min : -std::numeric_limits<double>::infinity();
-    lamp.high = document.lamp.has_z_max ? document.lamp.z_max : std::numeric_limits<double>::infinity();
-    lamp.beam_enabled = document.lamp.beam_enabled;
-    input.lamp = lamp;
+    input.lamp = AnalysisLampInput(document.lamp);
   }
   // Explicit red/blue endpoint comparison, not a reweighting of the captured MC spectrum.
   input.wavelength_indices = { 1.307, 1.317 };
@@ -1203,7 +1217,7 @@ std::string AnalysisSelectionSummary(const GuiState& state) {
 }
 
 bool OpenAnalysisInspector(GuiState& state) {
-  if (LampAnalysis(state) || state.use_lamp) {
+  if (!AnalysisCapabilities(state).HasInspectorPanes() || state.use_lamp) {
     state.analysis.message = "Lamp Outline is on the sky canvas. Fiber, Profile, Blur and u-Sphere are Sun-only.";
     return false;
   }
@@ -1298,7 +1312,7 @@ bool ExcludeAnalysisSelection(GuiState& state) {
 
 void RenderAnalyzeInspectorWindow(GuiState& state) {
   SyncPathPreview(state);
-  g_inspector.SetInspectorOpen(state.analysis.inspector_open && !LampAnalysis(state));
+  g_inspector.SetInspectorOpen(state.analysis.inspector_open && AnalysisCapabilities(state).HasInspectorPanes());
   g_inspector.SetMainSkyOpen(g_path_active && state.workspace.mode == GuiState::WorkspaceMode::kAnalyze);
   g_inspector.Poll();
   if (!state.analysis.inspector_open) {

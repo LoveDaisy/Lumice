@@ -12,6 +12,7 @@
 #include "gui/gui_constants.hpp"
 #include "gui/gui_state.hpp"
 #include "presenter/project_texture.hpp"
+#include "presenter/sky_raster_layer.hpp"
 
 namespace lumice::gui {
 
@@ -363,11 +364,10 @@ class PreviewRenderer {
   // scratch without re-quantization. No staging slots. Recovery tier 1 for a half file source.
   UploadResult UploadXyzHalfTextureNoStaging(const uint16_t* half_bits, int width, int height, float scale);
 
-  // Analyze-only, row-major equal-area longitude x sin(latitude) raster: longitude starts at
-  // -pi, row 0 at z=+1. Finite nonnegative values are power/sr; negative/nonfinite cells are
-  // unavailable (zero is valid). Normalized/log-colored independently of MC exposure. Main GL
-  // thread only; no retained CPU copy. Empty input clears. Failed/invalid uploads become unknown,
-  // never the previous path. Returns false on failure; caller owns query status and identity.
+  // Synchronous native-layout scalar upload, normalized/log-colored independently of MC.
+  // Invalid replacements revoke old ink. No retained CPU view or spatial resampling.
+  bool SetPathRaster(const presenter::SkyRasterLayer& layer);
+  // Existing callers use DualFisheyeGrid at any resolution. Empty input clears.
   bool SetPathRaster(const std::vector<double>& values, int width, int height);
   void ClearPathRaster();
 
@@ -567,6 +567,8 @@ class PreviewRenderer {
   // Lazily allocated auxiliary raster, never a simulation/source texture or save/export mirror.
   unsigned int path_texture_ = 0;
   bool path_raster_valid_ = false;
+  presenter::SkyRasterLayout path_layout_ = presenter::SkyRasterLayout::kDualFisheye;
+  std::array<float, 9> path_rotation_{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
   int tex_width_ = 0;
   int tex_height_ = 0;
   // CPU-side mirror for .lmc save: exactly one of the two vectors is non-empty, and cpu_tex_mode_

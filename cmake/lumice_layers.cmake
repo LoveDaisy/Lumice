@@ -407,5 +407,7 @@ set(LUMICE_LAYER_presenter_FILES
   presenter/analysis_list.cpp
   presenter/analysis_list.hpp
   presenter/inspector_data.cpp
+  presenter/sky_raster_layer.hpp
+  presenter/inspector_presentation.hpp
   presenter/inspector_data.hpp
 )

@@ -470,9 +470,10 @@ std::optional<InspectorEdit> RadialSky(const InspectorFrame& frame, const SkyPro
 
 void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& view, comp::CanvasRect rect, float sx,
                     float sy, comp::PickRequest pick, InspectorEdits& edits, bool show_arc_curves) {
-  if (frame.input.lamp) {
-    pick.admitted = false;
-    show_arc_curves = frame.display.eye_adjacent && presenter::InspectorEyeAdjacentAvailable(frame.input);
+  const auto capabilities = frame.Capabilities();
+  pick.admitted &= capabilities.can_select_sky;
+  if (!capabilities.has_analytic_profile) {
+    show_arc_curves = frame.display.eye_adjacent && capabilities.has_eye_adjacent;
   }
   const SkyProjection project{ view, rect, sx, sy };
   auto* ink = ImGui::GetWindowDrawList();
@@ -485,15 +486,17 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
   std::optional<comp::NodeHit> hit;
   comp::CanvasTooltip hover;
   comp::CurvePickState candidates;
-  const bool grazing = frame.display.ShowGrazing() && !presenter::InspectorGrazingUnavailable(frame.input, frame.model);
+  const bool grazing = frame.display.ShowGrazing() &&
+                       (frame.data.grazing || !presenter::InspectorGrazingUnavailable(frame.input, frame.model));
   if (grazing && frame.data.grazing) {
     DrawGrazing(frame, project, pick, hover);
   }
-  const bool lamp = frame.input.lamp && frame.display.lamp_outline;
+  const bool lamp = frame.display.lamp_outline && (frame.data.lamp || capabilities.has_lamp_outline);
   if (lamp && frame.data.lamp) {
     DrawLampOutline(frame, project, pick, hover);
   }
-  if (frame.input.lamp || (show_arc_curves && !frame.model.Curves().boundaries.empty()) || grazing) {
+  if (capabilities.has_lamp_outline || frame.data.lamp ||
+      (show_arc_curves && !frame.model.Curves().boundaries.empty()) || grazing) {
     ImVec2 position(rect.min.x + UiPx(8), rect.min.y + UiPx(8));
     const auto text_color = ImGui::GetColorU32(ImGuiCol_Text);
     const auto legend = [&](const char* label, ImU32 color, int pattern) {
@@ -519,11 +522,9 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
       ink->AddText({ position.x + UiPx(24), position.y }, text_color, label);
       position.y += ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
     };
-    if (frame.input.lamp) {
-      legend("Ideal omnidirectional point source", viz::kLampFold, 3);
-      legend("Ignores lamp radius and orientation broadening", viz::kLampFold, 3);
-      if (frame.input.lamp->beam_enabled) {
-        legend("Beam cone ignored (beam enabled)", viz::kLampFold, 3);
+    if (capabilities.has_lamp_outline || frame.data.lamp) {
+      for (const auto& note : presenter::InspectorSkyNotices(frame.input)) {
+        legend(note.c_str(), viz::kLampFold, 3);
       }
       if (lamp) {
         const auto reason = presenter::InspectorLampUnavailable(frame.input, frame.model);
@@ -557,13 +558,13 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
         legend("Eye-adjacent Arcs (b -> 0; read-only)", viz::kArc, 3);
       }
     }
-    if (!frame.input.lamp && show_arc_curves && frame.model.LayerVisible(presenter::CurveLayer::kTir)) {
+    if (show_arc_curves && capabilities.has_analytic_profile && frame.model.LayerVisible(presenter::CurveLayer::kTir)) {
       legend("TIR Arcs", viz::kTirArc, 0);
     }
-    if (!frame.input.lamp && show_arc_curves && frame.display.corridor_walls) {
+    if (show_arc_curves && frame.display.corridor_walls) {
       legend("Corridor Walls (geometry)", viz::kCorridorWall, 1);
     }
-    if (!frame.input.lamp && show_arc_curves && frame.display.tir_markers) {
+    if (show_arc_curves && frame.display.tir_markers) {
       legend("TIR Markers (onsets)", viz::kArc, 2);
     }
     if (grazing) {
@@ -577,7 +578,7 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
     }
   }
   // Walls have no source hits, list entries, step/face labels or independent cursor.
-  if (!frame.input.lamp && show_arc_curves && frame.display.corridor_walls) {
+  if (show_arc_curves && frame.display.corridor_walls) {
     for (const auto& trace : frame.model.Curves().boundaries) {
       for (const auto& piece : trace.pieces) {
         if (piece->arc.kind != LUMICE_ANALYZE_CORRIDOR_WALL) {
@@ -607,9 +608,7 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
     if (!frame.model.LayerVisible(curve.layer) || !presenter::InspectorCurveSelectable(curve)) {
       continue;
     }
-    if (!frame.input.lamp) {
-      BlurEnvelope(frame, c, curve, project);
-    }
+    BlurEnvelope(frame, c, curve, project);
     if (!show_arc_curves) {
       continue;
     }
@@ -690,9 +689,7 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
     }
   }
   const auto radial_hit = show_arc_curves ? RadialSky(frame, project, pick, hover) : std::nullopt;
-  if (!frame.input.lamp) {
-    Chromatic(frame, project, pick, hover);
-  }
+  Chromatic(frame, project, pick, hover);
   // Independent Fiber sky cursor is a diamond + crosshair, never the cone's ring/dot.
   const bool fiber_cursor =
       !selection || (show_arc_curves && curves[selection->curve].layer == presenter::CurveLayer::kFiber);

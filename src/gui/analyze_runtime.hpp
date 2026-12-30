@@ -8,7 +8,8 @@
 
 #include "gui/components/object_orbit.hpp"
 #include "presenter/derived_query_node.hpp"
-#include "presenter/inspector_data.hpp"
+#include "presenter/inspector_presentation.hpp"
+#include "presenter/sky_raster_layer.hpp"
 #include "util/dual_fisheye_grid.hpp"
 
 namespace lumice::gui {
@@ -42,6 +43,19 @@ struct InspectorRaster {
   presenter::SkyBrightnessMap map;
   LUMICE_ErrorCode error = LUMICE_OK;
   bool requested = false;
+  presenter::SkyRasterLayer Layer() const {
+    const auto view = map.View();
+    presenter::SkyRasterLayer layer;
+    layer.width = kWidth;
+    layer.height = kHeight;
+    if (view) {
+      layer.pixels = view->brightness;
+      layer.pixel_count = view->pixel_count;
+      layer.identity = view->brightness;
+      layer.valid = error == LUMICE_OK && !view->pinned && !view->truncated;
+    }
+    return layer;
+  }
 };
 struct InspectorSnapshot {
   std::shared_ptr<const presenter::GrazingOverlay> grazing;
@@ -74,53 +88,8 @@ struct InspectorSnapshot {
 
 // Draw adapters emit these commands; no view mutates a model or runs a query.
 struct InspectorEdit {
-  enum class Kind {
-    kNone,
-    kArcNode,
-    kRadialCursor,
-    kOpticalBounds,
-    kMember,
-    kSkyPoint,
-    kLayer,
-    kSkeleton,
-    kFollow,
-    kFiber,
-    kCollapsedDensity,
-    kInfo,
-    kSplit,
-    kCrystalFrame,
-    kCrystalFaceLabels,
-    kCrystalEnergy,
-    kProfile,
-    kBlur,
-    kChromatic,
-    kTerrain,
-    kFactor,
-    kRange,
-    kRgb,
-    kTirMarkers,
-    kCorridorWalls,
-    kEntryGrazing,
-    kExitGrazing,
-    kLampOutline,
-    kEyeAdjacent,
-    kActiveEvent,
-    kHoveredEvent,
-    kPinStep,
-    kPreviewStep,
-    kOrbit,
-    kZoom,
-    kResetCamera,
-    kSphereOrbit,
-    kSphereZoom,
-    kSphereReset,
-    kSphereContours,
-    kSphereTir,
-    kSphereTrajectory,
-    kSkyMap,
-    kCancel,
-    kRetry
-  } kind = Kind::kNone;
+  using Kind = presenter::InspectorAction;
+  Kind kind = Kind::kNone;
   int index = 0, node = 0;
   bool enabled = false;
   std::array<double, 3> vector{};
@@ -154,6 +123,7 @@ class AnalyzeRuntime {
   const InspectorSnapshot& Snapshot() const { return *snapshot_; }
   const InspectorDisplay& Display() const { return display_; }
   const std::string& Status() const { return status_; }
+  presenter::InspectorCapabilities Capabilities() const { return presenter::DeriveInspectorCapabilities(input_); }
   std::uint64_t Revision() const { return revision_; }
 
   // Input latches belong to the host, not to the stateless views or immutable result.
@@ -191,7 +161,7 @@ class AnalyzeRuntime {
     std::string status;
   };
   bool BandSumEnabled() const {
-    return !input_.lamp && (band_sum_enabled_ || (inspector_sky_requested_ && display_.sky_map));
+    return Capabilities().has_sky_raster && (band_sum_enabled_ || (inspector_sky_requested_ && display_.sky_map));
   }
   bool SpectralEnabled() const { return display_.rgb_transmission || display_.tir_markers; }
   bool WorkerBusy() const;

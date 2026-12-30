@@ -103,8 +103,10 @@ void Header(const InspectorFrame& frame, InspectorEdits& edits) {
   ImGui::SameLine();
   const auto cursor = ImGui::GetCursorScreenPos();
   ImGui::SetCursorScreenPos(Plus(cursor, ImVec2(std::max(0.0f, ImGui::GetContentRegionAvail().x - UiPx(20)), 0)));
-  DrawInfoToggle(frame, edits, "info");
-  comp::ItemTooltip(frame.display.info ? "Hide Text Information" : "Show Text Information");
+  if (frame.Capabilities().has_text_readouts && frame.Capabilities().HasInspectorPanes()) {
+    DrawInfoToggle(frame, edits, "info");
+    comp::ItemTooltip(frame.display.info ? "Hide Text Information" : "Show Text Information");
+  }
 }
 // Preserve useful proportions when a window is smaller than both requested minima.
 float Minimum(float extent, float first, float second) {
@@ -114,9 +116,13 @@ void Layout(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits
   const auto origin = ImGui::GetCursorScreenPos(), available = ImGui::GetContentRegionAvail();
   const float footer = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
   const float divider = UiPx(6), width = std::max(1.0f, available.x), height = std::max(1.0f, available.y - footer);
+  const auto capabilities = frame.Capabilities();
+  const bool profile = capabilities.has_analytic_profile;
+  const bool sphere_pane = capabilities.has_u_sphere, crystal_pane = capabilities.has_crystal_ray;
+  const bool bottom_panes = sphere_pane || crystal_pane;
   auto ratios = frame.display.splits;
   float left = width;
-  if (frame.display.info) {
+  if (capabilities.has_text_readouts && frame.display.info) {
     const float usable = std::max(1.0f, width - divider);
     const float minimum = Minimum(usable, UiPx(460), UiPx(220));
     const float maximum = usable - Minimum(usable, UiPx(220), UiPx(460));
@@ -128,7 +134,7 @@ void Layout(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits
       ImGui::TextUnformatted("Text Information");
       DrawInspectorReadouts(frame, edits);
     });
-  } else {
+  } else if (capabilities.has_text_readouts) {
     left = std::max(1.0f, width - UiPx(20));
     const auto strip = Plus(origin, ImVec2(left, 0));
     ImGui::GetWindowDrawList()->AddRectFilled(strip, Plus(origin, ImVec2(width, height)),
@@ -137,29 +143,47 @@ void Layout(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits
     DrawInfoToggle(frame, edits, "info_restore");
     comp::ItemTooltip("Show Text Information");
   }
-  const float usable_height = std::max(1.0f, height - divider);
-  const float profile_min = InspectorProfileMinHeight() + 2 * ImGui::GetStyle().WindowPadding.y;
-  const float minimum = Minimum(usable_height, profile_min, UiPx(160));
-  const float maximum = usable_height - Minimum(usable_height, UiPx(160), profile_min);
-  float top = std::clamp(static_cast<float>(usable_height * ratios[1]), minimum, maximum);
-  top = comp::DrawPaneSplitter("curve_bottom_split",
-                               { Plus(origin, ImVec2(0, top)), Plus(origin, ImVec2(left, top + divider)) }, false, top,
-                               minimum, maximum);
-  ratios[1] = top / usable_height;
-  const float bottom = usable_height - top, usable_width = std::max(1.0f, left - divider);
-  const float bottom_min = std::min(UiPx(180), usable_width / 2);
-  float sphere = std::clamp(static_cast<float>(usable_width * ratios[2]), bottom_min, usable_width - bottom_min);
-  const auto bottom_origin = Plus(origin, ImVec2(0, top + divider));
-  sphere = comp::DrawPaneSplitter(
-      "sphere_crystal_split",
-      { Plus(bottom_origin, ImVec2(sphere, 0)), Plus(bottom_origin, ImVec2(sphere + divider, bottom)) }, true, sphere,
-      bottom_min, usable_width - bottom_min);
-  ratios[2] = sphere / usable_width;
-  Pane("profile", origin, ImVec2(left, top), [&] { DrawInspectorProfile(frame, runtime.profile_press, edits); });
-  Pane("sphere", bottom_origin, ImVec2(sphere, bottom),
-       [&] { DrawInspectorSphere(frame, runtime.sphere_press, edits, sky); });
-  Pane("crystal", Plus(bottom_origin, ImVec2(sphere + divider, 0)), ImVec2(usable_width - sphere, bottom),
-       [&] { DrawInspectorCrystal(frame, runtime.crystal_press, edits); });
+  float top = profile ? height : 0;
+  if (profile && bottom_panes) {
+    const float usable_height = std::max(1.0f, height - divider);
+    const float profile_min = InspectorProfileMinHeight() + 2 * ImGui::GetStyle().WindowPadding.y;
+    const float minimum = Minimum(usable_height, profile_min, UiPx(160));
+    const float maximum = usable_height - Minimum(usable_height, UiPx(160), profile_min);
+    top = std::clamp(static_cast<float>(usable_height * ratios[1]), minimum, maximum);
+    top = comp::DrawPaneSplitter("curve_bottom_split",
+                                 { Plus(origin, ImVec2(0, top)), Plus(origin, ImVec2(left, top + divider)) }, false,
+                                 top, minimum, maximum);
+    ratios[1] = top / usable_height;
+  }
+  if (profile && !bottom_panes) {
+    Pane("profile", origin, ImVec2(left, top), [&] { DrawInspectorProfile(frame, runtime.profile_press, edits); });
+  }
+  if (bottom_panes) {
+    const float bottom = profile ? std::max(1.0f, height - divider) - top : height;
+    const auto bottom_origin = Plus(origin, ImVec2(0, profile ? top + divider : 0));
+    const float usable_width = sphere_pane && crystal_pane ? std::max(1.0f, left - divider) : left;
+    float sphere = sphere_pane ? usable_width : 0;
+    if (sphere_pane && crystal_pane) {
+      const float bottom_min = std::min(UiPx(180), usable_width / 2);
+      sphere = std::clamp(static_cast<float>(usable_width * ratios[2]), bottom_min, usable_width - bottom_min);
+      sphere = comp::DrawPaneSplitter(
+          "sphere_crystal_split",
+          { Plus(bottom_origin, ImVec2(sphere, 0)), Plus(bottom_origin, ImVec2(sphere + divider, bottom)) }, true,
+          sphere, bottom_min, usable_width - bottom_min);
+      ratios[2] = sphere / usable_width;
+    }
+    if (profile) {
+      Pane("profile", origin, ImVec2(left, top), [&] { DrawInspectorProfile(frame, runtime.profile_press, edits); });
+    }
+    if (sphere_pane) {
+      Pane("sphere", bottom_origin, ImVec2(sphere, bottom),
+           [&] { DrawInspectorSphere(frame, runtime.sphere_press, edits, sky); });
+    }
+    if (crystal_pane) {
+      Pane("crystal", Plus(bottom_origin, ImVec2(sphere_pane ? sphere + divider : 0, 0)),
+           ImVec2(usable_width - sphere, bottom), [&] { DrawInspectorCrystal(frame, runtime.crystal_press, edits); });
+    }
+  }
   const auto footer_min = Plus(origin, ImVec2(0, height + ImGui::GetStyle().ItemSpacing.y));
   DrawInspectorStatus(frame, { footer_min, Plus(footer_min, ImVec2(width, ImGui::GetFrameHeight())) });
   if (std::abs(ratios[0] - frame.display.splits[0]) > 1e-5 || std::abs(ratios[1] - frame.display.splits[1]) > 1e-5 ||

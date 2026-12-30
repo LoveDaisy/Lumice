@@ -474,7 +474,7 @@ double DriveRepeatAndComparePsnr(ImGuiTestContext* ctx, int preset_lens, bool wi
 struct PathRasterProbe {
   bool requested = false, done = false, upload_ok = false, mapping_ok = true;
   bool hatch_ok = false, blend_ok = false, pending_ok = false, export_unchanged = false;
-  bool both_off_ok = false, mc_only_ok = false;
+  bool both_off_ok = false, mc_only_ok = false, atlas_ok = true, native_dual_ok = true;
 } g_path_raster_probe;
 
 void RunPathRasterProbe() {
@@ -569,6 +569,81 @@ void RunPathRasterProbe() {
   probe.mapping_ok &= render({ false, true }) &&
                       rgb(32, int(std::lround(255 * (0.95 + 0.05 * t))), int(std::lround(255 * (0.40 + 0.51 * t))),
                           int(std::lround(255 * (0.08 + 0.47 * t))));
+  // An arbitrary-resolution legacy upload and its descriptor must produce identical bytes.
+  std::vector<double> small(13 * 7);
+  for (size_t i = 0; i < small.size(); ++i) {
+    small[i] = i % 5 ? static_cast<double>(i) : -1;
+  }
+  probe.native_dual_ok = renderer.SetPathRaster(small, 13, 7) && render({ false, true });
+  const auto legacy_pixels = pixels;
+  lumice::presenter::SkyRasterLayer layer;
+  layer.pixels = small.data();
+  layer.pixel_count = small.size();
+  layer.width = 13;
+  layer.height = 7;
+  layer.valid = true;
+  probe.native_dual_ok &= renderer.SetPathRaster(layer) && render({ false, true }) && pixels == legacy_pixels;
+
+  // Native atlas cells are constant across each half-open bin, including immediately
+  // on either side of a boundary. A bilinear/resampled atlas fails these probes.
+  std::vector<double> atlas(8 * 4, 0);
+  layer.layout = lumice::presenter::SkyRasterLayout::kEqualSolidAngleAtlas;
+  layer.pixels = atlas.data();
+  layer.pixel_count = atlas.size();
+  layer.width = 8;
+  layer.height = 4;
+  const auto at = [&](double longitude, double z, bool bright) {
+    params.view_proj.azimuth = static_cast<float>(longitude);
+    params.view_proj.elevation = static_cast<float>(std::asin(z) * 180 / 3.14159265358979323846);
+    const bool ok = render({ false, true }) && (bright ? rgb(32, 255, 232, 140) : rgb(32, 23, 6, 31));
+    if (!ok && pixels.size() == 65 * 65 * 4) {
+      const size_t p = (32 * 65 + 32) * 4;
+      std::fprintf(stderr, "[path-atlas] longitude=%.8g z=%.8g bright=%d RGB=(%d,%d,%d)\n", longitude, z, bright,
+                   pixels[p], pixels[p + 1], pixels[p + 2]);
+    }
+    return ok;
+  };
+  for (int row = 0; row < 4; ++row) {
+    for (int col = 0; col < 8; ++col) {
+      std::fill(atlas.begin(), atlas.end(), 0);
+      atlas[row * 8 + col] = 4;
+      probe.atlas_ok &= renderer.SetPathRaster(layer);
+      const double longitude = -180 + (col + .5) * 45, z = -1 + (row + .5) * .5;
+      probe.atlas_ok &= at(longitude, z, true);
+      probe.atlas_ok &= at(-180 + col * 45 + .01, z, true);
+      probe.atlas_ok &= at(-180 + col * 45 - .01, z, false);
+      if (row > 0) {
+        probe.atlas_ok &= at(longitude, -1 + row * .5 + .0001, true);
+        probe.atlas_ok &= at(longitude, -1 + row * .5 - .0001, false);
+      }
+    }
+  }
+  std::fill(atlas.begin(), atlas.end(), 0);
+  atlas[2 * 8 + 4] = 4;
+  probe.atlas_ok &= renderer.SetPathRaster(layer) && at(0, 0, true) && at(-.01, 0, false) && at(0, -.0001, false);
+  // A nonsymmetric rotation detects row/column transposition during uniform upload.
+  std::fill(atlas.begin(), atlas.end(), 0);
+  atlas[2 * 8 + 6] = 4;  // Display longitude +112.5, z=+.25.
+  layer.rotation = { 0, -1, 0, 1, 0, 0, 0, 0, 1 };
+  probe.atlas_ok &= renderer.SetPathRaster(layer) && at(22.5, .25, true) && at(112.5, .25, false);
+  std::fill(atlas.begin(), atlas.end(), 0);
+  atlas[2 * 8 + 5] = 4;
+  layer.rotation = { 0, 0, 1, 1, 0, 0, 0, 1, 0 };
+  probe.atlas_ok &= renderer.SetPathRaster(layer) && at(30, .5, true) && at(-30, .5, false);
+  // Rotate an exact +X sky ray onto -X: the seam belongs to column zero.
+  std::fill(atlas.begin(), atlas.end(), 0);
+  atlas[2 * 8] = 4;
+  layer.rotation = { -1, 0, 0, 0, -1, 0, 0, 0, 1 };
+  probe.atlas_ok &= renderer.SetPathRaster(layer) && at(0, .25, true) && at(.01, .25, true) && at(-.01, .25, false);
+  layer.rotation = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+  std::fill(atlas.begin(), atlas.end(), 0);
+  std::fill(atlas.begin() + 3 * 8, atlas.end(), 4);
+  probe.atlas_ok &= renderer.SetPathRaster(layer) && at(22.5, 1, true) && at(22.5, -1, false);
+  std::fill(atlas.begin(), atlas.end(), 0);
+  std::fill(atlas.begin(), atlas.begin() + 8, 4);
+  probe.atlas_ok &= renderer.SetPathRaster(layer) && at(22.5, -1, true) && at(22.5, 1, false);
+  layer.valid = false;
+  probe.atlas_ok &= !renderer.SetPathRaster(layer) && render({ false, true }) && rgb(32, 20, 20, 20);
   params.view_proj.elevation = 30;
   renderer.ClearPathRaster();
   probe.pending_ok = render({ false, true }) && rgb(32, 20, 20, 20) && rgb(38, 69, 69, 69);
@@ -612,6 +687,8 @@ void RegisterExportPreviewTests(ImGuiTestEngine* engine) {
       IM_CHECK(g_path_raster_probe.both_off_ok);
       IM_CHECK(g_path_raster_probe.mc_only_ok);
       IM_CHECK(g_path_raster_probe.mapping_ok);
+      IM_CHECK(g_path_raster_probe.native_dual_ok);
+      IM_CHECK(g_path_raster_probe.atlas_ok);
       IM_CHECK(g_path_raster_probe.hatch_ok);
       IM_CHECK(g_path_raster_probe.blend_ok);
       IM_CHECK(g_path_raster_probe.pending_ok);
