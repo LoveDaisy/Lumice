@@ -10,13 +10,14 @@ Lumice provides a complete C interface for easy integration with other languages
 
 ### Header File
 
-Lumice's C API is split by capability into six headers, one per capability; include the ones
+Lumice's C API is split by capability into seven headers, one per capability; include the ones
 declaring what you use. There is no umbrella header.
 
 | Header | Holds |
 |---|---|
 | `lumice_base.h` | Symbol visibility, opaque handles, error codes, logging, product version. Every other header includes it (the ABI version lives in a separate leaf header, `lumice_api_version.h` — include it explicitly, see Constants) |
 | `lumice_scene.h` | Scene description value types and the `LUMICE_Scene` build / JSON API |
+| `lumice_query.h` | Frozen-scene CPU Lamp capture, spatial reduction, paged points and event replay |
 | `lumice_render.h` | Renderer parameters, annotation, projection |
 | `lumice_editor.h` | Editor support: key names, legality checks, crystal mesh, raypath text validation, Miller conversion |
 | `lumice_engine.h` | Server lifecycle, committing a scene, result frames, raypath analysis run, trace backend selection |
@@ -41,12 +42,61 @@ Link against the `lumice` static library.
 
 ## API Reference
 
+### Frozen-scene Lamp spatial queries (`lumice_query.h`)
+
+This capability includes only `lumice_base.h` and `lumice_scene.h`. It is exported
+by `liblumice` / `liblumice_testapi`; `liblumice_analytic` is unchanged.
+It owns scene-backed Monte Carlo observations, while `lumice_analyze.h` remains
+pure analytic mathematics and `lumice_engine.h` owns live server sessions.
+All calls are synchronous on caller-owned workers, with physical observer O=(0,0,0).
+
+| Stage | Operations and result |
+|---|---|
+| Cancellation | `LUMICE_QueryControlCreate/Cancel/Destroy`: one-way cancellation shared by multiple calls; keep alive until those calls return |
+| Bounded capture | `LUMICE_SelectedLampDefaults/Run/GetSummary/Destroy`: frozen scene, crystal id, literal representative and physical P/B/D bits; defaults 8×2048 roots, batches 256, 32 MiB, seed 73, CPU Auto |
+| Fast reduction | `LUMICE_LampQueryDefaults/Run/GetSummary/GetDistanceBins/GetSkyAtlas/Destroy`: ROI, half-open distance range, convex world planes, complement, distance edges, equal-solid-angle sky grid/rotation and discovery diagnostics |
+| Paged scatter | `LUMICE_LampPointStreamOpen/Read/Cancel/Destroy`: caller-owned run/event, position, sky, b, y records; up to 4096 points and 65536 scanned events per call |
+| Event replay | `LUMICE_SelectedLampInspectEvent`: source, run/event and explicit drawing scale; up to 64 crossings, world outgoing direction, crystal position, sampled source, optical weight, wavelength and literal faces |
+
+Create/Run/Open require a non-NULL, initially NULL owning output slot; errors
+leave it unchanged and existing handles are rejected. Destroy accepts NULL and
+clears the slot. Results are immutable and reductions independently retain their
+source. Borrowed POD/double arrays remain valid until the corresponding result's
+Destroy. Distance bins retain both tail masses; only finite interior bins have
+per-metre densities. The sky atlas is row-major longitude [-π,π), display z [-1,1],
+with cell steradians and normalized Y/sr for whole-sky sampling. Ratio standard
+errors use independent replications, never event counts as independent samples.
+Bounded POD adapter storage is additional to the core payload budget.
+
+ROI uses outgoing propagation (minus sky). Spatial selection intersects the
+distance interval and all `normal·X <= offset` planes; complement is within ROI.
+Reduction never retraces optics; expanding beyond the sampled ROI reports
+COVERAGE_UNAVAILABLE. The point stream ignores identity_limit but each Read must
+name its exact original query; another view returns STALE_VIEW without advancing.
+A MORE page can be empty when its scan budget is exhausted. Cancelled pages
+publish count=0 and no partial points.
+
+Crystal geometry has no specified physical particle size. Replay points are
+`crystal_position + drawing_scale * pose * body_crossing`, where drawing_scale
+is positive and finite in world length per normalized body unit. This explicitly
+scaled illustration is not a finite-size source-to-observer optical path.
+Run/event identities are process-local. Cancelled, stale or uncertifiable replay
+returns a named status with no partial geometry.
+
+NULL pointers return NULL_ARG, invalid inputs INVALID_VALUE; exceptions never
+cross C. Capture/reduction cancellation, memory limits, unsupported input and
+incomplete source return OK with a named result status: check GetSummary's
+status/has_estimate first. Incomplete capture estimate_y is NaN.
+See [Selected Lamp](selected-lamp-cpu.md) and [Lamp query](lamp-query.md) for the
+underlying sampling, coverage and uncertainty contracts.
+
 ### Constants
 
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 508        // ABI version, encoded major*100 + minor (v5.08)
+#define LUMICE_API_VERSION 509        // ABI version, encoded major*100 + minor (v5.09)
+// v5.09 adds frozen-scene Lamp queries in lumice_query.h; standalone analytic ABI unchanged.
 // v5.08 adds controlled finite-distance Lamp outlines; existing layouts unchanged.
 // v5.07 adds AnalyzeTraceGrazingBoundariesControlled; existing symbols and layouts are unchanged.
 // v5.06 widens LUMICE_MAX_CONFIG_RAYPATH_LEN 32 -> 64 (matching core kMaxHits); recompile scene clients.

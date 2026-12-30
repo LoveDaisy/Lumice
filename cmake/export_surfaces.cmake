@@ -7,7 +7,7 @@
 # relative to the repository root.
 #
 # The engine's own surface is its capability headers, one per capability, in dependency order:
-# base, scene, render, editor, engine, analyze. There is no header gathering them: an includer names
+# base, scene, query, render, editor, engine, analyze. There is no header gathering them: an includer names
 # the ones declaring what it uses (scripts/check_header_split.py reads the family from this list: the
 # engine surface minus the analytic headers). The engine libraries host the analytic capability
 # (lumice_analytic_core.h) next to them; lumice_analytic.h's two library-management functions (its
@@ -28,6 +28,7 @@
 set(LUMICE_ENGINE_SURFACE_HEADERS
   src/include/lumice_base.h
   src/include/lumice_scene.h
+  src/include/lumice_query.h
   src/include/lumice_render.h
   src/include/lumice_editor.h
   src/include/lumice_engine.h

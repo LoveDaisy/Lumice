@@ -156,6 +156,7 @@ def test_cli_fails_on_unmarked_declaration(tmp_path: Path) -> None:
     [
         (["src/include/lumice_base.h"], "LUMICE_"),
         (["src/include/lumice_scene.h"], "LUMICE_"),
+        (["src/include/lumice_query.h"], "LUMICE_"),
         (["src/include/lumice_render.h"], "LUMICE_"),
         (["src/include/lumice_editor.h"], "LUMICE_"),
         (["src/include/lumice_engine.h"], "LUMICE_"),

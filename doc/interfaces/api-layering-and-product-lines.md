@@ -242,7 +242,7 @@ as-built，见 `analytic-api.md`；本节写作时的「已立项、尚未推进
   两条约束都不要求「一个能力一个动态库」，反而反对它：ISA 分派要求引擎是一整份可整体替换的
   二进制，一进程一引擎（§9.4）要求 foundation 的单例只存在一份。
 
-### 9.2 头文件：六个能力头，没有伞头
+### 9.2 头文件：按能力划分，没有伞头
 
 原 `lumice.h`（3098 行、84 个函数）已按功能拆开并**删除**，不存在收拢它们的头；每个
 includer 只包含自己用到的能力头。这个头集合不对外发布，所以拆分不构成 API 冻结。
@@ -251,12 +251,13 @@ includer 只包含自己用到的能力头。这个头集合不对外发布，�
 |---|---|---|
 | `lumice_base.h` | 符号可见性宏、不透明句柄、错误码、日志、产品版本 | 其余各头都包含它，它不包含任何一个（ABI 版本 `LUMICE_API_VERSION` 及其变更史在叶子头 `lumice_api_version.h`，刻意不被任何头包含，使用处显式包含） |
 | `lumice_scene.h` | 场景描述值类型与 `LUMICE_Scene` 的构建 / JSON API | L1 冰晕域模型 |
+| `lumice_query.h` | 冻结场景的 MC Lamp 捕获、空间归约、分页点流与事件重放 | 场景观测与纯解析数学、实时服务器会话分开 |
 | `lumice_render.h` | 渲染参数、标注、投影 | L1 中变动最快的一块（§8 的 11 天 13 次），现在单独成头 |
 | `lumice_editor.h` | 编辑器支撑：键名、合法性、mesh、`LUMICE_ValidateRaypathText` 等 | L2 与仿真执行分开 |
 | `lumice_engine.h` | 服务器生命周期、提交场景、结果帧、光路分析运行、后端选择 | 引擎的执行面 |
 | `lumice_analyze.h` | v2 字面光路数学、密度、原生曲线、Fiber 与 BandSum | 解析能力的引擎面，不承担旧类级路由 |
 
-依赖只有一个方向：`base` ← `scene` ← `render` ← `engine`，`editor` 与 `analyze` 各自向下。
+依赖只有一个方向：`base` ← `scene` ← `render` ← `engine`，`query` 依赖 `scene`，`editor` 与 `analyze` 各自向下。
 每个头都有「单独编译、C 与 C++ 各一次」的自含性测试。`src/gui/` 和 `src/presenter/`
 访问引擎时均只许包含这些能力头。`gui-api-boundary` 从 `cmake/export_surfaces.cmake`
 推导允许的路径，检查范围见[架构 §2](../architecture_zh.md#2-受门禁约束的源码分层)。
@@ -269,7 +270,8 @@ L0 引擎（几何、求交、折射、采样）仍然**没有**独立的 C 出�
 ### 9.3 C 桥按头拆开，桥属于 capi 层
 
 原 `src/server/c_api.cpp` 已按能力拆开并删除。当前桥包括 scene、editor、crystal_mesh、render、
-engine 与 analyze；`c_api_analyze.cpp` 单独编入 Analyze 桥对象目标，不把解析符号引用塞回通用
+engine、selected_lamp 与 analyze；`c_api_selected_lamp.cpp` 编入引擎 `lumice_obj`，
+`c_api_analyze.cpp` 单独编入 Analyze 桥对象目标，不把解析符号引用塞回通用
 `lumice_obj`。旧 raypath 桥与专用模块对象目标已删除。`ParseConfigManager` 只保留一个名字，
 `MapErrorCode` 归为 `lumice::capi::ToCApiErrorCode`。以 CMake 与导出 surface 声明为构建真源。
 
@@ -282,7 +284,7 @@ engine 与 analyze；`c_api_analyze.cpp` 单独编入 Analyze 桥对象目标，
 
 | 打包 | 链接 | 导出（以头文件为准） |
 |---|---|---|
-| `liblumice`（Windows 为 `lumice-engine.<tier>.dll`） | `lumice_obj` + foundation + 解析核 + Analyze 桥 | 六个能力头 + `lumice_analytic_core.h` |
+| `liblumice`（Windows 为 `lumice-engine.<tier>.dll`） | `lumice_obj` + foundation + 解析核 + Analyze 桥 | 能力头集合 + `lumice_analytic_core.h` |
 | `liblumice_testapi` | 同上，同一批对象 | 引擎全集 + `LUMICE_TEST_*` 钩子 |
 | `liblumice_analytic` | 只有 foundation + 解析核 | `lumice_analytic.h` 加 `lumice_analytic_core.h` |
 

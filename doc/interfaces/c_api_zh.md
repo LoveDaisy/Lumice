@@ -10,12 +10,13 @@ Lumice 提供了完整的C接口，方便与其他语言集成。C接口封装�
 
 ### 头文件
 
-Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到的内容包含对应的头，没有伞头。
+Lumice 的 C API 按能力拆成七个头文件，每个能力一个；按用到的内容包含对应的头，没有伞头。
 
 | 头文件 | 内容 |
 |---|---|
 | `lumice_base.h` | 符号可见性、不透明句柄、错误码、日志、产品版本；其余各头都包含它（ABI 版本在单独的叶子头 `lumice_api_version.h` 中——需显式包含，见「常量」） |
 | `lumice_scene.h` | 场景描述值类型与 `LUMICE_Scene` 的构建 / JSON API |
+| `lumice_query.h` | 冻结场景的 CPU Lamp 事件捕获、空间归约、分页点流与单事件重放 |
 | `lumice_render.h` | 渲染参数、标注、投影 |
 | `lumice_editor.h` | 编辑器支撑：键名、合法性检查、晶体网格、光路文本校验、Miller 指数转换 |
 | `lumice_engine.h` | 服务器生命周期、提交场景、结果帧、光路分析运行、后端选择 |
@@ -40,12 +41,50 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 
 ## API参考
 
+### 冻结场景 Lamp 空间查询（`lumice_query.h`）
+
+此能力只依赖 `lumice_base.h` 与 `lumice_scene.h`，由 `liblumice` / `liblumice_testapi`
+导出；`liblumice_analytic` 不变。它处理场景支持的 Monte Carlo 观测，
+`lumice_analyze.h` 继续保持纯解析数学，`lumice_engine.h` 管理实时服务器会话。
+所有查询同步执行，调用者自行安排工作线程；物理观察者固定在 O=(0,0,0)。
+
+| 阶段 | 入口与结果 |
+|---|---|
+| 取消 | `LUMICE_QueryControlCreate/Cancel/Destroy`：单向取消，可共享给多个查询；必须活到所有调用返回 |
+| 有界捕获 | `LUMICE_SelectedLampDefaults/Run/GetSummary/Destroy`：输入冻结场景、晶体 id、字面代表与物理 P/B/D 位；默认 8×2048 根、256 根批次、32 MiB、seed 73、CPU Auto |
+| 快速归约 | `LUMICE_LampQueryDefaults/Run/GetSummary/GetDistanceBins/GetSkyAtlas/Destroy`：输入捕获结果、ROI、半开距离区间、凸世界平面、补集、距离边界、等立体角天空网格与旋转、发现诊断 |
+| 分页点流 | `LUMICE_LampPointStreamOpen/Read/Cancel/Destroy`：输出调用者持有的 run/event、position、sky、b、y；每页最多 4096 点、扫描最多 65536 事件 |
+| 单事件重放 | `LUMICE_SelectedLampInspectEvent`：输入源、run/event 与显式绘图尺度，返回最多 64 个交点、世界出射方向、晶体位置、实际采样光源点、光学权重、波长和字面面序列 |
+
+Run/Create/Open 的输出槽必须非空且初始为 NULL；失败保持原值，已有句柄拒绝覆盖。
+Destroy 接受 NULL 并清空槽。结果不可变，归约独立持有源；借用的 POD/double 数组
+一直有效到对应结果 Destroy。距离箱保留两端尾质量，只有有限内部箱提供每米密度；
+天空图按 longitude [-π,π)、display z [-1,1] 行优先排列，提供单元立体角及
+全天采样下的归一化 Y/sr。比率的标准误差以独立 replication 为单位，不把事件数当样本量。
+POD 转换视图的有界额外存储不计入 core 的 payload 预算。
+
+ROI 使用出射传播方向（负 sky）。空间选中为距离与所有 `normal·X <= offset` 的交集；
+补集仅在 ROI 内求。归约不重跑光学，超出捕获 ROI 报 COVERAGE_UNAVAILABLE。
+点流不受 identity_limit 截断，但每次 Read 必须指定原查询；其他视图报 STALE_VIEW 且不推进。
+MORE 页可因扫描预算而为空。取消页 count=0，不发布部分点。
+
+晶体模型没有指定以米计的粒子尺寸。重放点为
+`crystal_position + drawing_scale * pose * body_crossing`，绘图尺度必须正且有限，
+单位为“世界长度/归一化晶体单位”；这是显式尺度的示意折线，不是有限尺寸的光源到观察者光路。
+run/event 只在本进程内有效。取消、过期身份和无法验证的重放通过命名状态返回，不提供部分几何。
+
+无效指针返回 NULL_ARG，无效参数返回 INVALID_VALUE；异常不越过 C 边界。
+捕获/归约的取消、预算不足、不支持或源不完整以 OK 加结果状态返回，必须先检查
+GetSummary 的 status/has_estimate。未完成捕获的 estimate_y 为 NaN。
+实现语义详见 [Selected Lamp](selected-lamp-cpu.md) 与 [Lamp query](lamp-query.md)。
+
 ### 常量
 
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 508        // ABI 版本，编码为 major*100 + minor（v5.08）
+#define LUMICE_API_VERSION 509        // ABI 版本，编码为 major*100 + minor（v5.09）
+// v5.09 新增 lumice_query.h 冻结场景 Lamp 查询；独立 analytic ABI 不变。
 // v5.08 新增有限距离 Lamp 轮廓受控查询；已有布局不变。
 // v5.07 新增 AnalyzeTraceGrazingBoundariesControlled；已有符号和布局不变。
 // v5.06 将 LUMICE_MAX_CONFIG_RAYPATH_LEN 从 32 扩到 64（对齐 core kMaxHits）；须重新编译场景客户端。

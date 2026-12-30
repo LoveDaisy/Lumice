@@ -1,7 +1,8 @@
 # Selected Lamp CPU contributions
 
 This engine-internal C++ contract supplies the same immutable events to future
-selected-path preview, distance and Density consumers. It adds no public C API.
+selected-path preview, distance and Density consumers. The frozen-scene C adapter
+is documented in [c_api.md](c_api.md#frozen-scene-lamp-spatial-queries-lumice_queryh).
 It follows the frozen-scene discovery in #898 and the real optical/placement
 checks in #903 (merge `7d20620f8782a03579714afe6a343e2b4b0f6b70`). Upstream
 context is GalliumBoride/Lumice `feature/analyze-lines` at

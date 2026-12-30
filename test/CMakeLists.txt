@@ -115,6 +115,7 @@ add_executable(unit_correctness_test
   "${PROJ_TEST_DIR}/unit-correctness/server/test_render_domain_mask_parity.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/server/test_mc_verification.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/server/test_c_api_scene.cpp"
+  "${PROJ_TEST_DIR}/unit-correctness/server/test_c_api_selected_lamp.cpp"
   # LUMICE_ContinueRender: a continuation adds to the accumulation (count, energy, planes, anchor)
   # and traces a new random stream, also under a fixed seed and on the Metal and CUDA routes.
   "${PROJ_TEST_DIR}/unit-correctness/server/test_c_api_continue_render.cpp"
@@ -376,6 +377,7 @@ foreach(_rel IN LISTS LUMICE_ENGINE_SURFACE_HEADERS)
 endforeach()
 file(CONFIGURE OUTPUT "${_self_contained_dir}/main.c" CONTENT "int main(void) { return 0; }\n" @ONLY)
 add_executable(capi_header_self_containment_test ${_self_contained_sources} "${_self_contained_dir}/main.c")
+set_target_properties(capi_header_self_containment_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
 target_include_directories(capi_header_self_containment_test PRIVATE "${CMAKE_SOURCE_DIR}/src/include")
 add_test(NAME "LumiceCapiHeaderSelfContainment" COMMAND capi_header_self_containment_test)
 set_tests_properties("LumiceCapiHeaderSelfContainment" PROPERTIES LABELS "unit-correctness")

@@ -1,6 +1,7 @@
 # Linked selected Lamp queries
 
-Internal C++ only: `core/lamp_query.hpp`, in the sim layer. This extends the
+Internal C++ contract: `core/lamp_query.hpp`, in the sim layer; the scene-backed
+C adapter lives in `lumice_query.h` (see [C API](c_api.md#frozen-scene-lamp-spatial-queries-lumice_queryh)). This extends the
 immutable producer described in [selected-lamp-cpu.md](selected-lamp-cpu.md),
 merged in #908 (`3401efb69932a0e08e0ad26e5136b04d0d1dcf0c`). Numerical
 selection and distance evidence comes from #903
