@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798601995056,
+  "lastUpdate": 1798601997965,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14227,6 +14227,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 7436041.5,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "21911e40ddbca2947c1391308f12ca22520105fc",
+          "message": "Merge pull request #945 from LoveDaisy/goal/sync-post-943-cli-doc-notes-and-guard-faq-json-b\n\nSync post-#943 CLI doc notes and guard FAQ JSON blocks",
+          "timestamp": "2026-12-30T11:36:02+08:00",
+          "tree_id": "bea80ebde509f171bb15fac97484547e9f0fc497",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/21911e40ddbca2947c1391308f12ca22520105fc"
+        },
+        "date": 1798601997034,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 7286628.9,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
