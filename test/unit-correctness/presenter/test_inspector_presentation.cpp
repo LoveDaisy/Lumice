@@ -3,6 +3,7 @@
 #include <limits>
 
 #include "presenter/inspector_presentation.hpp"
+#include "presenter/lamp_preview.hpp"
 #include "presenter/sky_raster_layer.hpp"
 
 namespace lumice::presenter {
@@ -104,4 +105,75 @@ TEST(InspectorPresentation, RasterMetadataValidityAndIdentity) {
   EXPECT_FALSE(layer.Valid());
 }
 }  // namespace
+}  // namespace lumice::presenter
+
+namespace lumice::presenter {
+TEST(LampPreviewPresentation, FrozenSpatialIdentityAndSliceAreIndependentValues) {
+  FrozenLampScene a, b;
+  EXPECT_TRUE(a == b);
+  b.capture_id = 1;
+  EXPECT_FALSE(a == b);
+  a = b;
+  b.discovery_generation = 2;
+  EXPECT_FALSE(a == b);
+  a = b;
+  b.crystal_id = 7;
+  EXPECT_FALSE(a == b);
+  a = b;
+  b.physical_symmetry = 5;
+  EXPECT_FALSE(a == b);
+  a = b;
+  b.roi.cone = 1;
+  EXPECT_FALSE(a == b);
+  a = b;
+  b.roi.radius_rad = .2f;
+  EXPECT_FALSE(a == b);
+  a = b;
+  b.roi.outgoing_center[1] = 1;
+  EXPECT_FALSE(a == b);
+  LampQuerySlice whole, slice;
+  EXPECT_TRUE(whole == slice);
+  slice.lower_m = 4;
+  slice.upper_m = 10;
+  slice.complement = true;
+  slice.distance_edges_m = { 2, 4, 8 };
+  EXPECT_FALSE(whole == slice);
+  EXPECT_EQ(whole.lower_m, 0);
+  EXPECT_TRUE(std::isinf(whole.upper_m));
+  EXPECT_FALSE(whole.complement);
+  EXPECT_EQ(whole.distance_edges_m.size(), 5u);
+}
+
+TEST(LampPreviewPresentation, FrozenRowEnablesOnlySkyAndAtlasRequiresACompleteEstimate) {
+  InspectorInput input;
+  input.lamp.emplace();
+  EXPECT_FALSE(DeriveInspectorCapabilities(input).has_sky_raster);
+  const auto caps = DeriveInspectorCapabilities(input, true);
+  EXPECT_TRUE(caps.has_sky_raster);
+  EXPECT_FALSE(caps.HasInspectorPanes());
+  EXPECT_FALSE(caps.can_select_sky);
+  EXPECT_FALSE(caps.can_choose_skeleton);
+  EXPECT_FALSE(caps.has_distance_profile);
+  LampPreview preview;
+  double values[]{ 0, 1, 2, 3 };
+  preview.atlas = { nullptr, values, 4, 2, 2, 3.141592653589793 };
+  EXPECT_FALSE(preview.Layer().Valid());
+  // An aliasing lifetime token exercises presentation without fabricating an engine handle.
+  auto token = std::make_shared<int>(0);
+  preview.owner = std::shared_ptr<LUMICE_LampQuery>(token, reinterpret_cast<LUMICE_LampQuery*>(token.get()));
+  preview.summary.has_estimate = 1;
+  const auto layer = preview.Layer();
+  EXPECT_TRUE(layer.Valid());
+  EXPECT_EQ(layer.layout, SkyRasterLayout::kEqualSolidAngleAtlas);
+  EXPECT_EQ(layer.pixels, values);
+  EXPECT_EQ(layer.identity, preview.owner.get());
+  for (auto status : { LUMICE_LAMP_QUERY_CANCELLED, LUMICE_LAMP_QUERY_MEMORY_LIMIT,
+                       LUMICE_LAMP_QUERY_COVERAGE_UNAVAILABLE, LUMICE_LAMP_QUERY_SOURCE_INCOMPLETE }) {
+    preview.summary.status = status;
+    EXPECT_FALSE(preview.Layer().Valid());
+  }
+  preview.summary.status = LUMICE_LAMP_QUERY_COMPLETE;
+  preview.atlas.sky_per_sr = nullptr;
+  EXPECT_FALSE(preview.Layer().Valid());
+}
 }  // namespace lumice::presenter

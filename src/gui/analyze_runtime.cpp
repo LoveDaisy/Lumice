@@ -621,6 +621,8 @@ AnalyzeRuntime::Query& AnalyzeRuntime::QueryFor(Work work) {
 }
 
 AnalyzeRuntime::AnalyzeRuntime() {
+  selected_lamp_.DependsOn(path_);
+  lamp_query_.DependsOn(selected_lamp_);
   std::size_t index = 0;
   const auto add = [&](Work work, Completion (QueryContext::*compute)(), bool independent, bool main_view,
                        bool before_pending, std::function<bool()> needed = {},
@@ -826,6 +828,9 @@ void AnalyzeRuntime::Reset() {
   opened_ = cancelled_ = ready_ = band_complete_ = terrain_complete_ = false;
   model_ = {};
   input_ = {};
+  frozen_lamp_ = {};
+  lamp_slice_ = {};
+  display_.lamp_preview = lamp_cancelled_ = false;
   display_.eye_adjacent = false;
   display_.lamp_outline = true;
   snapshot_ = std::make_shared<InspectorSnapshot>();
@@ -847,7 +852,7 @@ void AnalyzeRuntime::Activate() {
   RefreshPath();
   ++revision_;
   pending_.reset();
-  cancelled_ = ready_ = band_complete_ = terrain_complete_ = false;
+  cancelled_ = lamp_cancelled_ = ready_ = band_complete_ = terrain_complete_ = false;
   model_.Adopt({});
   snapshot_ = std::make_shared<InspectorSnapshot>();
   display_.active_event = display_.hovered_event = -1;
@@ -872,8 +877,12 @@ void AnalyzeRuntime::Activate() {
   }
   SetBandSumEnabled(band_sum_enabled_);
 }
-void AnalyzeRuntime::Open(presenter::InspectorInput input, std::uint64_t generation) {
-  if (opened_ && !cancelled_ && generation == generation_ && SameInput(input_, input)) {
+void AnalyzeRuntime::Open(presenter::InspectorInput input, std::uint64_t generation,
+                          presenter::FrozenLampScene frozen_lamp) {
+  if (!input.lamp) {
+    frozen_lamp = {};
+  }
+  if (opened_ && !cancelled_ && generation == generation_ && SameInput(input_, input) && frozen_lamp_ == frozen_lamp) {
     return;
   }
   SaveCache();
@@ -882,6 +891,7 @@ void AnalyzeRuntime::Open(presenter::InspectorInput input, std::uint64_t generat
   }
   const bool source_changed = input_.lamp.has_value() != input.lamp.has_value();
   input_ = std::move(input);
+  frozen_lamp_ = std::move(frozen_lamp);
   if (source_changed || generation != generation_) {
     display_.eye_adjacent = false;
   }
@@ -904,6 +914,9 @@ void AnalyzeRuntime::SetInspectorOpen(bool open) {
 }
 void AnalyzeRuntime::SetMainSkyOpen(bool open) {
   main_sky_open_ = open;
+  if (!open) {
+    selected_lamp_.Invalidate();
+  }
   WithdrawGrazing();
   Start();
 }
@@ -921,8 +934,135 @@ void AnalyzeRuntime::WithdrawGrazing() {
   }
 }
 bool AnalyzeRuntime::MainViewBusy() const {
-  return !cancelled_ && ((pending_ && QueryFor(*pending_).main_view) ||
+  return !cancelled_ && (selected_lamp_.Busy() || lamp_query_.Busy() || (pending_ && QueryFor(*pending_).main_view) ||
                          (WorkerBusy() && active_->node.WorkerCurrent() && active_->main_view));
+}
+bool AnalyzeRuntime::LampPreviewWanted() const {
+  return opened_ && !cancelled_ && !lamp_cancelled_ && main_sky_open_ && display_.lamp_preview && LampPreviewEligible();
+}
+void AnalyzeRuntime::SetLampPreviewEnabled(bool enabled) {
+  display_.lamp_preview = enabled;
+  lamp_cancelled_ = false;
+  if (!enabled) {
+    selected_lamp_.Invalidate();
+  }
+  StartLampPreview();
+}
+void AnalyzeRuntime::CancelLampPreview() {
+  lamp_cancelled_ = true;
+  selected_lamp_.Invalidate();
+}
+void AnalyzeRuntime::SetLampQuerySlice(presenter::LampQuerySlice slice) {
+  if (!(lamp_slice_ == slice)) {
+    lamp_slice_ = std::move(slice);
+    lamp_query_.Invalidate();
+    StartLampPreview();
+  }
+}
+void AnalyzeRuntime::StartLampPreview() {
+  if (!LampPreviewWanted()) {
+    return;
+  }
+  if (!selected_lamp_.Value() && lamp_query_.Busy()) {
+    return;  // Drain the old reduction/source before allocating a replacement capture.
+  }
+  selected_lamp_.Start({ frozen_lamp_, input_.faces }, [](const auto& key, const auto& ticket) {
+    return presenter::CaptureSelectedLamp(key.frozen, key.faces, ticket->SpatialControl());
+  });
+  const auto source = selected_lamp_.Value();
+  if (source && source->error == LUMICE_OK && source->owner) {
+    // An incomplete capture still gets an honest source-incomplete reduction status.
+    lamp_query_.Start({ source, lamp_slice_ }, [roi = frozen_lamp_.roi](const auto& key, const auto& ticket) {
+      return presenter::ReduceSelectedLamp(*key.source, roi, key.slice, ticket->SpatialControl());
+    });
+  }
+}
+void AnalyzeRuntime::PollLampPreview() {
+  if (const auto capture = selected_lamp_.Poll();
+      capture && capture->key_current && !capture->stopped && capture->error) {
+    auto failed = std::make_shared<presenter::SelectedLampCapture>();
+    failed->error = LUMICE_ERR_UNKNOWN;
+    selected_lamp_.Publish(std::move(failed));
+  }
+  if (const auto reduction = lamp_query_.Poll(); reduction && reduction->key_current && !reduction->stopped) {
+    ++lamp_raster_revision_;  // A new slice can reuse both C handle and pixel allocation addresses.
+    if (reduction->error) {
+      auto failed = std::make_shared<presenter::LampPreview>();
+      failed->error = LUMICE_ERR_UNKNOWN;
+      lamp_query_.Publish(std::move(failed));
+    }
+  }
+  // Release stale completion owners before a replacement capture can allocate.
+  StartLampPreview();
+}
+presenter::SkyRasterLayer AnalyzeRuntime::PathRaster() const {
+  if (input_.lamp) {
+    auto layer =
+        LampPreviewWanted() && lamp_query_.Value() ? lamp_query_.Value()->Layer() : presenter::SkyRasterLayer{};
+    layer.revision = lamp_raster_revision_;
+    return layer;
+  }
+  return snapshot_->raster.Layer();
+}
+std::string AnalyzeRuntime::LampPreviewStatus() const {
+  if (!LampPreviewEligible()) {
+    return "MC Path Preview unavailable: select a frozen single-crystal Lamp row.";
+  }
+  if (cancelled_ || lamp_cancelled_) {
+    return "MC Path Preview cancelled; retry explicitly.";
+  }
+  if (!display_.lamp_preview) {
+    return "MC Path Preview off (on demand; 32 MiB capture / 16 MiB reduction).";
+  }
+  if (!main_sky_open_) {
+    return "MC Path Preview deferred: Analyze sky closed.";
+  }
+  const auto& source = selected_lamp_.Value();
+  if (!source) {
+    return "MC Path Preview: sampling on CPU (32 MiB capture limit).";
+  }
+  if (source->error != LUMICE_OK) {
+    return "MC Path Preview capture failed: C API error " + std::to_string(source->error);
+  }
+  switch (source->summary.status) {
+    case LUMICE_SELECTED_LAMP_CANCELLED:
+      return "MC Path Preview capture cancelled.";
+    case LUMICE_SELECTED_LAMP_MEMORY_LIMIT:
+      return "MC Path Preview capture memory limit (32 MiB); no estimate.";
+    case LUMICE_SELECTED_LAMP_UNSUPPORTED:
+      return "MC Path Preview unsupported frozen scene; no estimate.";
+    case LUMICE_SELECTED_LAMP_COMPLETE:
+      break;
+  }
+  const auto& query = lamp_query_.Value();
+  if (!query) {
+    return "MC Path Preview: reducing sky and distance bins (16 MiB limit).";
+  }
+  if (query->error != LUMICE_OK) {
+    return "MC Path Preview reduction failed: C API error " + std::to_string(query->error);
+  }
+  switch (query->summary.status) {
+    case LUMICE_LAMP_QUERY_CANCELLED:
+      return "MC Path Preview reduction cancelled.";
+    case LUMICE_LAMP_QUERY_MEMORY_LIMIT:
+      return "MC Path Preview reduction memory limit (16 MiB); no estimate.";
+    case LUMICE_LAMP_QUERY_COVERAGE_UNAVAILABLE:
+      return "MC Path Preview coverage unavailable for frozen ROI.";
+    case LUMICE_LAMP_QUERY_SOURCE_INCOMPLETE:
+      return "MC Path Preview capture incomplete; no estimate.";
+    case LUMICE_LAMP_QUERY_COMPLETE:
+      break;
+  }
+  if (!query->summary.has_estimate) {
+    return "MC Path Preview estimate unavailable: no useful emitted exposure.";
+  }
+  if (!query->atlas.sky_per_sr) {
+    return "MC Path Preview: distance reduction complete; sky unavailable without whole-sky coverage (frozen ROI).";
+  }
+  return "MC Path Preview: " + std::to_string(source->summary.events) + " events; " +
+         std::to_string(query->summary.attempted_roots) + " roots; Y/sr, log-relative; " +
+         (source->summary.events ? "finite CPU sample, not converged coverage." :
+                                   "no useful samples; coverage not established.");
 }
 void AnalyzeRuntime::SetBandSumEnabled(bool enabled) {
   band_sum_enabled_ = enabled;
@@ -992,6 +1132,7 @@ std::string AnalyzeRuntime::BandSumStatus() const {
   return status;
 }
 void AnalyzeRuntime::Cancel() {
+  selected_lamp_.Invalidate();
   if (WorkerBusy()) {
     active_->node.Cancel();
   }
@@ -1044,6 +1185,7 @@ bool AnalyzeRuntime::NeedsEnrichment() const {
           !snapshot_->collapsed->profile.spectral_requested);
 }
 void AnalyzeRuntime::Start() {
+  StartLampPreview();
   if (!opened_ || cancelled_ || WorkerBusy()) {
     return;
   }
@@ -1094,6 +1236,7 @@ void AnalyzeRuntime::Start() {
 }
 
 void AnalyzeRuntime::Poll() {
+  PollLampPreview();
   if (!WorkerBusy()) {
     return;
   }

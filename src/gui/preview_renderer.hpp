@@ -370,6 +370,8 @@ class PreviewRenderer {
   // Existing callers use DualFisheyeGrid at any resolution. Empty input clears.
   bool SetPathRaster(const std::vector<double>& values, int width, int height);
   void ClearPathRaster();
+  unsigned int PathRasterTextureForTest() const { return path_raster_valid_ ? path_texture_ : 0; }
+  presenter::SkyRasterLayout PathRasterLayoutForTest() const { return path_layout_; }
 
   // Render preview into the given viewport region (in framebuffer pixels). Only Analyze's main
   // picture opts into canvas layers; the default keeps Render and every export on the MC path.

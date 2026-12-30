@@ -173,10 +173,16 @@ QueryTicket::QueryTicket() {
   }
   control_ =
       std::shared_ptr<LUMICE_AnalyzeControl>(raw, [](LUMICE_AnalyzeControl* p) { LUMICE_AnalyzeControlDestroy(&p); });
+  LUMICE_QueryControl* spatial = nullptr;
+  if (LUMICE_QueryControlCreate(&spatial) != LUMICE_OK) {
+    throw std::runtime_error("could not allocate spatial query control");
+  }
+  spatial_control_ = { spatial, [](LUMICE_QueryControl* p) { LUMICE_QueryControlDestroy(&p); } };
 }
 void QueryTicket::RequestStop() {
   stop_.store(true, std::memory_order_relaxed);
   LUMICE_AnalyzeControlCancel(control_.get());
+  LUMICE_QueryControlCancel(spatial_control_.get());
 }
 int QueryTicket::ShouldStop(void* context) {
   return context && static_cast<QueryTicket*>(context)->stop_.load(std::memory_order_relaxed);

@@ -2879,6 +2879,87 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     };
   }
   {
+    auto* test = IM_REGISTER_TEST(engine, "lamp_outline", "on_demand_preview_uploads_selected_atlas_to_main_canvas");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      auto& state = gui::g_state;
+      state.use_lamp = true;
+      state.renderer.lens_type = gui::kLensTypeDualFisheyeEqualArea;
+      g_probe.upload_picture = true;
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(!runtime.Display().lamp_preview && !runtime.SelectedLampResult());
+      ToggleCanvasLayer(ctx, "path");
+      IM_CHECK(runtime.Display().lamp_preview);
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      const auto query = runtime.LampQueryResult();
+      IM_CHECK(query && query->Layer().Valid());
+      IM_CHECK(gui::AnalyzeMainCanvasLayers().show_path_density && runtime.Display().lamp_outline);
+      IM_CHECK(WaitForWorker(ctx, [&] { return gui::g_preview.PathRasterTextureForTest() != 0; }));
+      // Read the texture consumed by Render, after the workspace's native upload.
+      bool uploaded = false;
+      std::string upload_diagnostic = "frame observer did not run";
+      g_frame_observer.before_swap = [&] {
+        const auto texture = gui::g_preview.PathRasterTextureForTest();
+        if (!texture || gui::g_preview.PathRasterLayoutForTest() != pres::SkyRasterLayout::kEqualSolidAngleAtlas) {
+          upload_diagnostic = "texture=" + std::to_string(texture) +
+                              " layout=" + std::to_string(static_cast<int>(gui::g_preview.PathRasterLayoutForTest())) +
+                              " layer valid=" + std::to_string(runtime.PathRaster().Valid()) +
+                              " status=" + runtime.LampPreviewStatus();
+          return;
+        }
+        GLint previous = 0, pack = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+        glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
+        constexpr GLenum kPackFields[]{ GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS,
+                                        GL_PACK_SWAP_BYTES };
+        GLint previous_pack[5];
+        for (size_t i = 0; i < 5; ++i) {
+          glGetIntegerv(kPackFields[i], &previous_pack[i]);
+          glPixelStorei(kPackFields[i], i == 0 ? 4 : 0);
+        }
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        GLint width = 0, height = 0;
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &height);
+        uploaded = width == static_cast<int>(query->atlas.columns) && height == static_cast<int>(query->atlas.rows);
+        if (uploaded) {
+          std::vector<float> pixels(query->atlas.count);
+          glGetTexImage(GL_TEXTURE_2D, 0, GL_RED, GL_FLOAT, pixels.data());
+          const double maximum =
+              *std::max_element(query->atlas.sky_per_sr, query->atlas.sky_per_sr + query->atlas.count);
+          const auto error = glGetError();
+          upload_diagnostic = "texture=" + std::to_string(texture) + " dimensions=" + std::to_string(width) + "x" +
+                              std::to_string(height) + " maximum=" + std::to_string(maximum) +
+                              " events=" + std::to_string(runtime.SelectedLampResult()->summary.events) +
+                              " GL error=" + std::to_string(error);
+          uploaded = maximum > 0 && error == GL_NO_ERROR;
+          for (size_t i = 0; i < pixels.size(); ++i) {
+            uploaded &= pixels[i] == static_cast<float>(query->atlas.sky_per_sr[i] / maximum);
+          }
+        }
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous));
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, static_cast<GLuint>(pack));
+        for (size_t i = 0; i < 5; ++i) {
+          glPixelStorei(kPackFields[i], previous_pack[i]);
+        }
+      };
+      ctx->Yield();
+      g_frame_observer = {};
+      ctx->LogInfo("Lamp upload: %s", upload_diagnostic.c_str());
+      IM_CHECK(uploaded);
+      ToggleCanvasLayer(ctx, "path");
+      ctx->Yield(2);
+      IM_CHECK(!runtime.Display().lamp_preview && !gui::AnalyzeMainCanvasLayers().show_path_density);
+    };
+  }
+  {
     auto* test = IM_REGISTER_TEST(engine, "lamp_outline", "layers_hover_and_roi_remain_read_only");
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {

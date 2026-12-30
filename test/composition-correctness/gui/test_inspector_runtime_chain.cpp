@@ -13,6 +13,156 @@ namespace vm = lumice::presenter;
 namespace fixture = lumice::test;
 using Kind = gui::InspectorEdit::Kind;
 
+TEST(InspectorRuntimeChain, LampPreviewIsOnDemandAndDistanceSlicesReuseOnlyTheLatestCapture) {
+  auto frozen = fixture::InspectorLampScene();
+  ASSERT_TRUE(frozen.scene);
+  auto input = fixture::InspectorPrism();
+  input.lamp.emplace();
+  input.lamp->distance = 20;
+  gui::AnalyzeRuntime runtime;
+  runtime.SetInspectorOpen(false);
+  runtime.SetMainSkyOpen(true);
+  runtime.Open(input, 1, frozen);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Snapshot().lamp);
+  const auto outline = runtime.Snapshot().lamp;
+  EXPECT_TRUE(runtime.Capabilities().has_sky_raster);
+  EXPECT_FALSE(runtime.Display().lamp_preview);
+  EXPECT_FALSE(runtime.SelectedLampResult());
+  EXPECT_FALSE(runtime.LampQueryResult());
+  runtime.SetLampPreviewEnabled(true);
+  EXPECT_TRUE(runtime.SelectedLampBusy());
+  EXPECT_EQ(runtime.Snapshot().lamp, outline);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  const auto capture = runtime.SelectedLampResult();
+  const auto whole = runtime.LampQueryResult();
+  ASSERT_TRUE(capture && whole);
+  ASSERT_EQ(capture->error, LUMICE_OK);
+  ASSERT_EQ(capture->summary.status, LUMICE_SELECTED_LAMP_COMPLETE) << runtime.LampPreviewStatus();
+  ASSERT_EQ(whole->summary.status, LUMICE_LAMP_QUERY_COMPLETE);
+  ASSERT_GT(capture->summary.events, 0u);
+  EXPECT_LE(capture->summary.retained_bytes, vm::SelectedLampCapture::kMemoryBytes);
+  EXPECT_LE(whole->summary.payload_bytes, vm::LampPreview::kMemoryBytes);
+  EXPECT_EQ(whole->summary.capture_id, 71);
+  EXPECT_EQ(whole->summary.discovery_generation, 19);
+  EXPECT_TRUE(runtime.PathRaster().Valid());
+  EXPECT_EQ(runtime.PathRaster().layout, vm::SkyRasterLayout::kEqualSolidAngleAtlas);
+  EXPECT_EQ(runtime.PathRaster().pixels, whole->atlas.sky_per_sr);
+  EXPECT_FALSE(runtime.Snapshot().raster.requested);  // No MC owner in the analytic LRU snapshot.
+  const auto whole_layer = runtime.PathRaster();
+  vm::LampQuerySlice slice;
+  slice.lower_m = 4;
+  slice.upper_m = 10;
+  slice.distance_edges_m = { 4, 10 };
+  runtime.SetLampQuerySlice(slice);
+  EXPECT_FALSE(runtime.SelectedLampBusy());
+  EXPECT_TRUE(runtime.LampQueryBusy());
+  EXPECT_FALSE(runtime.PathRaster().Valid());
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.SelectedLampResult(), capture);
+  EXPECT_NE(runtime.PathRaster().revision, whole_layer.revision);
+  const auto selected = runtime.LampQueryResult();
+  ASSERT_TRUE(selected);
+  EXPECT_NE(selected, whole);
+  EXPECT_EQ(selected->summary.run, whole->summary.run);
+  EXPECT_EQ(selected->bin_count, 3u);
+  EXPECT_LE(selected->summary.selected.y, whole->summary.selected.y);
+  slice.complement = true;
+  runtime.SetLampQuerySlice(slice);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.LampQueryResult());
+  EXPECT_NEAR(selected->summary.selected.y + runtime.LampQueryResult()->summary.selected.y, whole->summary.roi.y,
+              1e-10 * whole->summary.roi.y);
+  EXPECT_EQ(runtime.SelectedLampResult(), capture);
+  EXPECT_EQ(runtime.Snapshot().lamp, outline);
+  // A nominal analytic edit cannot alter the frozen physical capture identity.
+  EXPECT_EQ(runtime.Input().ensemble.zenith.center, input.ensemble.zenith.center);
+  runtime.SetLampPreviewEnabled(false);
+  EXPECT_FALSE(runtime.PathRaster().Valid());
+  EXPECT_FALSE(runtime.SelectedLampResult());
+  EXPECT_FALSE(runtime.LampQueryResult());
+}
+
+TEST(InspectorRuntimeChain, LampWorkersCancelIndependentlyAndFenceSupersededRowsAndScenes) {
+  auto frozen = fixture::InspectorLampScene();
+  ASSERT_TRUE(frozen.scene);
+  auto input = fixture::InspectorPrism();
+  input.lamp.emplace();
+  gui::AnalyzeRuntime runtime;
+  runtime.SetInspectorOpen(false);
+  runtime.SetMainSkyOpen(true);
+  runtime.Open(input, 1, frozen);
+  runtime.SetLampPreviewEnabled(true);  // Starts despite the active analytic trace.
+  EXPECT_TRUE(runtime.SelectedLampBusy());
+  runtime.CancelLampPreview();
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_TRUE(runtime.LampPreviewCancelled());
+  EXPECT_FALSE(runtime.SelectedLampResult());
+  EXPECT_FALSE(runtime.LampQueryResult());
+  ASSERT_TRUE(runtime.Snapshot().lamp);  // Analytic work survived MC cancellation.
+  const auto outline = runtime.Snapshot().lamp;
+  runtime.SetLampPreviewEnabled(true);
+  EXPECT_TRUE(runtime.SelectedLampBusy());
+  auto next = input;
+  next.faces = { 4, 6 };
+  auto latest = frozen;
+  latest.capture_id = 72;
+  latest.discovery_generation = 20;
+  const auto start = std::chrono::steady_clock::now();
+  runtime.Open(next, 1, latest);
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(500));
+  EXPECT_FALSE(runtime.SelectedLampResult());
+  EXPECT_FALSE(runtime.LampQueryResult());
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.LampQueryResult());
+  EXPECT_EQ(runtime.LampQueryResult()->summary.capture_id, 72);
+  EXPECT_EQ(runtime.LampQueryResult()->summary.discovery_generation, 20);
+  EXPECT_NE(runtime.Snapshot().lamp, outline);
+  // Returning to a cached analytic row must retrace MC, never resurrect an old capture.
+  runtime.Open(input, 1, frozen);
+  EXPECT_FALSE(runtime.SelectedLampResult());
+  EXPECT_FALSE(runtime.LampQueryResult());
+  EXPECT_EQ(runtime.Snapshot().lamp, outline);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  auto slice = runtime.LampSlice();
+  slice.complement = true;
+  runtime.SetLampQuerySlice(slice);
+  EXPECT_TRUE(runtime.LampQueryBusy());
+  runtime.SetMainSkyOpen(false);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_FALSE(runtime.PathRaster().Valid());
+  EXPECT_FALSE(runtime.LampQueryResult());
+  runtime.SetMainSkyOpen(true);
+  runtime.Cancel();
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_FALSE(runtime.SelectedLampResult());
+  runtime.Open(fixture::InspectorPrism(), 2);
+  EXPECT_FALSE(runtime.LampQueryResult());
+  runtime.Reset();  // Joins the active Sun and spatial workers before releasing ownership.
+  EXPECT_FALSE(runtime.Busy());
+  EXPECT_FALSE(runtime.SelectedLampResult());
+}
+
+TEST(InspectorRuntimeChain, FrozenConeReportsMissingSkyCoverageAndDoesNotBecomeWholeSky) {
+  auto frozen = fixture::InspectorLampScene();
+  ASSERT_TRUE(frozen.scene);
+  frozen.roi.cone = 1;
+  frozen.roi.outgoing_center[0] = -1;
+  frozen.roi.radius_rad = .5f;
+  auto input = fixture::InspectorPrism();
+  input.lamp.emplace();
+  gui::AnalyzeRuntime runtime;
+  runtime.SetInspectorOpen(false);
+  runtime.SetMainSkyOpen(true);
+  runtime.Open(input, 1, frozen);
+  runtime.SetLampPreviewEnabled(true);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.LampQueryResult());
+  EXPECT_FALSE(runtime.PathRaster().Valid());
+  EXPECT_EQ(runtime.LampQueryResult()->atlas.sky_per_sr, nullptr);
+  EXPECT_NE(runtime.LampPreviewStatus().find("coverage"), std::string::npos);
+}
+
 TEST(InspectorRuntimeChain, LampOutlineUsesFrozenMetricBoundsWithoutSunDerivedPayloads) {
   const auto check = [](bool column, double latitude = 0) {
     SCOPED_TRACE(column ? "2-DOF fixed-tilt spin" : "1-DOF Parry");

@@ -9,6 +9,7 @@
 #include "gui/components/object_orbit.hpp"
 #include "presenter/derived_query_node.hpp"
 #include "presenter/inspector_presentation.hpp"
+#include "presenter/lamp_preview.hpp"
 #include "presenter/sky_raster_layer.hpp"
 #include "util/dual_fisheye_grid.hpp"
 
@@ -21,6 +22,7 @@ struct InspectorDisplay {
   bool collapsed_density = false, sky_map = true;
   bool tir_markers = false, optical_bounds = false, corridor_walls = false;
   bool entry_grazing = false, exit_grazing = false;
+  bool lamp_preview = false;
   bool lamp_outline = true, eye_adjacent = false;  // Independent Lamp-only display preferences.
   bool ShowGrazing() const { return entry_grazing || exit_grazing; }
   int active_event = -1, hovered_event = -1;  // Transient indices in the selected curve's spectral snapshot.
@@ -96,7 +98,8 @@ struct InspectorEdit {
 };
 
 // The owner pumps before drawing and applies edits afterward. Every query uses
-// the same cancellable node lifecycle; the host serializes execution and merges
+// the same cancellable node lifecycle; analytic execution is serialized, spatial
+// stages run independently, and the host merges
 // independent payloads without rewinding the live cursor. Reset joins all nodes
 // before releasing the model, snapshots, or borrowed query state.
 class AnalyzeRuntime {
@@ -106,7 +109,18 @@ class AnalyzeRuntime {
   AnalyzeRuntime(const AnalyzeRuntime&) = delete;
   AnalyzeRuntime& operator=(const AnalyzeRuntime&) = delete;
 
-  void Open(presenter::InspectorInput input, std::uint64_t generation = 0);
+  void Open(presenter::InspectorInput input, std::uint64_t generation = 0, presenter::FrozenLampScene frozen_lamp = {});
+  void SetLampPreviewEnabled(bool enabled);
+  void CancelLampPreview();
+  bool LampPreviewCancelled() const { return lamp_cancelled_; }
+  bool SelectedLampBusy() const { return selected_lamp_.Busy(); }
+  bool LampQueryBusy() const { return lamp_query_.Busy(); }
+  void SetLampQuerySlice(presenter::LampQuerySlice slice);
+  const presenter::LampQuerySlice& LampSlice() const { return lamp_slice_; }
+  std::shared_ptr<const presenter::SelectedLampCapture> SelectedLampResult() const { return selected_lamp_.Value(); }
+  std::shared_ptr<const presenter::LampPreview> LampQueryResult() const { return lamp_query_.Value(); }
+  presenter::SkyRasterLayer PathRaster() const;
+  std::string LampPreviewStatus() const;
   void SetBandSumEnabled(bool enabled);
   void SetInspectorOpen(bool open);
   void SetMainSkyOpen(bool open);
@@ -116,14 +130,16 @@ class AnalyzeRuntime {
   void Poll();
   void Apply(const InspectorEdit& edit);
   void Cancel();
-  bool Busy() const { return pending_ || WorkerBusy(); }
+  bool Busy() const { return pending_ || WorkerBusy() || selected_lamp_.Busy() || lamp_query_.Busy(); }
   bool Cancelled() const { return cancelled_; }
   const presenter::AnalyzeViewModel& Model() const { return model_; }
   const presenter::InspectorInput& Input() const { return input_; }
   const InspectorSnapshot& Snapshot() const { return *snapshot_; }
   const InspectorDisplay& Display() const { return display_; }
   const std::string& Status() const { return status_; }
-  presenter::InspectorCapabilities Capabilities() const { return presenter::DeriveInspectorCapabilities(input_); }
+  presenter::InspectorCapabilities Capabilities() const {
+    return presenter::DeriveInspectorCapabilities(input_, LampPreviewEligible());
+  }
   std::uint64_t Revision() const { return revision_; }
 
   // Input latches belong to the host, not to the stateless views or immutable result.
@@ -153,6 +169,16 @@ class AnalyzeRuntime {
     presenter::SkeletonChoice skeleton;
     bool operator==(const PathKey& other) const;
   };
+  struct SelectedLampKey {
+    presenter::FrozenLampScene frozen;
+    std::vector<int> faces;
+    bool operator==(const SelectedLampKey& other) const { return frozen == other.frozen && faces == other.faces; }
+  };
+  struct LampQueryKey {
+    std::shared_ptr<const presenter::SelectedLampCapture> source;
+    presenter::LampQuerySlice slice;
+    bool operator==(const LampQueryKey& other) const { return source == other.source && slice == other.slice; }
+  };
   struct CacheEntry {
     presenter::AnalyzeViewModel model;
     std::shared_ptr<InspectorSnapshot> snapshot;
@@ -161,8 +187,15 @@ class AnalyzeRuntime {
     std::string status;
   };
   bool BandSumEnabled() const {
-    return Capabilities().has_sky_raster && (band_sum_enabled_ || (inspector_sky_requested_ && display_.sky_map));
+    return !input_.lamp && Capabilities().has_sky_raster &&
+           (band_sum_enabled_ || (inspector_sky_requested_ && display_.sky_map));
   }
+  bool LampPreviewEligible() const {
+    return input_.lamp && frozen_lamp_.scene && !input_.faces.empty() && input_.faces.size() <= LUMICE_QUERY_MAX_HITS;
+  }
+  bool LampPreviewWanted() const;
+  void StartLampPreview();
+  void PollLampPreview();
   bool SpectralEnabled() const { return display_.rgb_transmission || display_.tir_markers; }
   bool WorkerBusy() const;
   Query& QueryFor(Work work);
@@ -185,12 +218,18 @@ class AnalyzeRuntime {
   // Cache the assembled analytic session once, with the original eight-entry LRU.
   // Individual work nodes transfer their payload to the session and retain none.
   presenter::DerivedQueryNode<PathKey, CacheEntry> path_{ presenter::CachePolicy::Lru(8) };
+  presenter::FrozenLampScene frozen_lamp_;
+  presenter::LampQuerySlice lamp_slice_;
+  presenter::DerivedQueryNode<SelectedLampKey, presenter::SelectedLampCapture> selected_lamp_{
+    presenter::CachePolicy::PinLatest()
+  };
+  presenter::DerivedQueryNode<LampQueryKey, presenter::LampPreview> lamp_query_{ presenter::CachePolicy::PinLatest() };
   std::array<std::unique_ptr<Query>, static_cast<std::size_t>(Work::kCount)> queries_;
   Query* active_ = nullptr;
   std::optional<Work> pending_;
-  std::uint64_t revision_ = 0, generation_ = 0;
+  std::uint64_t revision_ = 0, generation_ = 0, lamp_raster_revision_ = 0;
   bool opened_ = false, cancelled_ = false, ready_ = false;
-  bool main_sky_open_ = false;
+  bool main_sky_open_ = false, lamp_cancelled_ = false;
   bool inspector_open_ = true;  // Standalone runtimes prefetch sphere data; workspace supplies its window state.
   bool inspector_sky_requested_ = false;  // A display preference alone is not a visible raster consumer.
   bool band_sum_enabled_ = false, band_complete_ = false, terrain_complete_ = false;

@@ -124,10 +124,11 @@ struct InspectorCapabilities {
   }
 };
 
-inline InspectorCapabilities DeriveInspectorCapabilities(const InspectorInput& input) {
+inline InspectorCapabilities DeriveInspectorCapabilities(const InspectorInput& input, bool frozen_lamp_row = false) {
   InspectorCapabilities result;
   result.has_analytic_profile = result.has_u_sphere = result.has_crystal_ray = !input.lamp;
   result.has_sky_raster = result.has_grazing = result.can_select_sky = result.can_choose_skeleton = !input.lamp;
+  result.has_sky_raster |= input.lamp && frozen_lamp_row;
   result.has_lamp_outline = input.lamp.has_value();
   result.has_eye_adjacent = input.lamp && InspectorEyeAdjacentAvailable(input);
   return result;
@@ -137,10 +138,10 @@ inline std::vector<std::string> InspectorSkyNotices(const InspectorInput& input)
   if (!input.lamp) {
     return {};
   }
-  std::vector<std::string> notes{ "Ideal omnidirectional point source",
-                                  "Ignores lamp radius and orientation broadening" };
+  std::vector<std::string> notes{ "Lamp Outline: Ideal omnidirectional point source",
+                                  "Lamp Outline ignores lamp radius and orientation broadening" };
   if (input.lamp->beam_enabled) {
-    notes.emplace_back("Beam cone ignored (beam enabled)");
+    notes.emplace_back("Lamp Outline: Beam cone ignored (beam enabled)");
   }
   return notes;
 }

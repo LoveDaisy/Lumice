@@ -45,7 +45,7 @@ AnalyzeRuntime g_inspector;
 float g_inspector_scale = 0;
 components::PressCapture g_picture_press;
 components::CardListState g_crystal_cards;
-std::uint64_t g_analysis_generation = 0;
+std::uint64_t g_analysis_generation = 0, g_path_discovery_generation = 0;
 std::string g_path_key;
 int g_path_symmetry = 0;
 bool g_path_active = false, g_inspector_focus = false;
@@ -72,12 +72,32 @@ presenter::InspectorLamp AnalysisLampInput(const LampConfig& source) {
   return lamp;
 }
 
+presenter::FrozenLampScene FrozenLampForSelection(const GuiState& state) {
+  presenter::FrozenLampScene frozen;
+  const auto chain = state.analysis.list.SelectedChain();
+  const auto& payload = state.analysis.list.Payload();
+  if (!LampAnalysis(state) || !payload || !chain || chain->chain.size() != 1 || chain->chain.front().faces.empty() ||
+      chain->chain.front().faces.size() > LUMICE_QUERY_MAX_HITS) {
+    return frozen;
+  }
+  const auto& capture = *state.analysis.capture;
+  frozen.scene = capture.submitted_scene;
+  frozen.capture_id = capture.epoch;
+  frozen.discovery_generation = payload->info.snapshot_generation;
+  frozen.crystal_id = chain->chain.front().crystal_id;
+  frozen.physical_symmetry = chain->symmetry;
+  frozen.roi.cone = capture.request.roi_mode == LUMICE_RAYPATH_ROI_CONE;
+  std::copy_n(capture.request.cone_center, 3, frozen.roi.outgoing_center);
+  frozen.roi.radius_rad = capture.request.cone_radius_rad;
+  return frozen;
+}
+
 presenter::InspectorCapabilities AnalysisCapabilities(const GuiState& state) {
   presenter::InspectorInput input;
   if (LampAnalysis(state)) {
     input.lamp = AnalysisLampInput(state.analysis.capture->document.lamp);
   }
-  return presenter::DeriveInspectorCapabilities(input);
+  return presenter::DeriveInspectorCapabilities(input, FrozenLampForSelection(state).scene != nullptr);
 }
 
 void CloseInvalidInspector(GuiState& state) {
@@ -88,6 +108,9 @@ void CloseInvalidInspector(GuiState& state) {
 }
 
 void SyncPathPreview(GuiState& state) {
+  const auto discovery_generation = LampAnalysis(state) && state.analysis.list.Payload() ?
+                                        state.analysis.list.Payload()->info.snapshot_generation :
+                                        0;
   if (!AnalysisCapabilities(state).HasInspectorPanes()) {
     state.analysis.inspector_open = false;
     g_captured_inspector_requested = false;
@@ -135,7 +158,7 @@ void SyncPathPreview(GuiState& state) {
         g_path_symmetry = symmetry;
         std::string reason;
         if (const auto input = AnalysisInspectorInput(state, reason)) {
-          g_inspector.Open(*input, g_analysis_generation);
+          g_inspector.Open(*input, g_analysis_generation, FrozenLampForSelection(state));
           g_inspector.SetBandSumEnabled(false);
         } else {
           CloseInvalidInspector(state);
@@ -146,11 +169,12 @@ void SyncPathPreview(GuiState& state) {
   }
   const auto key = state.analysis.list.Selection().value_or("");
   const int symmetry = state.analysis.list.Parameters().symmetry;
-  if (key == g_path_key && symmetry == g_path_symmetry) {
+  if (key == g_path_key && symmetry == g_path_symmetry && discovery_generation == g_path_discovery_generation) {
     return;
   }
   g_path_key = key;
   g_path_symmetry = symmetry;
+  g_path_discovery_generation = discovery_generation;
   g_raster_dirty = true;
   // A held gesture cannot become a pick on another path after a row change.
   g_picture_press.suppressed |= !g_picture_press.action.empty();
@@ -159,8 +183,9 @@ void SyncPathPreview(GuiState& state) {
   const auto input = AnalysisInspectorInput(state, reason);
   g_path_active = input.has_value();
   if (input) {
-    g_inspector.Open(*input, g_analysis_generation);
+    g_inspector.Open(*input, g_analysis_generation, FrozenLampForSelection(state));
     g_inspector.SetBandSumEnabled(g_canvas_layers.show_path_density);
+    g_inspector.SetLampPreviewEnabled(g_canvas_layers.show_path_density && input->lamp.has_value());
   } else {
     g_canvas_layers = {};
     g_preview.ClearPathRaster();
@@ -195,6 +220,9 @@ const char* BandSumNotice() {
 void SetDensityVisible(bool visible) {
   g_canvas_layers.show_path_density = visible;
   g_inspector.SetBandSumEnabled(visible);
+  if (g_inspector.Input().lamp) {
+    g_inspector.SetLampPreviewEnabled(visible);
+  }
 }
 
 void DrawPathControls(bool quick_toggles) {
@@ -206,6 +234,9 @@ void DrawPathControls(bool quick_toggles) {
     const components::Command layers[]{
       { "mc", "MC Image", nullptr, true, nullptr, components::Command::Role::kToggle, g_canvas_layers.show_mc,
         "Show or hide the Monte Carlo image." },
+      { "path", "MC Path Preview", nullptr, g_path_active && g_inspector.Capabilities().has_sky_raster, reason,
+        components::Command::Role::kToggle, g_canvas_layers.show_path_density,
+        "Independent single-layer CPU sample; not a full Render decomposition. 32 MiB capture / 16 MiB reduction." },
       lamp[0],
       lamp[1],
     };
@@ -228,6 +259,8 @@ void DrawPathControls(bool quick_toggles) {
             components::DrawOverlayMenu("canvas_layers", { layers, std::size(layers) }, "Layers###canvas_layers")) {
       if (*changed == "mc") {
         g_canvas_layers.show_mc = !g_canvas_layers.show_mc;
+      } else if (*changed == "path") {
+        SetDensityVisible(!g_canvas_layers.show_path_density);
       } else if (const auto edit = inspector_overlays::Edit(*changed, { layers, std::size(layers) })) {
         g_inspector.Apply(*edit);
       }
@@ -544,14 +577,37 @@ void DrawAnalysisList(GuiState& state) {
   }
   if (LampAnalysis(state)) {
     ImGui::TextWrapped("Lamp: independent CPU discovery, first scattering layer. Render picture retained.");
+    if (g_path_active) {
+      ImGui::TextWrapped("%s", g_inspector.LampPreviewStatus().c_str());
+      ImGui::TextWrapped("Independent single-layer CPU sample; not a full Render decomposition.");
+      const bool preview_busy =
+          g_inspector.Display().lamp_preview && (g_inspector.SelectedLampBusy() || g_inspector.LampQueryBusy());
+      if (preview_busy || g_inspector.Cancelled() || g_inspector.LampPreviewCancelled()) {
+        components::Command action{ preview_busy ? "cancel_lamp_preview" : "retry_lamp_preview",
+                                    preview_busy ? "Cancel preview" : "Retry preview" };
+        action.tone = preview_busy ? components::CommandLayout::Tone::kStop : components::CommandLayout::Tone::kDefault;
+        if (const auto command = components::DrawCommands("lamp_preview_actions", { &action, 1 })) {
+          if (*command == "cancel_lamp_preview") {
+            g_inspector.CancelLampPreview();
+          } else {
+            if (g_inspector.Cancelled()) {
+              g_inspector.Apply({ InspectorEdit::Kind::kRetry });
+            }
+            g_inspector.SetLampPreviewEnabled(true);
+          }
+        }
+      }
+    }
+
     ImGui::TextWrapped(
         "Coverage differs from Render: direct integration is bypassed. Zero hits do not prove zero light.");
-    InfoIcon("lamp_discovery_coverage", "%s",
-             "Ordinary chain tracing only; no selected-path MC or Sun Inspector. "
-             "+/- is a counting heuristic, not a confidence interval for weighted, correlated root events. "
-             "P/B/D groups physical members; filters use label equivalence. "
-             "Only first-layer entries contribute; entries sharing a crystal are aggregated, not separated. "
-             "No distance/placement samples are retained. Radius, beam, medium and spectrum are frozen at submission.");
+    InfoIcon(
+        "lamp_discovery_coverage", "%s",
+        "Discovery uses ordinary chain tracing; selected-path MC is a separate on-demand sample. No Sun Inspector. "
+        "+/- is a counting heuristic, not a confidence interval for weighted, correlated root events. "
+        "P/B/D groups physical members; filters use label equivalence. "
+        "Only first-layer entries contribute; entries sharing a crystal are aggregated, not separated. "
+        "Discovery retains no distance/placement samples. Radius, beam, medium and spectrum are frozen at submission.");
   }
   InfoIcon("analysis_measure", "%s\n%s",
            "E % and Cum. % show energy shares and cumulative shares of the captured sky region. "
@@ -810,7 +866,7 @@ void DrawRoi(const LUMICE_AnnotationView& view, const components::CanvasRect& re
 }
 
 void UploadPathRaster() {
-  const auto layer = g_inspector.Snapshot().raster.Layer();
+  const auto layer = g_inspector.PathRaster();
   if (g_raster_dirty || layer != g_uploaded_raster) {
     g_preview.ClearPathRaster();
     if (layer.Valid()) {
@@ -987,6 +1043,7 @@ void ResetAnalyzeWorkspace(bool revert) {
   g_crystal_cards = {};
   g_path_key.clear();
   g_path_symmetry = 0;
+  g_path_discovery_generation = 0;
   g_path_active = g_inspector_focus = g_captured_inspector_requested = false;
   g_canvas_layers = {};
   g_arc_curves = true;
@@ -1233,7 +1290,7 @@ bool OpenAnalysisInspector(GuiState& state) {
     g_captured_inspector_requested = true;
     g_path_key = state.analysis.list.Selection().value_or("");
     g_path_symmetry = state.analysis.list.Parameters().symmetry;
-    g_inspector.Open(*input, g_analysis_generation);
+    g_inspector.Open(*input, g_analysis_generation, FrozenLampForSelection(state));
     g_inspector.SetBandSumEnabled(false);
   }
   state.analysis.inspector_open = true;

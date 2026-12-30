@@ -22,7 +22,16 @@ segments reports observer-distance endpoint values in meters. **Eye-adjacent Arc
 is separate and default off, enabled only when the frozen layer contains z = 0,
 including its boundary. Both leave camera/ROI gestures intact and supply no arc-node
 or Fiber picks. Lamp double-click cannot open Inspector; Fiber, Profile, Blur,
-u-Sphere and Path Density remain Sun-only even after switching the live editor to Sun.
+u-Sphere remain Sun-only even after switching the live editor to Sun.
+**MC Path Preview** in Layers defaults off. A frozen single-crystal Lamp row can
+request an independent single-layer CPU sample (32 MiB capture, 16 MiB reduction);
+this is not a full Render decomposition. Its Y/sr equal-solid-angle sky atlas
+uses the main canvas density layer, with Lamp Outline independently overlaid.
+Status reports pending, cancellation, memory limits, unsupported scenes and
+coverage; a cone capture cannot assert whole-sky density. Cancel/Retry is explicit.
+Row/scene changes, disabling the preview or leaving Analyze cancel pending work
+and fence stale completions. Distance slice changes reduce the retained capture
+without tracing again; no distance-profile pane is exposed yet.
 The legend identifies approximation and search status. See
 [Lamp discovery](../user-manual/06-raypath-analysis.md#lamp-discovery) for scientific
 coverage and [Lamp outline geometry](../raypath/lamp-outline.md) for the engine model.
