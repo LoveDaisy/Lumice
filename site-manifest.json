@@ -91,8 +91,8 @@
     },
     {
       "path": "assets/i18n.js",
-      "bytes": 55598,
-      "sha256": "0b5e5b78a81e5901e24f8b860054d38f458f69373152ada3de089439898d63f8"
+      "bytes": 55731,
+      "sha256": "d84c24f481ddb11fba9125d58a0d120e1d29cdda9354f673fd8ec7f26afbedc7"
     },
     {
       "path": "assets/loc.js",
@@ -126,13 +126,13 @@
     },
     {
       "path": "index.html",
-      "bytes": 37931,
-      "sha256": "f170a097a34b7ef8b52dc3a64a0f5e2b7d5d617c6cff0720c465563c67939007"
+      "bytes": 38118,
+      "sha256": "0d29e35ba88280eb8eb765206893b962850038a434bca9d0d7bac97a5d8f8714"
     },
     {
       "path": "loc/data/loc_history.json",
       "bytes": 245257,
-      "sha256": "de23d563f7ae650d17a11bd131ebb8f4a1bd0d47537dcd9b10eb0dce3fa70a57"
+      "sha256": "139fe78b7b4c003027bb280a92c508693e3b81c6e5e001d15d7afff454bbb1c8"
     },
     {
       "path": "loc/index.html",

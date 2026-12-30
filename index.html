@@ -141,12 +141,12 @@
 
           <figure class="plate-card is-companion">
             <button type="button" class="plate-trigger" data-lightbox-src="./assets/figs/example_img_02.jpg" data-lightbox-id="home.plate.2.id" data-lightbox-cap="home.plate.2.desc">
-              <img src="./assets/figs/example_img_02.jpg" data-i18n-alt="home.plate.2.desc" alt="Dual equal-area fisheye views from examples/config_example.json with a 120° field of view." width="2048" height="1024" loading="lazy">
+              <img src="./assets/figs/example_img_02.jpg" data-i18n-alt="home.plate.2.desc" alt="Full-sky dual equal-area fisheye views from examples/config_example.json." width="2048" height="1024" loading="lazy">
             </button>
             <figcaption>
               <span class="plate-fig-id" data-i18n="home.plate.2.id">Fig. 3</span>
               <strong data-i18n="home.plate.2.title">Dual equal-area fisheye views.</strong>
-              <span data-i18n="home.plate.2.desc">Dual equal-area fisheye views from examples/config_example.json with a 120° field of view.</span>
+              <span data-i18n="home.plate.2.desc">Full-sky dual equal-area fisheye views from examples/config_example.json.</span>
             </figcaption>
           </figure>
 
@@ -174,12 +174,12 @@
 
           <figure class="plate-card is-wide">
             <button type="button" class="plate-trigger" data-lightbox-src="./assets/figs/gui_lens_projections_combined.jpg" data-lightbox-id="home.plate.4.id" data-lightbox-cap="home.plate.4.desc">
-              <img src="./assets/figs/gui_lens_projections_combined.jpg" data-i18n-alt="home.plate.4.desc" alt="Linear, Equidistant, Equal Area, Stereographic, and Orthographic projections re-projected interactively from the same accumulated sky." width="3219" height="668" loading="lazy">
+              <img src="./assets/figs/gui_lens_projections_combined.jpg" data-i18n-alt="home.plate.4.desc" alt="Eleven projections share the same accumulated sky: Linear, Globe, Rectangular, and four fisheye types (Equidistant, Equal Area, Stereographic, Orthographic), each with a dual variant. A selection is shown here." width="3219" height="668" loading="lazy">
             </button>
             <figcaption>
               <span class="plate-fig-id" data-i18n="home.plate.4.id">Fig. 6</span>
-              <strong data-i18n="home.plate.4.title">Five real-time lens projections.</strong>
-              <span data-i18n="home.plate.4.desc">Linear, Equidistant, Equal Area, Stereographic, and Orthographic projections re-projected interactively from the same accumulated sky.</span>
+              <strong data-i18n="home.plate.4.title">Eleven real-time lens projections.</strong>
+              <span data-i18n="home.plate.4.desc">Eleven projections share the same accumulated sky: Linear, Globe, Rectangular, and four fisheye types (Equidistant, Equal Area, Stereographic, Orthographic), each with a dual variant. A selection is shown here.</span>
             </figcaption>
           </figure>
         </div>
@@ -300,8 +300,10 @@
 # 2. Run the bundled example simulation
 ./build/cmake_install/static/Lumice -f examples/config_example.json
 
-# 3. Launch the interactive GUI
-./build/cmake_install/static/LumiceGUI</code></pre>
+# 3. Launch the interactive GUI (Linux/Windows)
+./build/cmake_install/static/LumiceGUI
+# On macOS instead:
+open ./build/cmake_install/static/LumiceGUI.app</code></pre>
             </div>
             <div class="note-box">
               <p style="margin:0" data-i18n="home.start.src.note">examples/config_example.json requests 450M total rays across 9 wavelengths and contains four output views. For a smaller first run, use examples/bench_config.json (10M rays), or reduce scene.ray_num in a saved copy.</p>
@@ -317,15 +319,16 @@
                 <button type="button" class="copy-btn" data-copy-target="code-config" data-i18n="copy.idle">Copy</button>
               </div>
               <pre><code id="code-config">{
-  "crystal": [ /* prism / pyramid shapes &amp; axis distributions */ ],
-  "filter":  [ /* optional raypath, entry/exit, direction filters */ ],
-  "scene":   {
+  "crystal": [{ "id": 1, "type": "prism", "shape": { "height": 1.2 } }],
+  "filter": [],
+  "scene": {
     "light_source": { "type": "sun", "altitude": 20.0, "spectrum": "D65" },
     "ray_num": 50000000,
-    "scattering": [ /* single or multi-scattering layers */ ]
+    "max_hits": 7,
+    "scattering": [{ "prob": 0.0, "entries": [{ "crystal": 1 }] }]
   },
-  "render":  [
-    { "lens": { "type": "fisheye_equal_area", "fov": 180 }, "resolution": [1920, 1080] }
+  "render": [
+    { "id": 1, "lens": { "type": "fisheye_equal_area", "fov": 180 }, "resolution": [1920, 1080] }
   ]
 }</code></pre>
             </div>
@@ -397,7 +400,7 @@
             <p style="margin:0" data-i18n="home.sys.note1">Extract the entire archive to a fresh directory. CLI defaults to CPU (including --backend auto) and gracefully falls back to CPU with a warning if a requested GPU backend or scene feature is unavailable.</p>
           </div>
           <div class="note-box">
-            <p style="margin:0" data-i18n="home.sys.note2">Windows packaging note: recent builds statically link the CUDA runtime into each engine DLL, whereas the earlier v5.1.0 ZIP required its bundled cudart64_12.dll at startup. Windows 7 SP1 x64 CPU use is best-effort and unverified.</p>
+            <p style="margin:0" data-i18n="home.sys.note2">Windows v5.2.3 statically links the CUDA runtime into each engine DLL; no separate cudart64_12.dll is required. The shared Microsoft C++ runtime still needs the VC++ Redistributable. Windows 7 SP1 x64 CPU use is best-effort and unverified.</p>
           </div>
         </div>
       </div>

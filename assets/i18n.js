@@ -83,15 +83,15 @@ export const STRINGS = {
     "home.plate.2.id": "Fig. 3",
     "home.plate.2.title": "Dual equal-area fisheye views.",
     "home.plate.2.desc":
-      "Dual equal-area fisheye views from examples/config_example.json with a 120° field of view.",
+      "Full-sky dual equal-area fisheye views from examples/config_example.json.",
     "home.plate.3.id": "Fig. 4",
     "home.plate.3.title": "44° parhelia via two-layer multi-scattering.",
     "home.plate.3.desc":
       "Two-layer multi-scattering example: compare the secondary 44° parhelia with the inner 22° parhelia.",
     "home.plate.4.id": "Fig. 6",
-    "home.plate.4.title": "Five real-time lens projections.",
+    "home.plate.4.title": "Eleven real-time lens projections.",
     "home.plate.4.desc":
-      "Linear, Equidistant, Equal Area, Stereographic, and Orthographic projections re-projected interactively from the same accumulated sky.",
+      "Eleven projections share the same accumulated sky: Linear, Globe, Rectangular, and four fisheye types (Equidistant, Equal Area, Stereographic, Orthographic), each with a dual variant. A selection is shown here.",
     "home.plate.5.id": "Fig. 5",
     "home.plate.5.title": "Single scattering vs. two-layer multi-scattering.",
     "home.plate.5.desc":
@@ -167,7 +167,7 @@ export const STRINGS = {
     "home.sys.note1":
       "Extract the entire archive to a fresh directory. CLI defaults to CPU (including --backend auto) and gracefully falls back to CPU with a warning if a requested GPU backend or scene feature is unavailable.",
     "home.sys.note2":
-      "Windows packaging note: recent builds statically link the CUDA runtime into each engine DLL, whereas the earlier v5.1.0 ZIP required its bundled cudart64_12.dll at startup. Windows 7 SP1 x64 CPU use is best-effort and unverified.",
+      "Windows v5.2.3 statically links the CUDA runtime into each engine DLL; no separate cudart64_12.dll is required. The shared Microsoft C++ runtime still needs the VC++ Redistributable. Windows 7 SP1 x64 CPU use is best-effort and unverified.",
 
     // Homepage — Docs & Dashboards
     "home.docs.title": "Documentation, Source & Engineering Dashboards",
@@ -486,15 +486,15 @@ export const STRINGS = {
     "home.plate.2.id": "图 3",
     "home.plate.2.title": "等面积双鱼眼视图。",
     "home.plate.2.desc":
-      "来自 examples/config_example.json、视场角为 120° 的等面积双鱼眼视图。",
+      "来自 examples/config_example.json 的全天等面积双鱼眼视图。",
     "home.plate.3.id": "图 4",
     "home.plate.3.title": "两层多重散射生成 44° 幻日。",
     "home.plate.3.desc":
       "两层多重散射示例：对照外侧的 44° 幻日与内侧的 22° 幻日。",
     "home.plate.4.id": "图 6",
-    "home.plate.4.title": "五种实时镜头投影。",
+    "home.plate.4.title": "十一种实时镜头投影。",
     "home.plate.4.desc":
-      "线性、等距、等面积、球极与正交五种投影，可基于同一次已累积的天球数据即时切换而无需重算。",
+      "十一种投影共用已累积的天球：线性、Globe、矩形，以及等距、等面积、球极、正交四类鱼眼及各自的双鱼眼版本。图中展示部分投影。",
     "home.plate.5.id": "图 5",
     "home.plate.5.title": "单次散射与两层多重散射对比。",
     "home.plate.5.desc":
@@ -570,7 +570,7 @@ export const STRINGS = {
     "home.sys.note1":
       "请完整解压到新目录。CLI 默认使用 CPU（含 --backend auto）；若请求的 GPU 设备或场景特性不可用，CLI 会发出提示并自动回退 CPU，可在输出中查看实际执行的 backend。",
     "home.sys.note2":
-      "Windows 打包说明：当前修订已将 CUDA 运行库静态链接进引擎 DLL；较早发布的 v5.1.0 ZIP 仍依赖随包 cudart64_12.dll。Windows 7 SP1 x64 CPU 仅作尽力兼容且未经实测。",
+      "Windows v5.2.3 将 CUDA 运行库静态链接进各引擎 DLL，无需独立的 cudart64_12.dll；动态链接的 Microsoft C++ 运行库仍须安装 VC++ Redistributable。Windows 7 SP1 x64 CPU 仅作尽力兼容且未经实测。",
 
     // Homepage — Docs & Dashboards
     "home.docs.title": "文档索引、源码与工程仪表盘",
