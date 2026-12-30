@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <nlohmann/json.hpp>
 #include <set>
@@ -322,8 +323,11 @@ SceneConfig ParseSceneConfig(const nlohmann::json& j_scene, const ConfigManager&
   const auto& j_ray_num = j_scene.at("ray_num");
   if (j_ray_num.is_string() && j_ray_num.get<std::string>() == "infinite") {
     scene.ray_num_ = kInfSize;
-  } else {
+  } else if (j_ray_num.is_number_integer() &&
+             (j_ray_num.is_number_unsigned() ? j_ray_num.get<uint64_t>() > 0 : j_ray_num.get<int64_t>() > 0)) {
     scene.ray_num_ = j_ray_num.get<size_t>();
+  } else {
+    throw std::invalid_argument("scene.ray_num must be \"infinite\" or a positive integer (> 0)");
   }
 
   j_scene.at("max_hits").get_to(scene.max_hits_);

@@ -642,7 +642,7 @@ TEST(AnalyzeSession, ListRefreshReadsOneRealFrozenFrameAndDoesNotRepollItsGenera
   const char* json = R"({
     "crystal":[{"id":1,"type":"prism","shape":{"height":1.2}}],"filter":[],
     "scene":{"light_source":{"type":"sun","altitude":20,"spectrum":"D65"},
-      "ray_num":0,"max_hits":7,"scattering":[{"prob":0,"entries":[{"crystal":1,"proportion":1}]}]},
+      "ray_num":100,"max_hits":7,"scattering":[{"prob":0,"entries":[{"crystal":1,"proportion":1}]}]},
     "render":[{"id":1,"lens":{"type":"fisheye_equal_area","fov":120},
       "resolution":[64,64],"view":{"elevation":20}}]})";
   LUMICE_Scene* raw_scene = nullptr;

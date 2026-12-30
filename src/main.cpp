@@ -53,6 +53,34 @@
 
 namespace {
 
+const char* ErrorCodeName(LUMICE_ErrorCode code) {
+  switch (code) {
+    case LUMICE_OK:
+      return "LUMICE_OK";
+    case LUMICE_ERR_NULL_ARG:
+      return "LUMICE_ERR_NULL_ARG";
+    case LUMICE_ERR_INVALID_JSON:
+      return "LUMICE_ERR_INVALID_JSON";
+    case LUMICE_ERR_INVALID_CONFIG:
+      return "LUMICE_ERR_INVALID_CONFIG";
+    case LUMICE_ERR_MISSING_FIELD:
+      return "LUMICE_ERR_MISSING_FIELD";
+    case LUMICE_ERR_INVALID_VALUE:
+      return "LUMICE_ERR_INVALID_VALUE";
+    case LUMICE_ERR_FILE_NOT_FOUND:
+      return "LUMICE_ERR_FILE_NOT_FOUND";
+    case LUMICE_ERR_SERVER:
+      return "LUMICE_ERR_SERVER";
+    case LUMICE_ERR_UNKNOWN:
+      return "LUMICE_ERR_UNKNOWN";
+  }
+  return "unrecognized error code";
+}
+
+std::string DescribeError(LUMICE_ErrorCode code) {
+  return std::string(ErrorCodeName(code)) + " (error code " + std::to_string(static_cast<int>(code)) + ")";
+}
+
 constexpr int kDefaultJpegQuality = 95;
 // How often the render loop materializes a partial result to disk/stdout, NOT how
 // often it checks whether the run has finished. The two used to be the same number,
@@ -348,8 +376,8 @@ void PrintAnalyzeUsage(const char* prog_name) {
   std::cout << "Usage: " << prog_name << " analyze -f <config_file> [options]\n"
             << "\n"
             << "Trace the scene and list the raypath chains that delivered energy into a region\n"
-            << "of the sky, most energetic first, as CSV — the same file the GUI's Raypath\n"
-            << "Analysis window exports. The config is the scene; the question asked of it is\n"
+            << "of the sky, most energetic first, as CSV — the same file the GUI's Analyze\n"
+            << "workspace / AnalysisList exports. The config is the scene; the question is\n"
             << "given by the options below and never read from the config. The analysis always\n"
             << "traces on the CPU (the chain record exists on that route only).\n"
             << "\n"
@@ -372,7 +400,8 @@ void PrintAnalyzeUsage(const char* prog_name) {
             << "  --center <alt>,<az>\n"
             << "                     cone only (required): the cone's centre as the altitude and\n"
             << "                     azimuth, in degrees, of the sky point — azimuth measured as the\n"
-            << "                     sun's is, so the sun sits at --center <sun_altitude>,0.\n"
+            << "                     sun's is: --center <sun_altitude>,<light_source.azimuth>.\n"
+            << "                     light_source.azimuth defaults to 0 when omitted.\n"
             << "  --radius <deg>     cone only (required): the cone's angular radius in degrees.\n"
             << "  --symmetry <spec>  Merge chains that are the same path up to crystal symmetry when\n"
             << "                     listing: any combination of P, B, D (case-insensitive) or\n"
@@ -394,7 +423,8 @@ void PrintAnalyzeUsage(const char* prog_name) {
             << "                     workers is ~140 MB and the maximum is several GB; --workers\n"
             << "                     above the automatic count multiplies the first term.\n"
             << kHelpSeedOption << "  --csv <path>       Write the CSV to this file instead of stdout.\n"
-            << kHelpBackendOption << kHelpWorkersOption << kHelpLogAndHelpOptions << "\n"
+            << "  --backend <name>   Accepted for compatibility; analyze always traces on CPU.\n"
+            << kHelpWorkersOption << kHelpLogAndHelpOptions << "\n"
             << "Examples:\n"
             << "  " << prog_name << " analyze -f config.json\n"
             << "  " << prog_name << " analyze -f config.json --roi cone --center 43,0 --radius 2\n"
@@ -838,7 +868,7 @@ void PrintStats(LUMICE_Server* server) {
 // effect (server create/commit/poll-to-IDLE/destroy, and the stderr commit-fail
 // path at line ~305) is kept identical to a normal pass — do not carve out a
 // parallel slim path (a05).
-void RunBenchmarkPass(const std::string& config_str, int num_workers, const char* mode, int cores,
+bool RunBenchmarkPass(const std::string& config_str, int num_workers, const char* mode, int cores,
                       LUMICE_LogLevel log_level, int preferred_backend, bool silent = false) {
   LUMICE_ServerConfig server_config{};
   server_config.num_workers = num_workers;
@@ -849,16 +879,16 @@ void RunBenchmarkPass(const std::string& config_str, int num_workers, const char
   // JSON -> handle -> commit. Parse and commit are separate entry points now, so the two
   // failures are reported separately instead of being flattened into one "failed to commit".
   LUMICE_Scene* raw_scene = nullptr;
-  if (LUMICE_SceneFromJson(config_str.c_str(), &raw_scene) != LUMICE_OK) {
-    std::cerr << "Error: failed to parse config for " << mode << " benchmark pass\n";
+  if (const auto err = LUMICE_SceneFromJson(config_str.c_str(), &raw_scene); err != LUMICE_OK) {
+    std::cerr << "Error: failed to parse config for " << mode << " benchmark pass: " << DescribeError(err) << "\n";
     LUMICE_DestroyServer(server);
-    return;
+    return false;
   }
   ScenePtr scene(raw_scene);
-  if (LUMICE_CommitScene(server, scene.get(), /*out_reused=*/nullptr) != LUMICE_OK) {
-    std::cerr << "Error: failed to commit config for " << mode << " benchmark pass\n";
+  if (const auto err = LUMICE_CommitScene(server, scene.get(), /*out_reused=*/nullptr); err != LUMICE_OK) {
+    std::cerr << "Error: failed to commit config for " << mode << " benchmark pass: " << DescribeError(err) << "\n";
     LUMICE_DestroyServer(server);
-    return;
+    return false;
   }
 
   // Throughput honesty (task-fix-throughput-bench-honesty): rays_per_sec must
@@ -1087,6 +1117,7 @@ void RunBenchmarkPass(const std::string& config_str, int num_workers, const char
   }
 
   LUMICE_DestroyServer(server);
+  return true;
 }
 
 // --- Option parsing ------------------------------------------------------------
@@ -1761,14 +1792,25 @@ int RunBenchmark(const BenchmarkOptions& opts) {
   const SharedOptions& shared = opts.shared;
   std::ifstream config_file(shared.config_filename);
   if (!config_file.is_open()) {
-    std::cerr << "Error: cannot open config file: " << shared.config_filename.u8string() << "\n";
+    std::cerr << "Error: cannot open config file: " << shared.config_filename.u8string() << ": "
+              << DescribeError(LUMICE_ERR_FILE_NOT_FOUND) << "\n";
     return 1;
   }
   nlohmann::json config_json;
   try {
     config_file >> config_json;
   } catch (const nlohmann::json::parse_error& e) {
-    std::cerr << "Error: invalid JSON in config file: " << e.what() << "\n";
+    std::cerr << "Error: invalid JSON in config file: " << e.what() << ": " << DescribeError(LUMICE_ERR_INVALID_JSON)
+              << "\n";
+    return 1;
+  }
+
+  // Validate the original document before benchmark passes replace its ray budget.
+  LUMICE_Scene* raw_scene = nullptr;
+  const auto err = LUMICE_SceneFromJson(config_json.dump().c_str(), &raw_scene);
+  ScenePtr scene(raw_scene);
+  if (err != LUMICE_OK) {
+    std::cerr << "Error: invalid benchmark configuration: " << DescribeError(err) << "\n";
     return 1;
   }
 
@@ -1792,7 +1834,9 @@ int RunBenchmark(const BenchmarkOptions& opts) {
     // Pass 1: reduced rays, single worker (label="single") — CPU per-core efficiency.
     auto single_config = config_json;
     single_config["scene"]["ray_num"] = kBenchmarkSingleRays;
-    RunBenchmarkPass(single_config.dump(), 1, "single", cores, shared.log_level, shared.preferred_backend);
+    if (!RunBenchmarkPass(single_config.dump(), 1, "single", cores, shared.log_level, shared.preferred_backend)) {
+      return 1;
+    }
   } else {
     // GPU route: run one throwaway warm-up pass BEFORE the timed steady pass.
     // Purpose: the first GPU call in a process triggers backend-specific lazy
@@ -1810,8 +1854,10 @@ int RunBenchmark(const BenchmarkOptions& opts) {
     // the real GPU dispatch path the steady pass will use.
     auto warmup_config = config_json;
     warmup_config["scene"]["ray_num"] = kBenchmarkGpuWarmupRays;
-    RunBenchmarkPass(warmup_config.dump(), 1, "warmup", cores, shared.log_level, shared.preferred_backend,
-                     /*silent=*/true);
+    if (!RunBenchmarkPass(warmup_config.dump(), 1, "warmup", cores, shared.log_level, shared.preferred_backend,
+                          /*silent=*/true)) {
+      return 1;
+    }
   }
 
   // Steady pass (label="multi"): original ray count. CPU = PhysicalCoreCount()
@@ -1819,9 +1865,10 @@ int RunBenchmark(const BenchmarkOptions& opts) {
   // parallel-efficiency figure, not the shipping default); GPU = the single engine (the
   // representative steady figure).
   int multi_workers = gpu_route ? 1 : lumice::PhysicalCoreCount();
-  RunBenchmarkPass(config_json.dump(), multi_workers, "multi", cores, shared.log_level, shared.preferred_backend);
-
-  return 0;
+  return RunBenchmarkPass(config_json.dump(), multi_workers, "multi", cores, shared.log_level,
+                          shared.preferred_backend) ?
+             0 :
+             1;
 }
 
 // The one place the output format is dispatched. Both of RunRender's fetch points (each poll,
@@ -1876,18 +1923,18 @@ int RunRender(const RenderOptions& opts) {
   LUMICE_SetLogLevel(server, shared.log_level);
 
   WarnIfLastScatteringLayerProbNonzero(shared.config_filename);
-  // File -> handle -> commit. The parse half reports through its return code only (no internal
-  // LOG_ERROR, unlike the core commit path), so the CLI says out loud which half failed instead
-  // of exiting 1 with nothing on the console.
+  // File -> handle -> commit. Keep the filename and code alongside the decoder
+  // diagnostic so the CLI identifies both the failing input and operation.
   LUMICE_Scene* raw_scene = nullptr;
   if (auto err = LUMICE_SceneFromJsonFile(shared.config_filename.u8string().c_str(), &raw_scene); err != LUMICE_OK) {
     std::cerr << "Error: failed to load configuration from file '" << shared.config_filename.u8string()
-              << "' (error code " << static_cast<int>(err) << ")\n";
+              << "': " << DescribeError(err) << "\n";
     LUMICE_DestroyServer(server);
     return 1;
   }
   ScenePtr scene(raw_scene);
-  if (LUMICE_CommitScene(server, scene.get(), /*out_reused=*/nullptr) != LUMICE_OK) {
+  if (const auto err = LUMICE_CommitScene(server, scene.get(), /*out_reused=*/nullptr); err != LUMICE_OK) {
+    std::cerr << "Error: failed to commit configuration: " << DescribeError(err) << "\n";
     LUMICE_DestroyServer(server);
     return 1;
   }
@@ -2106,13 +2153,15 @@ int RunAnalyze(const AnalyzeOptions& opts) {
   {
     std::ifstream config_file(shared.config_filename);
     if (!config_file.is_open()) {
-      std::cerr << "Error: cannot open config file: " << shared.config_filename.u8string() << "\n";
+      std::cerr << "Error: cannot open config file: " << shared.config_filename.u8string() << ": "
+                << DescribeError(LUMICE_ERR_FILE_NOT_FOUND) << "\n";
       return 1;
     }
     try {
       config_file >> config_json;
     } catch (const nlohmann::json::parse_error& e) {
-      std::cerr << "Error: invalid JSON in config file: " << e.what() << "\n";
+      std::cerr << "Error: invalid JSON in config file: " << e.what() << ": " << DescribeError(LUMICE_ERR_INVALID_JSON)
+                << "\n";
       return 1;
     }
   }
@@ -2130,7 +2179,7 @@ int RunAnalyze(const AnalyzeOptions& opts) {
   LUMICE_Scene* raw_scene = nullptr;
   if (auto err = LUMICE_SceneFromJsonFile(shared.config_filename.u8string().c_str(), &raw_scene); err != LUMICE_OK) {
     std::cerr << "Error: failed to load configuration from file '" << shared.config_filename.u8string()
-              << "' (error code " << static_cast<int>(err) << ")\n";
+              << "': " << DescribeError(err) << "\n";
     LUMICE_DestroyServer(server);
     return 1;
   }
@@ -2173,7 +2222,7 @@ int RunAnalyze(const AnalyzeOptions& opts) {
   }
 
   if (auto err = LUMICE_StartRaypathAnalysis(server, scene.get(), &request); err != LUMICE_OK) {
-    std::cerr << "Error: the analysis could not start (error code " << static_cast<int>(err) << ")\n";
+    std::cerr << "Error: the analysis could not start: " << DescribeError(err) << "\n";
     LUMICE_DestroyServer(server);
     return 1;
   }

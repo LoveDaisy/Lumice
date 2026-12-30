@@ -51,6 +51,56 @@ class TestCli(LumiceTestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("Usage:", result.stdout)
 
+    def test_analyze_help_matches_workspace_coordinates_and_cpu_route(self):
+        result = self.run_lumice(["analyze", "-h"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Analyze\nworkspace / AnalysisList", result.stdout)
+        self.assertIn("<sun_altitude>,<light_source.azimuth>", result.stdout)
+        self.assertIn("defaults to 0 when omitted", result.stdout)
+        self.assertIn("analyze always traces on CPU", result.stdout)
+
+    def test_invalid_configs_report_field_reason_and_named_error(self):
+        base = json.loads((CONFIGS_DIR / "halo_22.json").read_text())
+        cases = [
+            ("syntax", "{ invalid", "parse error", "LUMICE_ERR_INVALID_JSON", 2),
+            ("missing", "{}", "crystal", "LUMICE_ERR_MISSING_FIELD", 4),
+        ]
+        for label, field, value in [
+            ("wrong_type", "max_hits", "bad"),
+            ("zero_rays", "ray_num", 0),
+            ("negative_rays", "ray_num", -5),
+            ("sentinel_rays", "ray_num", -1),
+            ("float_rays", "ray_num", 1.5),
+            ("integral_float_rays", "ray_num", 2.0),
+        ]:
+            doc = json.loads(json.dumps(base))
+            doc["scene"][field] = value
+            cases.append((label, json.dumps(doc), f"scene.{field}", "LUMICE_ERR_INVALID_VALUE", 5))
+        doc = json.loads(json.dumps(base))
+        del doc["scene"]["light_source"]["altitude"]
+        cases.append(("missing_altitude", json.dumps(doc), "altitude", "LUMICE_ERR_MISSING_FIELD", 4))
+        for label, text, diagnostic, code, number in cases:
+            path = Path(self.output_dir) / f"{label}.json"
+            path.write_text(text)
+            for command in ([], ["analyze"], ["benchmark"]):
+                with self.subTest(config=label, command=command):
+                    result = self.run_lumice([*command, "-f", str(path)], timeout=10)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertIn(code, result.stderr)
+                    self.assertIn(f"error code {number}", result.stderr)
+                    self.assertEqual(result.stdout, "")
+
+    def test_missing_config_file_reports_named_error(self):
+        path = Path(self.output_dir) / "does_not_exist.json"
+        for command in ([], ["analyze"], ["benchmark"]):
+            with self.subTest(command=command):
+                result = self.run_lumice([*command, "-f", str(path)], timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(str(path), result.stderr)
+                self.assertIn("LUMICE_ERR_FILE_NOT_FOUND", result.stderr)
+                self.assertIn("error code 6", result.stderr)
+
     def test_version_flag(self):
         """`Lumice --version` prints the single-source product version and exits 0.
 
