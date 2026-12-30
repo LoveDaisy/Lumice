@@ -3,7 +3,8 @@
 # 光路分析与 Path Inspector
 
 Analyze 分开回答两个问题：**这个场景或天空区域的光由哪些路径贡献**，以及
-**一条字面光路在选定姿态或天空方向上发生什么**。前者用 MC 发现，后者用仅适用于 Sun 的 Analyze v2 Inspector。
+**一条字面光路在选定姿态或天空方向上发生什么**。前者用 MC 发现，后者使用 Sun 的解析 Inspector 面板。
+Lamp 距离贡献在同一个 Inspector 窗口中显示采样聚合读数。
 
 ## Lamp 光路发现
 
@@ -12,8 +13,17 @@ Lamp 支持 **Run → Analyze → Run Analyze**、**Whole sky** 和 **Point** �
 搜索操作才选中行。选择单晶体 Lamp 路径后，天空画布默认显示 **Lamp Outline**，
 支持 Plate、Column、Parry、Lowitz、固定倾角自转等 1/2 自由度参考族。悬停线段可读其冰晶到观察者的
 线段端点距离（**米**）。覆盖层只读，不劫持相机拖动、缩放、Point 标记拖动或 Alt/Option 选区；
-普通点击不选择解析节点或查询 Fiber。双击不会打开 Inspector；Fiber、Profile、Blur、
-u-Sphere 和 Path Density 仅适用于 Sun。
+普通点击不选择解析节点或查询 Fiber。冻结的单晶体行可双击或点击 **Inspect Path** 打开统一 Inspector；
+解析 Profile、Fiber、Blur 和 u-Sphere 仍仅适用于 Sun。
+
+**MC Path Preview 与 Distance Profile**：在 Layers 或 Inspector 中启用 **MC Path Preview**，
+按需对冻结路径做单层 CPU 采样（32 MiB 捕获 / 16 MiB 归约），主天空画布显示 Y/sr 贡献。
+在距离图中右键拖选，或左键拖动区间边界，以米为单位刷选观察者距离 `b` 的 `[lower, upper)`；
+数值输入可选择尾部。**Complement** 选择冻结 ROI 内的区间外贡献，**Reset Brush** 恢复全部距离。
+刷选复用捕获，只重新归约，联动更新天空与 Text Information。可切换 contribution/m、原始 Y/m、
+bin 比例或能量，以及线性/对数距离轴。两端尾部单独报告质量，不赋予虚构密度宽度。
+拖动时保留参考分布，统计读数显示当前选择。SE 与独立重复采样计数只描述有限 CPU 采样，
+不证明收敛，不是置信界，也不是完整 Render 分解；视锥捕获不能声称全天空密度。关闭预览可释放资源。
 
 **Lamp Outline 近似**：理想全向点光源，忽略灯的有限半径、取向展宽和光束锥；启用 beam 时
 画布会明确提示未按光束裁切。使用冻结灯的方向/距离与标称晶体（n = 1.31），对 Fold、
@@ -82,7 +92,7 @@ Search 按不区分大小写的子串筛选正能量行，不改变捕获时的�
 
 ## 检视一条字面光路
 
-选中一行预览路径，阅读紧凑的路径/分解摘要，按 **Inspect Path**（或双击该行）。
+对于 Sun，选中一行预览路径，阅读紧凑的路径/分解摘要，按 **Inspect Path**（或双击该行）。
 打开单一 Inspector 会复用所选路径的 runtime，不重启相同查询。贡献曲线位于上方，
 下方并列天空与晶体视图，右侧是可折叠的 **Text Information** 边栏，三个分隔条均可拖动。
 所有视图共用一个游标：

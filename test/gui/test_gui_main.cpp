@@ -46,6 +46,7 @@
 #include "gui/theme_test_hooks.hpp"
 #include "gui/ui_scale.hpp"
 #include "gui/user_defaults.hpp"
+#include "gui/views/inspector_distance_profile.hpp"
 #include "gui/window_sizing.hpp"
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -807,6 +808,7 @@ int main(int argc, char** argv) {
   // ImGui setup
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
+  lumice::gui::views::CreateInspectorPlotContext();
   ImGuiIO& io = ImGui::GetIO();
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
   // Native tests opt in before backend initialization, never flip viewports on a hidden host.
@@ -1372,6 +1374,7 @@ int main(int argc, char** argv) {
   ImGui_ImplOpenGL3_Shutdown();
   ImGui_ImplGlfw_Shutdown();
   ImGuiTestEngine_DestroyContext(engine);
+  lumice::gui::views::DestroyInspectorPlotContext();
   ImGui::DestroyContext();
 
   glfwDestroyWindow(window);

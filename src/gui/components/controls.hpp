@@ -184,6 +184,9 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
 void AcknowledgeScalarEdit(const char* id, float model_value, FieldLayout layout = {});
 // Input-only, leading-label integer domain; never round-trip worker counts or indices through float.
 // Optional committed reports deactivation after editing; staging until that event is host-owned.
+// Double-valued session input, committed on Enter with round-trip-safe precision.
+// Width is in design units; physical validation belongs to the caller.
+std::optional<double> DrawDomainDouble(const char* id, const char* label, double value, float width = 95);
 std::optional<int> DrawDomainInt(const char* id, const char* label, int value, int minimum, int maximum,
                                  bool* committed = nullptr);
 

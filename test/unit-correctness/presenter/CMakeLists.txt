@@ -10,6 +10,7 @@ target_sources(unit_correctness_test PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/test_core_json_importer.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/test_engine_scene_bridge.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/test_lamp_scene.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/test_lamp_distance_profile.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/test_presenter_analysis_list.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/test_analyze_band_map.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/test_analyze_session.cpp"

@@ -108,6 +108,10 @@ void CloseInvalidInspector(GuiState& state) {
 }
 
 void SyncPathPreview(GuiState& state) {
+  // Frozen Lamp selection expires with its scene, independently of available panes.
+  if (LampAnalysis(state) && !SceneMatches(state)) {
+    state.analysis.list.Select(std::nullopt);
+  }
   const auto discovery_generation = LampAnalysis(state) && state.analysis.list.Payload() ?
                                         state.analysis.list.Payload()->info.snapshot_generation :
                                         0;
@@ -117,7 +121,7 @@ void SyncPathPreview(GuiState& state) {
     if (!SceneMatches(state)) {
       state.analysis.list.Select(std::nullopt);
     }
-  } else if (state.use_lamp) {
+  } else if (state.use_lamp && !LampAnalysis(state)) {
     // A frozen Sun result must never become a Lamp query after a live source switch.
     state.analysis.inspector_open = false;
     if (g_path_active || g_inspector.Busy()) {
@@ -194,8 +198,14 @@ void SyncPathPreview(GuiState& state) {
 }
 
 views::InspectorFrame PathFrame() {
-  return { g_inspector.Model(),   g_inspector.Input(),  g_inspector.Snapshot(),
-           g_inspector.Display(), g_inspector.Status(), g_inspector.MainViewBusy() };
+  return { g_inspector.Model(),
+           g_inspector.Input(),
+           g_inspector.Snapshot(),
+           g_inspector.Display(),
+           g_inspector.Status(),
+           g_inspector.MainViewBusy(),
+           nullptr,
+           g_inspector.Capabilities().has_distance_profile };
 }
 
 const char* BandSumNotice() {
@@ -612,13 +622,14 @@ void DrawAnalysisList(GuiState& state) {
   InfoIcon("analysis_measure", "%s\n%s",
            "E % and Cum. % show energy shares and cumulative shares of the captured sky region. "
            "+/- % is relative Monte Carlo counting uncertainty; (-x) is the bounded-record takeover fraction.",
-           LampAnalysis(state) ? "Select a row for Lamp Outline on sky and nominal intrinsic readouts." :
-                                 "Click a raypath to preview on sky; double-click to open Path Inspector.");
+           LampAnalysis(state) ?
+               "Select for Lamp Outline; double-click a frozen single-crystal row for Distance Profile." :
+               "Click a raypath to preview on sky; double-click to open Path Inspector.");
   std::string reason;
   const bool inspectable =
       AnalysisCapabilities(state).HasInspectorPanes() && AnalysisInspectorInput(state, reason).has_value();
   if (!AnalysisCapabilities(state).HasInspectorPanes()) {
-    reason = "Lamp Outline is on the sky canvas. Fiber, Profile, Blur and u-Sphere are Sun-only.";
+    reason = "Select a frozen single-crystal row for Distance Profile; analytic panes remain Sun-only.";
   }
   const auto document = DocumentValue(state);
   const char* exclude_reason = ExcludeReason(state, document);
@@ -766,7 +777,7 @@ void DrawAnalysisList(GuiState& state) {
                 if (row.Select("path", label.c_str(), list.Selection() && *list.Selection() == entry.display,
                                &activated,
                                !AnalysisCapabilities(state).HasInspectorPanes() ?
-                                   "Select for read-only Lamp Outline; Sun Inspector unavailable." :
+                                   "Select for Lamp Outline; a frozen single-crystal row enables Distance Profile." :
                                    "Click to preview on sky; double-click to open Path Inspector.")) {
                   list.Select(std::string(entry.display));
                   if (activated) {
@@ -1274,8 +1285,8 @@ std::string AnalysisSelectionSummary(const GuiState& state) {
 }
 
 bool OpenAnalysisInspector(GuiState& state) {
-  if (!AnalysisCapabilities(state).HasInspectorPanes() || state.use_lamp) {
-    state.analysis.message = "Lamp Outline is on the sky canvas. Fiber, Profile, Blur and u-Sphere are Sun-only.";
+  if (!AnalysisCapabilities(state).HasInspectorPanes()) {
+    state.analysis.message = "Select a frozen single-crystal row for Distance Profile; analytic panes remain Sun-only.";
     return false;
   }
   std::string reason;
@@ -1285,6 +1296,10 @@ bool OpenAnalysisInspector(GuiState& state) {
     return false;
   }
   SyncPathPreview(state);
+  if (input->lamp && !state.analysis.list.Selection()) {
+    state.analysis.message = "Scene changed. Run Analyze and select a frozen Lamp row again.";
+    return false;
+  }
   // Explicit inspection may read captured inputs, but never reinstates stale main-picture ink.
   if (!g_path_active) {
     g_captured_inspector_requested = true;
@@ -1384,6 +1399,9 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
   components::SetNextOwnedToolViewport();
   if (ImGui::Begin("Path Inspector", &state.analysis.inspector_open, ImGuiWindowFlags_NoCollapse)) {
     views::DrawPathInspector(g_inspector, DrawInspectorSky);
+    if (g_inspector.Input().lamp) {
+      g_canvas_layers.show_path_density = g_inspector.Display().lamp_preview;
+    }
   }
   ImGui::End();
 }

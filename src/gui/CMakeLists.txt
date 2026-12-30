@@ -68,6 +68,7 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/views/inspector_sphere.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_crystal.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_profile.cpp
+    ${PROJ_SRC_DIR}/gui/views/inspector_distance_profile.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_readouts.cpp
     ${PROJ_SRC_DIR}/gui/analyze_workspace.cpp
     ${PROJ_SRC_DIR}/gui/annotation_anchors.cpp
@@ -117,12 +118,15 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/window_sizing.cpp
     ${FA_TTF_EMBED_CPP}
     ${ROBOTO_TTF_EMBED_CPP}
-    ${IMGUI_SOURCES})
+    ${IMGUI_SOURCES}
+    ${implot_SOURCE_DIR}/implot.cpp
+    ${implot_SOURCE_DIR}/implot_items.cpp)
 
 target_include_directories(lumice_gui_obj PUBLIC
     ${PROJ_SRC_DIR}
     ${PROJ_SRC_DIR}/include        # public C API header, was reached via `lumice`
     ${IMGUI_DIR}
+    ${implot_SOURCE_DIR}
     ${IMGUI_DIR}/backends
     ${stb_SOURCE_DIR}
     ${IconFontCppHeaders_SOURCE_DIR})

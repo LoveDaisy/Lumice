@@ -1,0 +1,146 @@
+#include <gtest/gtest.h>
+
+#include <cmath>
+
+#include "presenter/lamp_distance_profile.hpp"
+
+namespace {
+namespace vm = lumice::presenter;
+constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+constexpr double kInf = std::numeric_limits<double>::infinity();
+
+TEST(LampDistanceProfile, RetainsTailsAndNativeMetricWidthsWithoutRenormalization) {
+  LUMICE_LampQuerySummary summary{};
+  summary.status = LUMICE_LAMP_QUERY_COMPLETE;
+  summary.has_estimate = 1;
+  LUMICE_LampDistanceBin bins[4]{};
+  bins[0] = { 0, 2, {}, kNaN, kNaN, kNaN };
+  bins[1] = { 2, 6, {}, 5, 0.5, 0.1 };
+  bins[2] = { 6, 16, {}, 3, 0.3, kNaN };
+  bins[3] = { 16, kInf, {}, kNaN, kNaN, kNaN };
+  bins[0].mass.y = 10;
+  bins[3].mass.y = 40;
+  bins[1].mass.y = 20;
+  bins[1].mass.events = 7;
+  bins[1].mass.fraction.value = 0.2;
+  bins[1].mass.fraction.standard_error = 0.03;
+  bins[2].mass.y = 30;
+  summary.selected.y = 100;
+  const auto profile = vm::MakeLampDistanceProfile(bins, 4, summary);
+  ASSERT_TRUE(profile.available);
+  ASSERT_EQ(profile.interior.size(), 2u);
+  EXPECT_EQ(profile.interior[0].lower_m, 2);
+  EXPECT_EQ(profile.interior[0].upper_m, 6);
+  EXPECT_EQ(profile.interior[0].mass.events, 7u);
+  EXPECT_EQ(profile.lower_tail.mass.y, 10);
+  EXPECT_EQ(profile.upper_tail.mass.y, 40);
+  EXPECT_TRUE(std::isnan(profile.lower_tail.y_per_m));
+  EXPECT_TRUE(std::isnan(profile.upper_tail.contribution_per_m));
+  EXPECT_TRUE(std::isinf(profile.upper_tail.upper_m));
+  double recovered = profile.lower_tail.mass.y + profile.upper_tail.mass.y;
+  for (const auto& point : profile.interior) {
+    recovered += point.y_per_m * (point.upper_m - point.lower_m);
+  }
+  EXPECT_DOUBLE_EQ(recovered, summary.selected.y);
+  EXPECT_DOUBLE_EQ(vm::LampDistancePlotMaximum(profile, vm::LampDistanceMetric::kContributionPerMeter), 0.6 * 1.1);
+  EXPECT_DOUBLE_EQ(vm::LampDistancePlotMaximum(profile, vm::LampDistanceMetric::kEnergy), 30 * 1.1);
+  EXPECT_EQ(vm::LampDistancePlotMaximum({}, vm::LampDistanceMetric::kFraction), 1);
+  const auto& point = profile.interior[0];
+  auto value = vm::DistanceValue(point, vm::LampDistanceMetric::kContributionPerMeter);
+  EXPECT_DOUBLE_EQ(value.value, 0.5);
+  EXPECT_DOUBLE_EQ(value.standard_error, 0.1);
+  value = vm::DistanceValue(point, vm::LampDistanceMetric::kFraction);
+  EXPECT_DOUBLE_EQ(value.value, 0.2);
+  EXPECT_DOUBLE_EQ(value.standard_error, 0.03);
+  value = vm::DistanceValue(point, vm::LampDistanceMetric::kEnergy);
+  EXPECT_DOUBLE_EQ(value.value, 20);
+  EXPECT_TRUE(std::isnan(value.standard_error));
+  value = vm::DistanceValue(point, vm::LampDistanceMetric::kYPerMeter);
+  EXPECT_DOUBLE_EQ(value.value, 5);
+  EXPECT_TRUE(std::isnan(value.standard_error));
+  EXPECT_STREQ(vm::DistanceMetricLabel(vm::LampDistanceMetric::kContributionPerMeter), "Contribution / m");
+  EXPECT_STREQ(vm::DistanceMetricLabel(vm::LampDistanceMetric::kFraction), "Bin fraction");
+  EXPECT_STREQ(vm::DistanceMetricLabel(vm::LampDistanceMetric::kEnergy), "Bin energy (raw Y)");
+}
+
+TEST(LampDistanceProfile, UnavailableAndMalformedInputsNeverInventDensity) {
+  LUMICE_LampQuerySummary summary{};
+  EXPECT_FALSE(vm::MakeLampDistanceProfile(nullptr, 0, summary).available);
+  LUMICE_LampDistanceBin bins[5]{};
+  bins[0] = { 0, 1, {}, kNaN, kNaN, kNaN };
+  bins[1] = { 1, 1, {}, 99, 99, 99 };
+  bins[2] = { -2, 2, {}, 99, 99, 99 };
+  bins[3] = { 2, kInf, {}, 99, 99, 99 };
+  bins[4] = { 3, kInf, {}, kNaN, kNaN, kNaN };
+  summary.has_estimate = 1;
+  EXPECT_TRUE(vm::MakeLampDistanceProfile(bins, 5, summary).interior.empty());
+  for (auto status : { LUMICE_LAMP_QUERY_CANCELLED, LUMICE_LAMP_QUERY_MEMORY_LIMIT,
+                       LUMICE_LAMP_QUERY_COVERAGE_UNAVAILABLE, LUMICE_LAMP_QUERY_SOURCE_INCOMPLETE }) {
+    summary.status = status;
+    EXPECT_FALSE(vm::MakeLampDistanceProfile(bins, 5, summary).available);
+  }
+}
+
+TEST(LampDistanceProfile, LinearAndLogAxesUseOnlyFiniteInteriorEdges) {
+  vm::LampDistanceProfile profile;
+  EXPECT_FALSE(vm::LampDistanceAxisRange(profile, vm::LampDistanceScale::kLinear));
+  profile.interior.push_back({ 0, 5, 1, 1, kNaN, {} });
+  EXPECT_EQ(*vm::LampDistanceAxisRange(profile, vm::LampDistanceScale::kLinear), (std::array<double, 2>{ 0, 5 }));
+  EXPECT_FALSE(vm::LampDistanceAxisRange(profile, vm::LampDistanceScale::kLog));
+  profile.interior[0].lower_m = 0.001;
+  EXPECT_EQ(*vm::LampDistanceAxisRange(profile, vm::LampDistanceScale::kLog), (std::array<double, 2>{ 0.001, 5 }));
+}
+
+TEST(LampDistanceProfile, HalfOpenBrushNormalizesPhysicalBoundsAndPreservesEdges) {
+  vm::LampQuerySlice slice;
+  const auto original = slice;
+  slice = vm::BrushLampDistance(slice, 10, 4);
+  EXPECT_EQ(slice.lower_m, 4);
+  EXPECT_EQ(slice.upper_m, 10);
+  EXPECT_EQ(slice.distance_edges_m, original.distance_edges_m);
+  slice = vm::BrushLampDistance(slice, -10, 40);
+  EXPECT_EQ(slice.lower_m, 0);
+  EXPECT_EQ(slice.upper_m, 40);  // Display edge 18 is not a physical bound.
+  slice = vm::ComplementLampDistance(slice, true);
+  EXPECT_TRUE(slice.complement);
+  EXPECT_TRUE(vm::ComplementLampDistance(slice, true) == slice);
+  EXPECT_FALSE(vm::ComplementLampDistance(slice, false).complement);
+  EXPECT_TRUE(vm::BrushLampDistance(slice, kNaN, 8) == slice);
+  EXPECT_TRUE(vm::BrushLampDistance(slice, 0, kNaN) == slice);
+  EXPECT_TRUE(vm::BrushLampDistance(slice, 4, 4) == slice);
+  EXPECT_TRUE(vm::BrushLampDistance(slice, -10, -1) == slice);
+  EXPECT_TRUE(vm::BrushLampDistance(slice, kInf, kInf) == slice);
+  slice = vm::BrushLampDistance(slice, 20, kInf);
+  EXPECT_EQ(slice.lower_m, 20);
+  EXPECT_TRUE(std::isinf(slice.upper_m));
+  slice = vm::ResetLampDistanceBrush(slice);
+  EXPECT_TRUE(slice == original);
+}
+
+TEST(LampDistanceProfile, ReadoutsPreservePrecisionSupportCoverageAndMissingUncertainty) {
+  EXPECT_STREQ(vm::LampPrecisionLabel(LUMICE_LAMP_PRECISION_UNAVAILABLE), "unavailable denominator");
+  EXPECT_STREQ(vm::LampPrecisionLabel(LUMICE_LAMP_PRECISION_NO_USEFUL_SAMPLES), "no useful samples");
+  EXPECT_STREQ(vm::LampPrecisionLabel(LUMICE_LAMP_PRECISION_FEW_REPLICATIONS), "few replications");
+  EXPECT_STREQ(vm::LampPrecisionLabel(LUMICE_LAMP_PRECISION_ESTIMATED), "estimated SE");
+  LUMICE_LampQuerySummary summary{};
+  summary.has_estimate = 1;
+  summary.exposure = 123;
+  summary.attempted_roots = 20;
+  summary.initialized_roots = 18;
+  summary.selected.contribution = { 0.25, kNaN, 8, 2, 0, LUMICE_LAMP_PRECISION_FEW_REPLICATIONS };
+  summary.selected.fraction = { 0.5, 0.02, 8, 5, 4, LUMICE_LAMP_PRECISION_ESTIMATED };
+  summary.identities_capped = 1;
+  std::string text;
+  for (const auto& line : vm::LampDistanceReadouts(summary)) {
+    text += line + '\n';
+  }
+  for (const auto* expected :
+       { "Single-layer CPU", "not a full Render", "frozen capture ROI", "physical zero", "independent replications",
+         "not a confidence bound", "18/20", "SE unavailable", "few replications",
+         "replications 8, useful 5, other-side useful 4", "Identity detail capped" }) {
+    EXPECT_NE(text.find(expected), std::string::npos) << expected;
+  }
+  summary.has_estimate = 0;
+  EXPECT_NE(vm::LampDistanceReadouts(summary).back().find("Estimate unavailable"), std::string::npos);
+}
+}  // namespace

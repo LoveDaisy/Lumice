@@ -515,6 +515,14 @@ if(BUILD_GUI)
     DOWNLOAD_ONLY YES
   )
 
+  # ImPlot v0.17: compatible with Dear ImGui 1.91.8, GUI leaf sources only.
+  CPMAddPackage(
+    NAME implot
+    GITHUB_REPOSITORY epezent/implot
+    GIT_TAG 4707b245fbcd69075b1a8a74fa8d2435561b3134
+    DOWNLOAD_ONLY YES
+  )
+
   # nativefiledialog-extended: native OS file dialogs
   CPMAddPackage(
     NAME nfd

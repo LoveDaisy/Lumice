@@ -425,6 +425,29 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
   return publish ? std::optional<float>(shown) : std::nullopt;
 }
 
+std::optional<double> DrawDomainDouble(const char* id, const char* label, double value, float width) {
+  ImGui::PushID(id);
+  auto* storage = ImGui::GetStateStorage();
+  const auto seen_id = ImGui::GetID("seen_value");
+  const auto low_id = ImGui::GetID("value_low"), high_id = ImGui::GetID("value_high");
+  std::array<int, 2> bits{};
+  static_assert(sizeof(bits) == sizeof(value));
+  std::memcpy(bits.data(), &value, sizeof(value));
+  if (storage->GetBool(seen_id) && (storage->GetInt(low_id) != bits[0] || storage->GetInt(high_id) != bits[1])) {
+    ReloadInputTextIfActive(ImGui::GetID(label));
+  }
+  double shown = value;
+  ImGui::SetNextItemWidth(UiPx(width));
+  const bool edited = ImGui::InputDouble(label, &shown, 0, 0, "%.17g", ImGuiInputTextFlags_EnterReturnsTrue);
+  const double feedback = edited ? shown : value;
+  std::memcpy(bits.data(), &feedback, sizeof(feedback));
+  storage->SetBool(seen_id, true);
+  storage->SetInt(low_id, bits[0]);
+  storage->SetInt(high_id, bits[1]);
+  ImGui::PopID();
+  return edited && shown != value ? std::optional<double>(shown) : std::nullopt;
+}
+
 std::optional<int> DrawDomainInt(const char* id, const char* label, int value, int minimum, int maximum,
                                  bool* committed) {
   if (minimum > maximum)

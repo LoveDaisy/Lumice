@@ -9,6 +9,7 @@
 #include "gui/components/object_orbit.hpp"
 #include "presenter/derived_query_node.hpp"
 #include "presenter/inspector_presentation.hpp"
+#include "presenter/lamp_distance_profile.hpp"
 #include "presenter/lamp_preview.hpp"
 #include "presenter/sky_raster_layer.hpp"
 #include "util/dual_fisheye_grid.hpp"
@@ -23,6 +24,8 @@ struct InspectorDisplay {
   bool tir_markers = false, optical_bounds = false, corridor_walls = false;
   bool entry_grazing = false, exit_grazing = false;
   bool lamp_preview = false;
+  presenter::LampDistanceMetric distance_metric = presenter::LampDistanceMetric::kContributionPerMeter;
+  presenter::LampDistanceScale distance_scale = presenter::LampDistanceScale::kLinear;
   bool lamp_outline = true, eye_adjacent = false;  // Independent Lamp-only display preferences.
   bool ShowGrazing() const { return entry_grazing || exit_grazing; }
   int active_event = -1, hovered_event = -1;  // Transient indices in the selected curve's spectral snapshot.
@@ -119,6 +122,13 @@ class AnalyzeRuntime {
   const presenter::LampQuerySlice& LampSlice() const { return lamp_slice_; }
   std::shared_ptr<const presenter::SelectedLampCapture> SelectedLampResult() const { return selected_lamp_.Value(); }
   std::shared_ptr<const presenter::LampPreview> LampQueryResult() const { return lamp_query_.Value(); }
+  // A small reference projection survives downstream invalidation during a drag.
+  const presenter::LampDistanceProfile* DistanceProfile() const {
+    const auto source = selected_lamp_.Value();
+    return source && lamp_distance_profile_.available && source->summary.run == lamp_distance_profile_.summary.run ?
+               &lamp_distance_profile_ :
+               nullptr;
+  }
   presenter::SkyRasterLayer PathRaster() const;
   std::string LampPreviewStatus() const;
   void SetBandSumEnabled(bool enabled);
@@ -144,6 +154,7 @@ class AnalyzeRuntime {
 
   // Input latches belong to the host, not to the stateless views or immutable result.
   components::PressCapture crystal_press, profile_press, sphere_press;
+  components::PressCapture distance_brush;
 
  private:
   enum class Work {
@@ -220,6 +231,7 @@ class AnalyzeRuntime {
   presenter::DerivedQueryNode<PathKey, CacheEntry> path_{ presenter::CachePolicy::Lru(8) };
   presenter::FrozenLampScene frozen_lamp_;
   presenter::LampQuerySlice lamp_slice_;
+  presenter::LampDistanceProfile lamp_distance_profile_;
   presenter::DerivedQueryNode<SelectedLampKey, presenter::SelectedLampCapture> selected_lamp_{
     presenter::CachePolicy::PinLatest()
   };

@@ -25,7 +25,12 @@ TEST(InspectorPresentation, CapabilitiesAndEditsFollowSupportedProducers) {
   EXPECT_FALSE(sun.has_distance_profile);
   EXPECT_FALSE(sun.has_spatial_density);
   for (int i = 0; i <= static_cast<int>(InspectorAction::kRetry); ++i) {
-    EXPECT_TRUE(sun.Allows(static_cast<InspectorAction>(i))) << i;
+    const auto action = static_cast<InspectorAction>(i);
+    const bool distance_only = action == InspectorAction::kDistanceBrush || action == InspectorAction::kDistanceReset ||
+                               action == InspectorAction::kDistanceComplement ||
+                               action == InspectorAction::kDistanceMetric ||
+                               action == InspectorAction::kDistanceScale || action == InspectorAction::kLampPreview;
+    EXPECT_EQ(sun.Allows(action), !distance_only) << i;
   }
   input.lamp.emplace();
   const auto lamp = DeriveInspectorCapabilities(input);
@@ -33,7 +38,7 @@ TEST(InspectorPresentation, CapabilitiesAndEditsFollowSupportedProducers) {
   EXPECT_FALSE(lamp.has_analytic_profile);
   EXPECT_FALSE(lamp.has_u_sphere);
   EXPECT_FALSE(lamp.has_crystal_ray);
-  EXPECT_TRUE(lamp.has_text_readouts);
+  EXPECT_FALSE(lamp.has_text_readouts);
   EXPECT_FALSE(lamp.has_sky_raster);
   EXPECT_FALSE(lamp.has_grazing);
   EXPECT_FALSE(lamp.can_select_sky);
@@ -144,16 +149,17 @@ TEST(LampPreviewPresentation, FrozenSpatialIdentityAndSliceAreIndependentValues)
   EXPECT_EQ(whole.distance_edges_m.size(), 5u);
 }
 
-TEST(LampPreviewPresentation, FrozenRowEnablesOnlySkyAndAtlasRequiresACompleteEstimate) {
+TEST(LampPreviewPresentation, FrozenRowEnablesDistanceAndSkyAndAtlasRequiresACompleteEstimate) {
   InspectorInput input;
   input.lamp.emplace();
   EXPECT_FALSE(DeriveInspectorCapabilities(input).has_sky_raster);
   const auto caps = DeriveInspectorCapabilities(input, true);
   EXPECT_TRUE(caps.has_sky_raster);
-  EXPECT_FALSE(caps.HasInspectorPanes());
+  EXPECT_TRUE(caps.HasInspectorPanes());
+  EXPECT_TRUE(caps.has_text_readouts);
   EXPECT_FALSE(caps.can_select_sky);
   EXPECT_FALSE(caps.can_choose_skeleton);
-  EXPECT_FALSE(caps.has_distance_profile);
+  EXPECT_TRUE(caps.has_distance_profile);
   LampPreview preview;
   double values[]{ 0, 1, 2, 3 };
   preview.atlas = { nullptr, values, 4, 2, 2, 3.141592653589793 };

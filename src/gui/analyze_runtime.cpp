@@ -830,6 +830,7 @@ void AnalyzeRuntime::Reset() {
   input_ = {};
   frozen_lamp_ = {};
   lamp_slice_ = {};
+  lamp_distance_profile_ = {};
   display_.lamp_preview = lamp_cancelled_ = false;
   display_.eye_adjacent = false;
   display_.lamp_outline = true;
@@ -838,6 +839,7 @@ void AnalyzeRuntime::Reset() {
   display_.pinned_step = display_.preview_step = -1;
   arc_context_.reset();
   crystal_press = profile_press = sphere_press = {};
+  distance_brush = {};
   status_ = "No path. Open a literal path to inspect it.";
 }
 void AnalyzeRuntime::SaveCache() {
@@ -859,6 +861,7 @@ void AnalyzeRuntime::Activate() {
   display_.pinned_step = display_.preview_step = -1;
   arc_context_.reset();
   crystal_press = profile_press = sphere_press = {};
+  distance_brush = {};
   display_.sphere_yaw = display_.sphere_pitch = 0;
   display_.sphere_zoom = 1;
   if (const auto& found = path_.Value()) {
@@ -906,15 +909,20 @@ void AnalyzeRuntime::Open(presenter::InspectorInput input, std::uint64_t generat
 void AnalyzeRuntime::SetInspectorOpen(bool open) {
   inspector_open_ = inspector_sky_requested_ = open;
   if (!open) {
+    distance_brush = {};
     display_.preview_step = -1;
   }
   WithdrawGrazing();
+  if (!open && !main_sky_open_) {
+    selected_lamp_.Invalidate();
+  }
+  StartLampPreview();
   // Closing defers new sphere/density work unless another visible surface needs it.
   SetBandSumEnabled(band_sum_enabled_);
 }
 void AnalyzeRuntime::SetMainSkyOpen(bool open) {
   main_sky_open_ = open;
-  if (!open) {
+  if (!open && !inspector_open_) {
     selected_lamp_.Invalidate();
   }
   WithdrawGrazing();
@@ -938,7 +946,8 @@ bool AnalyzeRuntime::MainViewBusy() const {
                          (WorkerBusy() && active_->node.WorkerCurrent() && active_->main_view));
 }
 bool AnalyzeRuntime::LampPreviewWanted() const {
-  return opened_ && !cancelled_ && !lamp_cancelled_ && main_sky_open_ && display_.lamp_preview && LampPreviewEligible();
+  return opened_ && !cancelled_ && !lamp_cancelled_ && (main_sky_open_ || inspector_open_) && display_.lamp_preview &&
+         LampPreviewEligible();
 }
 void AnalyzeRuntime::SetLampPreviewEnabled(bool enabled) {
   display_.lamp_preview = enabled;
@@ -985,6 +994,12 @@ void AnalyzeRuntime::PollLampPreview() {
     selected_lamp_.Publish(std::move(failed));
   }
   if (const auto reduction = lamp_query_.Poll(); reduction && reduction->key_current && !reduction->stopped) {
+    if (const auto query = lamp_query_.Value();
+        query && query->error == LUMICE_OK &&
+        (!lamp_distance_profile_.available || lamp_distance_profile_.summary.run != query->summary.run)) {
+      lamp_distance_profile_ = presenter::MakeLampDistanceProfile(query->bins, query->bin_count, query->summary);
+      lamp_distance_profile_.reference_slice = lamp_slice_;
+    }
     ++lamp_raster_revision_;  // A new slice can reuse both C handle and pixel allocation addresses.
     if (reduction->error) {
       auto failed = std::make_shared<presenter::LampPreview>();
@@ -1014,8 +1029,8 @@ std::string AnalyzeRuntime::LampPreviewStatus() const {
   if (!display_.lamp_preview) {
     return "MC Path Preview off (on demand; 32 MiB capture / 16 MiB reduction).";
   }
-  if (!main_sky_open_) {
-    return "MC Path Preview deferred: Analyze sky closed.";
+  if (!main_sky_open_ && !inspector_open_) {
+    return "MC Path Preview deferred: Analyze sky and Inspector closed.";
   }
   const auto& source = selected_lamp_.Value();
   if (!source) {
@@ -1360,9 +1375,31 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
   };
   if (edit.kind == Kind::kInfo || edit.kind == Kind::kSplit || edit.kind == Kind::kProfile) {
     crystal_press = profile_press = sphere_press = {};
+    distance_brush = {};
     crystal_press.suppressed = profile_press.suppressed = sphere_press.suppressed = true;
   }
   switch (edit.kind) {
+    case Kind::kDistanceBrush:
+      SetLampQuerySlice(presenter::BrushLampDistance(lamp_slice_, edit.vector[0], edit.vector[1]));
+      break;
+    case Kind::kDistanceReset:
+      SetLampQuerySlice(presenter::ResetLampDistanceBrush(lamp_slice_));
+      break;
+    case Kind::kDistanceComplement:
+      SetLampQuerySlice(presenter::ComplementLampDistance(lamp_slice_, edit.enabled));
+      break;
+    case Kind::kDistanceMetric:
+      if (edit.index >= 0 && edit.index <= static_cast<int>(presenter::LampDistanceMetric::kEnergy)) {
+        display_.distance_metric = static_cast<presenter::LampDistanceMetric>(edit.index);
+      }
+      break;
+    case Kind::kDistanceScale:
+      display_.distance_scale =
+          edit.enabled ? presenter::LampDistanceScale::kLog : presenter::LampDistanceScale::kLinear;
+      break;
+    case Kind::kLampPreview:
+      SetLampPreviewEnabled(edit.enabled);
+      break;
     case Kind::kOpticalBounds:
       display_.optical_bounds = edit.enabled;
       break;

@@ -1,4 +1,5 @@
 #include "gui/semantic_colors.hpp"
+#include "gui/views/inspector_distance_profile.hpp"
 #include "gui/views/inspector_drawing.hpp"
 
 namespace lumice::gui::views {
@@ -132,7 +133,11 @@ void Layout(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits
     ratios[0] = left / usable;
     Pane("readouts", Plus(origin, ImVec2(left + divider, 0)), ImVec2(usable - left, height), [&] {
       ImGui::TextUnformatted("Text Information");
-      DrawInspectorReadouts(frame, edits);
+      if (capabilities.has_distance_profile) {
+        DrawInspectorDistanceReadouts(runtime);
+      } else {
+        DrawInspectorReadouts(frame, edits);
+      }
     });
   } else if (capabilities.has_text_readouts) {
     left = std::max(1.0f, width - UiPx(20));
@@ -142,6 +147,10 @@ void Layout(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits
     ImGui::SetCursorScreenPos(Plus(strip, ImVec2(0, std::max(0.0f, (height - ImGui::GetFrameHeight()) / 2))));
     DrawInfoToggle(frame, edits, "info_restore");
     comp::ItemTooltip("Show Text Information");
+  }
+  if (capabilities.has_distance_profile) {
+    Pane("distance_profile", origin, ImVec2(left, height),
+         [&] { DrawInspectorDistanceProfile(runtime, runtime.distance_brush, edits); });
   }
   float top = profile ? height : 0;
   if (profile && bottom_panes) {
@@ -200,8 +209,14 @@ void DrawPathInspector(AnalyzeRuntime& runtime, const InspectorSkyDraw& sky) {
   runtime.Poll();
   InspectorEdits edits;
   InspectorStepInteraction steps;
-  const InspectorFrame frame{ runtime.Model(), runtime.Input(), runtime.Snapshot(), runtime.Display(), runtime.Status(),
-                              runtime.Busy(),  &steps };
+  const InspectorFrame frame{ runtime.Model(),
+                              runtime.Input(),
+                              runtime.Snapshot(),
+                              runtime.Display(),
+                              runtime.Status(),
+                              runtime.Busy(),
+                              &steps,
+                              runtime.Capabilities().has_distance_profile };
   Header(frame, edits);
   Layout(frame, runtime, edits, sky);
   steps.Finish();
