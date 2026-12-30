@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798600581171,
+  "lastUpdate": 1798600583662,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14197,6 +14197,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 5395799.2,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "99182b5a18188b90beb06c3e58766329a7252785",
+          "message": "Merge pull request #944 from LoveDaisy/goal/add-fast-pytest-mechanical-guard-for-doc-json-bl\n\nAdd fast pytest mechanical guard for doc JSON blocks and constants",
+          "timestamp": "2026-12-30T11:12:08+08:00",
+          "tree_id": "fd6cd05a2e051d934111725a1e61424b433262ee",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/99182b5a18188b90beb06c3e58766329a7252785"
+        },
+        "date": 1798600583006,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 7436041.5,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
