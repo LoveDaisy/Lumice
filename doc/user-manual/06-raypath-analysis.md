@@ -4,7 +4,8 @@
 
 Analyze separates two questions: **which paths contribute light to this scene or sky
 region**, and **what one literal path does at a chosen pose or sky direction**.
-MC discovery answers the first; the Analyze v2 Inspector answers the second for Sun scenes.
+MC discovery answers the first; analytic Inspector panes answer the second for Sun scenes.
+Lamp distance contributions use sampled aggregate readouts in the same Inspector window.
 
 ## Lamp discovery
 
@@ -15,8 +16,22 @@ click or search action. Selecting a single-crystal Lamp row displays **Lamp Outl
 on the sky canvas (default on) for supported 1-DOF/2-DOF paths such as Plate, Column,
 Parry, Lowitz and fixed-tilt spin. Hover a segment for its observer-distance endpoint values in **meters**.
 This read-only overlay leaves orbit, zoom and Point ROI marker/Alt-click gestures intact;
-ordinary clicks do not select analytic nodes or query Fibers. Double-click does not open
-Path Inspector: Fiber, Profile, Blur, u-Sphere and Path Density are Sun-only.
+ordinary clicks do not select analytic nodes or query Fibers. Double-click or **Inspect Path**
+opens the unified Inspector for a frozen single-crystal row. Analytic Profile, Fiber, Blur
+and u-Sphere remain Sun-only.
+
+**MC Path Preview and Distance Profile:** enable **MC Path Preview** in Layers or
+the Inspector to sample the frozen path on CPU (32 MiB capture / 16 MiB reduction).
+The main sky shows sampled contribution in Y/sr. In the Inspector, right-drag the
+distance plot or drag its edges to brush observer distance `b` in meters, using
+`[lower, upper)`. Numeric bounds include the tails; **Complement** selects outside
+the interval within the frozen ROI; **Reset Brush** restores all distances.
+Brushing reuses the capture and updates the sky and Text Information without retracing.
+Choose contribution/m, raw Y/m, bin fraction or energy, and linear/log distance.
+Tails show mass separately, with no assigned density width. The reference distribution
+stays visible while the current selection updates. SE and replication counts describe
+finite CPU sampling, not convergence, a confidence bound or a full Render decomposition;
+cone captures cannot assert whole-sky density. Preview is on demand and can be disabled.
 
 **Lamp Outline approximation:** an ideal omnidirectional point source, ignoring finite
 lamp radius, orientation broadening and the beam cone (explicitly flagged when enabled).
@@ -115,7 +130,7 @@ another explicit Analyze capture; the old table remains readable with a refresh 
 
 ## Inspect one literal path
 
-Select a row to preview its path, read the compact path/decomposition summary and
+For Sun, select a row to preview its path, read the compact path/decomposition summary and
 press **Inspect Path** (or double-click the row). Opening the single Inspector window
 reuses the selected path's runtime rather than restarting an identical query.
 Its contribution curve sits above side-by-side sky and crystal panes, with a

@@ -21,8 +21,9 @@ single-crystal row activates **Lamp Outline** (default on); hovering its read-on
 segments reports observer-distance endpoint values in meters. **Eye-adjacent Arcs**
 is separate and default off, enabled only when the frozen layer contains z = 0,
 including its boundary. Both leave camera/ROI gestures intact and supply no arc-node
-or Fiber picks. Lamp double-click cannot open Inspector; Fiber, Profile, Blur,
-u-Sphere remain Sun-only even after switching the live editor to Sun.
+or Fiber picks. A frozen single-crystal Lamp row opens the unified Path Inspector
+via double-click or Inspect Path. Its Distance Profile and Text Information panes
+are capability-driven; analytic Profile, Fiber, Blur and u-Sphere remain Sun-only.
 **MC Path Preview** in Layers defaults off. A frozen single-crystal Lamp row can
 request an independent single-layer CPU sample (32 MiB capture, 16 MiB reduction);
 this is not a full Render decomposition. Its Y/sr equal-solid-angle sky atlas
@@ -31,7 +32,17 @@ Status reports pending, cancellation, memory limits, unsupported scenes and
 coverage; a cone capture cannot assert whole-sky density. Cancel/Retry is explicit.
 Row/scene changes, disabling the preview or leaving Analyze cancel pending work
 and fence stale completions. Distance slice changes reduce the retained capture
-without tracing again; no distance-profile pane is exposed yet.
+without tracing again. In the unified Inspector, enable MC Path Preview, then right-drag
+the Distance Profile or drag its interval edges to select `[lower_m, upper_m)`;
+metric inputs also reach the tails. Complement selects the other side within the
+frozen ROI; Reset Brush restores `[0, infinity)` and clears Complement. Only the
+LampQuery key changes: SelectedLamp stays pinned. The main sky atlas and current
+Text Information update after each reduction; a small reference profile remains
+visible during dragging. Metric and linear/log distance controls affect display
+only. Interior densities use actual meter widths; both tails retain explicit mass
+and fraction readouts without invented widths. SE cues use independent replications,
+report missing precision honestly, and do not certify convergence or physical zero.
+Closing both sky and Inspector, or disabling preview, releases the capture.
 The legend identifies approximation and search status. See
 [Lamp discovery](../user-manual/06-raypath-analysis.md#lamp-discovery) for scientific
 coverage and [Lamp outline geometry](../raypath/lamp-outline.md) for the engine model.

@@ -2894,9 +2894,22 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       auto& runtime = gui::WorkspaceInspector();
       IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(!runtime.Display().lamp_preview && !runtime.SelectedLampResult());
-      ToggleCanvasLayer(ctx, "path");
+      ctx->ItemClick(kInspect);
+      ctx->SetRef("//Path Inspector");
+      ctx->Yield(3);
+      IM_CHECK(state.analysis.inspector_open && runtime.Capabilities().has_distance_profile);
+      ctx->ItemClick("**/MC Path Preview");
       IM_CHECK(runtime.Display().lamp_preview);
       IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      const auto capture = runtime.SelectedLampResult();
+      const auto plot = ctx->ItemInfo("**/distance_brush").RectFull;
+      ctx->MouseMoveToPos({ plot.Min.x + plot.GetWidth() * 0.2f, plot.GetCenter().y });
+      ctx->MouseDown(ImGuiMouseButton_Right);
+      ctx->MouseMoveToPos({ plot.Min.x + plot.GetWidth() * 0.7f, plot.GetCenter().y });
+      ctx->MouseUp(ImGuiMouseButton_Right);
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(runtime.LampSlice().lower_m > 1 && runtime.LampSlice().upper_m < 18);
+      IM_CHECK(runtime.SelectedLampResult() == capture);
       const auto query = runtime.LampQueryResult();
       IM_CHECK(query && query->Layer().Valid());
       IM_CHECK(gui::AnalyzeMainCanvasLayers().show_path_density && runtime.Display().lamp_outline);
@@ -2954,6 +2967,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       g_frame_observer = {};
       ctx->LogInfo("Lamp upload: %s", upload_diagnostic.c_str());
       IM_CHECK(uploaded);
+      state.analysis.inspector_open = false;
+      ctx->Yield(2);
+      ctx->SetRef(kList);
       ToggleCanvasLayer(ctx, "path");
       ctx->Yield(2);
       IM_CHECK(!runtime.Display().lamp_preview && !gui::AnalyzeMainCanvasLayers().show_path_density);
@@ -2981,7 +2997,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Snapshot().lamp && !runtime.Snapshot().lamp->lines.empty());
       IM_CHECK(runtime.Display().lamp_outline && !runtime.Display().eye_adjacent);
-      IM_CHECK(!Enabled(ctx, kInspect));
+      IM_CHECK(Enabled(ctx, kInspect));
       IM_CHECK(DrawnAscii(*ActiveWindow("##AnalyzePanorama")->DrawList).find("Idealomnidirectionalpointsource") !=
                std::string::npos);
       IM_CHECK(DrawnAscii(*ActiveWindow("##AnalyzePanorama")->DrawList).find("Beamconeignored") != std::string::npos);
@@ -3279,8 +3295,10 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::AnalysisSelectionSummary(state).find("Wedge") != std::string::npos);
       ctx->ItemDoubleClick(RowRef(row.display).c_str());
       ctx->Yield(2);
-      IM_CHECK(!state.analysis.inspector_open);
-      IM_CHECK(!gui::OpenAnalysisInspector(state));
+      IM_CHECK(state.analysis.inspector_open);
+      IM_CHECK(gui::WorkspaceInspector().Capabilities().has_distance_profile);
+      state.analysis.inspector_open = false;
+      ctx->Yield(2);
       IM_CHECK(RenderedText(ctx).find("direct integration is bypassed") != std::string::npos);
       IM_CHECK(CaptureWorkspace(ctx, "lamp_whole_selected.png"));
       std::ofstream(GuiTestTempPath("lamp_whole.csv")) << list.Csv("interaction-evidence");
@@ -3355,7 +3373,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(list.Payload() == result);
       IM_CHECK(frozen->document.lamp.radius != state.lamp.radius);
       IM_CHECK(StaleWarningVisible(ctx));
-      state.analysis.inspector_open = true;  // cached-window admission must reject Lamp too.
+      state.analysis.inspector_open = true;  // A withdrawn selection cannot admit a cached Inspector.
       ctx->Yield(2);
       IM_CHECK(!state.analysis.inspector_open);
       IM_CHECK(!ActiveWindow("Path Inspector"));

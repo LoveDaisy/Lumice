@@ -27,6 +27,7 @@ TEST(InspectorRuntimeChain, LampPreviewIsOnDemandAndDistanceSlicesReuseOnlyTheLa
   ASSERT_TRUE(runtime.Snapshot().lamp);
   const auto outline = runtime.Snapshot().lamp;
   EXPECT_TRUE(runtime.Capabilities().has_sky_raster);
+  EXPECT_TRUE(runtime.Capabilities().has_distance_profile);
   EXPECT_FALSE(runtime.Display().lamp_preview);
   EXPECT_FALSE(runtime.SelectedLampResult());
   EXPECT_FALSE(runtime.LampQueryResult());
@@ -54,7 +55,10 @@ TEST(InspectorRuntimeChain, LampPreviewIsOnDemandAndDistanceSlicesReuseOnlyTheLa
   slice.lower_m = 4;
   slice.upper_m = 10;
   slice.distance_edges_m = { 4, 10 };
-  runtime.SetLampQuerySlice(slice);
+  auto brush = fixture::InspectorCommand(Kind::kDistanceBrush);
+  brush.vector = { slice.lower_m, slice.upper_m, 0 };
+  runtime.Apply(brush);
+  EXPECT_EQ(runtime.LampSlice().distance_edges_m, vm::LampQuerySlice{}.distance_edges_m);
   EXPECT_FALSE(runtime.SelectedLampBusy());
   EXPECT_TRUE(runtime.LampQueryBusy());
   EXPECT_FALSE(runtime.PathRaster().Valid());
@@ -65,16 +69,40 @@ TEST(InspectorRuntimeChain, LampPreviewIsOnDemandAndDistanceSlicesReuseOnlyTheLa
   ASSERT_TRUE(selected);
   EXPECT_NE(selected, whole);
   EXPECT_EQ(selected->summary.run, whole->summary.run);
-  EXPECT_EQ(selected->bin_count, 3u);
+  EXPECT_EQ(selected->bin_count, 6u);
+  ASSERT_TRUE(runtime.DistanceProfile());
+  EXPECT_EQ(runtime.DistanceProfile()->summary.run, whole->summary.run);
+  EXPECT_DOUBLE_EQ(runtime.DistanceProfile()->summary.selected.y, whole->summary.selected.y);
+  EXPECT_EQ(runtime.PathRaster().pixels, selected->atlas.sky_per_sr);
+  const auto oracle = vm::ReduceSelectedLamp(*capture, frozen.roi, runtime.LampSlice(), nullptr);
+  ASSERT_EQ(oracle.error, LUMICE_OK);
+  ASSERT_EQ(oracle.atlas.count, selected->atlas.count);
+  for (std::size_t pixel = 0; pixel < oracle.atlas.count; ++pixel) {
+    EXPECT_DOUBLE_EQ(runtime.PathRaster().pixels[pixel], oracle.atlas.sky_per_sr[pixel]);
+  }
   EXPECT_LE(selected->summary.selected.y, whole->summary.selected.y);
-  slice.complement = true;
-  runtime.SetLampQuerySlice(slice);
+  runtime.Apply({ Kind::kDistanceMetric, 2 });
+  runtime.Apply({ Kind::kDistanceScale, 0, 0, true });
+  EXPECT_FALSE(runtime.Busy());
+  EXPECT_EQ(runtime.LampQueryResult(), selected);
+  runtime.Apply({ Kind::kDistanceComplement, 0, 0, true });
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   ASSERT_TRUE(runtime.LampQueryResult());
   EXPECT_NEAR(selected->summary.selected.y + runtime.LampQueryResult()->summary.selected.y, whole->summary.roi.y,
               1e-10 * whole->summary.roi.y);
   EXPECT_EQ(runtime.SelectedLampResult(), capture);
   EXPECT_EQ(runtime.Snapshot().lamp, outline);
+  runtime.Apply({ Kind::kDistanceReset });
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.SelectedLampResult(), capture);
+  EXPECT_DOUBLE_EQ(runtime.LampQueryResult()->summary.selected.y, whole->summary.roi.y);
+  EXPECT_FALSE(runtime.LampSlice().complement);
+  runtime.SetInspectorOpen(true);
+  runtime.SetMainSkyOpen(false);
+  runtime.Apply(brush);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_TRUE(runtime.PathRaster().Valid());
+  EXPECT_EQ(runtime.SelectedLampResult(), capture);
   // A nominal analytic edit cannot alter the frozen physical capture identity.
   EXPECT_EQ(runtime.Input().ensemble.zenith.center, input.ensemble.zenith.center);
   runtime.SetLampPreviewEnabled(false);

@@ -3,6 +3,65 @@
 namespace lumice::test::analyze {
 void RegisterInspectorTests(ImGuiTestEngine* engine) {
   {
+    auto* test = IM_REGISTER_TEST(engine, "lamp_distance", "unified_inspector_mouse_brush_complement_and_reset");
+    test->GuiFunc = DrawInspectorProbe;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      g_inspector = {};
+      g_inspector.runtime = std::make_unique<gui::AnalyzeRuntime>();
+      struct Cleanup {
+        ~Cleanup() { g_inspector = {}; }
+      } cleanup;
+      auto input = fixture::InspectorPrism();
+      input.lamp.emplace();
+      input.lamp->distance = 20;
+      auto& runtime = *g_inspector.runtime;
+      runtime.Open(input, 1, fixture::InspectorLampScene());
+      ctx->Yield(2);
+      IM_CHECK(WaitInspector(ctx));
+      ctx->SetRef("//Inspector test");
+      ctx->ItemClick("**/MC Path Preview");
+      IM_CHECK(WaitInspector(ctx));
+      const auto capture = runtime.SelectedLampResult();
+      IM_CHECK(capture && runtime.DistanceProfile());
+      const auto revision = runtime.PathRaster().revision;
+      const auto plot = ctx->ItemInfo("**/distance_brush").RectFull;
+      ctx->MouseMoveToPos({ plot.Min.x + plot.GetWidth() * 0.25f, plot.GetCenter().y });
+      ctx->MouseDown(ImGuiMouseButton_Right);
+      ctx->MouseMoveToPos({ plot.Min.x + plot.GetWidth() * 0.65f, plot.GetCenter().y });
+      ctx->Yield(2);
+      IM_CHECK(runtime.LampSlice().lower_m > 1 && runtime.LampSlice().upper_m < 18);
+      IM_CHECK(runtime.LampSlice().upper_m > runtime.LampSlice().lower_m);
+      ctx->MouseUp(ImGuiMouseButton_Right);
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(runtime.SelectedLampResult() == capture);
+      IM_CHECK(runtime.PathRaster().revision != revision);
+      const double old_lower = runtime.LampSlice().lower_m;
+      const float lower_x = plot.Min.x + plot.GetWidth() * static_cast<float>((old_lower - 1) / 17);
+      ctx->MouseMoveToPos({ lower_x, plot.GetCenter().y });
+      ctx->MouseDown(ImGuiMouseButton_Left);
+      ctx->MouseMoveToPos({ lower_x + plot.GetWidth() * 0.08f, plot.GetCenter().y });
+      ctx->MouseUp(ImGuiMouseButton_Left);
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(runtime.LampSlice().lower_m > old_lower);
+      ctx->ItemClick("**/Complement");
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(runtime.LampSlice().complement);
+      IM_CHECK(runtime.SelectedLampResult() == capture);
+      ctx->ItemClick("**/Reset Brush");
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(!runtime.LampSlice().complement);
+      IM_CHECK_EQ(runtime.LampSlice().lower_m, 0);
+      IM_CHECK(std::isinf(runtime.LampSlice().upper_m));
+      ctx->ItemInputValue("**/distance_lower/Lower (m)", "0.123456789012345");
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK_EQ(runtime.LampSlice().lower_m, 0.123456789012345);
+      IM_CHECK(runtime.SelectedLampResult() == capture);
+      IM_CHECK(CaptureInspector(ctx, "lamp_distance_brush.png"));
+    };
+  }
+
+  {
     auto* test =
         IM_REGISTER_TEST(engine, "sun_grazing", "coincident_readonly_ink_preserves_arc_and_point_pick_commands");
     test->GuiFunc = DrawGrazingCrossingProbe;

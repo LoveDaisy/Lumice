@@ -35,6 +35,7 @@ __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
 #include "gui/theme.hpp"
 #include "gui/ui_scale.hpp"
 #include "gui/user_defaults.hpp"
+#include "gui/views/inspector_distance_profile.hpp"
 #include "gui/window_sizing.hpp"
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -259,6 +260,7 @@ int main(int argc, char** argv) {
   // imgui setup
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
+  lumice::gui::views::CreateInspectorPlotContext();
   ImGuiIO& io = ImGui::GetIO();
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
   // Multi-viewport: lets Immediate-mode Edit Entry be dragged outside main window.
@@ -549,6 +551,7 @@ int main(int argc, char** argv) {
   gui::RestoreViewportOwnership();
   ImGui_ImplOpenGL3_Shutdown();
   ImGui_ImplGlfw_Shutdown();
+  lumice::gui::views::DestroyInspectorPlotContext();
   ImGui::DestroyContext();
 
   glfwDestroyWindow(window);
