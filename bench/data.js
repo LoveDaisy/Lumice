@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798609555786,
+  "lastUpdate": 1798609558563,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14287,6 +14287,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 7430276.9,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4129b3e5f03c4e1a7846e25b317ae1675034ed70",
+          "message": "Merge pull request #947 from LoveDaisy/goal/expose-scene-backed-spatial-lamp-query-c-api-in\n\nExpose scene-backed spatial Lamp query C API in lumice_query.h",
+          "timestamp": "2026-12-30T13:41:46+08:00",
+          "tree_id": "008755b1ff32037a5dc29d5a235b76c131b131a9",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/4129b3e5f03c4e1a7846e25b317ae1675034ed70"
+        },
+        "date": 1798609557696,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 8146133.3,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
