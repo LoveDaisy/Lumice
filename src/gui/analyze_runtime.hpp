@@ -1,14 +1,13 @@
 #pragma once
 
 #include <cstdint>
-#include <future>
-#include <list>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
 
 #include "gui/components/object_orbit.hpp"
+#include "presenter/derived_query_node.hpp"
 #include "presenter/inspector_data.hpp"
 #include "util/dual_fisheye_grid.hpp"
 
@@ -127,13 +126,13 @@ struct InspectorEdit {
   std::array<double, 3> vector{};
 };
 
-// The owner pumps once before drawing, then applies this frame's edits. One worker owns
-// all query-local paths/densities. Replacement/cancel stops it; cursor adoption is
-// revision-fenced, independent raster/terrain adoption is path/skeleton-epoch-fenced.
-// Destruction cancels AND joins, enclosing every borrowed input and stop handle.
+// The owner pumps before drawing and applies edits afterward. Every query uses
+// the same cancellable node lifecycle; the host serializes execution and merges
+// independent payloads without rewinding the live cursor. Reset joins all nodes
+// before releasing the model, snapshots, or borrowed query state.
 class AnalyzeRuntime {
  public:
-  AnalyzeRuntime() = default;
+  AnalyzeRuntime();
   ~AnalyzeRuntime();
   AnalyzeRuntime(const AnalyzeRuntime&) = delete;
   AnalyzeRuntime& operator=(const AnalyzeRuntime&) = delete;
@@ -148,7 +147,7 @@ class AnalyzeRuntime {
   void Poll();
   void Apply(const InspectorEdit& edit);
   void Cancel();
-  bool Busy() const { return pending_ || worker_.valid(); }
+  bool Busy() const { return pending_ || WorkerBusy(); }
   bool Cancelled() const { return cancelled_; }
   const presenter::AnalyzeViewModel& Model() const { return model_; }
   const presenter::InspectorInput& Input() const { return input_; }
@@ -172,13 +171,19 @@ class AnalyzeRuntime {
     kTerrain,
     kBandSum,
     kSphere,
-    kRandomRadial
+    kRandomRadial,
+    kCount
   };
   struct Completion;
-  struct CacheEntry {
+  struct QueryContext;
+  struct Query;
+  struct PathKey {
     presenter::InspectorInput input;
     std::uint64_t generation;
     presenter::SkeletonChoice skeleton;
+    bool operator==(const PathKey& other) const;
+  };
+  struct CacheEntry {
     presenter::AnalyzeViewModel model;
     std::shared_ptr<InspectorSnapshot> snapshot;
     bool band_complete, terrain_complete;
@@ -189,7 +194,10 @@ class AnalyzeRuntime {
     return !input_.lamp && (band_sum_enabled_ || (inspector_sky_requested_ && display_.sky_map));
   }
   bool SpectralEnabled() const { return display_.rgb_transmission || display_.tir_markers; }
-  bool IndependentWork() const;
+  bool WorkerBusy() const;
+  Query& QueryFor(Work work);
+  const Query& QueryFor(Work work) const;
+  void RefreshPath();
   bool GrazingWanted() const;
   bool LampWanted() const;
   void WithdrawGrazing();
@@ -199,22 +207,18 @@ class AnalyzeRuntime {
   void Request(Work work);
   void Start();
   bool NeedsEnrichment() const;
-  static Completion Compute(presenter::InspectorInput input, presenter::AnalyzeViewModel model,
-                            std::shared_ptr<const InspectorSnapshot> previous, Work work,
-                            std::shared_ptr<presenter::QueryTicket> ticket, bool focus_fiber, bool enrich_collapsed,
-                            bool spectral);
   presenter::InspectorInput input_;
   presenter::AnalyzeViewModel model_;
   InspectorDisplay display_;
   std::optional<presenter::NodeSelection> arc_context_;  // Return address within this path/skeleton epoch.
   std::shared_ptr<InspectorSnapshot> snapshot_ = std::make_shared<InspectorSnapshot>();
-  std::future<std::shared_ptr<Completion>> worker_;
-  std::shared_ptr<presenter::QueryTicket> ticket_;
+  // Cache the assembled analytic session once, with the original eight-entry LRU.
+  // Individual work nodes transfer their payload to the session and retain none.
+  presenter::DerivedQueryNode<PathKey, CacheEntry> path_{ presenter::CachePolicy::Lru(8) };
+  std::array<std::unique_ptr<Query>, static_cast<std::size_t>(Work::kCount)> queries_;
+  Query* active_ = nullptr;
   std::optional<Work> pending_;
-  std::list<CacheEntry> cache_;  // most recently used first; includes the active ready entry
-  Work active_work_ = Work::kTrace;
-  std::vector<int> worker_faces_;
-  std::uint64_t revision_ = 0, generation_ = 0, epoch_ = 0, worker_epoch_ = 0;
+  std::uint64_t revision_ = 0, generation_ = 0;
   bool opened_ = false, cancelled_ = false, ready_ = false;
   bool main_sky_open_ = false;
   bool inspector_open_ = true;  // Standalone runtimes prefetch sphere data; workspace supplies its window state.
