@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798601992295,
+  "lastUpdate": 1798601995056,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "db8324605f2036a6a822310efea56a67826eec5a",
-          "message": "Merge pull request #839 from LoveDaisy/goal/reduce-filtered-lamp-noise-on-cpu\n\nGuide directed CPU lamp sampling by continuous wavelength and entry height",
-          "timestamp": "2026-12-21T13:55:34+08:00",
-          "tree_id": "f11c30fb9644a1733944c62a9bbca5af10652fb1",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/db8324605f2036a6a822310efea56a67826eec5a"
-        },
-        "date": 1797832737486,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 83.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.9,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "dbaecfca7970c15154b7bb99632524a03b62dd7e",
           "message": "Merge pull request #841 from LoveDaisy/goal/fix-the-windows-cuda-routing-negative-control\n\nFix the Windows CUDA projection routing negative control",
           "timestamp": "2026-12-21T17:50:03+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.7,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "21911e40ddbca2947c1391308f12ca22520105fc",
+          "message": "Merge pull request #945 from LoveDaisy/goal/sync-post-943-cli-doc-notes-and-guard-faq-json-b\n\nSync post-#943 CLI doc notes and guard FAQ JSON blocks",
+          "timestamp": "2026-12-30T11:36:02+08:00",
+          "tree_id": "bea80ebde509f171bb15fac97484547e9f0fc497",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/21911e40ddbca2947c1391308f12ca22520105fc"
+        },
+        "date": 1798601994274,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 84.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.4,
             "unit": "%"
           }
         ]
