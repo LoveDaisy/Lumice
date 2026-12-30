@@ -59,7 +59,7 @@ Windows 发布包的加载器另支持 `--isa=baseline` 和 `--isa=x86-64-v3`，
 
 CLI 有三个子命令：`render`、`benchmark` 与 `analyze`。`render` 是默认值：`Lumice -f config.json` 与 `Lumice render -f config.json` 是同一条命令，所以上面所有示例跑的都是 render。每个子命令只接受自己的选项；`Lumice <子命令> -h` 打印该子命令的帮助页。
 
-下方选项依据 `Lumice -h` 整理，界面名称与说明按本手册更新。当前构建的原始帮助以 `./build/cmake_install/static/Lumice <子命令> -h` 为准：
+下方代码块逐字保留 CLI 帮助。当前构建的帮助可用 `./build/cmake_install/static/Lumice <子命令> -h` 查看：
 
 ```text
 Usage: ./build/cmake_install/static/Lumice [render] -f <config_file> [options]
@@ -83,13 +83,13 @@ Options for render (the default subcommand):
   -o <dir>           Output directory (created if missing; default: current directory)
   --format <fmt>     Output format: jpg, png, or npy (default: jpg). npy writes each
                      renderer's unexposed linear XYZ accumulator as float32 (H, W, 3)
-                     plus an img_XX.json sidecar with exposure scalars; a raypath-color
-                     composite, when configured, is still written as jpg.
+                     plus a sidecar img_XX.json of the exposure scalars; any raypath
+                     colour composite still goes out as jpg. See doc/configuration.md.
   --quality <1-100>  JPEG quality (default: 95, ignored for PNG and npy)
   --raw-normalization <raw|normalized>
-                     With --format npy only: write the accumulator as-is (raw), or
-                     multiplied by the absolute-mode exposure scale at intensity_factor 1
-                     (normalized). Overrides raw_export.normalization in the config.
+                     With --format npy only: write the accumulator as is (raw), or
+                     times the absolute-mode exposure scale at intensity_factor 1
+                     (normalized). Overrides the config's raw_export.normalization.
                      Default: raw.
   --seed <N>         Fix the simulation's random seed (a positive integer) so two runs
                      of the same config are the same run; this also sizes the pool to
@@ -159,7 +159,7 @@ Usage: ./build/cmake_install/static/Lumice analyze -f <config_file> [options]
 
 Trace the scene and list the raypath chains that delivered energy into a region
 of the sky, most energetic first, as CSV — the same file the GUI's Analyze
-workspace exports. The config is the scene; the question asked of it is
+workspace / AnalysisList exports. The config is the scene; the question is
 given by the options below and never read from the config. The analysis always
 traces on the CPU (the chain record exists on that route only).
 
@@ -182,8 +182,8 @@ Options:
   --center <alt>,<az>
                      cone only (required): the cone's centre as the altitude and
                      azimuth, in degrees, of the sky point — azimuth measured as the
-                     sun's is, so the sun sits at
-                     --center <sun_altitude>,<sun_azimuth>.
+                     sun's is: --center <sun_altitude>,<light_source.azimuth>.
+                     light_source.azimuth defaults to 0 when omitted.
   --radius <deg>     cone only (required): the cone's angular radius in degrees.
   --symmetry <spec>  Merge chains that are the same path up to crystal symmetry when
                      listing: any combination of P, B, D (case-insensitive) or
@@ -203,14 +203,12 @@ Options:
                      roughly as much again once for the listing — so 32768 on 10
                      workers is ~140 MB and the maximum is several GB; --workers
                      above the automatic count multiplies the first term.
-  --seed <N>         Fix the simulation's random seed (a positive integer) so two
-                     runs of the same config are the same run; this also sizes the pool
-                     to one worker (a seeded run is single-threaded by contract).
+  --seed <N>         Fix the simulation's random seed (a positive integer) so two runs
+                     of the same config are the same run; this also sizes the pool to
+                     one worker (a seeded run is single-threaded by contract).
                      Default: random.
   --csv <path>       Write the CSV to this file instead of stdout.
-  --backend <name>   Accepted for shared command-line compatibility; analyze
-                     always forces the CPU route, regardless of this option or
-                     LUMICE_TRACE_BACKEND.
+  --backend <name>   Accepted for compatibility; analyze always traces on CPU.
   --workers <N>      Number of CPU simulation worker threads (default: automatic —
                      one per physical core on Linux/macOS, one per logical core on
                      Windows, each capped at a measured per-platform ceiling; an
