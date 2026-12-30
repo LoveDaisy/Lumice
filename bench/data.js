@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798595631659,
+  "lastUpdate": 1798595634202,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14107,6 +14107,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 10423987.7,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b1a98e4cbd0a33945de74a1d6bde3a101326254a",
+          "message": "Merge pull request #941 from LoveDaisy/goal/fix-factual-errors-across-landing-pages-and-user\n\nFix factual errors across landing pages and user manual (EN/ZH)",
+          "timestamp": "2026-12-30T09:50:09+08:00",
+          "tree_id": "24fdbbda78d0e8f23aa996c6670405fac22d0cc1",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/b1a98e4cbd0a33945de74a1d6bde3a101326254a"
+        },
+        "date": 1798595633567,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 8511748.9,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
