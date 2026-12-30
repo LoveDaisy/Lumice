@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798596440294,
+  "lastUpdate": 1798596442573,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "5d085e09fa8d9812bca9eb33c26e5ce84f0e07c8",
-          "message": "Merge pull request #836 from LoveDaisy/goal/reduce-filtered-lamp-noise-on-metal\n\nReduce filtered lamp noise on Metal",
-          "timestamp": "2026-12-21T11:34:31+08:00",
-          "tree_id": "ca481b8b81ac391f54547431afd3044c65939d17",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/5d085e09fa8d9812bca9eb33c26e5ce84f0e07c8"
-        },
-        "date": 1797824251238,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 103.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.6,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.8,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "3e8f03561e06ebb0d39c1539448e5407c28bcb10",
           "message": "Merge pull request #837 from LoveDaisy/goal/reduce-filtered-lamp-noise-on-cuda\n\nReduce CUDA noise for directed lamp paths with joint wavelength and height sampling",
           "timestamp": "2026-12-21T12:18:34+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.9,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0373f466f18b9f11bc64e83f40ed35c92b41da8b",
+          "message": "Merge pull request #942 from LoveDaisy/goal/consolidate-presenter-test-boundary-analyze-help\n\nConsolidate presenter test boundary, Analyze helpers, and quick scope",
+          "timestamp": "2026-12-30T10:04:26+08:00",
+          "tree_id": "f58f8630ed6366e249b5ea6b602a4e43b5638fa3",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/0373f466f18b9f11bc64e83f40ed35c92b41da8b"
+        },
+        "date": 1798596442233,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 89.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95.3,
             "unit": "%"
           }
         ]
