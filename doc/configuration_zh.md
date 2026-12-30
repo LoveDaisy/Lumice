@@ -1231,7 +1231,7 @@ GPU 路仍可能拒绝一份 config 而整批改走 CPU 路（不做逐渲染器
   `height` / `prism_h` / `upper_h` / `lower_h` / `face_distance[]` 中的任一项——都要求 `type`。
   分布槽也可以写成一个裸数字表示固定值（如 `"zenith": 30`），此时不需要 `type`。
 
-有限运行请使用正整数 `ray_num`，持续运行请写 `"infinite"`。当前 CLI 数值分支按无符号计数读取，并不校验正整数：`0` 可能导致运行无法完成，`-1` 可转为无限哨兵值。不要依赖这些数值输入作为有效性检查或无限运行写法。
+有限运行的 `ray_num` 必须是正整数（`> 0`），持续运行请写 `"infinite"`。CLI 会以 `LUMICE_ERR_INVALID_VALUE` 拒绝 `0`、负数（包括 `-1`）和 JSON 浮点数（包括 `1.0`），并报告字段路径 `scene.ray_num`。
 
 ### 类型验证
 
@@ -1243,8 +1243,10 @@ GPU 路仍可能拒绝一份 config 而整批改走 CPU 路（不做逐渲染器
 
 ### CLI 错误码
 
-CLI 加载失败可能只给出 `Error: failed to load configuration from file 'config.json' (error code N)`，
-而没有具体字段路径。数字来自 `src/include/lumice_base.h` 的 `LUMICE_ErrorCode`（`0` 为成功）：
+加载失败时，CLI 会记录 JSON 字段路径与拒绝原因；JSON 语法错误则记录解析原因。
+同时还会打印文件名、`LUMICE_ERR_*` 错误码名称及其数值，例如：
+`Error: failed to load configuration from file 'config.json': LUMICE_ERR_INVALID_VALUE (error code 5)`。
+数字来自 `src/include/lumice_base.h` 的 `LUMICE_ErrorCode`（`0` 为成功）：
 
 | 码 | 名称 | 含义 |
 |---:|------|------|
@@ -1257,7 +1259,7 @@ CLI 加载失败可能只给出 `Error: failed to load configuration from file '
 | 7 | `LUMICE_ERR_SERVER` | 服务端错误 |
 | 8 | `LUMICE_ERR_UNKNOWN` | 未知错误 |
 
-例如，缺少顶层 `filter` 或散射层 `prob` 返回 `4`，非法的 `visible`、`ev_mode`、`display_mode` 返回 `5`。只凭错误码无法定位到字段；还应检查所列的必填项与字段类型，并阅读同时出现的诊断日志。部分范围检查在提交配置时才执行，可能通过提交失败与日志报告。
+例如，缺少顶层 `filter` 或散射层 `prob` 返回 `LUMICE_ERR_MISSING_FIELD`（`4`），非法的 `visible`、`ev_mode`、`display_mode` 或 `ray_num` 返回 `LUMICE_ERR_INVALID_VALUE`（`5`）。请阅读同时出现的字段路径诊断，定位被拒绝的输入。部分范围检查在提交配置时才执行，可能通过提交失败与日志报告。
 
 ## 常见配置错误
 
@@ -1435,8 +1437,8 @@ CLI 加载失败可能只给出 `Error: failed to load configuration from file '
 
 ### 6. ray_num 的无限运行写法
 
-请使用字符串 `"infinite"`，而不是依赖旧的数值 `-1`。当前 CLI 按无符号计数读取 `-1` 时可得到无限哨兵值，
-所以不能把它当作一定会报错的输入；有限计数请使用正整数。以下为局部字段：
+无限运行请使用字符串 `"infinite"`；有限计数必须是正整数（`> 0`）。CLI 会以 `LUMICE_ERR_INVALID_VALUE`
+拒绝 `0`、负数（包括旧的数值写法 `-1`）和 JSON 浮点数（包括 `1.0`）。以下为局部字段：
 
 ```json
 {"scene": {"ray_num": "infinite"}}

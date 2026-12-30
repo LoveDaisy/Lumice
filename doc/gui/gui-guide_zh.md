@@ -72,7 +72,7 @@ GUI 需要 display server 和支持 OpenGL 3.3 Core Profile 的 GPU。
   **Summary**（New/Open/Save/Colors/Summary/Settings 统一按宽度切档：宽档全部图标＋文字，窄档全部纯图标；悬停始终可读名称与动作说明，禁用的 New/Open 也不例外）：把当前配置摊成一页（版本号、太阳、仿真、渲染设置，
   再逐层列出每个条目的晶体、形状、朝向与 filter），左右两栏排版、一屏 1280 × 900 看全，专为截图分享而排——每一行用面板自己的标签，
   且只印面板此刻显示的行（Sky Color 与 Paper Color 二者取一）。Summary 没有自己的图片导出：用操作系统自带的截图工具截取即可
-  （macOS ⌘⇧4、Windows Win+Shift+S、Linux 用桌面环境的等价快捷键）；版本行上的 **Copy as text**
+  （macOS ⌘⇧4、Windows Win+Shift+S、Linux 用桌面环境的等价快捷键）；版本行下方左对齐的 **Copy as text**
   把同一页以制表符分隔的纯文本放进剪贴板。详见
   [用户手册 — 配置总结](../user-manual/07-config-summary_zh.md)。
 - **Render | Analyze**：切换渲染与分析工作区，不改变文档、不启停运行。发现光路与 Inspector 用法见[用户手册 — 光路分析](../user-manual/06-raypath-analysis_zh.md)，手势与可用条件见[交互合同](analyze-interaction-contract.md)。

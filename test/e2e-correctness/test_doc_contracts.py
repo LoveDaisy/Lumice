@@ -19,6 +19,8 @@ CONFIG_DOCS = (
     "doc/configuration_zh.md",
     "doc/user-manual/04-recipes.md",
     "doc/user-manual/04-recipes_zh.md",
+    "doc/user-manual/05-faq.md",
+    "doc/user-manual/05-faq_zh.md",
 )
 FENCE = re.compile(
     r"^[ \t]*(?P<fence>`{3,}|~{3,})(?P<language>[^\n]*)\n"

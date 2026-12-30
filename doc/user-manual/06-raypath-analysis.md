@@ -204,7 +204,8 @@ Lumice analyze -f config.json --symmetry none --rays 5M --seed 7
 
 `--center <alt>,<az>` takes one comma-separated argument: the sky point's **absolute
 altitude and azimuth** in degrees, not an offset from the Sun. The Sun is at
-`<sun_altitude>,0`; `--roi cone` requires both `--center` and `--radius`.
+`<sun_altitude>,<light_source.azimuth>` (`light_source.azimuth` defaults to `0` when omitted);
+`--roi cone` requires both `--center` and `--radius`.
 The example targets altitude 43°, azimuth 0° in the bundled example scene; for another
 scene, choose the sky direction of the halo you want to analyze. An empty table means
 this discovery run recorded no paths in that region, not proof of physically zero light.

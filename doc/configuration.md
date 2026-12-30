@@ -1434,7 +1434,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
   A distribution slot may instead be written as a bare number for a fixed value (e.g.
   `"zenith": 30`), which needs no `type`.
 
-For a finite run, use a positive integer `ray_num`; for continuous rendering, write `"infinite"`. The current CLI numeric branch reads an unsigned count without validating positivity or integrality: `0` can leave a run unable to complete, and `-1` can convert to the infinite sentinel. Do not rely on those numeric inputs for validation or for expressing an infinite run.
+For a finite run, `ray_num` must be a positive integer (`> 0`); for continuous rendering, write `"infinite"`. The CLI rejects `0`, negative values (including `-1`), and floating-point JSON numbers (including `1.0`) with `LUMICE_ERR_INVALID_VALUE`, reporting the `scene.ray_num` field path.
 
 ### Type Validation
 
@@ -1446,8 +1446,10 @@ For a finite run, use a positive integer `ray_num`; for continuous rendering, wr
 
 ### CLI Error Codes
 
-A load failure may report only `Error: failed to load configuration from file 'config.json' (error code N)`,
-without a field path. The numbers are `LUMICE_ErrorCode` from `src/include/lumice_base.h` (`0` is success):
+On a load failure, the CLI logs the JSON field path and rejection reason, or the parse reason for invalid JSON syntax.
+It also prints the filename, the `LUMICE_ERR_*` error-code name and its numeric code, for example:
+`Error: failed to load configuration from file 'config.json': LUMICE_ERR_INVALID_VALUE (error code 5)`.
+The numbers are `LUMICE_ErrorCode` from `src/include/lumice_base.h` (`0` is success):
 
 | Code | Name | Meaning |
 |-----:|------|---------|
@@ -1460,7 +1462,7 @@ without a field path. The numbers are `LUMICE_ErrorCode` from `src/include/lumic
 | 7 | `LUMICE_ERR_SERVER` | Server error |
 | 8 | `LUMICE_ERR_UNKNOWN` | Unknown error |
 
-For example, missing top-level `filter` or layer `prob` returns `4`; invalid `visible`, `ev_mode` or `display_mode` returns `5`. A code alone does not locate a field: check the required keys and types, and read any accompanying diagnostics. Some range checks run only when the configuration is committed and can instead report a commit failure with diagnostics.
+For example, missing top-level `filter` or layer `prob` returns `LUMICE_ERR_MISSING_FIELD` (`4`); invalid `visible`, `ev_mode`, `display_mode` or `ray_num` returns `LUMICE_ERR_INVALID_VALUE` (`5`). Read the accompanying field-path diagnostics to locate the rejected input. Some range checks run only when the configuration is committed and can instead report a commit failure with diagnostics.
 
 ## Common Configuration Errors
 
