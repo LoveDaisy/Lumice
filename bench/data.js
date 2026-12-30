@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798594140431,
+  "lastUpdate": 1798594142843,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14047,6 +14047,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 9683312,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0db913308b4353ac23d09701d9061ab6807fb51a",
+          "message": "Merge pull request #939 from LoveDaisy/goal/fix-gui-analyze-doc-facts-and-deduplicate-analyz\n\nFix GUI/Analyze doc facts and deduplicate Analyze prose (EN/ZH)",
+          "timestamp": "2026-12-30T09:24:59+08:00",
+          "tree_id": "0fc5ed63c51564f0e68fd5f2d32ec2ecd0fa36c1",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/0db913308b4353ac23d09701d9061ab6807fb51a"
+        },
+        "date": 1798594142155,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 9285060.8,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
