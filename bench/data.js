@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798623115272,
+  "lastUpdate": 1798623117846,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14347,6 +14347,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 8851391.2,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1883014152dc800ddd2fa8495157e52af2c2d4f7",
+          "message": "Merge pull request #949 from LoveDaisy/goal/wire-selected-lamp-mc-sky-preview-into-analyze\n\nWire selected Lamp MC sky preview into Analyze",
+          "timestamp": "2026-12-30T17:27:40+08:00",
+          "tree_id": "f727b190ea992f1e8c7442d27dc956d0ef5173f6",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/1883014152dc800ddd2fa8495157e52af2c2d4f7"
+        },
+        "date": 1798623117247,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 8163828,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
