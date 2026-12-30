@@ -18,6 +18,13 @@ The configuration file uses JSON format and contains the following main sections
 - **You should refer to the source code** for the complete configuration logic and default values
 - This document extracts all default value information based on the code implementation
 
+All four main keys are required; write `"filter": []` even when no filters are needed. This reference describes CLI/Scene API loading.
+The CLI reads strict JSON: `//` and `/* ... */` comments and trailing commas are not accepted.
+The `jsonc` blocks here are annotated illustrations; remove their comments before use in a file.
+Structures containing `<...>`, `...` or `|`, and individual field examples, are fragments rather than complete configs.
+Incorrect examples in the troubleshooting section are deliberately invalid fragments. For runnable complete files, see Common Configuration Templates below.
+Unknown keys are generally ignored, so a misspelling may not produce an error; invalid values of known fields can still be rejected.
+
 ## Configuration Fields
 
 ### crystal (Crystal Configuration)
@@ -34,7 +41,7 @@ The crystal configuration defines the crystal shapes and orientation distributio
 
 ```json
 {
-  "id": <unique identifier>,
+  "id": <identifier>,
   "type": "prism" | "pyramid",
   "shape": { ... },
   "axis": { ... }
@@ -45,7 +52,7 @@ The crystal configuration defines the crystal shapes and orientation distributio
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
-| `id` | integer | yes | - | Unique identifier, must be greater than 0 |
+| `id` | integer | yes | - | Crystal identifier; use distinct positive integers by convention (see ID Conventions) |
 | `type` | string | yes | - | Crystal type: "prism" or "pyramid" |
 | `shape` | object | yes | - | Shape parameters, see below |
 | `axis` | object | no | see below | Crystal orientation distribution |
@@ -66,13 +73,13 @@ do not treat one as a shorthand for the other.
 ```
 
 **`axis` present but `azimuth` / `roll` omitted** — the omitted axis rotates freely and
-uniformly over 0-360°. For example, writing only `"axis": {"zenith": 30}` is equivalent to:
+uniformly over a full turn centered at 0° (equivalent modulo a turn to 0–360°). For example, writing only `"axis": {"zenith": 30}` is equivalent to:
 
 ```json
 {
   "zenith": 30.0,
-  "azimuth": { "type": "uniform", "mean": 180.0, "std": 360.0 },
-  "roll": { "type": "uniform", "mean": 180.0, "std": 360.0 }
+  "azimuth": { "type": "uniform", "mean": 0.0, "std": 360.0 },
+  "roll": { "type": "uniform", "mean": 0.0, "std": 360.0 }
 }
 ```
 
@@ -81,6 +88,8 @@ interval midpoint and full width, not a statistical mean/standard-deviation.)
 
 `zenith` has no such fallback: if `axis` is written at all, `zenith` is required — see
 [Required Field Validation](#required-field-validation) below.
+
+The CLI also accepts explicit `{"type":"no_random","mean":30}` for the fixed value `30`; prefer the bare number `30`, which is also what export writes.
 
 #### prism (Hexagonal Prism) Type
 
@@ -130,6 +139,8 @@ dropped and contributes zero energy) rather than silently accepted.
   "prism_h": <value or distribution>,
   "upper_h": <value or distribution>,
   "lower_h": <value or distribution>,
+  "upper_wedge_angle": <angle in degrees>,
+  "lower_wedge_angle": <angle in degrees>,
   "upper_indices": [<h>, <k>, <l>],
   "lower_indices": [<h>, <k>, <l>],
   "face_distance": [<6 values or distributions>],
@@ -146,6 +157,7 @@ dropped and contributes zero energy) rather than silently accepted.
 | `prism_h` | value/distribution | yes | - | Prism segment height ratio |
 | `upper_h` | value/distribution | no | 0.0 | Upper pyramid segment relative height — see [Pyramid Shape Legality](#pyramid-shape-legality) below |
 | `lower_h` | value/distribution | no | 0.0 | Lower pyramid segment relative height — see [Pyramid Shape Legality](#pyramid-shape-legality) below |
+| `upper_wedge_angle` / `lower_wedge_angle` | number | no | 28.0 | Upper/lower wedge angle in degrees; an explicit numeric angle takes precedence over the corresponding Miller indices. Outside `[0.1, 89.9]`, that end has no cone faces |
 | `upper_indices` | integer array | no | [1,0,1] | Miller indices `(h, k, l)` of the upper pyramid face — exactly three, `k` must be `0` — see [Reading the Miller-Index Fallback Warning](#11-reading-the-miller-index-fallback-warning) below |
 | `lower_indices` | integer array | no | [1,0,1] | Miller indices `(h, k, l)` of the lower pyramid face — same rules |
 | `face_distance` | array | no | [1,1,1,1,1,1] | Distance ratios for 6 faces |
@@ -189,7 +201,7 @@ hexagonal crystal, where faces 0/2/4 must always equal each other and faces
 (the same names used elsewhere in the shape object); `face_distance` takes a
 6-element integer array instead of a scalar, mirroring `face_distance` itself:
 
-```json
+```jsonc
 "sync_group": {
   "height": 1,                        // prism only
   "prism_h": 1, "upper_h": 2, "lower_h": 2,   // pyramid only
@@ -338,7 +350,7 @@ Filters are used to filter ray paths or directions.
 
 ```json
 {
-  "id": <unique identifier>,
+  "id": <identifier>,
   "type": "none" | "raypath" | "entry_exit" | "direction" | "crystal" | "complex",
   "symmetry": "P" | "B" | "D" | "PBD" | ...,
   "action": "filter_in" | "filter_out",
@@ -350,7 +362,7 @@ Filters are used to filter ray paths or directions.
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
-| `id` | integer | yes | - | Unique identifier |
+| `id` | integer | yes | - | Identifier (see ID Conventions) |
 | `type` | string | yes | - | Filter type |
 | `symmetry` | string | no | "" | Symmetry toggles: any combination of "P" (C6 rotational), "B" (horizontal mirror), "D" (vertical mirror). See [Raypath Symmetry](raypath/raypath-symmetry.md) for enabling conditions and precise semantics. |
 | `action` | string | no | "filter_in" | Action: "filter_in" or "filter_out" |
@@ -389,8 +401,9 @@ Filters are used to filter ray paths or directions.
   "action": "filter_in"
 }
 ```
-- `entry`: Entry face number
-- `exit`: Exit face number
+- `entry` / `exit`: Entry/exit face numbers; each may be omitted or `null` to leave that end unconstrained.
+- `min_len`: Minimum face-sequence length, default `1`, must be ≥ 1.
+- `max_len`: Omitted or `null` means no additional limit; if specified, it must be ≥ `min_len` and ≤ `64`.
 
 **4. direction (Direction)**
 ```json
@@ -422,10 +435,10 @@ Filters are used to filter ray paths or directions.
 {
   "id": 6,
   "type": "complex",
-  "composition": [1, [2, 6], 5]
+  "composition": [1, [2, 3], 5]
 }
 ```
-- `composition`: Filter composition expression
+- `composition`: OR of AND clauses. For example, `[1, [2, 3], 5]` means `1 OR (2 AND 3) OR 5`. Every ID must reference a defined simple filter, never another complex filter.
 
 ### scene (Scene Configuration)
 
@@ -452,6 +465,7 @@ The scene configuration defines the simulation scene, including the light source
 | `max_hits` | integer | yes | - | Maximum number of crystal faces one ray may interact with inside a crystal, **counting the entry face**: a ray is dropped after its `max_hits`-th face, so its face sequence is at most `max_hits` long (`max_hits = 1` emits only the entry-face external reflection). Same budget on every backend (legacy CPU, Metal, CUDA). Range `[1, 64]` |
 | `ray_allocation` | string | no | `"proportional"` | How each scattering layer's rays are dealt across its entries. `"proportional"` deals by `proportion` — sampling share and crystal count share are one knob. `"adaptive"` measures each entry's per-ray energy from the render's own batches as it runs (on whichever backend is rendering), keeps a per-entry sampling share `q_i ∝ p_i·√E[e²]` (Neyman allocation) up to date from that running tally, deals rays by `q_i` and scales every ray born into entry *i* by `(p_i/ΣP)/(q_i/ΣQ)`, so the **expected image is unchanged** and only its variance moves. See the note below. |
 | `scattering` | array | yes | - | Scattering configuration array |
+| `geom_clock` | integer | no | 0 | GPU only: geometry resampling clock K, approximately one shape draw per K incident rays when positive; `0` disables this resampling, explicit values must be in `[1, 64]` |
 
 > **`ray_num` is the total across all wavelengths.**
 > Before task-323 (2026-07) `ray_num` was interpreted as *rays per discrete
@@ -699,7 +713,8 @@ entry does not lose its entire contribution to repeated rounding. CPU workers
 share this state within a scene generation, with independent remainders per
 discrete line index. GPU fallback reuses the reserved counts and corrections.
 Attached selected-path runs admit each wavelength before reserving its allocation;
-rejected or cancelled wavelengths do not advance shared remainders.
+only rejection or cancellation before admission guarantees that shared remainders do not advance.
+Cancellation after allocation `Deal()` does not roll back the deal or its remainder changes.
 A new run or scene generation starts with fresh remainders. Remainder mass is
 normalized and conserved in double precision, so it never accumulates into a
 whole-ray drift: every batch's dealt total is exact, and on any batch whose
@@ -872,7 +887,7 @@ Supported standard illuminants: `"D50"`, `"D55"`, `"D65"`, `"D75"`, `"A"`, `"E"`
   `{"type":"sun","altitude":20,"spectrum":"D65"}` as a point source, just like explicit
   `"diameter": 0`. A new GUI scene starts at 0.5° with factory settings. The examples below
   specify that disc explicitly.
-- In standard illuminant mode, the simulator samples the [380, 780] nm range with SPD weights. Sampling is uniform except for the lamp cases described above
+- Standard illuminants ordinarily use uniform wavelength sampling over [380, 780] nm (a stratified CPU draw or a uniformly spaced GPU pool). The SPD scales each ray's energy; it is not the ordinary wavelength-selection probability. The lamp importance-sampling cases above use nonuniform probabilities with compensating weights.
 
 ##### Light Source Examples
 
@@ -934,6 +949,7 @@ Each scattering configuration entry has the following structure:
 | `crystal` | integer | yes | - | Crystal ID reference |
 | `proportion` | float | no | 100.0 | Crystal count share within the layer, under an equal-surface-area convention (see the `ray_allocation` note) |
 | `filter` | integer | no | (none) | Filter ID reference; omit for no filter |
+| `population` | positive integer | no | unassigned | Scattering-entry identity for color references, independent of crystal ID; must be unique for exclusive colors |
 
 **Example**:
 
@@ -956,6 +972,7 @@ Each scattering configuration entry has the following structure:
       ]
     },
     {
+      "prob": 0,
       "entries": [
         {"crystal": 2, "proportion": 20, "filter": 2},
         {"crystal": 3, "proportion": 100, "filter": 1}
@@ -969,11 +986,13 @@ Each scattering configuration entry has the following structure:
 
 The render configuration defines the renderer parameters.
 
+`render[].filter` is an ignored legacy key. Bind filters through `scene.scattering[].entries[].filter`; a top-level declaration alone has no effect, and unbound filters produce a warning.
+
 #### Basic Structure
 
 ```json
 {
-  "id": <unique identifier>,
+  "id": <identifier>,
   "lens": { ... },
   "resolution": [<width>, <height>],
   "lens_shift": [<x offset>, <y offset>],
@@ -985,8 +1004,7 @@ The render configuration defines the renderer parameters.
   "ray_color": [<r>, <g>, <b>],
   "intensity_factor": <float>,
   "ev_mode": "relative" | "absolute",
-  "grid": { ... },
-  "filter": [<filter ID array>]
+  "grid": { ... }
 }
 ```
 
@@ -994,22 +1012,24 @@ The render configuration defines the renderer parameters.
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
-| `id` | integer | yes | - | Unique identifier |
+| `id` | integer | yes | - | Identifier (see ID Conventions) |
 | `lens` | object | no | see below | Lens configuration |
 | `resolution` | integer array | yes | - | Resolution [width, height] |
 | `lens_shift` | integer array | no | [0, 0] | Lens shift [x, y] |
 | `view` | object | no | see below | View configuration |
 | `visible` | string | no | "upper" | Visible hemisphere: "upper", "lower", or "full". A **display clip**, not an energy cull, and the same statement for all four lens families (single-lens `linear`/`fisheye_*`, `rectangular`, dual-fisheye, `globe`): rays always accumulate into the full-sky buffer, and the excluded region is dropped afterwards, on the way to pixels — so it renders as neither background nor ray energy. Do not read it as a throughput knob: it does not reduce the work done per ray. Exposure is metered **before** the clip and is therefore unaffected by this key; that has a brightness consequence for pre-existing single-lens scenes, spelled out in [`doc/rendering/ev-pipeline-architecture.md`](rendering/ev-pipeline-architecture.md) §2.7. Not to be confused with the structural clipping a projection does on its own (a direction behind an orthographic fisheye's camera has no pixel to land on at all); that is the projection's domain, not this key. |
-| `front` | boolean | no | false | Front-hemisphere clip: keep only what the camera faces. A SECOND clip dimension, independent of `visible` and ANDed with it — not a fourth `visible` value. (Writing `"visible": "front"` is silently read as `"upper"`, so use this key.) |
+| `front` | boolean | no | false | Front-hemisphere clip: keep only what the camera faces. A SECOND clip dimension, independent of `visible` and ANDed with it — not a fourth `visible` value. (The CLI rejects `"visible": "front"` with error code 5; use `"front": true`.) |
 | `globe_back_fade` | float | no | 0.0 | `globe` lens only (every other lens ignores it): the fog length of its **far side**, seen through the near side and fading like fog with distance from the camera: the far side's weight is `exp(−depth / globe_back_fade)`, so a larger value fades more slowly and nothing ever fades to exactly 0. In the globe's own units (unit sphere, camera `D = 4` away), so the far side's deepest point — straight behind the centre — sits `(D+1) − √(D²−1) ≈ 1.127` behind the silhouette; the GUI slider runs 0–2, where 0.3–0.6 reads as a light haze and 2 already shows the deepest point at ~0.57. `0` shows the camera-facing hemisphere only, which is the look before this key existed. Negative values are clamped to 0. See the `globe` lens section below. |
-| `display_mode` | string | no | `"normal"` | How the screen signal is **displayed**. `"normal"`: the image itself. `"channel_br"`: the "bluer or redder here" diagnostic — each pixel becomes grey `clamp(0.5 + 2·(B − R), 0, 1)` of the halo-only sRGB channels at the same exposure and view, **before adding sky colour** (after gamma, the same subtraction an image editor's channel calculator does): mid grey = no difference, lighter = bluer, darker = redder. The value moves with exposure and flattens where R or B clips, so compare places at the same EV. Inert under `"tone": "print"`; while it is on, a colour-classed scene produces no raypath composite, and a fixed `ray_color` tint (first component ≥ 0) makes the diagnostic meaningless (it shows the tint's constant offset); each is logged as a warning at commit. Sky colour is excluded, not added back after the diagnostic; empty sky is mid grey. Background photos are excluded in the GUI. Overlays are drawn on top unchanged. An unknown value falls back to `"normal"` with a warning. Formula: `src/util/channel_math.hpp`. |
+| `display_mode` | string | no | `"normal"` | How the screen signal is **displayed**. `"normal"`: the image itself. `"channel_br"`: the "bluer or redder here" diagnostic — each pixel becomes grey `clamp(0.5 + 2·(B − R), 0, 1)` of the halo-only sRGB channels at the same exposure and view, **before adding sky colour** (after gamma, the same subtraction an image editor's channel calculator does): mid grey = no difference, lighter = bluer, darker = redder. The value moves with exposure and flattens where R or B clips, so compare places at the same EV. Inert under `"tone": "print"`; while it is on, a colour-classed scene produces no raypath composite, and a fixed `ray_color` tint (first component ≥ 0) makes the diagnostic meaningless (it shows the tint's constant offset); each is logged as a warning at commit. Sky colour is excluded, not added back after the diagnostic; empty sky is mid grey. Background photos are excluded in the GUI. Overlays are drawn on top unchanged. The CLI rejects unknown values with error code 5. Formula: `src/util/channel_math.hpp`. |
 | `background` | float array | no | [0, 0, 0] | Background color RGB, in **sRGB** (the numbers a color picker shows) |
+| `paper` | float array | no | [1, 1, 1] | Print paper color, an sRGB triple |
+| `overlap` | float | no | 0.0 | Dual-fisheye overlap-zone `abs(sky.z)` threshold (sine of the overlap angle); negative values clamp to 0. Ignored by `dual_fisheye_orthographic` |
 | `tone` | string | no | `"screen"` | Screen adds light to the background. Print uses neutral ink on paper and ignores `ray_color`. |
 | `ray_color` | float array | no | [-1, -1, -1] | Fixed linear RGB tint for CLI screen rendering. A negative first component selects natural spectral color. |
 | `intensity_factor` | float | no | 1.0 | Intensity factor (`2^EV`). Scales the ray energy only: `0` renders a frame with no light at all but with every annotation (`grid`, `horizon`, markers, labels) still drawn, which is how to get a bare grid to draw over. |
-| `ev_mode` | string | no | "relative" | Exposure anchor: `"relative"` anchors to the **scene's** sky brightness — a P99 radiance measured on a fixed full-sky buffer, so the lens, FOV, camera pose, `visible` and output resolution no longer move the exposure, and the same document renders at the same brightness however you look at it (the image also keeps its look as `ray_num` grows, so `ray_num` still co-determines brightness — that is what `"absolute"` is for). `"absolute"` anchors to the light source's emitted energy, so two renders at the same `intensity_factor` are directly comparable across configs (only within one lens/FOV/resolution — see [`doc/rendering/ev-pipeline-architecture.md`](rendering/ev-pipeline-architecture.md) §7). A missing key or an unrecognized string both mean `"relative"`. ⚠️ `"relative"` output brightness **moved** when that anchor changed — every config, by −2.02…+2.55 stop across the measured corpus, in a direction that depends on the scene; the migration law and the table are in [`doc/rendering/ev-pipeline-architecture.md`](rendering/ev-pipeline-architecture.md) §2.8, and `intensity_factor` cancels the shift exactly if a specific render needs its old look. See [`doc/rendering/adaptive-brightness.md`](rendering/adaptive-brightness.md) §3. |
+| `ev_mode` | string | no | "relative" | Exposure anchor: `"relative"` anchors to the **scene's** sky brightness — a P99 radiance measured on a fixed full-sky buffer, so the lens, FOV, camera pose, `visible` and output resolution no longer move the exposure, and the same document renders at the same brightness however you look at it (the image also keeps its look as `ray_num` grows, so `ray_num` still co-determines brightness — that is what `"absolute"` is for). `"absolute"` anchors to the light source's emitted energy, so two renders at the same `intensity_factor` are directly comparable across configs (only within one lens/FOV/resolution — see [`doc/rendering/ev-pipeline-architecture.md`](rendering/ev-pipeline-architecture.md) §7). A missing key means `"relative"`; the CLI rejects unrecognized strings with error code 5. ⚠️ `"relative"` output brightness **moved** when that anchor changed — every config, by −2.02…+2.55 stop across the measured corpus, in a direction that depends on the scene; the migration law and the table are in [`doc/rendering/ev-pipeline-architecture.md`](rendering/ev-pipeline-architecture.md) §2.8, and `intensity_factor` cancels the shift exactly if a specific render needs its old look. See [`doc/rendering/adaptive-brightness.md`](rendering/adaptive-brightness.md) §3. |
 | `grid` | object | no | see below | Grid configuration |
-| `filter` | integer array | no | [] | Multi-scattering filter ID array |
+
 
 For a red tint, set `"tone": "screen", "ray_color": [1, 0, 0]` in the original renderer
 and run `Lumice -f original.json`. Even `[1, 1, 1]` requests a tint (neutral gray).
@@ -1222,6 +1242,13 @@ view. The GUI REFUSES that export with a message naming the family and the count
 writing a truncated grid, because a shortened grid would be a CLI render that quietly differs from
 what is on screen. Widen the field of view, or turn the grid off, and export again.
 
+**Reference-point markers**: `grid.markers` defaults to `[]` and holds at most 6 entries.
+Each requires a unique `id`: `zenith`, `nadir`, `sun`, `subsun`, `anthelion` or `antisolar`.
+`enabled` defaults to `false`; `color` defaults to sRGB `[0.8, 0.2, 0.2]`.
+For example, inside `grid`, write `"markers": [{"id":"sun","enabled":true,"color":[1,0.5,0]}]`.
+The list shares `grid.markers_opacity` (default `0.6`) and `grid.markers_radius_px` (default `8.0` pixels).
+A nonempty `markers` list replaces the legacy `zenith_nadir` pair entirely; an empty or omitted list falls back to that pair.
+
 **Grid line configuration**:
 
 ```json
@@ -1240,10 +1267,13 @@ what is on screen. Widen the field of view, or turn the grid off, and export aga
 
 ## Configuration Validation Rules
 
-### ID Uniqueness Validation
+<a id="id-uniqueness-validation"></a>
 
-- All `id` fields must be unique within their respective section (applies to `crystal`, `filter`, and `render` arrays)
-- `id` must be greater than 0
+### ID Conventions
+
+Use distinct positive integer `id` values within each of `crystal`, `filter` and `render` for unambiguous references.
+The CLI does not validate uniqueness or `id > 0` for these IDs: `0` and duplicates can load, and core's maps keep the first inserted definition.
+This differs from exclusive-color `population` and `created` IDs, which have additional positive-integer and uniqueness requirements.
 
 ### ID Reference Validity
 
@@ -1254,19 +1284,40 @@ what is on screen. Widen the field of view, or turn the grid off, and export aga
 ### Array Length Validation
 
 - `scene.light_source.spectrum` must be either a string (standard illuminant name) or an object array (each object containing `wavelength` and `weight`)
-- `crystal[].shape.face_distance` array length must be 6 (if specified)
+- `crystal[].shape.face_distance` uses the first 6 elements; a shorter array leaves the remaining faces at `1.0`, and a longer one is truncated after element 6 rather than rejected
 - `crystal[].shape.upper_indices` / `crystal[].shape.lower_indices` must hold exactly 3 integers
   (if specified). An array of any other length is reported and the wedge angle keeps whatever value
   it already had — it is not skipped in silence. See [Reading the Miller-Index Fallback
   Warning](#11-reading-the-miller-index-fallback-warning) for the full set of rules and what each
   refusal looks like
-- `crystal[].shape.sync_group.face_distance` array length must be 6 (if specified); a shorter or
+- For `crystal[].shape.sync_group.face_distance`, prefer a 6-element array; a shorter or
   longer array is truncated/zero-padded rather than rejected — see [Shape-Scalar Sync
   Groups](#shape-scalar-sync-groups)
 - `render[].resolution` array length must be 2
 - `render` holds at most `LUMICE_MAX_CONFIG_RENDERERS` (4) entries; a longer array is rejected when
   the config is parsed (`config has N "render" entries, exceeding the limit of 4`), whichever
   backend will run it
+
+### Configuration Capacity Limits
+
+These are all `LUMICE_MAX_CONFIG_*` ceilings from `src/include/lumice_scene.h`; CLI/Scene API loading checks the corresponding capacities. Exclusive colors have tighter runtime limits, described in the colors section.
+
+| Constant | Limit | Scope |
+|----------|------:|-------|
+| `LUMICE_MAX_CONFIG_CRYSTALS` | 256 | Crystal definitions |
+| `LUMICE_MAX_CONFIG_FILTERS` | 256 | Filter definitions |
+| `LUMICE_MAX_CONFIG_RENDERERS` | 4 | Renderers |
+| `LUMICE_MAX_CONFIG_SCATTER_LAYERS` | 8 | Scattering layers |
+| `LUMICE_MAX_CONFIG_SCATTER_ENTRIES` | 256 | Entries per scattering layer |
+| `LUMICE_MAX_CONFIG_RAYPATH_LEN` | 64 | Face labels per literal ray path |
+| `LUMICE_MAX_CONFIG_SPECTRUM_ENTRIES` | 255 | Discrete spectrum entries |
+| `LUMICE_MAX_CONFIG_COMPLEX` | 32 | Complex filter compositions per scene |
+| `LUMICE_MAX_CONFIG_CLAUSES` | 4096 | OR clauses per complex filter |
+| `LUMICE_MAX_CONFIG_TERMS` | 64 | AND terms per clause |
+| `LUMICE_MAX_CONFIG_COLOR_CLASSES` | 64 | Legacy color classes |
+| `LUMICE_MAX_CONFIG_COLOR_REFS` | 32 | Match references per legacy color class |
+| `LUMICE_MAX_CONFIG_GRID_LINES` | 64 | Lines per grid family per renderer |
+| `LUMICE_MAX_CONFIG_MARKERS` | 6 | Markers per renderer; IDs must also be unique |
 
 ### Multiple Renderers and the GPU Route
 
@@ -1326,14 +1377,14 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
     crystals landing in that band silently lost the cone entirely. See [Common
     Configuration Errors](#common-configuration-errors) below for the one case where
     the snap logs a warning.
-- **Wedge angle legality**: a cone's wedge angle — `upper_alpha`/`lower_alpha` when set
+- **Wedge angle legality**: a cone's wedge angle — `upper_wedge_angle`/`lower_wedge_angle` when set
   directly, or derived from `upper_indices`/`lower_indices` (Miller indices) — must
   fall within `[0.1°, 89.9°]` — both endpoints included, so exactly `0.1` and exactly
   `89.9` still build a cone. Outside that range, the cone on that side is
   treated as absent, the same as `upper_h`/`lower_h` folding to `0.0` — silently, with
   no warning of its own (the shape still builds fine as long as the rest of the
   crystal — the other side's cone, or the prism band — still gives it enough faces).
-  Only the direct `upper_alpha`/`lower_alpha` route is silent this way: an out-of-range
+  Only the direct `upper_wedge_angle`/`lower_wedge_angle` route is silent this way: an out-of-range
   angle arrived at from Miller indices is refused before it ever becomes an angle, and
   reported — see [Reading the Miller-Index Fallback
   Warning](#11-reading-the-miller-index-fallback-warning).
@@ -1343,7 +1394,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
   face it rises from. It is *not* the angle to the basal (top/bottom) face, and the two are
   easy to mistake for each other because crystallographic tables usually quote the basal one.
   The classic ice pyramidal face `{1, 0, -1, 1}` is listed in the literature at 62.0° to the
-  basal plane; the same face is `upper_alpha = 28.0°` here, since 90° − 62.0° = 28.0°. A value
+  basal plane; the same face is `upper_wedge_angle = 28.0°` here, since 90° − 62.0° = 28.0°. A value
   copied straight out of a table without that subtraction builds a visibly different crystal
   rather than failing, which is why it is worth stating.
 - **`prism_h == 0.0` (no straight prism band)** is legal in every combination of
@@ -1366,6 +1417,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
 
 ### Required Field Validation
 
+- Top-level `crystal`, `filter`, `render` arrays and the `scene` object are required; `filter` may be `[]`
 - `scene.light_source`: `type`, `altitude`, `spectrum` are required; `lamp` additionally requires `azimuth`, `distance`, `radius`, `range`, `extinction`
 - `crystal`: `id`, `type`, `shape` are required
 - `filter`: `id`, `type` are required
@@ -1381,6 +1433,9 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
   scalars `height` / `prism_h` / `upper_h` / `lower_h` / `face_distance[]` — requires `type`.
   A distribution slot may instead be written as a bare number for a fixed value (e.g.
   `"zenith": 30`), which needs no `type`.
+
+For a finite run, use a positive integer `ray_num`; for continuous rendering, write `"infinite"`. The current CLI numeric branch reads an unsigned count without validating positivity or integrality: `0` can leave a run unable to complete, and `-1` can convert to the infinite sentinel. Do not rely on those numeric inputs for validation or for expressing an infinite run.
+
 ### Type Validation
 
 - `crystal[].type` must be "prism" or "pyramid"
@@ -1389,6 +1444,24 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
 - `render[].visible` must be "upper", "lower", or "full"
 - `render[].lens.type` must use a name from the [lens table](#lens-lens-configuration).
 
+### CLI Error Codes
+
+A load failure may report only `Error: failed to load configuration from file 'config.json' (error code N)`,
+without a field path. The numbers are `LUMICE_ErrorCode` from `src/include/lumice_base.h` (`0` is success):
+
+| Code | Name | Meaning |
+|-----:|------|---------|
+| 1 | `LUMICE_ERR_NULL_ARG` | Null API argument |
+| 2 | `LUMICE_ERR_INVALID_JSON` | Invalid JSON syntax (including comments) |
+| 3 | `LUMICE_ERR_INVALID_CONFIG` | Invalid configuration structure, reference or capacity |
+| 4 | `LUMICE_ERR_MISSING_FIELD` | Required field missing |
+| 5 | `LUMICE_ERR_INVALID_VALUE` | Invalid field value or type |
+| 6 | `LUMICE_ERR_FILE_NOT_FOUND` | Configuration file could not be opened |
+| 7 | `LUMICE_ERR_SERVER` | Server error |
+| 8 | `LUMICE_ERR_UNKNOWN` | Unknown error |
+
+For example, missing top-level `filter` or layer `prob` returns `4`; invalid `visible`, `ev_mode` or `display_mode` returns `5`. A code alone does not locate a field: check the required keys and types, and read any accompanying diagnostics. Some range checks run only when the configuration is committed and can instead report a commit failure with diagnostics.
+
 ## Common Configuration Errors
 
 ### 1. Undefined ID Error
@@ -1396,7 +1469,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
 **Description**: Referencing a non-existent ID
 
 **Incorrect example**:
-```json
+```jsonc
 {
   "scene": {
     "scattering": [
@@ -1412,7 +1485,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
 ```
 
 **Correct example**:
-```json
+```jsonc
 {
   "crystal": [
     { "id": 1, ... }
@@ -1435,7 +1508,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
 **Description**: A scattering entry is missing the required `crystal` field
 
 **Incorrect example**:
-```json
+```jsonc
 {
   "scattering": [
     {
@@ -1449,7 +1522,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
 ```
 
 **Correct example**:
-```json
+```jsonc
 {
   "scattering": [
     {
@@ -1467,7 +1540,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
 **Description**: Using an incorrect crystal type name
 
 **Incorrect example**:
-```json
+```jsonc
 {
   "crystal": [
     {
@@ -1479,7 +1552,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
 ```
 
 **Correct example**:
-```json
+```jsonc
 {
   "crystal": [
     {
@@ -1495,7 +1568,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
 **Description**: A required field is missing
 
 **Incorrect example**:
-```json
+```jsonc
 {
   "crystal": [
     {
@@ -1527,7 +1600,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
 **Description**: The configuration structure does not meet requirements
 
 **Incorrect example**:
-```json
+```jsonc
 {
   "scene": [  // Error: scene should be a single object, not an array
     {
@@ -1539,7 +1612,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
 ```
 
 **Correct example**:
-```json
+```jsonc
 {
   "scene": {  // Correct: scene is a single object
     "light_source": { "type": "sun", "altitude": 20.0, "spectrum": "D65" },
@@ -1621,7 +1694,7 @@ historical default was 0.0; add "prob": 0 explicitly to keep that behavior.
 ```
 
 **Incorrect example**:
-```json
+```jsonc
 {
   "scattering": [
     {
@@ -1633,7 +1706,7 @@ historical default was 0.0; add "prob": 0 explicitly to keep that behavior.
 ```
 
 **Correct example**:
-```json
+```jsonc
 {
   "scattering": [
     {
@@ -1663,7 +1736,7 @@ object naming the distribution (e.g. {"type": "gauss", "mean": 20, "std": 5}).
 ```
 
 **Incorrect example**:
-```json
+```jsonc
 {
   "axis": {
     "zenith": { "mean": 20, "std": 5 }  // Error: missing "type"
@@ -1672,7 +1745,7 @@ object naming the distribution (e.g. {"type": "gauss", "mean": 20, "std": 5}).
 ```
 
 **Correct example**:
-```json
+```jsonc
 {
   "axis": {
     "zenith": { "type": "gauss", "mean": 20, "std": 5 }  // Correct
@@ -1695,14 +1768,14 @@ number for a fixed angle (e.g. "zenith": 20) or as an object naming the distribu
 ```
 
 **Incorrect example**:
-```json
+```jsonc
 {
   "axis": { "azimuth": 0 }  // Error: "axis" is present but "zenith" is missing
 }
 ```
 
 **Correct example**:
-```json
+```jsonc
 {
   "axis": { "zenith": 30, "azimuth": 0 }  // Correct
 }
@@ -1760,18 +1833,18 @@ be negative. Keeping 28.00 degrees.
 ```
 
 **How to respond**: the wedge angle keeps the value it already had — the field default of 28.0°,
-or whatever `upper_alpha`/`lower_alpha` had been set to. It is not zeroed and not made negative,
+or whatever `upper_wedge_angle`/`lower_wedge_angle` had been set to. It is not zeroed and not made negative,
 so a refused document still renders; it renders a crystal you did not ask for. Write three
 non-negative integers with `k = 0`:
 
-```json
+```jsonc
 {
-  "upper_indices": [1, 0, 1],   // correct: (h, k, l), k = 0 -> upper_alpha = 28.0 degrees
+  "upper_indices": [1, 0, 1],   // correct: (h, k, l), k = 0 -> upper_wedge_angle = 28.0 degrees
   "lower_indices": [1, 0, -1, 1] // wrong: the GUI's four-index label; drop the derived i = -(h+k)
 }
 ```
 
-Setting `upper_alpha` / `lower_alpha` directly is always an alternative — when both are present the
+Setting `upper_wedge_angle` / `lower_wedge_angle` directly is always an alternative — when both are present the
 explicit angle wins and the indices are not read at all.
 
 ## Configuration Best Practices
@@ -1802,6 +1875,7 @@ explicit angle wins and the indices are not read at all.
       "shape": { "height": 1.2 }
     }
   ],
+  "filter": [],
   "scene": {
     "light_source": {
       "type": "sun",
@@ -1834,6 +1908,15 @@ explicit angle wins and the indices are not read at all.
 
 ```json
 {
+  "crystal": [
+    { "id": 1, "type": "prism", "shape": { "height": 1.2 } },
+    { "id": 2, "type": "prism", "shape": { "height": 0.8 } },
+    { "id": 3, "type": "pyramid", "shape": { "prism_h": 1.0, "upper_h": 0.3 } }
+  ],
+  "filter": [
+    { "id": 1, "type": "raypath", "raypath": [3, 5], "symmetry": "P" },
+    { "id": 2, "type": "entry_exit", "entry": 3, "exit": 5 }
+  ],
   "scene": {
     "light_source": {
       "type": "sun",
@@ -1844,21 +1927,29 @@ explicit angle wins and the indices are not read at all.
     "max_hits": 7,
     "scattering": [
       {
-        "prob": 0.2,
         "entries": [
           {"crystal": 1, "proportion": 100},
           {"crystal": 2, "proportion": 50},
           {"crystal": 3, "proportion": 30}
-        ]
+        ],
+        "prob": 0.2
       },
       {
+        "prob": 0,
         "entries": [
           {"crystal": 2, "proportion": 20, "filter": 2},
           {"crystal": 3, "proportion": 100, "filter": 1}
         ]
       }
     ]
-  }
+  },
+  "render": [
+    {
+      "id": 1,
+      "resolution": [1920, 1080],
+      "lens": { "type": "linear", "fov": 40 }
+    }
+  ]
 }
 ```
 
@@ -1905,26 +1996,50 @@ Alongside that, a `presets` subtree carries per-preset overrides for the built-i
 }
 ```
 
-Two faces of a built-in preset's zenith distribution can be overridden, each under its own key and each judged independently of the other, and both only within that preset's existing classification tolerance:
+`presets.axis` accepts `column`, `plate`, `parry`, `lowitz` and `random` (there is no `custom` entry).
+Each preset can independently override nine keys: `zenith_mean`, `zenith_std`, `zenith_type`,
+`azimuth_mean`, `azimuth_std`, `azimuth_type`, `roll_mean`, `roll_std` and `roll_type`.
+Numeric faces must be finite numbers and are stored verbatim, without clamping to the classifier's tolerance domain.
+Type faces accept `gauss`, `gauss_legacy`, `laplacian`, `uniform` and `zigzag`, without preset-family restrictions.
+Unknown spellings are ignored and reported; one bad key does not discard other valid keys.
+Missing keys use built-in values. Random supports all nine overrides just like the other presets.
 
-- `zenith_std` — a number. A value outside the domain is clamped to the boundary rather than rejected, and the clamp is reported (see below).
-- `zenith_type` — one of the distribution-type names an `.lmc` axis block uses (`gauss`, `gauss_legacy`, `laplacian`, `uniform`; `zigzag` as well for Lowitz), restricted to the family the classifier already keeps that preset under. A discrete set has no nearest legal value, so an out-of-set or unrecognised type is not clamped: it is ignored, the built-in type stays in effect, and the refusal is reported. A refused `zenith_type` does not take a valid `zenith_std` in the same node with it.
+`presets.wedge` is an array of custom Miller-index presets, e.g. `[{"h":1,"k":0,"l":2}]`.
+Every entry requires integer `h`, `k` and `l` that build a cone face; unusable or duplicate triples are ignored and reported.
 
-Presets with no adjustable face (e.g. the fully-uniform preset) refuse a stored value entirely. A missing key means the built-in value; the file's schema stamp did not change when `zenith_type` was added, since no existing key changed meaning.
+The `app` subtree holds application preferences separately from document defaults and the preset library:
+
+| Key | Type / values | Purpose |
+|-----|---------------|---------|
+| `use_gpu_backend` | boolean | GPU use for new documents |
+| `worker_count` | integer; `0` auto | Simulation workers for new documents; the editor allows values ≥ 0 |
+| `entry_edit_preview_style` | integer `0`–`3` | Entry Edit startup style: Wireframe, Hidden Line, X-Ray, Shaded; default `1` |
+| `ui_scale_multiplier` | `0.75`, `1.0`, `1.25`, `1.5`, `2.0` | UI scale multiplier; default `1.0` |
+| `lamp_main_coordinates` | `"ground"` / `"eye"` | Lamp main-panel startup coordinates; default `"ground"` |
+| `lamp_scene_coordinates` | `"ground"` / `"eye"` | Lamp Scene startup coordinates; default `"ground"` |
+
+Only fields eligible for defaults are accepted from the document portion; crystal, layer, filter and color collections are not imported as new-document content.
 
 #### Degraded-input behavior
 
-An unparseable or non-object file, a field with the wrong JSON type, a non-numeric/non-finite preset value, a clamped preset value, or a refused preset type are all reported through one notice channel rather than several ad hoc warnings, so a user can always find the full list of what was ignored or adjusted in one place. A field-level type error discards the whole GUI-state half of the overlay (never a half-applied result); the presets subtree is parsed independently.
+An unparseable or non-object file, a field with the wrong JSON type, a non-numeric/non-finite preset value, or an unrecognized preset type are all reported through one notice channel rather than several ad hoc warnings, so a user can always find the full list of what was ignored or adjusted in one place. A field-level type error discards the whole GUI-state half of the overlay (never a half-applied result); the presets subtree is parsed independently.
 
-**Personal defaults only ever apply to a brand-new document** — they never override a value already present in a file being opened, whether that file is a `.lmc` project or a CLI JSON config imported through the GUI. Loading someone else's file always reproduces what that file itself specifies (or the factory value for anything it omits), regardless of what is saved on the machine doing the loading.
+**Document defaults only ever apply to a brand-new document** — they never override a value already present in a file being opened, whether that file is a `.lmc` project or a CLI JSON config imported through the GUI. Loading someone else's file always reproduces what that file itself specifies (or the factory value for anything it omits), regardless of what is saved on the machine doing the loading.
 
 #### Editing: one write per Save, never a live view of the file
 
-The `Settings` panel (opened from the top-bar `Settings` button; `src/gui/defaults_panel.cpp`) is not a live view of this file. It reads the file once when it opens, every edit made in the panel — a checkbox, a value typed into a cell, "Reset all" — changes only that in-memory copy, and **the file itself is written exactly once, when Save is pressed**. Closing the panel any other way (Close, the title-bar X, Esc) discards the copy; nothing on disk moves.
+The `Settings` panel (opened from the top-bar `Settings` button) reads the override file when it opens.
+Keep selections, preset-library edits and application preferences are staged in memory; **Save as my defaults** writes the file.
+Close, the title-bar X or Esc discards unsaved defaults edits and leaves the disk file unchanged.
+Editing Current value in the table changes the current document directly, and UI scale previews immediately; closing the panel does not undo these live changes.
+
+The table's **Keep** column selects document fields to save: checked rows write the current document's values, unchecked rows are removed from the override.
+**Reset all my defaults** clears those document-row selections; **Save as my defaults** is still required to write the change. Presets and application preferences are retained.
+Preset-library and `app` edits are saved alongside them.
 
 The panel's table names two different values of the same key, which is worth spelling out here because the two are easy to conflate:
 
-- **"Current value"** — the working copy's value for this key, i.e. what Save would write right now. It is not what the file on disk currently holds; that is a separate "Source" column ("Mine" when the key is present in the file as it was when the panel opened, "Factory" otherwise).
+- **"Current value"** — the current document's value for this key, which Save as my defaults writes when Keep is checked. It is not what the file on disk currently holds; the "Source" column says "Mine" for a saved override of that key and "Factory" otherwise.
 - **"Origin value"** — the literal factory value, `GuiState{}` serialized with nothing layered on top. It is not "the effective default before you started editing" — a key you have saved a non-factory value for shows the same Origin value regardless of what is stored.
 
 See `doc/gui/gui-state-governance.md` §8 for the panel's internal architecture (how a row's existence is generated from the serialized document while its editor is a separate registered table, and the full shape of the copy model above).
@@ -1938,19 +2053,44 @@ Two CLI switches (deliberately not environment variables — a user-facing behav
 
 The interactive GUI binary defaults to auto-detecting the OS directory when neither flag is passed. The GUI test binary defaults to disabled instead, so a visual-regression reference image never depends on whichever `user_defaults.json` happens to exist on the machine that captured it.
 
-## Exclusive Colors (opt-in)
+<a id="exclusive-colors-opt-in"></a>
+
+## Raypath Colors
+
+### Exclusive Colors
 
 See [a runnable scene](../examples/colors_exclusive.json) and the [design and API](gui/colors-design.md).
-Set `raypath_color.assignment` to `"exclusive"`. Give referenced scattering entries distinct positive
-`population` IDs, independent of crystal IDs. Each class has a distinct positive `created` serial and
-linear RGB `color`. Give it either a `population` (all surviving rays through that entry) or a nonempty
-`match` of population-addressed path predicates (`combine`: `any`, `all`, or `dnf` with a positive
-`term` per ref). A matching custom rule wins over whole paint. Remove strict supersets before choosing
-the newest remaining match. Unmatched rays retain their own spectrum unless `natural` is false.
-Class array order is front-to-back, not creation order. Painter is the default; `additive` and
-`dominant` remain available. The ordinary render is unchanged; the second image uses the
-`_components` suffix. Omitting `assignment` keeps the old, potentially overlapping classes and no
-natural layer. The existing GUI editor still authors the old format.
+The exclusive object requires a `classes` array. Set `raypath_color.assignment` to `"exclusive"`. Give referenced scattering entries distinct positive
+`population` IDs, independent of crystal IDs. Every class requires a distinct positive `created` serial
+and a linear RGB `color` in `[0,1]`. Use `population` for whole-entry paint, or a nonempty `match`
+for custom rules. Each match reference uses `population`, never mixed with `layer`/`crystal`.
+
+- `combine` defaults to `"any"` (OR), with `"all"` (AND) and `"dnf"` (OR of ANDs) also supported. In DNF, refs sharing a positive `term` are ANDed, and terms are ORed; `term` is required only for DNF and forbidden otherwise.
+- Reference `type` defaults to `"none"` (whole-entry match), or can be `"raypath"` (requires `raypath`) or `"entry_exit"` (optional `entry`, `exit`, `min_len`, `max_len`, as for filters). `symmetry` may contain only `P`, `B` and `D`.
+- A matching custom rule wins over whole paint. Remove strict supersets within the same tier, then choose the newest remaining match. Unmatched rays retain their spectrum; `natural` defaults to `true`, and `false` hides them.
+- `mode` defaults to `"painter"`; `"additive"` and `"dominant"` are also supported. Array order controls compositing order, independently of `created`.
+- Class `visible` defaults to `true`, `solo` to `false`. If any class is solo, only solo classes display and the natural layer is hidden; otherwise visible classes and the enabled natural layer display. These switches do not reassign ray ownership.
+
+Exclusive mode allows at most 16 classes, 16 deduplicated reference predicates and 32 conjunctions;
+each population allows at most 4 symmetry groups, with at most 8 distinct predicates per group.
+The ordinary render is unchanged; the composite image uses the `_components` suffix.
+GUI Assign creates the exclusive format and exports `assignment: "exclusive"`; loaded legacy colors can be retained until conversion.
+
+### Legacy Compatibility
+
+Without `assignment`, `raypath_color` accepts a bare class array or an object `{"mode":"painter","classes":[...]}`.
+Classes have `color` and `match`, optional `combine: "any"` (default) or `"all"`, and the same `visible` / `solo` display switches.
+Each match ref uses a zero-based scattering `layer` and a crystal ID `crystal`; that crystal must occur exactly once in the referenced layer.
+Refs may carry a simple-filter `type` and its fields, plus `symmetry`; missing `type` matches the whole entry. Field fragment:
+
+```json
+"raypath_color": [
+  {"color":[1,0,0],"match":[{"layer":0,"crystal":1,"type":"raypath","raypath":[3,5]}]}
+]
+```
+
+Legacy classes may overlap and have no natural layer; population refs are not supported.
+An unknown legacy `mode` falls back to `"painter"`, whereas exclusive mode rejects it.
 
 ## CLI Raw Float Export (`--format npy`)
 
