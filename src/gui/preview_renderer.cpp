@@ -62,6 +62,8 @@ in vec2 v_ndc;               // NDC position [-1, 1]
 
 uniform sampler2D u_texture;
 uniform sampler2D u_path_texture;
+uniform int u_path_layout;
+uniform mat3 u_path_rotation;
 uniform float u_path_radius_scale;
 uniform int u_show_mc;
 uniform int u_show_path_density;
@@ -1019,27 +1021,39 @@ out vec4 frag_color;
 vec3 pathRasterColor(vec3 sky, vec2 pos) {
   float value = -1.0;
   if (u_path_valid != 0) {
-    // DualFisheyeGrid::Project in pixel-edge coordinates, same world sight-line frame.
-    ivec2 size = textureSize(u_path_texture, 0);
-    float side = float(size.y);
-    int offset = sky.z < 0.0 ? size.x / 2 : 0;
-    vec2 xy = vec2(float(offset), 0.0) + side * 0.5 +
-              sky.xy * (side * 0.5 * u_path_radius_scale / sqrt(1.0 + abs(sky.z)));
-    vec2 sample_pos = xy - 0.5;
-    ivec2 base = ivec2(floor(sample_pos));
-    vec2 f = fract(sample_pos);
-    float sum = 0.0, weight = 0.0;
-    for (int j = 0; j < 2; ++j) {
-      for (int i = 0; i < 2; ++i) {
-        ivec2 cell = base + ivec2(i, j);
-        // Never cross the hemisphere boundary or fetch outside texture storage.
-        if (cell.x < offset || cell.x >= offset + max(1, size.x / 2) || cell.y < 0 || cell.y >= size.y) continue;
-        float v = texelFetch(u_path_texture, cell, 0).r;
-        float w = (i == 0 ? 1.0-f.x : f.x) * (j == 0 ? 1.0-f.y : f.y);
-        if (v >= 0.0) { sum += w * v; weight += w; }
+    if (u_path_layout == 1) {
+      vec3 display = normalize(u_path_rotation * sky);
+      ivec2 size = textureSize(u_path_texture, 0);
+      float longitude = display.x == 0.0 && display.y == 0.0 ? 0.5 :
+                        (atan(display.y, display.x) + PI) / (2.0 * PI);
+      // Both signed zeros on the -X ray belong to the first longitude cell.
+      int col = display.x < 0.0 && display.y == 0.0 ? 0 :
+                clamp(int(floor(longitude * float(size.x))), 0, size.x - 1);
+      int row = clamp(int(floor((display.z + 1.0) * 0.5 * float(size.y))), 0, size.y - 1);
+      value = texelFetch(u_path_texture, ivec2(col, row), 0).r;
+    } else {
+      // DualFisheyeGrid::Project in pixel-edge coordinates, same world sight-line frame.
+      ivec2 size = textureSize(u_path_texture, 0);
+      float side = float(size.y);
+      int offset = sky.z < 0.0 ? size.x / 2 : 0;
+      vec2 xy = vec2(float(offset), 0.0) + side * 0.5 +
+                sky.xy * (side * 0.5 * u_path_radius_scale / sqrt(1.0 + abs(sky.z)));
+      vec2 sample_pos = xy - 0.5;
+      ivec2 base = ivec2(floor(sample_pos));
+      vec2 f = fract(sample_pos);
+      float sum = 0.0, weight = 0.0;
+      for (int j = 0; j < 2; ++j) {
+        for (int i = 0; i < 2; ++i) {
+          ivec2 cell = base + ivec2(i, j);
+          // Never cross the hemisphere boundary or fetch outside texture storage.
+          if (cell.x < offset || cell.x >= offset + max(1, size.x / 2) || cell.y < 0 || cell.y >= size.y) continue;
+          float v = texelFetch(u_path_texture, cell, 0).r;
+          float w = (i == 0 ? 1.0-f.x : f.x) * (j == 0 ? 1.0-f.y : f.y);
+          if (v >= 0.0) { sum += w * v; weight += w; }
+        }
       }
+      if (weight > 0.0) value = sum / weight;
     }
-    if (weight > 0.0) value = sum / weight;
   }
   if (value < 0.0) {
     float stripe = step(5.0, mod(pos.x + pos.y, 10.0));
@@ -1524,29 +1538,44 @@ void PreviewRenderer::ClearPathRaster() {
 }
 
 bool PreviewRenderer::SetPathRaster(const std::vector<double>& values, int width, int height) {
-  path_raster_valid_ = false;  // A replacement intent must never display the previous path.
   if (values.empty()) {
     ClearPathRaster();
     return true;
   }
-  if (!shader_program_ || width <= 0 || height <= 0 ||
-      static_cast<size_t>(width) * static_cast<size_t>(height) != values.size()) {
+  presenter::SkyRasterLayer layer;
+  layer.pixels = values.data();
+  layer.pixel_count = values.size();
+  layer.width = width;
+  layer.height = height;
+  layer.valid = true;
+  return SetPathRaster(layer);
+}
+
+bool PreviewRenderer::SetPathRaster(const presenter::SkyRasterLayer& layer) {
+  path_raster_valid_ = false;
+  if (!shader_program_ || !layer.Valid()) {
     return false;
   }
+  const auto* values = layer.pixels;
+  const auto count = layer.pixel_count;
+  const auto width = layer.width, height = layer.height;
+  path_layout_ = layer.layout;
+  path_rotation_ = layer.rotation;
   std::vector<float> normalized;
   try {
-    normalized.resize(values.size());
+    normalized.resize(count);
   } catch (const std::bad_alloc&) {
     GUI_LOG_ERROR("[GL] Path raster CPU allocation failed");
     return false;
   }
   double maximum = 0.0;
-  for (double value : values) {
+  for (size_t i = 0; i < count; ++i) {
+    const double value = values[i];
     if (std::isfinite(value)) {
       maximum = std::max(maximum, value);
     }
   }
-  for (size_t i = 0; i < values.size(); ++i) {
+  for (size_t i = 0; i < count; ++i) {
     const double value = values[i];
     normalized[i] = !std::isfinite(value) || value < 0 ? kPathRasterUnavailable :
                     maximum > 0                        ? static_cast<float>(value / maximum) :
@@ -3026,6 +3055,15 @@ void PreviewRenderer::Render(int vp_x, int vp_y, int vp_w, int vp_h, const Previ
 
   // Set uniforms
   glUniform1i(glGetUniformLocation(program, "u_path_texture"), 2);
+  glUniform1i(glGetUniformLocation(program, "u_path_layout"), static_cast<int>(path_layout_));
+  // GL_FALSE consumes columns; transpose the contract's row-major matrix explicitly.
+  std::array<float, 9> columns{};
+  for (int row = 0; row < 3; ++row) {
+    for (int col = 0; col < 3; ++col) {
+      columns[3 * col + row] = path_rotation_[3 * row + col];
+    }
+  }
+  glUniformMatrix3fv(glGetUniformLocation(program, "u_path_rotation"), 1, GL_FALSE, columns.data());
   glUniform1f(glGetUniformLocation(program, "u_path_radius_scale"), DualFisheyeGrid::kRadiusScale);
   glUniform1i(glGetUniformLocation(program, "u_show_mc"), layers.show_mc ? 1 : 0);
   glUniform1i(glGetUniformLocation(program, "u_show_path_density"), layers.show_path_density ? 1 : 0);

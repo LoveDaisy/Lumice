@@ -643,7 +643,7 @@ AnalyzeRuntime::AnalyzeRuntime() {
   add(Work::kTrace, &QueryContext::Trace, false, true, false);
   add(
       Work::kBoundaries, &QueryContext::Boundaries, true, true, true,
-      [this] { return !input_.lamp && !model_.Curves().boundaries_attempted; },
+      [this] { return Capabilities().has_analytic_profile && !model_.Curves().boundaries_attempted; },
       [this](Completion& result) {
         const auto cursor = model_.Selection();
         auto curves = model_.Curves();
@@ -691,7 +691,8 @@ AnalyzeRuntime::AnalyzeRuntime() {
   add(
       Work::kRandomRadial, &QueryContext::RandomRadial, false, true, true,
       [this] {
-        return !input_.lamp && model_.EffectiveSkeleton().family == presenter::Skeleton::kRandom &&
+        return Capabilities().has_analytic_profile &&
+               model_.EffectiveSkeleton().family == presenter::Skeleton::kRandom &&
                (!snapshot_->radial || (!snapshot_->radial_initialized && display_.profile != InspectorProfile::kFiber));
       },
       {},
@@ -706,7 +707,7 @@ AnalyzeRuntime::AnalyzeRuntime() {
   add(
       Work::kSphere, &QueryContext::Sphere, true, false, true,
       [this] {
-        return !input_.lamp && inspector_open_ &&
+        return Capabilities().has_u_sphere && inspector_open_ &&
                (!snapshot_->sphere ||
                 (SpectralEnabled() && !snapshot_->sphere->spectral_requested && snapshot_->sphere->error == LUMICE_OK));
       },
@@ -739,7 +740,7 @@ AnalyzeRuntime::AnalyzeRuntime() {
   add(Work::kDensityProfile, &QueryContext::DensityProfile, false, false, false, [this] { return NeedsEnrichment(); });
   add(
       Work::kTerrain, &QueryContext::Terrain, true, false, false,
-      [this] { return !input_.lamp && display_.terrain && !terrain_complete_; },
+      [this] { return Capabilities().has_analytic_profile && display_.terrain && !terrain_complete_; },
       [this](Completion& result) {
         if (result.member_faces == ActiveFaces(input_, model_, *snapshot_)) {
           snapshot_->terrain = std::move(result.snapshot->terrain);
@@ -934,7 +935,7 @@ void AnalyzeRuntime::SetBandSumEnabled(bool enabled) {
   }
 }
 std::string AnalyzeRuntime::BandSumStatus() const {
-  if (input_.lamp) {
+  if (!Capabilities().has_sky_raster) {
     return "Path Density is Sun-only; Lamp Outline is a geometric reference without brightness.";
   }
   const auto& raster = snapshot_->raster;
@@ -1026,7 +1027,7 @@ void AnalyzeRuntime::Request(Work work) {
 }
 bool AnalyzeRuntime::NeedsEnrichment() const {
   const auto selection = model_.Selection().arc;
-  if (input_.lamp || !selection || status_.rfind("Query failed:", 0) == 0) {
+  if (!Capabilities().has_analytic_profile || !selection || status_.rfind("Query failed:", 0) == 0) {
     return false;
   }
   const auto p = snapshot_->profiles.find(selection->curve);
@@ -1183,9 +1184,8 @@ void AnalyzeRuntime::ResetPointDerivedSnapshot() {
 
 void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
   using Kind = InspectorEdit::Kind;
-  if (input_.lamp && edit.kind != Kind::kLampOutline && edit.kind != Kind::kEyeAdjacent && edit.kind != Kind::kCancel &&
-      edit.kind != Kind::kRetry) {
-    return;  // Lamp outlines and eye-adjacent references never acquire a Sun cursor or query.
+  if (!Capabilities().Allows(edit.kind)) {
+    return;
   }
   if (edit.kind == Kind::kMember || edit.kind == Kind::kSkeleton || edit.kind == Kind::kFollow ||
       edit.kind == Kind::kSkyPoint || edit.kind == Kind::kProfile || edit.kind == Kind::kFiber ||

@@ -26,6 +26,7 @@ struct InspectorFrame {
   const std::string& status;
   bool busy = false;
   InspectorStepInteraction* steps = nullptr;
+  presenter::InspectorCapabilities Capabilities() const { return presenter::DeriveInspectorCapabilities(input); }
 };
 
 // The workspace supplies the live shared camera/texture and owns camera edits.

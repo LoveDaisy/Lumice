@@ -1,0 +1,107 @@
+#include <gtest/gtest.h>
+
+#include <limits>
+
+#include "presenter/inspector_presentation.hpp"
+#include "presenter/sky_raster_layer.hpp"
+
+namespace lumice::presenter {
+namespace {
+TEST(InspectorPresentation, CapabilitiesAndEditsFollowSupportedProducers) {
+  InspectorInput input;
+  const auto sun = DeriveInspectorCapabilities(input);
+  EXPECT_TRUE(sun.HasInspectorPanes());
+  EXPECT_TRUE(sun.has_analytic_profile);
+  EXPECT_TRUE(sun.has_u_sphere);
+  EXPECT_TRUE(sun.has_crystal_ray);
+  EXPECT_TRUE(sun.has_text_readouts);
+  EXPECT_TRUE(sun.has_sky_raster);
+  EXPECT_TRUE(sun.has_grazing);
+  EXPECT_TRUE(sun.can_select_sky);
+  EXPECT_TRUE(sun.can_choose_skeleton);
+  EXPECT_FALSE(sun.has_lamp_outline);
+  EXPECT_FALSE(sun.has_eye_adjacent);
+  EXPECT_FALSE(sun.has_distance_profile);
+  EXPECT_FALSE(sun.has_spatial_density);
+  for (int i = 0; i <= static_cast<int>(InspectorAction::kRetry); ++i) {
+    EXPECT_TRUE(sun.Allows(static_cast<InspectorAction>(i))) << i;
+  }
+  input.lamp.emplace();
+  const auto lamp = DeriveInspectorCapabilities(input);
+  EXPECT_FALSE(lamp.HasInspectorPanes());
+  EXPECT_FALSE(lamp.has_analytic_profile);
+  EXPECT_FALSE(lamp.has_u_sphere);
+  EXPECT_FALSE(lamp.has_crystal_ray);
+  EXPECT_TRUE(lamp.has_text_readouts);
+  EXPECT_FALSE(lamp.has_sky_raster);
+  EXPECT_FALSE(lamp.has_grazing);
+  EXPECT_FALSE(lamp.can_select_sky);
+  EXPECT_FALSE(lamp.can_choose_skeleton);
+  EXPECT_TRUE(lamp.has_lamp_outline);
+  EXPECT_TRUE(lamp.has_eye_adjacent);
+  EXPECT_FALSE(lamp.has_distance_profile);
+  EXPECT_FALSE(lamp.has_spatial_density);
+  for (int i = 0; i <= static_cast<int>(InspectorAction::kRetry); ++i) {
+    const auto action = static_cast<InspectorAction>(i);
+    const bool allowed = action == InspectorAction::kNone || action == InspectorAction::kLampOutline ||
+                         action == InspectorAction::kEyeAdjacent || action == InspectorAction::kCancel ||
+                         action == InspectorAction::kRetry;
+    EXPECT_EQ(lamp.Allows(action), allowed) << i;
+  }
+  input.lamp->low = 1;
+  EXPECT_FALSE(DeriveInspectorCapabilities(input).has_eye_adjacent);
+  input.lamp->low = 0;
+  input.lamp->high = -1;
+  EXPECT_FALSE(DeriveInspectorCapabilities(input).has_eye_adjacent);
+  EXPECT_EQ(InspectorSkyNotices(input).size(), 2u);
+  input.lamp->beam_enabled = true;
+  EXPECT_EQ(InspectorSkyNotices(input).size(), 3u);
+  input.lamp.reset();
+  EXPECT_TRUE(InspectorSkyNotices(input).empty());
+}
+
+TEST(InspectorPresentation, RasterMetadataValidityAndIdentity) {
+  SkyRasterLayer layer;
+  EXPECT_FALSE(layer.Valid());
+  const double pixels[6]{ 0, 1, 2, 3, -1, std::numeric_limits<double>::quiet_NaN() };
+  layer.pixels = pixels;
+  layer.pixel_count = 6;
+  layer.width = 3;
+  layer.height = 2;
+  layer.identity = pixels;
+  layer.valid = true;
+  EXPECT_EQ(layer.layout, SkyRasterLayout::kDualFisheye);
+  EXPECT_TRUE(layer.Valid());  // Unavailable cells do not invalidate the layer.
+  const auto original = layer;
+  EXPECT_EQ(layer, original);
+  ++layer.revision;
+  EXPECT_NE(layer, original);
+  layer = original;
+  layer.identity = nullptr;
+  EXPECT_NE(layer, original);
+  layer = original;
+  layer.valid = false;
+  EXPECT_FALSE(layer.Valid());
+  EXPECT_NE(layer, original);
+  layer = original;
+  layer.height = 3;
+  EXPECT_FALSE(layer.Valid());
+  layer = original;
+  layer.layout = SkyRasterLayout::kEqualSolidAngleAtlas;
+  EXPECT_NE(layer, original);
+  EXPECT_TRUE(layer.Valid());
+  const auto atlas = layer;
+  layer.rotation = { 0, -1, 0, 1, 0, 0, 0, 0, 1 };
+  EXPECT_TRUE(layer.Valid());
+  EXPECT_NE(layer, atlas);
+  layer.rotation[0] = std::numeric_limits<float>::quiet_NaN();
+  EXPECT_FALSE(layer.Valid());
+  layer = atlas;
+  layer.rotation[0] = -1;  // Reflection is not a proper rotation.
+  EXPECT_FALSE(layer.Valid());
+  layer = atlas;
+  layer.rotation[0] = 2;
+  EXPECT_FALSE(layer.Valid());
+}
+}  // namespace
+}  // namespace lumice::presenter
