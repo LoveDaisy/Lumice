@@ -2732,6 +2732,7 @@ namespace {
 // allocation, so returning by value would leave two aliased copies. Caller must attach
 // a ConfigScratchGuard to `out` before calling.
 void FillOneFilterConfig(ConfigScratch* out, const LUMICE_FilterParam& f) {
+  out->ray_num = 100;
   out->filter_count = 1;
   out->filters[0] = f;
 }
@@ -3285,6 +3286,7 @@ namespace {
 // round-tripped crystals[0]. Mirrors RoundTripFilter for the crystal / distribution path.
 LUMICE_CrystalParam RoundTripCrystal(const LUMICE_CrystalParam& in) {
   ConfigScratch cfg{};
+  cfg.ray_num = 100;
   ConfigScratchGuard cfg_guard(cfg);
   cfg.crystal_count = 1;
   cfg.crystals[0] = in;
@@ -3885,6 +3887,7 @@ TEST(StructFilterComplex, StructRoundTrip) {
   // Build a complex config struct directly, round-trip through the public serialize+parse
   // APIs, and assert the composition survives (clause/term/id fidelity).
   ConfigScratch in{};
+  in.ray_num = 100;
   ConfigScratchGuard in_guard(in);
   in.filter_count = 3;
   in.filters[0].id = 1;

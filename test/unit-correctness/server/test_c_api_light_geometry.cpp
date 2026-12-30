@@ -25,6 +25,7 @@ LUMICE_LightGeometry LampGeometry() {
 TEST(LightGeometryApi, VersionZeroInitializationAndLosslessJsonRoundTrip) {
   static_assert(LUMICE_API_VERSION >= 500, "lamp API requires version 500 or later");
   auto scene = MakeScene();
+  ASSERT_EQ(LUMICE_SceneSetSimParams(scene.get(), 0, 100, 8, 0), LUMICE_OK);
   auto geometry = LampGeometry();
   ASSERT_EQ(LUMICE_SceneSetLightGeometry(scene.get(), &geometry), LUMICE_OK);
   const auto& light = SceneRoot(scene.get()).at("scene").at("light_source");
