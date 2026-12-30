@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798595629329,
+  "lastUpdate": 1798595631659,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "0b916474b8781d5eb31102100ae4a2b0458c55a4",
-          "message": "Merge pull request #835 from LoveDaisy/goal/accelerate-ordinary-lamp-placement-across-backen\n\nSolve lamp distances before rotating positive roots on CPU, Metal and CUDA",
-          "timestamp": "2026-12-21T10:20:33+08:00",
-          "tree_id": "ae35720b364f51c0795dae82425650d397f43d27",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/0b916474b8781d5eb31102100ae4a2b0458c55a4"
-        },
-        "date": 1797819829520,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 102,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "5d085e09fa8d9812bca9eb33c26e5ce84f0e07c8",
           "message": "Merge pull request #836 from LoveDaisy/goal/reduce-filtered-lamp-noise-on-metal\n\nReduce filtered lamp noise on Metal",
           "timestamp": "2026-12-21T11:34:31+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 91.7,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b1a98e4cbd0a33945de74a1d6bde3a101326254a",
+          "message": "Merge pull request #941 from LoveDaisy/goal/fix-factual-errors-across-landing-pages-and-user\n\nFix factual errors across landing pages and user manual (EN/ZH)",
+          "timestamp": "2026-12-30T09:50:09+08:00",
+          "tree_id": "24fdbbda78d0e8f23aa996c6670405fac22d0cc1",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/b1a98e4cbd0a33945de74a1d6bde3a101326254a"
+        },
+        "date": 1798595631172,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 78.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 96.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.9,
             "unit": "%"
           }
         ]
