@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798628846085,
+  "lastUpdate": 1798628849085,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14377,6 +14377,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 8163828,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "af6754bd8e9501e31619b1e7963e74088b82ba66",
+          "message": "Merge pull request #950 from LoveDaisy/goal/add-implot-lamp-distance-profile-and-brushing-in\n\nAdd ImPlot Lamp distance profile and brushing in Inspector",
+          "timestamp": "2026-12-30T19:04:16+08:00",
+          "tree_id": "7b4185e929d9370ced5d36f53d95d8ce1958d30f",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/af6754bd8e9501e31619b1e7963e74088b82ba66"
+        },
+        "date": 1798628848136,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 7959136.1,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
