@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798628843103,
+  "lastUpdate": 1798628846085,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "bec99d26ad3dcc1f415e7840dfdf0cb3885a40d8",
-          "message": "Merge pull request #844 from LoveDaisy/goal/improve-unfiltered-cuda-lamp-quality-through-wav\n\nImprove unfiltered CUDA lamp quality through wavelength sampling",
-          "timestamp": "2026-12-22T10:06:54+08:00",
-          "tree_id": "1d7261308f1b6875244392b6c264b6e227721bb2",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/bec99d26ad3dcc1f415e7840dfdf0cb3885a40d8"
-        },
-        "date": 1797905382622,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 77.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.9,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 92.2,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "6a29ba077e7ada90fd5e8bf3b3310663a487f6ed",
           "message": "Merge pull request #845 from LoveDaisy/goal/ship-guarded-cpu-lamp-acceleration-with-compensa\n\nShip guarded CPU lamp acceleration with compensated fallback",
           "timestamp": "2026-12-22T11:38:40+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "af6754bd8e9501e31619b1e7963e74088b82ba66",
+          "message": "Merge pull request #950 from LoveDaisy/goal/add-implot-lamp-distance-profile-and-brushing-in\n\nAdd ImPlot Lamp distance profile and brushing in Inspector",
+          "timestamp": "2026-12-30T19:04:16+08:00",
+          "tree_id": "7b4185e929d9370ced5d36f53d95d8ce1958d30f",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/af6754bd8e9501e31619b1e7963e74088b82ba66"
+        },
+        "date": 1798628845088,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 95.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.6,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.2,
             "unit": "%"
           }
         ]
