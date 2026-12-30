@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798614166487,
+  "lastUpdate": 1798614168889,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14317,6 +14317,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 8146133.3,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0937529995c6acb2704b3b9c21baba494ad726db",
+          "message": "Merge pull request #948 from LoveDaisy/goal/unify-analyze-sky-raster-layout-and-capability-d\n\nUnify Analyze sky raster layout and capability-driven Inspector shell",
+          "timestamp": "2026-12-30T14:59:44+08:00",
+          "tree_id": "423a1b8e4d99d41379e451936d0c601c396b1f9b",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/0937529995c6acb2704b3b9c21baba494ad726db"
+        },
+        "date": 1798614168213,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 8851391.2,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
