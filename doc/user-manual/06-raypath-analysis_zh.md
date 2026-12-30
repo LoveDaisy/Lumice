@@ -144,7 +144,8 @@ Lumice analyze -f config.json --symmetry none --rays 5M --seed 7
 ```
 
 `--center <alt>,<az>` 接收一个逗号分隔的参数：天空点的**绝对高度角、方位角**，单位为度，
-不是相对太阳的偏移。太阳位于 `<sun_altitude>,0`；`--roi cone` 必须同时指定 `--center` 与 `--radius`。
+不是相对太阳的偏移。太阳位于 `<sun_altitude>,<light_source.azimuth>`（省略 `light_source.azimuth` 时默认为 `0`）；
+`--roi cone` 必须同时指定 `--center` 与 `--radius`。
 上例针对自带示例，锥中心为高度角 43°、方位角 0°；换场景时应选择目标晕形所在的天空方向。
 空表只说明这次发现运行未在该区域记录到路径，不证明物理零光。
 

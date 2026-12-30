@@ -87,8 +87,8 @@ From left to right, the Top Bar exposes:
   Tooltips keep every command's name and explanation, including disabled New/Open.
   The Summary has no image export of its own: take the picture with
   your operating system's screenshot tool (⌘⇧4 on macOS, Win+Shift+S on Windows, or your
-  desktop's equivalent on Linux); **Copy as text** on its version line puts the same page on the
-  clipboard as tab-separated text. See [User Manual — Configuration Summary](../user-manual/07-config-summary.md).
+  desktop's equivalent on Linux); **Copy as text** on the line below the version, aligned left,
+  puts the same page on the clipboard as tab-separated text. See [User Manual — Configuration Summary](../user-manual/07-config-summary.md).
 - **Render | Analyze**: switches between rendering and analysis without changing the document or starting/stopping a run. See [User Manual — Raypath Analysis](../user-manual/06-raypath-analysis.md) for discovery and Inspector use, and the [interaction contract](analyze-interaction-contract.md) for gestures and availability.
 - **Settings** (gear icon, with its word when wide; always named in its tooltip): the personal-defaults editor — what a *new* document starts from, plus the
   `Application preferences` rows at the top, which describe this machine rather than any document:
