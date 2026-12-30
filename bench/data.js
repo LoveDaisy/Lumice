@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798596442573,
+  "lastUpdate": 1798596445695,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14137,6 +14137,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 8511748.9,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0373f466f18b9f11bc64e83f40ed35c92b41da8b",
+          "message": "Merge pull request #942 from LoveDaisy/goal/consolidate-presenter-test-boundary-analyze-help\n\nConsolidate presenter test boundary, Analyze helpers, and quick scope",
+          "timestamp": "2026-12-30T10:04:26+08:00",
+          "tree_id": "f58f8630ed6366e249b5ea6b602a4e43b5638fa3",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/0373f466f18b9f11bc64e83f40ed35c92b41da8b"
+        },
+        "date": 1798596445298,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 7997071.8,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
