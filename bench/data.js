@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798594746440,
+  "lastUpdate": 1798594748883,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "b21daedb18063f84420378b39e1c8ca6150434b4",
-          "message": "Merge pull request #834 from LoveDaisy/goal/upgrade-overlay-circle-editing-and-line-style-de\n\nUpgrade overlay circle editing and line style defaults",
-          "timestamp": "2026-12-21T04:54:19+08:00",
-          "tree_id": "836efc2870e50353410ef3b7778861370ed460c1",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/b21daedb18063f84420378b39e1c8ca6150434b4"
-        },
-        "date": 1797800212864,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 93.5,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.1,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "0b916474b8781d5eb31102100ae4a2b0458c55a4",
           "message": "Merge pull request #835 from LoveDaisy/goal/accelerate-ordinary-lamp-placement-across-backen\n\nSolve lamp distances before rotating positive roots on CPU, Metal and CUDA",
           "timestamp": "2026-12-21T10:20:33+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.5,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f73123290851acc31ae1a6392204cf74114d5cad",
+          "message": "Merge pull request #940 from LoveDaisy/goal/fix-factual-errors-and-drift-in-configuration-do\n\nFix factual errors and drift in configuration docs (EN/ZH)",
+          "timestamp": "2026-12-30T09:36:24+08:00",
+          "tree_id": "a9c4d6c6569957062a48142cc67db3c910ac5894",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/f73123290851acc31ae1a6392204cf74114d5cad"
+        },
+        "date": 1798594748378,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 85.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 91.7,
             "unit": "%"
           }
         ]
