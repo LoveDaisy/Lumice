@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798595623779,
+  "lastUpdate": 1798595629329,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "0b916474b8781d5eb31102100ae4a2b0458c55a4",
-          "message": "Merge pull request #835 from LoveDaisy/goal/accelerate-ordinary-lamp-placement-across-backen\n\nSolve lamp distances before rotating positive roots on CPU, Metal and CUDA",
-          "timestamp": "2026-12-21T10:20:33+08:00",
-          "tree_id": "ae35720b364f51c0795dae82425650d397f43d27",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/0b916474b8781d5eb31102100ae4a2b0458c55a4"
-        },
-        "date": 1797819827220,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 886532.2,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 999818.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1028383.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 576941.1,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "5d085e09fa8d9812bca9eb33c26e5ce84f0e07c8",
           "message": "Merge pull request #836 from LoveDaisy/goal/reduce-filtered-lamp-noise-on-metal\n\nReduce filtered lamp noise on Metal",
           "timestamp": "2026-12-21T11:34:31+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 929854.3,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b1a98e4cbd0a33945de74a1d6bde3a101326254a",
+          "message": "Merge pull request #941 from LoveDaisy/goal/fix-factual-errors-across-landing-pages-and-user\n\nFix factual errors across landing pages and user manual (EN/ZH)",
+          "timestamp": "2026-12-30T09:50:09+08:00",
+          "tree_id": "24fdbbda78d0e8f23aa996c6670405fac22d0cc1",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/b1a98e4cbd0a33945de74a1d6bde3a101326254a"
+        },
+        "date": 1798595628814,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1570181,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1359504.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1332358.2,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 1204399.7,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
           }
         ]
       }
