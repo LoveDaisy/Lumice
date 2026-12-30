@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798594748883,
+  "lastUpdate": 1798594751489,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14077,6 +14077,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 9285060.8,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f73123290851acc31ae1a6392204cf74114d5cad",
+          "message": "Merge pull request #940 from LoveDaisy/goal/fix-factual-errors-and-drift-in-configuration-do\n\nFix factual errors and drift in configuration docs (EN/ZH)",
+          "timestamp": "2026-12-30T09:36:24+08:00",
+          "tree_id": "a9c4d6c6569957062a48142cc67db3c910ac5894",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/f73123290851acc31ae1a6392204cf74114d5cad"
+        },
+        "date": 1798594750854,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 10423987.7,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
