@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798614164015,
+  "lastUpdate": 1798614166487,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "a5c52a719b26720e381183ca0e7681c2457580e6",
-          "message": "Merge pull request #842 from LoveDaisy/goal/accelerate-cuda-tracing-for-lamps-and-sunlight\n\nAccelerate CUDA tracing for lamps and sunlight",
-          "timestamp": "2026-12-21T18:55:09+08:00",
-          "tree_id": "e800c44ce735142f5913dec4689f902665e0fae1",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/a5c52a719b26720e381183ca0e7681c2457580e6"
-        },
-        "date": 1797850681879,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "01f366b42f64b2eb3949e79216036d2e1d9b5b6b",
           "message": "Merge pull request #843 from LoveDaisy/goal/cut-release-5-2-0\n\nchore(release): cut 5.2.0",
           "timestamp": "2026-12-21T20:33:51+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 90.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0937529995c6acb2704b3b9c21baba494ad726db",
+          "message": "Merge pull request #948 from LoveDaisy/goal/unify-analyze-sky-raster-layout-and-capability-d\n\nUnify Analyze sky raster layout and capability-driven Inspector shell",
+          "timestamp": "2026-12-30T14:59:44+08:00",
+          "tree_id": "423a1b8e4d99d41379e451936d0c601c396b1f9b",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/0937529995c6acb2704b3b9c21baba494ad726db"
+        },
+        "date": 1798614165803,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 98.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 96.3,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.2,
             "unit": "%"
           }
         ]
