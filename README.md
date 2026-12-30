@@ -44,7 +44,7 @@ Build the CLI and run the bundled example. Most readers should be up in five min
 ./build/cmake_install/static/Lumice -f examples/config_example.json
 ~~~
 
-The CLI prints progress and writes four PNG/JPG renders next to your working directory.
+The CLI prints progress and writes four JPEG renders in the current working directory (`img_01.jpg` … `img_04.jpg`).
 
 <img src="doc/figs/cli_screenshot_01.jpg" width="600">
 <img src="doc/figs/example_img_01.jpg" width="500">
@@ -66,10 +66,17 @@ A minimal skeleton looks like:
 
 ~~~json
 {
-  "crystal": [ /* one or more crystal definitions, see configuration guide */ ],
-  "filter":  [ /* optional ray-path filters */ ],
-  "scene":   { "light_source": { /* sun/spectrum */ }, "ray_num": 50000000 /* total, across every spectrum wavelength — the bundled config_example.json uses 450000000 for its 9-band spectrum */, "scattering": [ /* layers */ ] },
-  "render":  [ { "lens": { "type": "fisheye_equal_area", "fov": 180 }, "resolution": [1920, 1080], /* ... */ } ]
+  "crystal": [{ "id": 1, "type": "prism", "shape": { "height": 1.2 } }],
+  "filter": [],
+  "scene": {
+    "light_source": { "type": "sun", "altitude": 20.0, "spectrum": "D65" },
+    "ray_num": 50000000,
+    "max_hits": 7,
+    "scattering": [{ "prob": 0.0, "entries": [{ "crystal": 1 }] }]
+  },
+  "render": [
+    { "id": 1, "lens": { "type": "fisheye_equal_area", "fov": 180 }, "resolution": [1920, 1080] }
+  ]
 }
 ~~~
 
@@ -79,7 +86,8 @@ For the full field reference (every section, every option, every lens type) see
 ## GUI overview
 
 A graphical front-end (built with `./scripts/build.sh -gj release` and launched as
-`./build/cmake_install/static/LumiceGUI`) lets you edit crystal/scene/render parameters with a
+`./build/cmake_install/static/LumiceGUI` on Linux/Windows, or
+`open ./build/cmake_install/static/LumiceGUI.app` on macOS) lets you edit crystal/scene/render parameters with a
 real-time 3D preview, cycle lens projections, and inspect simulation output without
 hand-editing JSON.
 

@@ -28,17 +28,17 @@ After the run, the output directory contains one image per render entry in your 
 
 | File | Lens / view | Notes |
 |------|-------------|-------|
-| `img_01.jpg` | Equal-area dual fisheye, full sky | The default "everything in the sky" view |
-| `img_02.jpg` | Linear lens, narrower FOV | Closer to a camera-with-fisheye-removed view |
-| `img_03.jpg` | Equidistant fisheye | Useful for angle measurement |
-| `img_04.jpg` | Stereographic fisheye | Preserves circle shapes near the horizon |
+| `img_01.jpg` | Linear, `f: 14` | 1920 × 1080; elevation 20°, azimuth −10°; vertical lens shift 200 px |
+| `img_02.jpg` | Dual equal-area fisheye, full sky | 2048 × 1024; `fov` is ignored for dual lenses |
+| `img_03.jpg` | Linear, FOV 40° | 1920 × 1080; elevation 30°, azimuth −50°; grid overlay |
+| `img_04.jpg` | Equal-area fisheye, FOV 120° | 1920 × 1080; elevation 30° |
 
 ![Example output 1](../figs/example_img_01.jpg)
 ![Example output 2](../figs/example_img_02.jpg)
 ![Example output 3](../figs/example_img_03.jpg)
 ![Example output 4](../figs/example_img_04.jpg)
 
-The console also prints a `Stats:` block summarising the simulation (ray counts, elapsed time, per-wavelength accumulation). Capture this if you want a reproducibility receipt.
+Each save pass also prints one `Stats:` line: `sim_rays` (traced rays), `crystals` (distinct sampled crystal geometries), `orientations` (sampled orientations), `backend` (actual tracing backend), and `fell_back` (whether the requested backend fell back). It contains neither elapsed time nor per-wavelength totals. Save the config and command alongside this line to reproduce the run.
 
 Two streams, on purpose: the product lines — `Saved:` / `Stats:` here, the `[BENCHMARK]` JSON of `benchmark`, the CSV of `analyze` — go to **stdout**, and every diagnostic log line (`-v` and the engine's own messages alike) goes to **stderr**. So `Lumice -f config.json -o out 2>/dev/null` prints exactly the product lines, and `> run.log 2>&1` keeps both together when you want the receipt and the log in one file. The CLI and the GUI app's own log lines (`GUI_LOG_*`) both go to stderr — there is no product output on the GUI's stdout for a log line to compete with.
 
@@ -49,15 +49,17 @@ Two streams, on purpose: the product lines — `Saved:` / `Stats:` here, the `[B
 ./build/cmake_install/static/Lumice -f config.json -d   # debug-level logs
 ```
 
-`-v` is roughly "show me the per-batch ray counts as they are produced"; `-d` adds extra diagnostics (RNG seeds, scattering layer dispatch). Use `-v` first; reach for `-d` only when chasing a bug.
+`-v` selects VERBOSE logging; an ordinary Sun run may add only the startup confirmation. `-d` selects DEBUG and includes simulator entry/exit and consumer batch diagnostics such as `ConsumeData: batch rays=... outgoing=...` and `0-exit batch`. Use `-d` when investigating batches that produce no outgoing rays.
 
 An explicit flag confirms itself at startup: right after the version banner, `-v` prints one INFO line (`Log level set to verbose`) and `-d` prints `Log level set to debug`. A default run prints neither, so the presence of the line is itself the observable difference a flag makes beyond its level's own messages.
+
+The Windows release launcher also accepts `--isa=baseline` and `--isa=x86-64-v3` before the engine starts, so these switches do not appear in the engine help below. Selection is automatic by default; use `Lumice.exe --isa=baseline -f config.json` to force the baseline engine. Force x86-64-v3 only on a CPU and OS that support it.
 
 ## 4. All flags at a glance
 
 The CLI has three subcommands, `render`, `benchmark` and `analyze`. `render` is the default: `Lumice -f config.json` and `Lumice render -f config.json` are the same command, so every example above is a render. Each subcommand accepts only its own options; `Lumice <subcommand> -h` prints that subcommand's page.
 
-The complete set as printed by `Lumice -h` (anchor source: `./build/cmake_install/static/Lumice -h`):
+The options below follow `Lumice -h`, with interface names and explanatory notes updated for this manual. Run `./build/cmake_install/static/Lumice <subcommand> -h` for the exact help text of your build:
 
 ```text
 Usage: ./build/cmake_install/static/Lumice [render] -f <config_file> [options]
@@ -150,14 +152,14 @@ Examples:
   ./build/cmake_install/static/Lumice benchmark -f examples/bench_config.json --backend metal
 ```
 
-`Lumice analyze -h` — the raypath analysis the GUI's Raypath Analysis window runs (see [`06-raypath-analysis.md`](06-raypath-analysis.md) for what the result means), from the command line, as the same CSV that window exports:
+`Lumice analyze -h` — the raypath analysis the GUI's Analyze workspace runs (see [`06-raypath-analysis.md`](06-raypath-analysis.md) for what the result means), from the command line, as the same CSV the workspace exports:
 
 ```text
 Usage: ./build/cmake_install/static/Lumice analyze -f <config_file> [options]
 
 Trace the scene and list the raypath chains that delivered energy into a region
-of the sky, most energetic first, as CSV — the same file the GUI's Raypath
-Analysis window exports. The config is the scene; the question asked of it is
+of the sky, most energetic first, as CSV — the same file the GUI's Analyze
+workspace exports. The config is the scene; the question asked of it is
 given by the options below and never read from the config. The analysis always
 traces on the CPU (the chain record exists on that route only).
 
@@ -180,7 +182,8 @@ Options:
   --center <alt>,<az>
                      cone only (required): the cone's centre as the altitude and
                      azimuth, in degrees, of the sky point — azimuth measured as the
-                     sun's is, so the sun sits at --center <sun_altitude>,0.
+                     sun's is, so the sun sits at
+                     --center <sun_altitude>,<sun_azimuth>.
   --radius <deg>     cone only (required): the cone's angular radius in degrees.
   --symmetry <spec>  Merge chains that are the same path up to crystal symmetry when
                      listing: any combination of P, B, D (case-insensitive) or
@@ -201,14 +204,13 @@ Options:
                      workers is ~140 MB and the maximum is several GB; --workers
                      above the automatic count multiplies the first term.
   --seed <N>         Fix the simulation's random seed (a positive integer) so two
-                     runs of one question are the same run; this also sizes the pool
+                     runs of the same config are the same run; this also sizes the pool
                      to one worker (a seeded run is single-threaded by contract).
                      Default: random.
   --csv <path>       Write the CSV to this file instead of stdout.
-  --backend <name>   Trace backend: auto, cpu, metal, or cuda (default: auto).
-                     'auto' and 'cpu' both select the CPU route today; 'metal'
-                     falls back to CPU if unavailable. The LUMICE_TRACE_BACKEND
-                     env var, if set, still overrides this (debug/CI only).
+  --backend <name>   Accepted for shared command-line compatibility; analyze
+                     always forces the CPU route, regardless of this option or
+                     LUMICE_TRACE_BACKEND.
   --workers <N>      Number of CPU simulation worker threads (default: automatic —
                      one per physical core on Linux/macOS, one per logical core on
                      Windows, each capped at a measured per-platform ceiling; an

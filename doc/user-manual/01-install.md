@@ -12,7 +12,7 @@ Lumice is a C++17 project built with CMake. You need the following on `PATH`:
 
 | Tool | Minimum | Notes |
 |------|---------|-------|
-| C++ compiler | C++17 | Apple Clang ≥ 14, GCC ≥ 11, MSVC 2022 |
+| C++ compiler | C++17 | GCC ≥ 13, Clang ≥ 15, Apple Clang ≥ 15, MSVC 2022 |
 | CMake | 3.14 | `cmake --version` |
 | Ninja | 1.10 | recommended generator (`ninja --version`); `scripts/build.sh` passes `-G Ninja` |
 | Python | 3.9 | required by **every** build: CMake runs `scripts/embed_binary.py` at build time to embed the label font. Also runs the E2E tests under `test/` |
@@ -45,7 +45,7 @@ After a successful release build, the artefacts you care about live here:
 | Artefact | Path | Purpose |
 |----------|------|---------|
 | CLI binary | `build/cmake_install/static/Lumice` | Run a JSON config from the command line |
-| GUI binary | `build/cmake_install/static/LumiceGUI` | Interactive GUI app (only built with `-g`; requires a desktop and OpenGL 3.3 Core, plus X11 and GTK 3 on Linux) |
+| GUI binary | `build/cmake_install/static/LumiceGUI.app` (macOS); `build/cmake_install/static/LumiceGUI` (Linux/Windows) | Interactive GUI app (only built with `-g`; requires a desktop and OpenGL 3.3 Core, plus X11 and GTK 3 on Linux) |
 
 > Both trees are per-flavor: a `-s` (shared) build never shares a directory with a static one. The
 > CMake build tree is `build/cmake_build/<flavor>/`. Release artefacts in `build/cmake_install/static/`
@@ -63,8 +63,8 @@ Run the bundled example config to confirm the binary works end-to-end. From the 
 
 You should see:
 
-1. A few `[I]` log lines at startup (`CommitConfig`, `GenerateScene`, `ConsumeData`) identifying the run.
-2. Roughly once per second, a `Saved: ...` line per output image followed by a `Stats: sim_rays=..., crystals=..., orientations=...` line — the CLI re-saves its intermediate renders as the simulation accumulates.
+1. A version banner and a `[W] config: 7 filter(s) declared but never bound` warning: the example declares reusable filters that its scattering entry does not use.
+2. During a long run, periodic `Saved: ...` lines for the output images followed by one `Stats: sim_rays=..., crystals=..., orientations=..., backend=..., fell_back=...` line — the CLI re-saves intermediate renders as the simulation accumulates.
 3. A final `Saved:` / `Stats:` block once all rays are traced.
 4. Four `.jpg` files in `/tmp/lumice-smoke/`, named `img_01.jpg` … `img_04.jpg` (one per `render` entry in the config).
 

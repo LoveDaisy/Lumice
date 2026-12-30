@@ -6,7 +6,7 @@ Thank you for your interest in contributing to Lumice! This guide covers the dev
 
 ### Prerequisites
 
-- C++17 compiler (GCC 13+, Clang 15+, Apple Clang 15+)
+- C++17 compiler (GCC 13+, Clang 15+, Apple Clang 15+, or MSVC 2022)
 - CMake 3.14+
 - Ninja build system
 - Python 3.12 for tests/CI alignment (`.python-version`); dependencies are pinned in

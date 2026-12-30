@@ -41,7 +41,7 @@ C++17 编写的冰晕光线追踪模拟器：通过追踪光线在冰晶中的�
 ./build/cmake_install/static/Lumice -f examples/config_example.json
 ~~~
 
-CLI 会输出进度信息，并在工作目录写出 4 张渲染图。
+CLI 会输出进度信息，并在当前工作目录写出 4 张 JPEG 渲染图（`img_01.jpg` … `img_04.jpg`）。
 
 <img src="doc/figs/cli_screenshot_01.jpg" width="600">
 <img src="doc/figs/example_img_01.jpg" width="500">
@@ -63,10 +63,17 @@ Lumice 读取单个 JSON 文件，包含 **crystal**（晶体）、**filter**（
 
 ~~~json
 {
-  "crystal": [ /* 一个或多个晶体定义，详见配置指南 */ ],
-  "filter":  [ /* 可选的光路过滤器 */ ],
-  "scene":   { "light_source": { /* 太阳 / 光谱 */ }, "ray_num": 50000000 /* 所有光谱波长加起来的总数——内置的 config_example.json 用 450000000 覆盖其 9 段光谱 */, "scattering": [ /* 散射层 */ ] },
-  "render":  [ { "lens": { "type": "fisheye_equal_area", "fov": 180 }, "resolution": [1920, 1080], /* ... */ } ]
+  "crystal": [{ "id": 1, "type": "prism", "shape": { "height": 1.2 } }],
+  "filter": [],
+  "scene": {
+    "light_source": { "type": "sun", "altitude": 20.0, "spectrum": "D65" },
+    "ray_num": 50000000,
+    "max_hits": 7,
+    "scattering": [{ "prob": 0.0, "entries": [{ "crystal": 1 }] }]
+  },
+  "render": [
+    { "id": 1, "lens": { "type": "fisheye_equal_area", "fov": 180 }, "resolution": [1920, 1080] }
+  ]
 }
 ~~~
 
@@ -75,7 +82,7 @@ Lumice 读取单个 JSON 文件，包含 **crystal**（晶体）、**filter**（
 
 ## GUI 概览
 
-GUI 前端（`./scripts/build.sh -gj release` 构建，`./build/cmake_install/static/LumiceGUI` 启动）
+GUI 前端（`./scripts/build.sh -gj release` 构建，Linux/Windows 用 `./build/cmake_install/static/LumiceGUI`，macOS 用 `open ./build/cmake_install/static/LumiceGUI.app` 启动）
 让你在带实时 3D 预览的界面里编辑晶体 / 场景 / 渲染参数，切换镜头投影，并查看模拟产物，
 不必手工编辑 JSON。
 

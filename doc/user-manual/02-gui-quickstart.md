@@ -2,13 +2,16 @@
 
 # GUI Quickstart
 
-This chapter walks you through your first interactive simulation in the Lumice GUI: launch the app, load the bundled example, run, and read the preview. By the end you will know which panels to click and what the floating overlays mean.
+This chapter walks you through your first interactive simulation in the Lumice GUI: launch the app, load the bundled example, run, and read the preview. By the end you will know which panels to click and what the preview overlays mean.
 
-> **Prerequisite**: a release build with the GUI enabled (`./scripts/build.sh -gj release` produces `build/cmake_install/static/LumiceGUI`).
+> **Prerequisite**: a release build with the GUI enabled (`./scripts/build.sh -gj release` produces `build/cmake_install/static/LumiceGUI.app` on macOS or `build/cmake_install/static/LumiceGUI` on Linux/Windows).
 
 ## 1. Launch
 
 ```bash
+# macOS
+open ./build/cmake_install/static/LumiceGUI.app
+# Linux / Windows
 ./build/cmake_install/static/LumiceGUI
 ```
 
@@ -50,8 +53,8 @@ While running:
 
 - The Status Bar shows the simulation state and accumulated ray count (once non-zero), alongside sampling density and the current resolution / lens / FOV.
 - In the Right Panel, **View → Lens Type** switches projection without stopping the simulation — the same data is re-projected on the fly.
-- The grid overlay (visible above) helps you read angles in the preview, and it travels with the document: its switches, colours and angle lists are saved into the `.lmc`, and an exported JSON carries them as `render[].grid`, which the CLI draws onto its output image too.
-- Expand a row under **Overlay ▶ Angular Distance from...**. Type or paste angles and click **Add** or press Enter. Click an existing angle to edit it or its red **×** to remove it. To measure from the preview, click **Pick** and point at the sky. **Left-click** adds the radius at full precision. The readout shows up to three decimal places. **Esc** or **right-click** cancels. Points outside the lens or hidden by **Visibility** or **Front** are ignored. Dragging and scrolling leave the camera still during picking. **Pick** turns on **Line**, which stays on after cancellation.
+- The grid overlay helps you read angles in the preview; its spacing adapts to the FOV. Overlay switches, colours and the five angular-distance circle families' angle lists are saved into the `.lmc`. Exported JSON carries the grid and circles as `render[].grid`, which the CLI draws too. Opening JSON in the GUI does not import `render[].grid`; the GUI reports this and keeps its current overlay settings.
+- Expand the initially collapsed **Overlay ▶ Angular Distance from...** section, then one of its five families: **Sun**, **Lens Center**, **Antisolar**, **Anthelion**, or **Subsun**. Type or paste angles and click **Add** or press Enter. Click an existing angle to edit it or its red **×** to remove it. To measure from the preview, click **Pick** and point at the sky. **Left-click** adds the radius at full precision. The readout shows up to three decimal places. **Esc** or **right-click** cancels. Points outside the lens or hidden by **Visibility** or **Front** are ignored. Dragging and scrolling leave the camera still during picking. **Pick** turns on **Line**, which stays on after cancellation.
 
 To stop early, press **Stop** in the Top Bar; partial results stay on screen.
 
@@ -65,7 +68,7 @@ Any other change (a crystal, the sun, a filter, …) means the picture no longer
 configuration, so Continue is disabled until you Run again or Revert the change; hover the button
 to see why it is disabled.
 
-### Is this spot bluer or redder? — the Channel B−R display
+### Is this spot bluer or redder? — the Channel B-R display
 
 The **Normal | Channel B-R** switch in the top-right corner of the preview (dim until you hover it; greyed under Print mode, which has no separate red and blue to subtract) turns the preview into a colour diagnostic: every pixel shows the blue channel minus the red channel of the halo-only picture at the same exposure and view, **without the sky colour** (the displayed sRGB values, after gamma — the same subtraction you would do in an image editor's channel calculator), as grey. Mid grey means no difference; lighter than mid grey is bluer, darker is redder. Pure-blue halo reads white, pure-red halo reads black, and any neutral pixel — including empty sky and everything outside the lens circle — reads mid grey. Switch back to **Normal** to get the ordinary picture; nothing is re-simulated either way.
 
@@ -97,7 +100,7 @@ In the Top Bar, **Save ▶ Save** writes a `.lmc` (a binary project containing c
 
 
 **Cached-preview capabilities:** a pre-v4 composited PNG has sky colour and exposure baked in;
-it remains viewable, but Channel B−R cannot accurately remove the sky. A v4 halo-only PNG supports
+it remains viewable, but Channel B-R cannot accurately remove the sky. A v4 halo-only PNG supports
 sky-free B−R, but still has baked exposure and lacks the original XYZ needed for full EV/Print
 operation. XYZ caches (normally v5+) support all of these display operations. Loading reports the
 actual decoded cache capability, not just the file version; a file without a texture is silent.
@@ -105,11 +108,11 @@ For either old PNG cache, **Run, then Save** regenerates and stores current data
 alone cannot recover lost data. Configuration-loss notices have their own remedies; Run does not
 restore a dropped filter or an unsupported distribution.
 
-To keep the picture itself, use `Save ▶ Screenshot...`. Before asking for a file name it opens an options window, prefilled with exactly what the preview shows: a **Line** and a **Label** box for each overlay (horizon, grid, lens border, the two families of angular-distance circles, the reference points) and the display mode (Normal / Channel B−R). Untick what this one picture should leave out — say, the grid's numbers but not its lines. Overlays the preview is not showing are greyed out: the options window can only take away, so turn an overlay on in the Overlay panel first if you want it in the picture. The choice applies to that export only; the panel and the preview stay as they were, and the next Screenshot starts from the screen again.
+To keep the picture itself, use `Save ▶ Screenshot...`. Before asking for a file name it opens an options window, prefilled with exactly what the preview shows: **Line** and **Label** boxes for the horizon, grid, five angular-distance circle families and reference points; **Lens Border** has only **Line**. The window also offers the display mode (Normal / Channel B-R). Untick what this one picture should leave out — say, the grid's numbers but not its lines. Overlays the preview is not showing are greyed out: the options window can only take away, so turn an overlay on in the Overlay panel first if you want it in the picture. The choice applies to that export only; the panel and the preview stay as they were, and the next Screenshot starts from the screen again.
 
 ## Further reading
 
-- Run the same `.lmc` headless from the CLI → [`03-cli-quickstart.md`](03-cli-quickstart.md)
+- Export **Save ▶ Config JSON...**, then run that JSON headless from the CLI → [`03-cli-quickstart.md`](03-cli-quickstart.md)
 - Reproduce classic halos with ready-made recipes → [`04-recipes.md`](04-recipes.md)
 - Find out which raypaths make a halo, and exclude one → [`06-raypath-analysis.md`](06-raypath-analysis.md)
 - Share your configuration as one screenshot → [`07-config-summary.md`](07-config-summary.md)

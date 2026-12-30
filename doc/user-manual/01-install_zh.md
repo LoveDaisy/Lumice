@@ -12,7 +12,7 @@ Lumice 是一个使用 CMake 构建的 C++17 项目，环境需要：
 
 | 工具 | 最低版本 | 说明 |
 |------|----------|------|
-| C++ 编译器 | C++17 | Apple Clang ≥ 14、GCC ≥ 11、MSVC 2022 |
+| C++ 编译器 | C++17 | GCC ≥ 13、Clang ≥ 15、Apple Clang ≥ 15、MSVC 2022 |
 | CMake | 3.14 | `cmake --version` 验证 |
 | Ninja | 1.10 | 推荐使用的 generator（`ninja --version`）；`scripts/build.sh` 会传 `-G Ninja` |
 | Python | 3.9 | **每一次**构建都需要：CMake 在构建期调用 `scripts/embed_binary.py` 把标注字体嵌进二进制。跑 `test/` 下的 E2E 测试也用它 |
@@ -45,7 +45,7 @@ Release 构建成功后，关键产物位置如下：
 | 产物 | 路径 | 用途 |
 |------|------|------|
 | CLI 二进制 | `build/cmake_install/static/Lumice` | 命令行执行 JSON 配置 |
-| GUI 二进制 | `build/cmake_install/static/LumiceGUI` | 交互式 GUI（仅 `-g` 构建产出；需要桌面环境和 OpenGL 3.3 Core，Linux 还需要 X11 和 GTK 3）|
+| GUI 二进制 | `build/cmake_install/static/LumiceGUI.app` (macOS); `build/cmake_install/static/LumiceGUI` (Linux/Windows) | 交互式 GUI（仅 `-g` 构建产出；需要桌面环境和 OpenGL 3.3 Core，Linux 还需要 X11 和 GTK 3）|
 
 > 两棵树都按 flavor 分开：`-s`（shared）构建与静态构建永不共用目录。CMake 构建树是
 > `build/cmake_build/<flavor>/`。本手册其余章节默认使用 `build/cmake_install/static/` 下的 Release 产物。
@@ -62,8 +62,8 @@ Release 构建成功后，关键产物位置如下：
 
 你应该看到：
 
-1. 启动时几行 `[I]` 日志（`CommitConfig`、`GenerateScene`、`ConsumeData`），标识本次运行；
-2. 大约每秒一次，每张输出图一行 `Saved: ...`，后面跟一行 `Stats: sim_rays=..., crystals=..., orientations=...`——CLI 会随模拟累积不断重存中间渲染结果；
+1. 版本横幅和 `[W] config: 7 filter(s) declared but never bound` 警告：示例声明了可复用的过滤器，但散射条目没有绑定它们；
+2. 较长运行中定期打印各输出图的 `Saved: ...` 行，后面跟一行 `Stats: sim_rays=..., crystals=..., orientations=..., backend=..., fell_back=...`——CLI 随模拟累积重存中间渲染结果；
 3. 所有光线追踪完毕后最后一组 `Saved:` / `Stats:`；
 4. `/tmp/lumice-smoke/` 下生成 4 个 `.jpg` 文件，文件名为 `img_01.jpg` … `img_04.jpg`（配置里每个 `render` 条目一张）。
 

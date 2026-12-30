@@ -8,6 +8,7 @@ Lumice documentation is organized by audience and topic. Start with the user man
 
 ### Users
 
+- [System requirements and GPU options](system-requirements.md): downloads, supported platforms, and runtimes
 - [User manual](user-manual/00-overview.md): installation, GUI and CLI quickstarts, recipes, FAQ, raypath analysis, and configuration summaries
 - [Configuration reference](configuration.md): JSON configuration fields, defaults, and validation
 - [GUI guide](gui/gui-guide.md): application workflow, previews, and `.lmc` project files
@@ -132,6 +133,7 @@ The `doc/` root is reserved for entry points and cross-topic references:
 - [System architecture](architecture.md) ([中文](architecture_zh.md))
 - [Configuration reference](configuration.md) ([中文](configuration_zh.md))
 - [Developer guide](developer-guide.md) ([中文](developer-guide_zh.md))
+- [System requirements and GPU options](system-requirements.md)
 - [Environment-variable policy](env-var-policy.md)
 
 ## Language and Generated Documentation

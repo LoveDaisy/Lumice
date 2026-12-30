@@ -8,6 +8,7 @@ Lumice 文档按受众与主题组织。产品使用从用户手册开始；参�
 
 ### 用户
 
+- [下载系统要求与 GPU 加速](system-requirements.md#中文速览)：预编译包、平台支持与运行库
 - [用户手册](user-manual/00-overview_zh.md)：安装、GUI 与 CLI 快速上手、配方、FAQ、光路分析和配置摘要
 - [配置参考](configuration_zh.md)：JSON 配置字段、默认值与校验规则
 - [GUI 指南](gui/gui-guide_zh.md)：应用工作流、预览与 `.lmc` 项目文件
@@ -129,6 +130,7 @@ Host/device seam 与已验证的 GPU 执行架构：
 - [系统架构](architecture_zh.md)（[English](architecture.md)）
 - [配置参考](configuration_zh.md)（[English](configuration.md)）
 - [开发指南](developer-guide_zh.md)（[English](developer-guide.md)）
+- [系统要求与 GPU 加速](system-requirements.md#中文速览)
 - [环境变量策略](env-var-policy.md)
 
 ## 语言与生成文档

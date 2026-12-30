@@ -14,11 +14,18 @@ expose an older OpenGL version than the physical GPU supports.
 | `linux-x64` | x86-64, glibc and libstdc++ compatible with the Ubuntu 24.04 build. The GUI also uses X11, GTK 3 and libOpenGL. | CLI and GUI, CPU |
 | `linux-arm64` | 64-bit ARM Linux with compatible glibc and libstdc++ runtimes | CLI only, CPU |
 
+No prebuilt packages are provided for Intel Macs or Windows ARM64. For other
+platforms, see the [source build instructions](user-manual/01-install.md); the
+release matrix does not establish compatibility for those systems.
+
 Extract the **entire** archive to a new directory. Windows selects the baseline
 engine or x86-64-v3 automatically, checking CPU instructions and OS support for
 saving vector registers. AVX2 is optional. Keep both engine DLLs beside both
 executables. On Linux x64 keep the `lib/` tree intact so glibc can select the
-x86-64-v4 engine on capable systems.
+x86-64-v4 engine on capable systems. The Windows launcher also accepts
+`--isa=baseline` or `--isa=x86-64-v3` to override automatic selection, for example
+`Lumice.exe --isa=baseline -f config.json`. Use x86-64-v3 only when both the CPU
+and OS support it.
 
 ## Optional GPU tracing
 
@@ -34,12 +41,11 @@ is recommended. Older drivers may lack the [PTX compilation support](https://doc
 needed by some cards. The [Windows reference machine](testing/machines.md)
 uses an RTX 5090 D. The CUDA Toolkit is a build dependency only.
 
-**Windows packaging by version.** In builds from this revision the CUDA runtime
-is linked into each engine. The Microsoft C++ runtime remains shared. The
-published **v5.1.0** ZIP still requires its bundled `cudart64_12.dll` at startup.
-On older Windows that DLL can fail to load because
-`api-ms-win-security-systemfunctions-l1-1-0.dll` is missing. Backend selection
-happens later, so choosing CPU or removing the DLL cannot fix that ZIP.
+**Windows v5.2.3 packaging.** The CUDA runtime is statically linked into each
+engine DLL; no separate `cudart64_12.dll` is required. The Microsoft C++ runtime
+remains shared, so the VC++ Redistributable is still required. For older downloads
+that require a separate CUDA runtime DLL, upgrade to v5.2.3 and extract the entire
+archive rather than mixing files from different versions.
 
 ## Checking an older Windows PC
 
@@ -76,7 +82,7 @@ error dialog. A successful CLI run checks only the CLI.
 ## 中文速览
 
 - 在[下载页](https://github.com/LoveDaisy/Lumice/releases/latest)按系统和处理器选包，完整解压到新目录。CLI 默认用 CPU，无需显卡加速。GUI 即使用 CPU 仿真也需要桌面会话和 **OpenGL 3.3 Core** 驱动，支持该版本的集显即可。
-- Windows x64 以 Windows 11 为参考环境。安装 [VC++ v14 x64 运行库](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)，保留两个引擎 DLL。程序自动选择基础版或 x86-64-v3，无需 AVX2。
+- Windows x64 以 Windows 11 为参考环境。安装 [VC++ v14 x64 运行库](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)，保留两个引擎 DLL。程序自动选择基础版或 x86-64-v3，无需 AVX2；可用 `--isa=baseline` 强制基础引擎，仅在 CPU 与系统支持时用 `--isa=x86-64-v3`。
 - Windows 可选 NVIDIA 加速，需要计算能力至少 6.1 的显卡和兼容 CUDA 12.9 的驱动，无需安装 Toolkit。GUI 检测到可用设备才显示 **Use GPU**。CLI 请求 `--backend cuda` 时若设备不可用，会提示并回退 CPU。查看输出的 `backend` 确认实际后端。
-- 本修订将 CUDA 运行库静态链接进引擎。**已发布的 v5.1.0 仍需随包的 CUDA DLL**，缺失系统 API 时会在选择后端前失败。Win7 SP1 x64 仅尝试兼容 CPU，尚未实测。加载器更新、UCRT 和兼容的 VC++ 运行库仍可能阻止启动，详见[试跑步骤](#checking-an-older-windows-pc)。
-- macOS 包需要 Apple 芯片和 macOS 13 或更新版本，可用 Metal。Linux 发布包用 CPU，x64 GUI 需要 X11、GTK 3 和 libOpenGL，ARM64 包仅含 CLI。
+- **v5.2.3** 将 CUDA 运行库静态链接进各引擎 DLL，无需独立的 `cudart64_12.dll`；VC++ 运行库仍为动态链接，须安装 Redistributable。旧下载若依赖独立 CUDA DLL，请升级并完整解压 v5.2.3，不要混用版本文件。Win7 SP1 x64 仅尝试兼容 CPU，尚未实测。加载器更新、UCRT 和兼容的 VC++ 运行库仍可能阻止启动，详见[试跑步骤](#checking-an-older-windows-pc)。
+- macOS 包需要 Apple 芯片和 macOS 13 或更新版本，可用 Metal。Linux 发布包用 CPU，x64 GUI 需要 X11、GTK 3 和 libOpenGL，ARM64 包仅含 CLI。不提供 Intel Mac 或 Windows ARM64 预编译包；其他平台可参考[源码构建](user-manual/01-install_zh.md)，发布矩阵不代表已验证这些平台兼容性。
