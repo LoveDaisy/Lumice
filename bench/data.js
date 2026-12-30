@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798623106180,
+  "lastUpdate": 1798623112406,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "01f366b42f64b2eb3949e79216036d2e1d9b5b6b",
-          "message": "Merge pull request #843 from LoveDaisy/goal/cut-release-5-2-0\n\nchore(release): cut 5.2.0",
-          "timestamp": "2026-12-21T20:33:51+08:00",
-          "tree_id": "9e9bcdb5fae977525072cd0041fc1eef9cb6d8f1",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/01f366b42f64b2eb3949e79216036d2e1d9b5b6b"
-        },
-        "date": 1797856622435,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 808771.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 994553.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 781314.2,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 927680.1,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "bec99d26ad3dcc1f415e7840dfdf0cb3885a40d8",
           "message": "Merge pull request #844 from LoveDaisy/goal/improve-unfiltered-cuda-lamp-quality-through-wav\n\nImprove unfiltered CUDA lamp quality through wavelength sampling",
           "timestamp": "2026-12-22T10:06:54+08:00",
@@ -9588,6 +9540,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 750855.2,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1883014152dc800ddd2fa8495157e52af2c2d4f7",
+          "message": "Merge pull request #949 from LoveDaisy/goal/wire-selected-lamp-mc-sky-preview-into-analyze\n\nWire selected Lamp MC sky preview into Analyze",
+          "timestamp": "2026-12-30T17:27:40+08:00",
+          "tree_id": "f727b190ea992f1e8c7442d27dc956d0ef5173f6",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/1883014152dc800ddd2fa8495157e52af2c2d4f7"
+        },
+        "date": 1798623111832,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1902026.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1364716.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1045390.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 747641.9,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
