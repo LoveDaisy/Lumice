@@ -3,7 +3,7 @@
 # 光路分析与 Path Inspector
 
 Analyze 分开回答两个问题：**这个场景或天空区域的光由哪些路径贡献**，以及
-**一条字面光路在选定姿态或天空方向上发生什么**。前者用 MC 发现，后者用 Analyze v2 Inspector。
+**一条字面光路在选定姿态或天空方向上发生什么**。前者用 MC 发现，后者用仅适用于 Sun 的 Analyze v2 Inspector。
 
 ## Lamp 光路发现
 
@@ -74,7 +74,7 @@ AnalysisList 解释路径身份、能量占比、累计占比和不确定度。P
 不改变总能量。filter 编辑器的同名位是**标号等价**；在受限晶体或取向下，它可能覆盖更多路径。
 
 Search 按不区分大小写的子串筛选正能量行，不改变捕获时的占比或累计占比。Enter 选中并滚动到
-首个匹配；只打字不改变选择。清空搜索恢复全部行与 Other。**Export CSV** 导出捕获的完整表，
+首个匹配；只打字不改变选择。清空搜索恢复全部行与 **other (not recorded)**。**Export CSV** 导出捕获的完整表，
 不是仅导出搜索匹配。**Exclude** 通过共用文档写入符合条件的所选光路 filter，不是新解析查询。
 多重散射行、过期场景与不兼容的 In filter 都有明确拒答。等待、过期、停止、部分和不可用结果
 保持可辨；旧结果不能被读成编辑后场景的测量。场景不匹配时，主图清除路径绘制、回到 MC，
@@ -100,9 +100,9 @@ Search 按不区分大小写的子串筛选正能量行，不改变捕获时的�
 - **3D Crystal & Ray Trace**：当前姿态的真实接触点与方向，可选 **World** 或 **Crystal**
   坐标系，Overlays 中可控制累计 **Energy %** 与面标号。旋转/缩放/重置只改变观察，不改物理姿态。
   恢复拒答不会用近似路径替代。
-- **1D Contribution Curve**：普通 Arc/Fiber profile 的 Total 与可开关的原生密度、面积、透射及适用几何因子共用 log10 轴，
+- **Arc** / Fiber 曲线图：标题随上下文显示为 **Arc**、**TIR / local sheet** 或带天空坐标的 Fiber 标题。普通 Arc/Fiber profile 的 Total 与可开关的原生密度、面积、透射及适用几何因子共用 log10 轴，
   提供 **Fit** / **Full** 范围。极点明确标注、物理零值保留、不可用区间断开绘制。
-  悬停预览节点，单击/拖动锁定节点，同时移动天空、球面与光线。**RGB** 在独立右轴显示蓝/红
+  悬停预览节点，单击/拖动锁定节点，同时移动天空、球面与光线。**T_B/T_R** 在独立右轴显示蓝/红
   透射率比，并联动各视图的光谱事件标记；比较的是显式折射率，不是对 MC 光谱积分。
 - **Text Information**：分解、带限定的当前节点光学、模糊和色散，以及可展开的 Terrain Claims
   与 Diagnostics。Terrain 须显式请求；读数不另算一套物理。在 **Selected optical summary** 中，
@@ -112,7 +112,7 @@ Search 按不区分大小写的子串筛选正能量行，不改变捕获时的�
 
 **Random 3D** 参考的 profile 自动显示 **Radial I(delta)**，即单条字面路径在 Haar 均匀 SO(3)
 取向下的辐亮度随偏折角的变化；单击/拖动可联动天空圆环、u-Sphere 等值线与晶体 witness，
-也可在 **Text Information → Radial Features** 中选择条目。
+也可在 **Text Information → Radial Features** 中选择条目；径向图例的 **I_R / I_B** 控制红、蓝比较辐亮度曲线。
 **Overlays → Optical Bounds** 增加光学边界与闭合临界环；独立的空天空 Fiber 拾取提供
 **Back to Radial**，恢复保存的径向游标。
 
@@ -124,8 +124,10 @@ u-Sphere。参考流形自动遵循捕获轴分布的推荐，不替换真实轴
 
 **Collapsed Arc** 的默认 profile 是整条 fiber 的面积 × 透射平均值，分为面积和有效透射分量。
 **Weighted density** 使用捕获的取向分布；Text Information 保留另一个量——整条 fiber 的积分
-及主导 witness。**Inspect Fiber** 进入所选基底节点的 **Family fiber (Q²)**；domain 选择器
-也提供 **Full SO(3) Fiber**。**Back to Arc** 恢复已保存的分支/节点。独立天空拾取则发现全维
+及主导 witness。**Inspect Fiber** 在所选基底节点查询 Fiber；曲线选择器区分
+**Family (Q^2) / Sky-point fiber #n** 与 **Off-family SO(3) / Sky-point fiber #n**，优先选择可用的族内分支。
+标题随分支显示 **Fiber (Q^2)**、**Off-family SO(3) Fiber** 或 **Full SO(3) Fiber**，后接天空高度角和方位角；没有独立的 domain 选择器。
+未发现可选分支时仍可检视已计算的 Q² 截面。**Back to Arc** 恢复已保存的分支/节点。独立天空拾取则发现全维
 Fiber；空结果解释与贡献占比只描述有限已发现支撑，不保证完备，也不证明全天消光。
 
 忙碌时 header 显示 **Stop**，否则显示 **Retry**。关窗、调整分隔条/图层或移动相机都不启动
@@ -137,9 +139,14 @@ Stop 可能等待一个有限操作结束，但不能把其过期回答变成新
 `Lumice analyze` 保留 CPU MC 发现与 CSV：
 
 ```bash
-Lumice analyze -f config.json --roi cone --center 43,0 --radius 2 --csv out.csv
+Lumice analyze -f examples/config_example.json --roi cone --center 43,0 --radius 2 --csv out.csv
 Lumice analyze -f config.json --symmetry none --rays 5M --seed 7
 ```
+
+`--center <alt>,<az>` 接收一个逗号分隔的参数：天空点的**绝对高度角、方位角**，单位为度，
+不是相对太阳的偏移。太阳位于 `<sun_altitude>,0`；`--roi cone` 必须同时指定 `--center` 与 `--radius`。
+上例针对自带示例，锥中心为高度角 43°、方位角 0°；换场景时应选择目标晕形所在的天空方向。
+空表只说明这次发现运行未在该区域记录到路径，不证明物理零光。
 
 CLI 还支持 `--roi frame`；预算、记录容量与复现口径见 [CLI 入门](03-cli-quickstart_zh.md)。
 `render`、`benchmark` 同样保留。旧 `raypath` survey/point/probe/report CLI 已退役，没有别名。
