@@ -19,6 +19,12 @@
 - **必须参考代码实现**来了解完整的配置逻辑和默认值
 - 本文档基于代码实现提取了所有默认值信息
 
+四个主键均为必填；没有过滤器时也要写 `"filter": []`。本参考描述 CLI/Scene API 的加载行为。
+CLI 读取严格 JSON：不支持 `//`、`/* ... */` 注释或尾随逗号。本文的 `jsonc` 块仅为带注释的说明，
+复制到配置文件前须删去注释。带 `<...>`、`...`、`|` 的结构示意与局部字段示例不是完整配置；
+排错章节中的错误示例是刻意无效的片段。可直接运行的完整文件见下方「常见场景配置模板」。
+未知键通常会被忽略，拼写错误不一定报错；已知字段的非法取值仍可能被拒绝。
+
 ## 配置项详细说明
 
 ### crystal（晶体配置）
@@ -33,7 +39,7 @@
 
 ```json
 {
-  "id": <唯一标识符>,
+  "id": <标识符>,
   "type": "prism" | "pyramid",
   "shape": { ... },
   "axis": { ... }
@@ -44,7 +50,7 @@
 
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 |------|------|------|--------|------|
-| `id` | 整数 | 是 | - | 唯一标识符，必须大于0 |
+| `id` | 整数 | 是 | - | 晶体标识符；建议使用不重复的正整数，实际加载行为见 ID 约定 |
 | `type` | 字符串 | 是 | - | 晶体类型："prism" 或 "pyramid" |
 | `shape` | 对象 | 是 | - | 形状参数，见下方说明 |
 | `axis` | 对象 | 否 | 见下方 | 晶体方向分布 |
@@ -63,14 +69,14 @@
 }
 ```
 
-**`axis` 存在但省略了 `azimuth` / `roll`** ⇒ 被省略的那个轴在 0–360° 内均匀自由旋转。
+**`axis` 存在但省略了 `azimuth` / `roll`** ⇒ 被省略的那个轴在以 0° 为中心的完整一周内均匀自由旋转（周期意义上等价于 0–360°）。
 例如只写 `"axis": {"zenith": 30}` 等价于：
 
 ```json
 {
   "zenith": 30.0,
-  "azimuth": { "type": "uniform", "mean": 180.0, "std": 360.0 },
-  "roll": { "type": "uniform", "mean": 180.0, "std": 360.0 }
+  "azimuth": { "type": "uniform", "mean": 0.0, "std": 360.0 },
+  "roll": { "type": "uniform", "mean": 0.0, "std": 360.0 }
 }
 ```
 
@@ -79,6 +85,8 @@
 
 `zenith` 没有这种兜底：只要写了 `axis`，`zenith` 就是必填的——见下方
 [必填字段验证](#必填字段验证)。
+
+CLI 还接受显式的 `{"type":"no_random","mean":30}`，表示固定值 `30`；推荐直接写数值 `30`，导出也使用数值形式。
 
 #### prism（六棱柱）类型
 
@@ -126,6 +134,8 @@
   "prism_h": <数值或分布>,
   "upper_h": <数值或分布>,
   "lower_h": <数值或分布>,
+  "upper_wedge_angle": <角度（度）>,
+  "lower_wedge_angle": <角度（度）>,
   "upper_indices": [<h>, <k>, <l>],
   "lower_indices": [<h>, <k>, <l>],
   "face_distance": [<6个数值或分布>],
@@ -142,6 +152,7 @@
 | `prism_h` | 数值/分布 | 是 | - | 棱柱段高度比 |
 | `upper_h` | 数值/分布 | 否 | 0.0 | 上锥段相对高度——详见下方 [pyramid 形状合法性](#pyramid-形状合法性) |
 | `lower_h` | 数值/分布 | 否 | 0.0 | 下锥段相对高度——详见下方 [pyramid 形状合法性](#pyramid-形状合法性) |
+| `upper_wedge_angle` / `lower_wedge_angle` | 数值 | 否 | 28.0 | 上/下锥楔角（度）；显式数值优先于对应的 Miller 指数。超出 `[0.1, 89.9]` 时该端不建锥面 |
 | `upper_indices` | 整数数组 | 否 | [1,0,1] | 上锥面的 Miller 指数 `(h, k, l)`——必须恰好三个整数、`k` 必须为 `0`，详见下方[读懂 Miller 指数回退警告](#12-读懂-miller-指数回退警告) |
 | `lower_indices` | 整数数组 | 否 | [1,0,1] | 下锥面的 Miller 指数 `(h, k, l)`——规则同上 |
 | `face_distance` | 数组 | 否 | [1,1,1,1,1,1] | 6个面的距离比 |
@@ -180,7 +191,7 @@ habit（而不仅是均值对称）的唯一方式——最典型的场景是三
 `face_distance` 取 6 元素整数数组（与 `face_distance` 本身的写法一致），而不是
 标量：
 
-```json
+```jsonc
 "sync_group": {
   "height": 1,                        // 仅 prism
   "prism_h": 1, "upper_h": 2, "lower_h": 2,   // 仅 pyramid
@@ -308,7 +319,7 @@ habit（而不仅是均值对称）的唯一方式——最典型的场景是三
 
 ```json
 {
-  "id": <唯一标识符>,
+  "id": <标识符>,
   "type": "none" | "raypath" | "entry_exit" | "direction" | "crystal" | "complex",
   "symmetry": "P" | "B" | "D" | "PBD" | ...,
   "action": "filter_in" | "filter_out",
@@ -320,7 +331,7 @@ habit（而不仅是均值对称）的唯一方式——最典型的场景是三
 
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 |------|------|------|--------|------|
-| `id` | 整数 | 是 | - | 唯一标识符 |
+| `id` | 整数 | 是 | - | 标识符（见 ID 约定） |
 | `type` | 字符串 | 是 | - | 过滤器类型 |
 | `symmetry` | 字符串 | 否 | "" | 对称性开关：P/B/D 的任意组合——"P"（C6 旋转）、"B"（水平镜面）、"D"（竖直镜面）。启用条件与精确语义见 [Raypath 对称性](raypath/raypath-symmetry.zh.md)。 |
 | `action` | 字符串 | 否 | "filter_in" | 动作："filter_in" 或 "filter_out" |
@@ -358,8 +369,9 @@ habit（而不仅是均值对称）的唯一方式——最典型的场景是三
   "action": "filter_in"
 }
 ```
-- `entry`: 入口面编号
-- `exit`: 出口面编号
+- `entry` / `exit`：入口/出口面编号；各自可省略或为 `null`，表示该端不受约束。
+- `min_len`：面序列最小长度，默认 `1`，必须 ≥ 1。
+- `max_len`：可省略或为 `null`（不额外限制）；指定时必须 ≥ `min_len` 且 ≤ `64`。
 
 **4. direction（方向）**
 ```json
@@ -391,10 +403,10 @@ habit（而不仅是均值对称）的唯一方式——最典型的场景是三
 {
   "id": 6,
   "type": "complex",
-  "composition": [1, [2, 6], 5]
+  "composition": [1, [2, 3], 5]
 }
 ```
-- `composition`: 过滤器组合表达式
+- `composition`：OR-of-AND（析取范式）。如 `[1, [2, 3], 5]` 表示 `1 OR (2 AND 3) OR 5`。每个 ID 必须引用已定义的简单过滤器，不能引用复合过滤器。
 
 ### scene（场景配置）
 
@@ -421,6 +433,7 @@ habit（而不仅是均值对称）的唯一方式——最典型的场景是三
 | `max_hits` | 整数 | 是 | - | 一条光线在一块晶体内最多与多少个面发生作用，**含入口面**：光线在第 `max_hits` 个面之后被丢弃，其面序列长度至多为 `max_hits`（`max_hits = 1` 只发出入口面的外反射）。三个后端（legacy CPU / Metal / CUDA）预算相同。范围 `[1, 64]` |
 | `ray_allocation` | 字符串 | 否 | `"proportional"` | 每个散射层的光线如何在各条目之间分配。`"proportional"` 按 `proportion` 分配——采样份额与晶体个数份额是同一个旋钮。`"adaptive"` 在渲染进行中从主跑自己的每一批（在哪个后端渲染就在哪个后端统计）在线累计各条目的每光线能量，据此持续更新每条目的采样份额 `q_i ∝ p_i·√E[e²]`（Neyman 分配），按 `q_i` 分配光线，并把落入条目 *i* 的每条光线权重乘以 `(p_i/ΣP)/(q_i/ΣQ)`，因此**期望图像不变**，只有方差分布改变。见下方说明。 |
 | `scattering` | 数组 | 是 | - | 散射配置数组 |
+| `geom_clock` | 整数 | 否 | 0 | 仅 GPU：几何重采样时钟 K，正值约每 K 条入射光线抽取一个形状；`0` 禁用此重采样，显式值须在 `[1, 64]` |
 
 > **`ray_num` 的语义（task-323 起变更）**：`ray_num` 是**总光线数**，服务端内部按
 > `per_wl = ⌈ray_num / N_波长⌉` 分配到每个离散波长，实际追踪总数 =
@@ -593,7 +606,7 @@ Metal 和 CUDA 对所有标准光源的未过滤灯光种群都这样采样，�
 分配模式控制条目之间的根数分配，与入射方向采样相互独立。Lamp 的根数分配跨物理批次保留小数余量，
 避免极小份额在每批重复舍入后丢失全部贡献。同一场景代次的 CPU 工作线程共享分配状态，
 各离散谱线按索引独立保留余量；GPU 失败转 CPU 时复用已分配的根数及其校正。
-附着的选定路径运行在预订分配之前逐波长完成准入，拒绝或取消的波长不会推进共享余量。新的运行或场景代次会清空余量。
+附着的选定路径运行在预订分配之前逐波长完成准入，只有准入前的拒绝或取消才保证不推进共享余量。分配 `Deal()` 之后的取消不会回滚已发放的分配或余量变更。新的运行或场景代次会清空余量。
 余量质量以双精度归一并守恒，任意运行时长下都不会累积成整根漂移：每批分出的根数严格精确，
 只要该批的地板分配没有超发，每个条目的累计根数与其份额相差不超过一根。超发真实存在，
 且可能收回不止一根：领先于自身配额的条目被钳到零时，其钳制质量可能超过该批的小数质量。
@@ -694,7 +707,7 @@ CPU 用波长池中点分配各等宽波段的概率，在选中的波段内连�
 - Sun 的 `azimuth` 和 `diameter` 省略时各取 0°。CLI 和 GUI 都会把
   `{"type":"sun","altitude":20,"spectrum":"D65"}` 读作点光源，与显式写 `"diameter": 0` 一致。
   GUI 按出厂设置新建场景时取 0.5°，下方示例均显式指定这一日盘直径。
-- 标准光源模式下，模拟器从 [380, 780] nm 范围内采样波长，按 SPD 加权。除上文所述的灯光情形外，均匀采样波长
+- 标准光源通常在 [380, 780] nm 内均匀采样波长（CPU 分层抽样，GPU 使用等间距波长池）。SPD 缩放每条光线的能量，并非通常的波长选择概率。上文灯光重要性采样使用非均匀概率，并以权重补偿。
 
 ##### 光源示例
 
@@ -755,6 +768,7 @@ CPU 用波长池中点分配各等宽波段的概率，在选中的波段内连�
 | `crystal` | 整数 | 是 | - | 晶体ID引用 |
 | `proportion` | 浮点数 | 否 | 100.0 | 本层内的晶体个数份额，按等表面积约定计（见 `ray_allocation` 说明） |
 | `filter` | 整数 | 否 | （不使用过滤器） | 过滤器ID引用，省略则不使用过滤器 |
+| `population` | 正整数 | 否 | 未指定 | 着色引用所用的散射条目身份，独立于晶体 ID；互斥着色中必须唯一 |
 
 #### 场景示例
 
@@ -777,6 +791,7 @@ CPU 用波长池中点分配各等宽波段的概率，在选中的波段内连�
       "prob": 0.2
     },
     {
+      "prob": 0,
       "entries": [
         {"crystal": 2, "proportion": 20, "filter": 2},
         {"crystal": 3, "proportion": 100, "filter": 1}
@@ -812,11 +827,13 @@ CPU 用波长池中点分配各等宽波段的概率，在选中的波段内连�
 
 渲染配置定义渲染器的参数。
 
+`render[].filter` 是被忽略的旧键。过滤器须通过 `scene.scattering[].entries[].filter` 绑定；仅在顶层声明不会生效，未绑定的过滤器会产生警告。
+
 #### 基本结构
 
 ```json
 {
-  "id": <唯一标识符>,
+  "id": <标识符>,
   "lens": { ... },
   "resolution": [<宽度>, <高度>],
   "lens_shift": [<x偏移>, <y偏移>],
@@ -828,8 +845,7 @@ CPU 用波长池中点分配各等宽波段的概率，在选中的波段内连�
   "ray_color": [<r>, <g>, <b>],
   "intensity_factor": <浮点数>,
   "ev_mode": "relative" | "absolute",
-  "grid": { ... },
-  "filter": [<过滤器ID数组>]
+  "grid": { ... }
 }
 ```
 
@@ -837,22 +853,24 @@ CPU 用波长池中点分配各等宽波段的概率，在选中的波段内连�
 
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 |------|------|------|--------|------|
-| `id` | 整数 | 是 | - | 唯一标识符 |
+| `id` | 整数 | 是 | - | 标识符（见 ID 约定） |
 | `lens` | 对象 | 否 | 见下方 | 镜头配置 |
 | `resolution` | 整数数组 | 是 | - | 分辨率 [宽度, 高度] |
 | `lens_shift` | 整数数组 | 否 | [0, 0] | 镜头偏移 [x, y] |
 | `view` | 对象 | 否 | 见下方 | 视角配置 |
 | `visible` | 字符串 | 否 | "upper" | 可见半球："upper"、"lower"、"full"。它是**显示层裁剪**而非能量层剔除，四个镜头族（单镜头 `linear`/`fisheye_*`、`rectangular`、双鱼眼、`globe`）语义一致：光线始终按全天累积落盘，被排除的区域在出像素时才丢弃——最终既不含背景也不含光线能量。⛔ 别把它当吞吐旋钮：它不减少每条光线的计算量。曝光测光发生在裁剪**之前**、因而不受本键影响；这对既有单镜头场景有一个亮度后果，见 [`doc/rendering/ev-pipeline-architecture.md`](rendering/ev-pipeline-architecture.md) §2.7。另注意与投影自身的结构性裁剪区分（例如正交鱼眼背后的方向根本没有像素可落），那属于投影的定义域，不是本键管的事。 |
-| `front` | 布尔 | 否 | false | 前半球裁剪：只保留相机朝向的那半边。它是**独立于 `visible` 的第二个裁剪维度**，两者相与，而不是 `visible` 的第四个取值。（写成 `"visible": "front"` 会被静默当作 `"upper"`，务必用这个独立键。） |
+| `front` | 布尔 | 否 | false | 前半球裁剪：只保留相机朝向的那半边。它是**独立于 `visible` 的第二个裁剪维度**，两者相与，而不是 `visible` 的第四个取值。（CLI 拒绝 `"visible": "front"`，返回错误码 5；请用 `"front": true`。） |
 | `globe_back_fade` | 浮点数 | 否 | 0.0 | 仅 `globe` 镜头（其余镜头忽略）：球的**背面**的雾化特征长度——背面透过正面看到、随离相机的距离像雾一样渐隐，权重为 `exp(−depth / globe_back_fade)`：值越大衰减越慢，且永远不会精确降到 0。单位与 globe 自身一致（单位球，相机距离 `D = 4`），背面最深处（球心正后方）比轮廓远 `(D+1) − √(D²−1) ≈ 1.127`；GUI 滑杆范围 0–2，0.3–0.6 是一层淡雾，取 2 时最深处已有约 0.57 的权重。`0` 只显示朝向相机的半球，即本键出现之前的画面。负值按 0 处理。详见下方 `globe` 镜头一节。 |
-| `display_mode` | 字符串 | 否 | `"normal"` | 屏幕信号**以什么形式显示**。`"normal"`：图像本身。`"channel_br"`：「这里偏蓝还是偏红」诊断图——每个像素变为同一曝光和视角下、**未叠加天空底色的晕图** sRGB 通道（gamma 之后，即图像软件「通道计算」做的减法）的灰度 `clamp(0.5 + 2·(B − R), 0, 1)`：中灰 = 无差异，更亮 = 偏蓝，更暗 = 偏红。该值随曝光变化，且 R 或 B 触顶处被压平，比较不同位置须在同一 EV 下。`"tone": "print"` 下不生效；开启时染色场景不产出光路合成图，固定染色（`ray_color` 首分量 ≥ 0）会让诊断失去意义（显示的是染色的固定偏移）；二者均在 commit 时记警告。天空底色不参与计算，也不在诊断之后加回；空天空显示中灰，GUI 的背景照片也排除。叠加层照常画在其上。未知取值按 `"normal"` 处理并警告。公式：`src/util/channel_math.hpp`。 |
+| `display_mode` | 字符串 | 否 | `"normal"` | 屏幕信号**以什么形式显示**。`"normal"`：图像本身。`"channel_br"`：「这里偏蓝还是偏红」诊断图——每个像素变为同一曝光和视角下、**未叠加天空底色的晕图** sRGB 通道（gamma 之后，即图像软件「通道计算」做的减法）的灰度 `clamp(0.5 + 2·(B − R), 0, 1)`：中灰 = 无差异，更亮 = 偏蓝，更暗 = 偏红。该值随曝光变化，且 R 或 B 触顶处被压平，比较不同位置须在同一 EV 下。`"tone": "print"` 下不生效；开启时染色场景不产出光路合成图，固定染色（`ray_color` 首分量 ≥ 0）会让诊断失去意义（显示的是染色的固定偏移）；二者均在 commit 时记警告。天空底色不参与计算，也不在诊断之后加回；空天空显示中灰，GUI 的背景照片也排除。叠加层照常画在其上。CLI 拒绝未知取值，返回错误码 5。公式：`src/util/channel_math.hpp`。 |
 | `background` | 浮点数组 | 否 | [0, 0, 0] | 背景颜色 RGB，**sRGB** 空间（即取色器上显示的那组数） |
+| `paper` | 浮点数组 | 否 | [1, 1, 1] | Print 纸色，sRGB 三元组 |
+| `overlap` | 浮点数 | 否 | 0.0 | 双鱼眼重叠带的 `abs(sky.z)` 阈值（重叠角的正弦）；负值钳制为 0。`dual_fisheye_orthographic` 忽略此键 |
 | `tone` | 字符串 | 否 | `"screen"` | Screen 在背景上叠加光。Print 在纸上使用中性墨色，忽略 `ray_color`。 |
 | `ray_color` | 浮点数组 | 否 | [-1, -1, -1] | CLI 在 Screen 下使用的固定线性 RGB 染色。首分量为负时采用自然光谱色。 |
 | `intensity_factor` | 浮点数 | 否 | 1.0 | 强度因子（`2^EV`）。只缩放光线能量：取 `0` 时画面里没有任何光，但所有注解（`grid`、`horizon`、marker、标签）照常绘制——要一张纯网格底图就这么做。 |
-| `ev_mode` | 字符串 | 否 | "relative" | 曝光锚点：`"relative"` 锚到**场景**的天空亮度——在一块固定全天缓冲上量到的 P99 辐亮度，因此 lens / FOV / 相机朝向 / `visible` / 输出分辨率都不再改变曝光，同一份 config 无论怎么看都渲染出同样的亮度（画面外观同样随 `ray_num` 增长保持稳定，即 `ray_num` 仍与亮度相关——那正是 `"absolute"` 存在的理由）；`"absolute"` 锚到光源发射的能量，使不同 config 在同一 `intensity_factor` 下直接可比（仅限同一 lens/FOV/分辨率——见 [`doc/rendering/ev-pipeline-architecture.md`](rendering/ev-pipeline-architecture.md) §7）。缺该键或值无法识别都视为 `"relative"`。⚠️ 换锚时 `"relative"` 的输出亮度**发生了位移**：所有 config 都会动，实测语料上为 −2.02…+2.55 stop，方向取决于场景；迁移律与实测表见 [`doc/rendering/ev-pipeline-architecture.md`](rendering/ev-pipeline-architecture.md) §2.8，若某张图需要恢复旧观感，`intensity_factor` 可精确抵消。另见 [`doc/rendering/adaptive-brightness.zh.md`](rendering/adaptive-brightness.zh.md) §3。 |
+| `ev_mode` | 字符串 | 否 | "relative" | 曝光锚点：`"relative"` 锚到**场景**的天空亮度——在一块固定全天缓冲上量到的 P99 辐亮度，因此 lens / FOV / 相机朝向 / `visible` / 输出分辨率都不再改变曝光，同一份 config 无论怎么看都渲染出同样的亮度（画面外观同样随 `ray_num` 增长保持稳定，即 `ray_num` 仍与亮度相关——那正是 `"absolute"` 存在的理由）；`"absolute"` 锚到光源发射的能量，使不同 config 在同一 `intensity_factor` 下直接可比（仅限同一 lens/FOV/分辨率——见 [`doc/rendering/ev-pipeline-architecture.md`](rendering/ev-pipeline-architecture.md) §7）。缺该键时使用 `"relative"`；CLI 拒绝无法识别的字符串，返回错误码 5。⚠️ 换锚时 `"relative"` 的输出亮度**发生了位移**：所有 config 都会动，实测语料上为 −2.02…+2.55 stop，方向取决于场景；迁移律与实测表见 [`doc/rendering/ev-pipeline-architecture.md`](rendering/ev-pipeline-architecture.md) §2.8，若某张图需要恢复旧观感，`intensity_factor` 可精确抵消。另见 [`doc/rendering/adaptive-brightness.zh.md`](rendering/adaptive-brightness.zh.md) §3。 |
 | `grid` | 对象 | 否 | 见下方 | 网格配置 |
-| `filter` | 整数数组 | 否 | [] | 多散射过滤器ID数组 |
+
 
 要渲染红色，请在原配置的渲染器里设置 `"tone": "screen", "ray_color": [1, 0, 0]`，
 再运行 `Lumice -f original.json`。即使是 `[1, 1, 1]` 也表示染色（中性灰）。
@@ -1050,6 +1068,13 @@ GUI 没有逐条网格线的控件：它由当前 FOV 推出**单一步长**（�
 一条写明是哪一族、多少条的提示，而不是写出一份被截断的网格：截断意味着 CLI 渲染出来的图与屏幕上
 的图悄悄不同。把 FOV 调大，或者关掉网格线，再导出即可。
 
+**参考点标记**：`grid.markers` 默认 `[]`，最多 6 项；每项 `id` 必填且不能重复，取值为
+`zenith`、`nadir`、`sun`、`subsun`、`anthelion`、`antisolar`。`enabled` 默认 `false`，
+`color` 默认 sRGB `[0.8, 0.2, 0.2]`。例如在 `grid` 内写
+`"markers": [{"id":"sun","enabled":true,"color":[1,0.5,0]}]`。
+整组共用 `grid.markers_opacity`（默认 `0.6`）和 `grid.markers_radius_px`（默认 `8.0` 像素）。
+非空 `markers` 列表完全取代旧的 `zenith_nadir` 标记对；空列表或省略则回落到 `zenith_nadir`。
+
 **网格线配置**：
 
 ```json
@@ -1068,10 +1093,13 @@ GUI 没有逐条网格线的控件：它由当前 FOV 推出**单一步长**（�
 
 ## 配置验证规则
 
-### ID 唯一性验证
+<a id="id-唯一性验证"></a>
 
-- `crystal`、`filter`、`render` 数组中的 `id` 必须在各自类型内唯一
-- `id` 必须大于 0
+### ID 约定
+
+建议在 `crystal`、`filter`、`render` 各数组内使用不重复的正整数 `id`，以便明确引用。
+CLI 并不校验这几类 `id` 的唯一性或 `id > 0`；`0` 和重复值可以加载，core 的映射保留先插入的定义。
+这不同于互斥着色使用的 `population` 和 `created`，后两者有额外的正整数与唯一性约束。
 
 ### ID 引用有效性验证
 
@@ -1082,16 +1110,37 @@ GUI 没有逐条网格线的控件：它由当前 FOV 推出**单一步长**（�
 ### 数组长度匹配验证
 
 - `scene.light_source.spectrum` 格式为字符串（标准光源名称）或对象数组（每个对象含 `wavelength` 和 `weight`）
-- `crystal[].shape.face_distance` 数组长度必须为 6（如果指定）
+- `crystal[].shape.face_distance` 使用前 6 个元素；短数组中剩余面补为 `1.0`，长数组在第 6 项后截断，不因长度而拒绝
 - `crystal[].shape.upper_indices` / `crystal[].shape.lower_indices` 必须恰好为 3 个整数（如果指定）。
   长度不是 3 的数组会被报出来、并保留 wedge 角原有的取值，而**不是**静默跳过。完整规则与每种拒绝的
   表现形态见[读懂 Miller 指数回退警告](#12-读懂-miller-指数回退警告)
-- `crystal[].shape.sync_group.face_distance` 数组长度必须为 6（如果指定）；比 6 短会将剩余槽位
+- `crystal[].shape.sync_group.face_distance` 建议使用 6 项数组；比 6 短会将剩余槽位
   按独立（0）处理，比 6 长会被截断，而不是报错拒绝——详见[形状标量 Sync
   Group](#形状标量-sync-group)
 - `render[].resolution` 数组长度必须为 2
 - `render` 最多 `LUMICE_MAX_CONFIG_RENDERERS`（4）个条目；更长的数组在解析 config 时即被拒绝
   （`config has N "render" entries, exceeding the limit of 4`），与将要运行它的后端无关
+
+### 配置容量上限
+
+下表列出 `src/include/lumice_scene.h` 的全部 `LUMICE_MAX_CONFIG_*` 上限；CLI/Scene API 在加载时检查相应容量。互斥着色另有更严格的运行约束，见着色一节。
+
+| 常量 | 上限 | 适用范围 |
+|------|-----:|----------|
+| `LUMICE_MAX_CONFIG_CRYSTALS` | 256 | 晶体定义数 |
+| `LUMICE_MAX_CONFIG_FILTERS` | 256 | 过滤器定义数 |
+| `LUMICE_MAX_CONFIG_RENDERERS` | 4 | 渲染器数 |
+| `LUMICE_MAX_CONFIG_SCATTER_LAYERS` | 8 | 散射层数 |
+| `LUMICE_MAX_CONFIG_SCATTER_ENTRIES` | 256 | 每个散射层的条目数 |
+| `LUMICE_MAX_CONFIG_RAYPATH_LEN` | 64 | 每条字面光路的面号数 |
+| `LUMICE_MAX_CONFIG_SPECTRUM_ENTRIES` | 255 | 离散光谱条目数 |
+| `LUMICE_MAX_CONFIG_COMPLEX` | 32 | 每场景的复合过滤器组合数 |
+| `LUMICE_MAX_CONFIG_CLAUSES` | 4096 | 每个复合过滤器的 OR 子句数 |
+| `LUMICE_MAX_CONFIG_TERMS` | 64 | 每个子句的 AND 项数 |
+| `LUMICE_MAX_CONFIG_COLOR_CLASSES` | 64 | 旧格式着色类数 |
+| `LUMICE_MAX_CONFIG_COLOR_REFS` | 32 | 每个旧格式着色类的 match 引用数 |
+| `LUMICE_MAX_CONFIG_GRID_LINES` | 64 | 每个渲染器各网格族的线数 |
+| `LUMICE_MAX_CONFIG_MARKERS` | 6 | 每个渲染器的标记数；ID 还须唯一 |
 
 ### 多个渲染器与 GPU 路
 
@@ -1139,19 +1188,19 @@ GPU 路仍可能拒绝一份 config 而整批改走 CPU 路（不做逐渲染器
     直接吸附为精确的满顶点，而不是按请求的分数高度产出。这是刻意设计：它替代了
     历史上落在这段区间的晶体会静默丢失整个锥的缺陷。该吸附在什么情况下会打日志，
     见下方[常见配置错误](#常见配置错误)一节。
-- **wedge 角合法性**：一侧锥的 wedge 角——直接给定的 `upper_alpha`/`lower_alpha`，
+- **wedge 角合法性**：一侧锥的 wedge 角——直接给定的 `upper_wedge_angle`/`lower_wedge_angle`，
   或由 `upper_indices`/`lower_indices`（Miller 指数）推出的等效角——必须落在
   `[0.1°, 89.9°]` 区间内，**两个端点都包含**：恰好 `0.1` 与恰好 `89.9` 仍会构建出锥。
   超出该区间时该侧锥被当作不存在处理，与 `upper_h`/
   `lower_h` 折叠为 `0.0` 效果相同——且不打印任何警告（只要晶体其余部分——另一侧的
-  锥或棱柱段——仍能凑够面数，形状照常构建）。这种静默只发生在直接给 `upper_alpha`/
-  `lower_alpha` 的路径上：由 Miller 指数推出的越界角在成为角度之前就被拒绝，并且会报出来
+  锥或棱柱段——仍能凑够面数，形状照常构建）。这种静默只发生在直接给 `upper_wedge_angle`/
+  `lower_wedge_angle` 的路径上：由 Miller 指数推出的越界角在成为角度之前就被拒绝，并且会报出来
   ——见[读懂 Miller 指数回退警告](#12-读懂-miller-指数回退警告)。
 
   **这个角是从哪儿量起的。** wedge 角是锥面与 **c 轴**的夹角，等价地说，是锥面与它所升起的
   那个棱面（侧面）之间的夹角；它**不是**锥面与基面（顶/底面）的夹角。两者极易混淆，因为
   晶体学表格通常给的是与基面的那个角。冰的经典锥面 `{1, 0, -1, 1}` 在文献里记作与基面成
-  62.0°，同一个面在这里是 `upper_alpha = 28.0°`——因为 90° − 62.0° = 28.0°。直接从表格抄来
+  62.0°，同一个面在这里是 `upper_wedge_angle = 28.0°`——因为 90° − 62.0° = 28.0°。直接从表格抄来
   而漏掉这一步减法不会报错，只会构建出一个明显不同的晶体，所以值得专门说明。
 - **`prism_h == 0.0`（没有直棱柱段）在三种锥组合下均合法**：
   - *一侧有锥、另一侧没有*：合法。无锥一侧的基面直接由有锥一侧侧壁环的顶点构成
@@ -1167,6 +1216,7 @@ GPU 路仍可能拒绝一份 config 而整批改走 CPU 路（不做逐渲染器
 
 ### 必填字段验证
 
+- 顶层 `crystal`、`filter`、`render` 数组和 `scene` 对象均必填；`filter` 可为 `[]`
 - `scene.light_source`: `type`, `altitude`, `spectrum` 必填；`lamp` 另需 `azimuth`, `distance`, `radius`, `range`, `extinction`
 - `crystal`: `id`, `type`, `shape` 必填
 - `filter`: `id`, `type` 必填
@@ -1180,6 +1230,9 @@ GPU 路仍可能拒绝一份 config 而整批改走 CPU 路（不做逐渲染器
 - 任何写成对象的分布槽——`axis.{zenith,azimuth,roll}`，以及形状标量
   `height` / `prism_h` / `upper_h` / `lower_h` / `face_distance[]` 中的任一项——都要求 `type`。
   分布槽也可以写成一个裸数字表示固定值（如 `"zenith": 30`），此时不需要 `type`。
+
+有限运行请使用正整数 `ray_num`，持续运行请写 `"infinite"`。当前 CLI 数值分支按无符号计数读取，并不校验正整数：`0` 可能导致运行无法完成，`-1` 可转为无限哨兵值。不要依赖这些数值输入作为有效性检查或无限运行写法。
+
 ### 类型验证
 
 - `crystal[].type` 必须是 "prism" 或 "pyramid"
@@ -1187,7 +1240,24 @@ GPU 路仍可能拒绝一份 config 而整批改走 CPU 路（不做逐渲染器
 - `filter[].type` 必须是 "none"、"raypath"、"entry_exit"、"direction"、"crystal" 或 "complex"
 - `render[].visible` 必须是 "upper"、"lower" 或 "full"
 - `render[].lens.type` 必须使用[镜头表](#lens镜头配置)中的名称。
-- `scene.ray_num` 必须是正整数或字符串 `"infinite"`
+
+### CLI 错误码
+
+CLI 加载失败可能只给出 `Error: failed to load configuration from file 'config.json' (error code N)`，
+而没有具体字段路径。数字来自 `src/include/lumice_base.h` 的 `LUMICE_ErrorCode`（`0` 为成功）：
+
+| 码 | 名称 | 含义 |
+|---:|------|------|
+| 1 | `LUMICE_ERR_NULL_ARG` | API 参数为空 |
+| 2 | `LUMICE_ERR_INVALID_JSON` | JSON 语法错误（包括注释） |
+| 3 | `LUMICE_ERR_INVALID_CONFIG` | 配置结构、引用或容量错误 |
+| 4 | `LUMICE_ERR_MISSING_FIELD` | 缺少必填字段 |
+| 5 | `LUMICE_ERR_INVALID_VALUE` | 字段取值或类型非法 |
+| 6 | `LUMICE_ERR_FILE_NOT_FOUND` | 无法打开配置文件 |
+| 7 | `LUMICE_ERR_SERVER` | 服务端错误 |
+| 8 | `LUMICE_ERR_UNKNOWN` | 未知错误 |
+
+例如，缺少顶层 `filter` 或散射层 `prob` 返回 `4`，非法的 `visible`、`ev_mode`、`display_mode` 返回 `5`。只凭错误码无法定位到字段；还应检查所列的必填项与字段类型，并阅读同时出现的诊断日志。部分范围检查在提交配置时才执行，可能通过提交失败与日志报告。
 
 ## 常见配置错误
 
@@ -1269,7 +1339,7 @@ GPU 路仍可能拒绝一份 config 而整批改走 CPU 路（不做逐渲染器
 **错误描述**：使用了错误的晶体类型名称
 
 **错误示例**：
-```json
+```jsonc
 {
   "crystal": [
     {
@@ -1281,7 +1351,7 @@ GPU 路仍可能拒绝一份 config 而整批改走 CPU 路（不做逐渲染器
 ```
 
 **正确示例**：
-```json
+```jsonc
 {
   "crystal": [
     {
@@ -1297,7 +1367,7 @@ GPU 路仍可能拒绝一份 config 而整批改走 CPU 路（不做逐渲染器
 **错误描述**：缺少必填字段
 
 **错误示例**：
-```json
+```jsonc
 {
   "crystal": [
     {
@@ -1329,7 +1399,7 @@ GPU 路仍可能拒绝一份 config 而整批改走 CPU 路（不做逐渲染器
 **错误描述**：配置结构不符合要求
 
 **错误示例**：
-```json
+```jsonc
 {
   "scene": [
     {
@@ -1363,26 +1433,13 @@ GPU 路仍可能拒绝一份 config 而整批改走 CPU 路（不做逐渲染器
 }
 ```
 
-### 6. ray_num 使用 -1
+### 6. ray_num 的无限运行写法
 
-**错误描述**：使用 -1 表示无限光线数量（旧格式）
+请使用字符串 `"infinite"`，而不是依赖旧的数值 `-1`。当前 CLI 按无符号计数读取 `-1` 时可得到无限哨兵值，
+所以不能把它当作一定会报错的输入；有限计数请使用正整数。以下为局部字段：
 
-**错误示例**：
 ```json
-{
-  "scene": {
-    "ray_num": -1
-  }
-}
-```
-
-**正确示例**：
-```json
-{
-  "scene": {
-    "ray_num": "infinite"
-  }
-}
+{"scene": {"ray_num": "infinite"}}
 ```
 
 ### 7. 读懂"顶点吸附"警告
@@ -1447,7 +1504,7 @@ historical default was 0.0; add "prob": 0 explicitly to keep that behavior.
 ```
 
 **错误示例**：
-```json
+```jsonc
 {
   "scattering": [
     {
@@ -1459,7 +1516,7 @@ historical default was 0.0; add "prob": 0 explicitly to keep that behavior.
 ```
 
 **正确示例**：
-```json
+```jsonc
 {
   "scattering": [
     {
@@ -1488,7 +1545,7 @@ object naming the distribution (e.g. {"type": "gauss", "mean": 20, "std": 5}).
 ```
 
 **错误示例**：
-```json
+```jsonc
 {
   "axis": {
     "zenith": { "mean": 20, "std": 5 }  // 错误：缺少 "type"
@@ -1497,7 +1554,7 @@ object naming the distribution (e.g. {"type": "gauss", "mean": 20, "std": 5}).
 ```
 
 **正确示例**：
-```json
+```jsonc
 {
   "axis": {
     "zenith": { "type": "gauss", "mean": 20, "std": 5 }  // 正确
@@ -1520,14 +1577,14 @@ number for a fixed angle (e.g. "zenith": 20) or as an object naming the distribu
 ```
 
 **错误示例**：
-```json
+```jsonc
 {
   "axis": { "azimuth": 0 }  // 错误："axis" 存在但缺少 "zenith"
 }
 ```
 
 **正确示例**：
-```json
+```jsonc
 {
   "axis": { "zenith": 30, "azimuth": 0 }  // 正确
 }
@@ -1577,18 +1634,18 @@ crystal id=0 shape.upper_indices states [1,0,-1], which is not a usable wedge an
 be negative. Keeping 28.00 degrees.
 ```
 
-**如何处理**：wedge 角会保留它原有的取值——字段默认的 28.0°，或者此前 `upper_alpha`/`lower_alpha`
+**如何处理**：wedge 角会保留它原有的取值——字段默认的 28.0°，或者此前 `upper_wedge_angle`/`lower_wedge_angle`
 已经设定的值。它不会被清零、也不会变成负数，所以被拒绝的文档照样能渲染出图；只是渲染出来的不是你
 要的那个晶体。正确写法是三个非负整数且 `k = 0`：
 
-```json
+```jsonc
 {
-  "upper_indices": [1, 0, 1],    // 正确：(h, k, l)，k = 0 -> upper_alpha = 28.0 度
+  "upper_indices": [1, 0, 1],    // 正确：(h, k, l)，k = 0 -> upper_wedge_angle = 28.0 度
   "lower_indices": [1, 0, -1, 1] // 错误：GUI 的四指数标号，应去掉推导出的 i = -(h+k)
 }
 ```
 
-直接给 `upper_alpha` / `lower_alpha` 始终是另一条可选路径——两者同时存在时，显式角度优先，
+直接给 `upper_wedge_angle` / `lower_wedge_angle` 始终是另一条可选路径——两者同时存在时，显式角度优先，
 指数根本不会被读取。
 
 ## 配置最佳实践
@@ -1620,6 +1677,7 @@ be negative. Keeping 28.00 degrees.
       "shape": { "height": 1.2 }
     }
   ],
+  "filter": [],
   "scene": {
     "light_source": {
       "type": "sun",
@@ -1679,6 +1737,7 @@ be negative. Keeping 28.00 degrees.
         "prob": 0.2
       },
       {
+        "prob": 0,
         "entries": [
           {"crystal": 2, "proportion": 20, "filter": 2},
           {"crystal": 3, "proportion": 100, "filter": 1}
@@ -1739,26 +1798,49 @@ GUI 的日志文件原先无条件写在 `$HOME` 下，现改为与此目录同�
 }
 ```
 
-内置预设的 zenith 分布有两个可覆盖的面，各占一个键、各自独立判定，且都被约束在该预设既有的分类判据容差域内：
+`presets.axis` 下可用预设名为 `column`、`plate`、`parry`、`lowitz`、`random`（没有 `custom` 条目）。
+每个预设可独立覆盖九个键：`zenith_mean`、`zenith_std`、`zenith_type`、`azimuth_mean`、`azimuth_std`、
+`azimuth_type`、`roll_mean`、`roll_std`、`roll_type`。
+数值面要求有限数字，按原值保存；超出分类器容差域也不会被钳制。类型面接受 `gauss`、`gauss_legacy`、
+`laplacian`、`uniform`、`zigzag`，不按预设族限制。未知拼写被忽略并报告；一个坏键不影响其它合法键。
+缺键使用内置值，Random 与其它预设一样可覆盖全部九个键。
 
-- `zenith_std`——数字。越界值会被 clamp 到边界而不是被拒绝，clamp 行为会被上报（见下）。
-- `zenith_type`——`.lmc` 的 axis 块所用的分布类型名之一（`gauss`、`gauss_legacy`、`laplacian`、`uniform`；Lowitz 另接受 `zigzag`），限定在分类器本来就把该预设归入的那一族。离散集合没有"最近的合法值"，所以不在集合内或无法识别的 type **不做 clamp**：它被忽略、内置 type 继续生效，并上报这次拒绝。同一节点里被拒绝的 `zenith_type` 不会拖累合法的 `zenith_std`。
+`presets.wedge` 是自定义 Miller 指数预设数组，如 `[{"h":1,"k":0,"l":2}]`。
+每项要求整数 `h`、`k`、`l`，且须能构建锥面；不可用或重复的三元组被忽略并报告。
 
-没有可调面的预设（例如全均匀分布的预设）会直接拒绝任何存入值。缺键即用内置值；加入 `zenith_type` 时文件的 schema 标记没有变，因为没有任何既有键改变含义。
+`app` 子树保存应用偏好，与文档默认值和预设库分开：
+
+| 键 | 类型 / 取值 | 用途 |
+|----|-------------|------|
+| `use_gpu_backend` | 布尔 | 新文档是否使用 GPU |
+| `worker_count` | 整数；`0` 自动 | 新文档仿真 worker 数；界面编辑范围 ≥ 0 |
+| `entry_edit_preview_style` | 整数 `0`–`3` | Entry Edit 启动风格：Wireframe、Hidden Line、X-Ray、Shaded；默认 `1` |
+| `ui_scale_multiplier` | `0.75`、`1.0`、`1.25`、`1.5`、`2.0` | UI 缩放倍率；默认 `1.0` |
+| `lamp_main_coordinates` | `"ground"` / `"eye"` | Lamp 主面板启动坐标；默认 `"ground"` |
+| `lamp_scene_coordinates` | `"ground"` / `"eye"` | Lamp Scene 启动坐标；默认 `"ground"` |
+
+文档默认值只接纳可用作默认值的字段；晶体、散射层、过滤器和着色集合不会从此文件导入为新文档内容。
 
 #### 降级输入的处置
 
-文件本身无法解析、字段类型不符、预设值非数字或非有限、预设值被 clamp、预设 type 被拒绝，这几种情况都归入同一个提示通道，而不是散落成若干条各写各的警告，方便用户在一处看全所有被忽略或调整的内容。字段级类型错误会丢弃整份覆盖文件的 GuiState 半区（不会出现只应用一半的结果）；`presets` 子树的解析与之独立。
+文件本身无法解析、字段类型不符、预设值非数字或非有限、预设 type 无法识别，这几种情况都归入同一个提示通道，而不是散落成若干条各写各的警告，方便用户在一处看全所有被忽略或调整的内容。字段级类型错误会丢弃整份覆盖文件的 GuiState 半区（不会出现只应用一半的结果）；`presets` 子树的解析与之独立。
 
-**个人默认值只在全新文档上生效**——它绝不会覆盖正在打开的文件里已经写明的值，无论这份文件是 `.lmc` 工程文件还是通过 GUI 导入的 CLI JSON 配置。打开别人发来的文件，看到的永远是那份文件自己指定的值（或它省略部分的出厂值），与执行加载的这台机器上保存了什么无关。
+**文档默认值只在全新文档上生效**——它绝不会覆盖正在打开的文件里已经写明的值，无论这份文件是 `.lmc` 工程文件还是通过 GUI 导入的 CLI JSON 配置。打开别人发来的文件，看到的永远是那份文件自己指定的值（或它省略部分的出厂值），与执行加载的这台机器上保存了什么无关。
 
 #### 编辑：每次 Save 一次写盘，从不是文件的实时视图
 
-顶栏 `Settings` 按钮打开的 `Settings` 面板（`src/gui/defaults_panel.cpp`）不是这份文件的实时视图。它在打开时读一次文件，面板内的一切编辑——勾选框、单元格里改的值、"Reset all"——都只改这份内存中的副本，**文件本身只在按下 Save 时被写入恰好一次**。以任何其它方式关闭面板（Close、标题栏 X、Esc）都会丢弃这份副本，磁盘上的内容不会移动。
+顶栏 `Settings` 按钮打开的 `Settings` 面板在打开时读取覆盖文件。
+Keep 选择、预设库和应用偏好的编辑先保存在内存中；只有按 **Save as my defaults** 才写入文件。
+Close、标题栏 X 或 Esc 会丢弃未保存的默认值编辑，磁盘文件保持原样。
+表格的 Current value 编辑直接修改当前文档，UI scale 也会立即预览；关闭面板不会撤销这些现场修改。
+
+表格的 **Keep** 决定哪些文档字段会被保存：勾选的行写入当前文档值，未勾选的行从覆盖中移除。
+**Reset all my defaults** 清空文档行的 Keep 选择，仍须按 **Save as my defaults** 落盘；预设库与应用偏好保持原样。
+预设库与 `app` 的编辑随同保存。
 
 面板表格里有两列命名了同一个 key 的两个不同值，值得在这里说清楚，因为两者极易被混淆：
 
-- **"Current value"（当前值）**——工作副本里这个 key 的值，即此刻按下 Save 会写出的内容。它不是磁盘上这份文件现在存的值；那是另一列"Source"（"Mine" 表示面板打开时文件里已有这个 key，否则是 "Factory"）。
+- **"Current value"（当前值）**——当前文档中这个 key 的值，勾选 Keep 后会由 "Save as my defaults" 写入。它不是磁盘上这份文件现在存的值；"Source" 列的 "Mine" 表示已有该键的已保存覆盖，否则显示 "Factory"。
 - **"Origin value"（出厂值）**——字面意义的出厂值，即 `GuiState{}` 序列化后的结果，没有叠加任何东西。它不是"你开始编辑前的生效默认值"——一个你曾保存过非出厂值的 key，这一列显示的出厂值与此无关，恒定不变。
 
 面板的内部架构（一行的存在性如何从序列化文档生成、它的编辑器为何是一张独立的注册表、以及上面这套副本模型的完整形态）见 `doc/gui/gui-state-governance.md` §8。
@@ -1772,15 +1854,40 @@ GUI 的日志文件原先无条件写在 `$HOME` 下，现改为与此目录同�
 
 交互式 GUI 二进制在两个开关都不传时默认自动探测 OS 目录；GUI 测试二进制则默认禁用，这样一张视觉回归参考图就不会依赖拍摄它的那台机器上恰好存在的 `user_defaults.json`。
 
-## 互斥着色（显式启用）
+<a id="互斥着色显式启用"></a>
+
+## 光路着色
+
+### 互斥着色
 
 见[可直接运行的配置](../examples/colors_exclusive.json)与[设计、限制和接口](gui/colors-design.md)。
-设置 `raypath_color.assignment: "exclusive"`，给被引用的散射条目指定不重复的 `population` 正整数，
-与晶体编号无关。每类用独立的 `created` 正整数表示创建次序，`color` 为线性 RGB。整组颜色写
-`population`，自定义规则写 `match`，引用条目并指定光路条件。先选自定义规则，再选整组；同级淘汰严格超集，
-还有平局则后创建者胜。剩余光线默认显示自身的自然光谱色，`natural: false` 可隐藏。数组从前到后叠放，
-与创建次序无关。默认 `painter`，可选 `additive`、`dominant`。原图不变，另存 `_components` 图。
-不写 `assignment` 仍是可重复计色且无自然底层的旧格式，现有 GUI 编辑器仍使用旧格式。
+互斥对象必须有 `classes` 数组。设置 `raypath_color.assignment` 为 `"exclusive"`，给被引用的散射条目指定不重复的 `population` 正整数，
+与晶体编号无关。每类必须有不重复的 `created` 正整数序号，以及 `[0,1]` 内的线性 RGB `color`。
+整组颜色写 `population`；自定义规则写非空 `match`，每个引用使用 `population`，不能混入 `layer`/`crystal`。
+
+- `combine` 默认 `"any"`（OR），可选 `"all"`（AND）或 `"dnf"`（OR-of-AND）。DNF 中同一正整数 `term` 的引用相与，各 term 相或；只有 DNF 引用可写且必须写 `term`。
+- 引用的 `type` 默认 `"none"`（整组匹配），也可为 `"raypath"`（必须写 `raypath`）或 `"entry_exit"`（可选 `entry`、`exit`、`min_len`、`max_len`，规则同过滤器）；`symmetry` 只可含 `P`、`B`、`D`。
+- 先选匹配的自定义规则，再选整组颜色。同级淘汰严格超集，仍平局时后创建者胜。未匹配光线保留自然光谱色，`natural` 默认 `true`，设为 `false` 可隐藏。
+- `mode` 默认 `"painter"`，可选 `"additive"`、`"dominant"`；数组顺序是合成叠放次序，与 `created` 无关。
+- 类的 `visible` 默认 `true`，`solo` 默认 `false`。存在任意 solo 类时，只显示 solo 类并隐藏自然层；否则显示 visible 类及启用的自然层。这些开关不重新分配光线归属。
+
+互斥模式最多 16 类、16 个去重后的引用条件和 32 个合取项；每个 population 最多 4 组 symmetry，每组最多 8 个不同引用条件。
+原始渲染保持不变，着色合成图另存为 `_components` 图。GUI Assign 创建互斥格式并导出 `assignment: "exclusive"`；加载的旧格式可保留至转换。
+
+### 兼容旧格式
+
+省略 `assignment` 时支持裸类数组，或对象 `{"mode":"painter","classes":[...]}`。
+类包含 `color`、`match`，可用 `combine: "any"`（默认）或 `"all"`，以及相同的 `visible` / `solo` 显示开关。
+每个 match 引用使用从 0 开始的散射 `layer` 和晶体 ID `crystal`；该晶体在所引用层必须恰好出现一次。
+引用可带简单过滤器的 `type` 与相应字段及 `symmetry`；缺少 `type` 时匹配整组。局部字段示例：
+
+```json
+"raypath_color": [
+  {"color":[1,0,0],"match":[{"layer":0,"crystal":1,"type":"raypath","raypath":[3,5]}]}
+]
+```
+
+旧格式允许重叠计色，没有自然底层，不能使用 population 引用；未知 `mode` 会回落为 `"painter"`，而互斥格式会拒绝未知 mode。
 
 ## CLI 浮点原始导出（`--format npy`）
 
