@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798609546833,
+  "lastUpdate": 1798609552933,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "a3aa4d2bfe88e69978c99d2da859cf00b7428284",
-          "message": "Merge pull request #840 from LoveDaisy/goal/fix-circle-precision-and-presets-polish-chips-an\n\nFix angular-distance precision and preset conflicts, and simplify circle editing",
-          "timestamp": "2026-12-21T18:26:26+08:00",
-          "tree_id": "76fd1e1ece0915bf75a7766d5c0346ad75490eac",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/a3aa4d2bfe88e69978c99d2da859cf00b7428284"
-        },
-        "date": 1797849006249,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 911367.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 997504.9,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 828332,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 879366.8,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "a5c52a719b26720e381183ca0e7681c2457580e6",
           "message": "Merge pull request #842 from LoveDaisy/goal/accelerate-cuda-tracing-for-lamps-and-sunlight\n\nAccelerate CUDA tracing for lamps and sunlight",
           "timestamp": "2026-12-21T18:55:09+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 699943.2,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4129b3e5f03c4e1a7846e25b317ae1675034ed70",
+          "message": "Merge pull request #947 from LoveDaisy/goal/expose-scene-backed-spatial-lamp-query-c-api-in\n\nExpose scene-backed spatial Lamp query C API in lumice_query.h",
+          "timestamp": "2026-12-30T13:41:46+08:00",
+          "tree_id": "008755b1ff32037a5dc29d5a235b76c131b131a9",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/4129b3e5f03c4e1a7846e25b317ae1675034ed70"
+        },
+        "date": 1798609552260,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1899754.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1474189.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1535074.8,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 837832.4,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
         ]
       }
