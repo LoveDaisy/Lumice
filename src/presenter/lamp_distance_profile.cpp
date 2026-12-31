@@ -6,6 +6,56 @@
 #include <sstream>
 
 namespace lumice::presenter {
+SkyRasterLayer LampPathReference::Layer() const {
+  SkyRasterLayer layer;
+  layer.layout = SkyRasterLayout::kEqualSolidAngleAtlas;
+  layer.pixels = sky_per_sr.data();
+  layer.pixel_count = sky_per_sr.size();
+  layer.width = 256;
+  layer.height = 128;
+  layer.identity = this;
+  layer.revision = summary.run;
+  layer.valid = error == LUMICE_OK && summary.status == LUMICE_LAMP_QUERY_COMPLETE && summary.has_estimate;
+  return layer;
+}
+LampPathReference MakeLampPathReference(const SelectedLampCapture& capture, const std::vector<double>& edges,
+                                        const LUMICE_QueryControl* control) {
+  // Two small projections and one scalar atlas survive; no query owner is retained.
+  constexpr std::size_t kMaximumPoints = 1024;
+  static_assert(2 * kMaximumPoints * sizeof(LampDistancePoint) + 256 * 128 * sizeof(double) +
+                    sizeof(LampPathReference) + 2 * 1024 * sizeof(double) <
+                LampPreview::kReferenceBytes);
+  LampPathReference out;
+  for (std::size_t axis = 0; axis < out.profiles.size(); ++axis) {
+    LampQuerySlice full;
+    full.distance_edges_m = edges;
+    full.distance_scale = axis == 0 ? LampDistanceScale::kLinear : LampDistanceScale::kLog;
+    // Explicit edges are identical on both axes: copy the projection, not another reduction.
+    if (axis == 1 && !edges.empty()) {
+      out.profiles[axis] = out.profiles[0];
+      out.profiles[axis].reference_slice = full;
+      break;
+    }
+    const auto query = ReduceSelectedLamp(capture, full, control);
+    out.error = query.error;
+    out.summary = query.summary;
+    if (out.error != LUMICE_OK || query.summary.status != LUMICE_LAMP_QUERY_COMPLETE || !query.summary.has_estimate) {
+      return out;
+    }
+    out.profiles[axis] = MakeLampDistanceProfile(query.bins, query.bin_count, query.summary);
+    out.profiles[axis].reference_slice = full;
+    if (axis == 0 && query.atlas.sky_per_sr) {
+      out.sky_per_sr.assign(query.atlas.sky_per_sr, query.atlas.sky_per_sr + query.atlas.count);
+      for (double value : out.sky_per_sr) {
+        if (std::isfinite(value) && value >= 0) {
+          out.sky_max_per_sr = std::isnan(out.sky_max_per_sr) ? value : std::max(out.sky_max_per_sr, value);
+        }
+      }
+    }
+  }
+  return out;
+}
+
 namespace {
 std::string Number(double value) {
   if (!std::isfinite(value)) {
@@ -34,8 +84,9 @@ LampDistanceProfile MakeLampDistanceProfile(const LUMICE_LampDistanceBin* bins, 
   for (std::size_t i = 1; i + 1 < count; ++i) {
     const auto& bin = bins[i];
     if (std::isfinite(bin.lower_m) && std::isfinite(bin.upper_m) && bin.lower_m >= 0 && bin.upper_m > bin.lower_m) {
-      out.interior.push_back(
-          { bin.lower_m, bin.upper_m, bin.y_per_m, bin.contribution_per_m, bin.standard_error_per_m, bin.mass });
+      out.interior.push_back({ bin.lower_m, bin.upper_m, bin.y_per_m, bin.contribution_per_m, bin.standard_error_per_m,
+                               bin.mass, bin.mass.fraction.value / (bin.upper_m - bin.lower_m),
+                               bin.mass.fraction.standard_error / (bin.upper_m - bin.lower_m) });
     }
   }
   out.available = true;
@@ -52,6 +103,8 @@ LampDistanceValue DistanceValue(const LampDistancePoint& point, LampDistanceMetr
       return { point.mass.fraction.value, point.mass.fraction.standard_error };
     case LampDistanceMetric::kEnergy:
       return { point.mass.y, unavailable };
+    case LampDistanceMetric::kPathPercentPerMeter:
+      return { 100 * point.fraction_per_m, 100 * point.fraction_standard_error_per_m };
   }
   return { unavailable, unavailable };
 }
@@ -83,6 +136,8 @@ const char* DistanceMetricLabel(LampDistanceMetric metric) {
       return "Bin fraction";
     case LampDistanceMetric::kEnergy:
       return "Bin energy (raw Y)";
+    case LampDistanceMetric::kPathPercentPerMeter:
+      return "Path % / m";
   }
   return "Unavailable";
 }

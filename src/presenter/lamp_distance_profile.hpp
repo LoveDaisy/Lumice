@@ -9,10 +9,12 @@
 
 namespace lumice::presenter {
 
-enum class LampDistanceMetric { kContributionPerMeter, kYPerMeter, kFraction, kEnergy };
+enum class LampDistanceMetric { kContributionPerMeter, kYPerMeter, kFraction, kEnergy, kPathPercentPerMeter };
 struct LampDistancePoint {
   double lower_m, upper_m, y_per_m, contribution_per_m, standard_error_per_m;
   LUMICE_LampMass mass;
+  double fraction_per_m = std::numeric_limits<double>::quiet_NaN();
+  double fraction_standard_error_per_m = std::numeric_limits<double>::quiet_NaN();
 };
 struct LampDistanceProfile {
   std::vector<LampDistancePoint> interior;
@@ -21,6 +23,22 @@ struct LampDistanceProfile {
   LampQuerySlice reference_slice;
   bool available = false;
 };
+// Invariant data for one Whole Sky path capture and display-edge set. Neither
+// physical selection nor axis is a construction input. No C query owner survives.
+struct LampPathReference {
+  std::array<LampDistanceProfile, 2> profiles;
+  LUMICE_LampQuerySummary summary{};
+  std::vector<double> sky_per_sr;
+  double sky_max_per_sr = std::numeric_limits<double>::quiet_NaN();
+  LUMICE_ErrorCode error = LUMICE_OK;
+  const LampDistanceProfile& Profile(LampDistanceScale scale) const {
+    return profiles[scale == LampDistanceScale::kLinear ? 0 : 1];
+  }
+  SkyRasterLayer Layer() const;
+};
+LampPathReference MakeLampPathReference(const SelectedLampCapture& capture, const std::vector<double>& edges,
+                                        const LUMICE_QueryControl* control);
+
 struct LampDistanceValue {
   double value, standard_error;
 };

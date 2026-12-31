@@ -13,6 +13,193 @@ namespace vm = lumice::presenter;
 namespace fixture = lumice::test;
 using Kind = gui::InspectorEdit::Kind;
 
+void ExpectLampNumber(double actual, double expected) {
+  if (std::isnan(expected)) {
+    EXPECT_TRUE(std::isnan(actual));
+  } else {
+    EXPECT_DOUBLE_EQ(actual, expected);
+  }
+}
+void ExpectLampRatio(const LUMICE_LampRatio& actual, const LUMICE_LampRatio& expected) {
+  ExpectLampNumber(actual.value, expected.value);
+  ExpectLampNumber(actual.standard_error, expected.standard_error);
+  EXPECT_EQ(actual.precision, expected.precision);
+  EXPECT_EQ(actual.replications, expected.replications);
+  EXPECT_EQ(actual.useful_replications, expected.useful_replications);
+  EXPECT_EQ(actual.complement_useful_replications, expected.complement_useful_replications);
+}
+void ExpectLampMass(const LUMICE_LampMass& actual, const LUMICE_LampMass& expected) {
+  EXPECT_DOUBLE_EQ(actual.y, expected.y);
+  EXPECT_EQ(actual.events, expected.events);
+  ExpectLampRatio(actual.contribution, expected.contribution);
+  ExpectLampRatio(actual.fraction, expected.fraction);
+}
+void ExpectFullLampProfile(const vm::LampDistanceProfile& profile, const vm::LampPreview& full) {
+  ASSERT_TRUE(profile.available);
+  ASSERT_EQ(profile.interior.size() + 2, full.bin_count);
+  ExpectLampMass(profile.summary.selected, full.summary.selected);
+  ExpectLampMass(profile.lower_tail.mass, full.bins[0].mass);
+  ExpectLampMass(profile.upper_tail.mass, full.bins[full.bin_count - 1].mass);
+  EXPECT_DOUBLE_EQ(profile.summary.exposure, full.summary.exposure);
+  EXPECT_EQ(profile.reference_slice.lower_m, 0);
+  EXPECT_TRUE(std::isinf(profile.reference_slice.upper_m));
+  EXPECT_FALSE(profile.reference_slice.complement);
+  for (std::size_t i = 0; i < profile.interior.size(); ++i) {
+    SCOPED_TRACE(i);
+    const auto& point = profile.interior[i];
+    const auto& bin = full.bins[i + 1];
+    EXPECT_DOUBLE_EQ(point.lower_m, bin.lower_m);
+    EXPECT_DOUBLE_EQ(point.upper_m, bin.upper_m);
+    ExpectLampMass(point.mass, bin.mass);
+    ExpectLampNumber(point.y_per_m, bin.y_per_m);
+    ExpectLampNumber(point.contribution_per_m, bin.contribution_per_m);
+    ExpectLampNumber(point.standard_error_per_m, bin.standard_error_per_m);
+    const double width = bin.upper_m - bin.lower_m;
+    ExpectLampNumber(point.fraction_per_m, bin.mass.fraction.value / width);
+    ExpectLampNumber(point.fraction_standard_error_per_m, bin.mass.fraction.standard_error / width);
+  }
+}
+
+TEST(InspectorRuntimeChain, LampReferenceSurvivesAxisBrushResetEmptyAndRapidSelectionChanges) {
+  auto frozen = fixture::InspectorLampScene();
+  auto input = fixture::InspectorPrism();
+  input.lamp.emplace();
+  gui::AnalyzeRuntime runtime;
+  runtime.Open(input, 1, frozen);
+  runtime.SetLampPreviewEnabled(true);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  const auto capture = runtime.SelectedLampResult();
+  const auto reference = runtime.LampReferenceResult();
+  ASSERT_TRUE(capture && reference);
+  ASSERT_TRUE(reference->Layer().Valid());
+  ASSERT_GT(reference->sky_max_per_sr, 0);
+  auto verify = [&] {
+    const auto full = vm::ReduceSelectedLamp(*capture, vm::ResetLampDistanceBrush(runtime.LampSlice()), nullptr);
+    ASSERT_EQ(full.error, LUMICE_OK);
+    ASSERT_TRUE(runtime.DistanceProfile());
+    ExpectFullLampProfile(*runtime.DistanceProfile(), full);
+    EXPECT_EQ(runtime.SelectedLampResult(), capture);
+    EXPECT_EQ(runtime.LampReferenceResult(), reference);
+    ASSERT_EQ(reference->sky_per_sr.size(), full.atlas.count);
+    for (std::size_t i = 0; i < full.atlas.count; ++i) {
+      EXPECT_DOUBLE_EQ(reference->sky_per_sr[i], full.atlas.sky_per_sr[i]);
+    }
+    EXPECT_DOUBLE_EQ(reference->sky_max_per_sr,
+                     *std::max_element(full.atlas.sky_per_sr, full.atlas.sky_per_sr + full.atlas.count));
+  };
+  verify();
+  const auto initial = runtime.LampQueryResult();
+  auto slice = vm::BrushLampDistance(runtime.LampSlice(), 4.62342, 12.609);
+  runtime.SetLampQuerySlice(slice);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  const auto selected = runtime.LampQueryResult();
+  ASSERT_TRUE(selected);
+  EXPECT_GT(selected->summary.selected.y, 0);
+  EXPECT_LT(selected->summary.selected.y, initial->summary.selected.y);
+  verify();
+  runtime.Apply({ Kind::kDistanceScale, 0, 0, true });
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.LampSlice().lower_m, slice.lower_m);
+  EXPECT_EQ(runtime.LampSlice().upper_m, slice.upper_m);
+  verify();
+  runtime.Apply({ Kind::kDistanceScale, 0, 0, false });
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  verify();
+  runtime.Apply({ Kind::kDistanceReset });
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  verify();
+  ExpectLampMass(runtime.LampQueryResult()->summary.selected, initial->summary.selected);
+  // Empty selection is the complement of the complete physical distance domain.
+  runtime.Apply({ Kind::kDistanceComplement, 0, 0, true });
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.LampQueryResult());
+  EXPECT_EQ(runtime.LampQueryResult()->summary.selected.events, 0u);
+  EXPECT_EQ(runtime.LampQueryResult()->summary.selected.y, 0);
+  for (std::size_t i = 0; i < reference->sky_per_sr.size(); ++i) {
+    EXPECT_EQ(runtime.LampQueryResult()->atlas.sky_per_sr[i], 0);
+  }
+  verify();
+  runtime.SetLampQuerySlice(vm::ComplementLampDistance(slice, true));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  const auto other = runtime.LampQueryResult();
+  ASSERT_TRUE(other);
+  for (std::size_t i = 0; i < reference->sky_per_sr.size(); ++i) {
+    EXPECT_NEAR(selected->atlas.sky_per_sr[i] + other->atlas.sky_per_sr[i], reference->sky_per_sr[i],
+                1e-12 * std::max(1.0, reference->sky_per_sr[i]));
+  }
+  verify();
+  // Replace live selection while an axis-triggered reduction is in flight.
+  runtime.Apply({ Kind::kDistanceScale, 0, 0, true });
+  auto latest = vm::BrushLampDistance(runtime.LampSlice(), 2, 7);
+  runtime.SetLampQuerySlice(latest);
+  latest = vm::BrushLampDistance(latest, 8, 15);
+  latest.complement = false;
+  runtime.SetLampQuerySlice(latest);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_TRUE(runtime.LampSlice() == latest);
+  const auto direct = vm::ReduceSelectedLamp(*capture, latest, nullptr);
+  ASSERT_EQ(direct.error, LUMICE_OK);
+  ExpectLampMass(runtime.LampQueryResult()->summary.selected, direct.summary.selected);
+  verify();
+  // Force real mass into both tails and verify nonuniform metre widths.
+  const double span = capture->summary.max_b_m - capture->summary.min_b_m;
+  ASSERT_GT(span, 0);
+  latest.distance_edges_m = { capture->summary.min_b_m + 0.25 * span, capture->summary.min_b_m + 0.30 * span,
+                              capture->summary.min_b_m + 0.75 * span };
+  runtime.SetLampQuerySlice(latest);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  const auto full = vm::ReduceSelectedLamp(*capture, vm::ResetLampDistanceBrush(latest), nullptr);
+  ASSERT_EQ(full.error, LUMICE_OK);
+  ASSERT_TRUE(runtime.DistanceProfile());
+  ExpectFullLampProfile(*runtime.DistanceProfile(), full);
+  EXPECT_GT(runtime.DistanceProfile()->lower_tail.mass.events, 0u);
+  EXPECT_GT(runtime.DistanceProfile()->upper_tail.mass.events, 0u);
+  // A resample with identical external IDs must not reuse reference data from the old run.
+  runtime.CancelLampPreview();
+  EXPECT_FALSE(runtime.LampReferenceResult());
+  EXPECT_FALSE(runtime.DistanceProfile());
+  runtime.SetLampPreviewEnabled(true);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.LampReferenceResult());
+  EXPECT_NE(runtime.LampReferenceResult()->summary.run, reference->summary.run);
+  EXPECT_NE(runtime.LampReferenceResult(), reference);
+}
+
+TEST(InspectorRuntimeChain, LampReferenceDistinguishesZeroPhotometryFromUnavailableAndCancelled) {
+  auto frozen = fixture::InspectorLampScene();
+  ASSERT_TRUE(frozen.scene);
+  const LUMICE_SpectrumEntry infrared{ 850, 1 };
+  ASSERT_EQ(LUMICE_SceneSetCustomSpectrum(const_cast<LUMICE_Scene*>(frozen.scene.get()), &infrared, 1), LUMICE_OK);
+  const auto capture = vm::CaptureSelectedLamp(frozen, { 3, 5 }, nullptr);
+  ASSERT_EQ(capture.error, LUMICE_OK);
+  ASSERT_TRUE(capture.summary.has_estimate);
+  const auto reference = vm::MakeLampPathReference(capture, {}, nullptr);
+  ASSERT_EQ(reference.error, LUMICE_OK);
+  EXPECT_TRUE(reference.Layer().Valid());
+  EXPECT_EQ(reference.sky_max_per_sr, 0);
+  for (const auto& profile : reference.profiles) {
+    EXPECT_TRUE(profile.available);
+    for (const auto& bin : profile.interior) {
+      EXPECT_EQ(bin.contribution_per_m, 0);
+      EXPECT_TRUE(std::isnan(bin.fraction_per_m));
+      EXPECT_TRUE(std::isnan(bin.standard_error_per_m));
+      EXPECT_EQ(bin.mass.contribution.precision, LUMICE_LAMP_PRECISION_NO_USEFUL_SAMPLES);
+      EXPECT_EQ(bin.mass.fraction.precision, LUMICE_LAMP_PRECISION_UNAVAILABLE);
+    }
+  }
+  LUMICE_QueryControl* raw = nullptr;
+  ASSERT_EQ(LUMICE_QueryControlCreate(&raw), LUMICE_OK);
+  const std::shared_ptr<LUMICE_QueryControl> control(raw,
+                                                     [](LUMICE_QueryControl* p) { LUMICE_QueryControlDestroy(&p); });
+  LUMICE_QueryControlCancel(control.get());
+  const auto stopped = vm::MakeLampPathReference(capture, {}, control.get());
+  EXPECT_FALSE(stopped.Layer().Valid());
+  EXPECT_FALSE(stopped.profiles[0].available);
+  EXPECT_FALSE(stopped.profiles[1].available);
+  EXPECT_TRUE(std::isnan(stopped.sky_max_per_sr));
+  EXPECT_EQ(stopped.summary.status, LUMICE_LAMP_QUERY_CANCELLED);
+}
+
 TEST(InspectorRuntimeChain, LampInspectorSamplesAutomaticallyAndDistanceSlicesReuseOnlyTheLatestCapture) {
   auto frozen = fixture::InspectorLampScene();
   ASSERT_TRUE(frozen.scene);
@@ -98,6 +285,13 @@ TEST(InspectorRuntimeChain, LampInspectorSamplesAutomaticallyAndDistanceSlicesRe
   ASSERT_TRUE(runtime.DistanceProfile());
   EXPECT_EQ(runtime.DistanceProfile()->reference_slice.distance_scale, vm::LampDistanceScale::kLog);
   EXPECT_GT(runtime.DistanceProfile()->interior.front().lower_m, 0);
+  EXPECT_DOUBLE_EQ(runtime.DistanceProfile()->summary.selected.y, whole->summary.selected.y);
+  const auto full_log = vm::ReduceSelectedLamp(*capture, vm::ResetLampDistanceBrush(runtime.LampSlice()), nullptr);
+  ASSERT_EQ(full_log.error, LUMICE_OK);
+  ASSERT_EQ(runtime.DistanceProfile()->interior.size() + 2, full_log.bin_count);
+  for (std::size_t i = 0; i < runtime.DistanceProfile()->interior.size(); ++i) {
+    EXPECT_DOUBLE_EQ(runtime.DistanceProfile()->interior[i].mass.y, full_log.bins[i + 1].mass.y) << i;
+  }
   runtime.Apply({ Kind::kDistanceComplement, 0, 0, true });
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   ASSERT_TRUE(runtime.LampQueryResult());
@@ -158,15 +352,21 @@ TEST(InspectorRuntimeChain, LampWorkersCancelIndependentlyAndFenceSupersededRows
   EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(500));
   EXPECT_FALSE(runtime.SelectedLampResult());
   EXPECT_FALSE(runtime.LampQueryResult());
+  EXPECT_FALSE(runtime.LampReferenceResult());
+  EXPECT_FALSE(runtime.DistanceProfile());
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   ASSERT_TRUE(runtime.LampQueryResult());
   EXPECT_EQ(runtime.LampQueryResult()->summary.capture_id, 72);
   EXPECT_EQ(runtime.LampQueryResult()->summary.discovery_generation, 20);
+  ASSERT_TRUE(runtime.LampReferenceResult());
+  EXPECT_EQ(runtime.LampReferenceResult()->summary.capture_id, 72);
+  EXPECT_EQ(runtime.LampReferenceResult()->summary.discovery_generation, 20);
   EXPECT_NE(runtime.Snapshot().lamp, outline);
   // Returning to a cached analytic row must retrace MC, never resurrect an old capture.
   runtime.Open(input, 1, frozen);
   EXPECT_FALSE(runtime.SelectedLampResult());
   EXPECT_FALSE(runtime.LampQueryResult());
+  EXPECT_FALSE(runtime.LampReferenceResult());
   EXPECT_EQ(runtime.Snapshot().lamp, outline);
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   auto slice = runtime.LampSlice();

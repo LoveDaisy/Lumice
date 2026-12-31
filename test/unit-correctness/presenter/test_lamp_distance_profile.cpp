@@ -58,9 +58,41 @@ TEST(LampDistanceProfile, RetainsTailsAndNativeMetricWidthsWithoutRenormalizatio
   value = vm::DistanceValue(point, vm::LampDistanceMetric::kYPerMeter);
   EXPECT_DOUBLE_EQ(value.value, 5);
   EXPECT_TRUE(std::isnan(value.standard_error));
+  value = vm::DistanceValue(point, vm::LampDistanceMetric::kPathPercentPerMeter);
+  EXPECT_DOUBLE_EQ(value.value, 5);  // 100 * 0.2 / four actual metres.
+  EXPECT_DOUBLE_EQ(value.standard_error, 0.75);
+  EXPECT_STREQ(vm::DistanceMetricLabel(vm::LampDistanceMetric::kPathPercentPerMeter), "Path % / m");
   EXPECT_STREQ(vm::DistanceMetricLabel(vm::LampDistanceMetric::kContributionPerMeter), "Contribution / m");
   EXPECT_STREQ(vm::DistanceMetricLabel(vm::LampDistanceMetric::kFraction), "Bin fraction");
   EXPECT_STREQ(vm::DistanceMetricLabel(vm::LampDistanceMetric::kEnergy), "Bin energy (raw Y)");
+}
+
+TEST(LampDistanceProfile, ZeroContributionUnavailableFractionAndMissingErrorStayDistinct) {
+  LUMICE_LampQuerySummary summary{};
+  summary.has_estimate = 1;
+  LUMICE_LampDistanceBin bins[3]{};
+  bins[1] = { 1, 11, {}, 0, 0, kNaN };
+  bins[1].mass.fraction = { kNaN, kNaN, 8, 0, 0, LUMICE_LAMP_PRECISION_UNAVAILABLE };
+  const auto empty = vm::MakeLampDistanceProfile(bins, 3, summary);
+  ASSERT_TRUE(empty.available);
+  ASSERT_EQ(empty.interior.size(), 1u);
+  auto value = vm::DistanceValue(empty.interior[0], vm::LampDistanceMetric::kContributionPerMeter);
+  EXPECT_EQ(value.value, 0);
+  EXPECT_TRUE(std::isnan(value.standard_error));
+  value = vm::DistanceValue(empty.interior[0], vm::LampDistanceMetric::kPathPercentPerMeter);
+  EXPECT_TRUE(std::isnan(value.value));
+  EXPECT_TRUE(std::isnan(value.standard_error));
+  EXPECT_EQ(empty.interior[0].mass.fraction.precision, LUMICE_LAMP_PRECISION_UNAVAILABLE);
+  bins[1].mass.fraction = { 0, kNaN, 8, 0, 8, LUMICE_LAMP_PRECISION_NO_USEFUL_SAMPLES };
+  const auto zero_bin = vm::MakeLampDistanceProfile(bins, 3, summary);
+  value = vm::DistanceValue(zero_bin.interior[0], vm::LampDistanceMetric::kPathPercentPerMeter);
+  EXPECT_EQ(value.value, 0);
+  EXPECT_TRUE(std::isnan(value.standard_error));
+  summary.has_estimate = 0;
+  EXPECT_FALSE(vm::MakeLampDistanceProfile(bins, 3, summary).available);
+  const vm::LampPathReference unavailable;
+  EXPECT_TRUE(std::isnan(unavailable.sky_max_per_sr));
+  EXPECT_FALSE(unavailable.Layer().Valid());
 }
 
 TEST(LampDistanceProfile, UnavailableAndMalformedInputsNeverInventDensity) {

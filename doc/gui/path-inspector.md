@@ -509,3 +509,45 @@ radial enrichment, and never creates an analytic sky cursor.
 The UI, outline payload and scientific palette selectively adapt
 [GalliumBoride's commit 8b322c72d5](https://github.com/GalliumBoride/Lumice/commit/8b322c72d5042ffaea8622cdc8b5ef9bfcc9f0f5),
 with stricter Lamp-only read-only controls and convex spatial clipping.
+
+### Frozen Lamp distance reference data
+
+The sampled Lamp branch captures the selected physical path over Whole Sky once,
+independently of discovery ROI. A capture-owned reference reduction retains both
+64-bin adaptive axes, both tails and their original replication diagnostics, plus
+the 256×128 full-distance atlas. It runs before selected reductions, through the
+same cancellation and stale-key fences. Reference and selected reductions execute
+serially; the 32 MiB capture and 16 MiB reduction limits remain unchanged. The
+reduction allowance includes reserved space for the reference copies and C POD
+views. Reference storage does not retain query handles or duplicate optical events.
+
+Changing the physical interval or its complement only replaces selected readouts
+and the selected atlas. Switching axes chooses the matching full-distance profile
+without losing the interval. Reset restores [0,+infinity) with no complement; its
+statistics match the initial full-distance query on the same capture. Explicit
+display edges, when supplied, replace the adaptive edges without changing selection
+or normalization. A new capture/path discards the previous reference, even when
+returning to an analytically cached row. No reference is reconstructed during a drag.
+
+| Reference quantity | Denominator / measure |
+|---|---|
+| Contribution / m | Emitted exposure × actual bin width in metres |
+| Path percentage / m | Full-distance path Y × actual bin width, multiplied by 100 |
+| Bin fraction | Full-distance path Y, including both tails |
+| Raw Y, raw Y / m | Original event Y, optionally divided by actual metre width |
+| Full-distance sky brightness reference | Maximum full-distance contribution / sr |
+
+Fraction SE retains the producer's covariance with full-path Y; per-metre SE uses
+the same metre width, even on the logarithmic axis. Tails retain mass and SE but
+have no finite density. Zero observations remain zero; unavailable denominators,
+incomplete captures and missing SE remain explicitly unavailable (NaN/precision
+state). A zero full-atlas maximum differs from an unavailable maximum. The selected
+atlas remains in linear contribution/sr units; the reference exposes a stable
+brightness anchor for a display consumer without imposing a new drawing mode.
+
+中文技术摘要：同一次冻结光路以 Whole Sky 捕获一次，保存线性、对数全距参考剖面和全距热图。
+刷选、反选只更新区间统计与选区热图，切轴保留物理选区，Reset 恢复全距统计。每米按实际米宽计算，
+贡献除以发射曝光，百分比与箱占比以含双尾的未过滤全光路 Y 为分母；标准误沿用生产端的独立重复与
+协方差计算。尾部不伪造密度，零观测与不可用分母、缺失标准误明确区分。全距热图的每球面度贡献最大值
+作为稳定亮度参照；换光路或重采样撤回旧参照。运行时串行归约，保留 32 MiB 捕获与 16 MiB 归约预算，
+不重复追迹、不随拖动重建全距参照。

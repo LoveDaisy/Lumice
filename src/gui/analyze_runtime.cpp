@@ -622,7 +622,8 @@ AnalyzeRuntime::Query& AnalyzeRuntime::QueryFor(Work work) {
 
 AnalyzeRuntime::AnalyzeRuntime() {
   selected_lamp_.DependsOn(path_);
-  lamp_query_.DependsOn(selected_lamp_);
+  lamp_reference_.DependsOn(selected_lamp_);
+  lamp_query_.DependsOn(lamp_reference_);
   std::size_t index = 0;
   const auto add = [&](Work work, Completion (QueryContext::*compute)(), bool independent, bool main_view,
                        bool before_pending, std::function<bool()> needed = {},
@@ -831,7 +832,6 @@ void AnalyzeRuntime::Reset() {
   frozen_lamp_ = {};
   lamp_slice_ = {};
   lamp_slice_.distance_scale = display_.distance_scale;
-  lamp_distance_profile_ = {};
   display_.lamp_preview = lamp_cancelled_ = false;
   display_.eye_adjacent = false;
   display_.lamp_outline = true;
@@ -943,7 +943,7 @@ void AnalyzeRuntime::WithdrawGrazing() {
   }
 }
 bool AnalyzeRuntime::MainViewBusy() const {
-  return !cancelled_ && (selected_lamp_.Busy() || lamp_query_.Busy() || (pending_ && QueryFor(*pending_).main_view) ||
+  return !cancelled_ && (selected_lamp_.Busy() || LampQueryBusy() || (pending_ && QueryFor(*pending_).main_view) ||
                          (WorkerBusy() && active_->node.WorkerCurrent() && active_->main_view));
 }
 bool AnalyzeRuntime::LampPreviewWanted() const {
@@ -973,7 +973,7 @@ void AnalyzeRuntime::StartLampPreview() {
   if (!LampPreviewWanted()) {
     return;
   }
-  if (!selected_lamp_.Value() && lamp_query_.Busy()) {
+  if (!selected_lamp_.Value() && (lamp_query_.Busy() || lamp_reference_.Busy())) {
     return;  // Drain the old reduction/source before allocating a replacement capture.
   }
   selected_lamp_.Start({ frozen_lamp_, input_.faces }, [](const auto& key, const auto& ticket) {
@@ -981,6 +981,18 @@ void AnalyzeRuntime::StartLampPreview() {
   });
   const auto source = selected_lamp_.Value();
   if (source && source->error == LUMICE_OK && source->owner) {
+    // Reference identity excludes range, complement and axis. A drag cannot cancel it.
+    LampReferenceKey key{ source, lamp_slice_.distance_edges_m };
+    lamp_reference_.SetKey(key);
+    if (!lamp_reference_.Value()) {
+      if (!lamp_query_.Busy()) {
+        lamp_reference_.Start(std::move(key), [](const auto& k, const auto& ticket) {
+          return presenter::MakeLampPathReference(*k.source, k.edges, ticket->SpatialControl());
+        });
+      }
+      return;
+    }
+    // Reference and selected reductions share one peak allocation budget.
     // An incomplete capture still gets an honest source-incomplete reduction status.
     lamp_query_.Start({ source, lamp_slice_ }, [](const auto& key, const auto& ticket) {
       return presenter::ReduceSelectedLamp(*key.source, key.slice, ticket->SpatialControl());
@@ -994,14 +1006,13 @@ void AnalyzeRuntime::PollLampPreview() {
     failed->error = LUMICE_ERR_UNKNOWN;
     selected_lamp_.Publish(std::move(failed));
   }
+  if (const auto reference = lamp_reference_.Poll();
+      reference && reference->key_current && !reference->stopped && reference->error) {
+    auto failed = std::make_shared<presenter::LampPathReference>();
+    failed->error = LUMICE_ERR_UNKNOWN;
+    lamp_reference_.Publish(std::move(failed));
+  }
   if (const auto reduction = lamp_query_.Poll(); reduction && reduction->key_current && !reduction->stopped) {
-    if (const auto query = lamp_query_.Value();
-        query && query->error == LUMICE_OK &&
-        (!lamp_distance_profile_.available || lamp_distance_profile_.summary.run != query->summary.run ||
-         lamp_distance_profile_.reference_slice.distance_scale != lamp_slice_.distance_scale)) {
-      lamp_distance_profile_ = presenter::MakeLampDistanceProfile(query->bins, query->bin_count, query->summary);
-      lamp_distance_profile_.reference_slice = lamp_slice_;
-    }
     ++lamp_raster_revision_;  // A new slice can reuse both C handle and pixel allocation addresses.
     if (reduction->error) {
       auto failed = std::make_shared<presenter::LampPreview>();

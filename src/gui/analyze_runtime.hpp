@@ -117,17 +117,20 @@ class AnalyzeRuntime {
   void CancelLampPreview();
   bool LampPreviewCancelled() const { return lamp_cancelled_; }
   bool SelectedLampBusy() const { return selected_lamp_.Busy(); }
-  bool LampQueryBusy() const { return lamp_query_.Busy(); }
+  bool LampQueryBusy() const { return lamp_reference_.Busy() || lamp_query_.Busy(); }
   void SetLampQuerySlice(presenter::LampQuerySlice slice);
   const presenter::LampQuerySlice& LampSlice() const { return lamp_slice_; }
   std::shared_ptr<const presenter::SelectedLampCapture> SelectedLampResult() const { return selected_lamp_.Value(); }
   std::shared_ptr<const presenter::LampPreview> LampQueryResult() const { return lamp_query_.Value(); }
-  // A small reference projection survives downstream invalidation during a drag.
+  std::shared_ptr<const presenter::LampPathReference> LampReferenceResult() const { return lamp_reference_.Value(); }
+  // Capture-owned reference data survives every downstream selection edit.
   const presenter::LampDistanceProfile* DistanceProfile() const {
-    const auto source = selected_lamp_.Value();
-    return source && lamp_distance_profile_.available && source->summary.run == lamp_distance_profile_.summary.run ?
-               &lamp_distance_profile_ :
-               nullptr;
+    const auto reference = lamp_reference_.Value();
+    if (!reference || reference->error != LUMICE_OK) {
+      return nullptr;
+    }
+    const auto& profile = reference->Profile(lamp_slice_.distance_scale);
+    return profile.available ? &profile : nullptr;
   }
   presenter::SkyRasterLayer PathRaster() const;
   std::string LampPreviewStatus() const;
@@ -140,7 +143,7 @@ class AnalyzeRuntime {
   void Poll();
   void Apply(const InspectorEdit& edit);
   void Cancel();
-  bool Busy() const { return pending_ || WorkerBusy() || selected_lamp_.Busy() || lamp_query_.Busy(); }
+  bool Busy() const { return pending_ || WorkerBusy() || selected_lamp_.Busy() || LampQueryBusy(); }
   bool Cancelled() const { return cancelled_; }
   const presenter::AnalyzeViewModel& Model() const { return model_; }
   const presenter::InspectorInput& Input() const { return input_; }
@@ -184,6 +187,11 @@ class AnalyzeRuntime {
     presenter::FrozenLampScene frozen;
     std::vector<int> faces;
     bool operator==(const SelectedLampKey& other) const { return frozen == other.frozen && faces == other.faces; }
+  };
+  struct LampReferenceKey {
+    std::shared_ptr<const presenter::SelectedLampCapture> source;
+    std::vector<double> edges;
+    bool operator==(const LampReferenceKey& other) const { return source == other.source && edges == other.edges; }
   };
   struct LampQueryKey {
     std::shared_ptr<const presenter::SelectedLampCapture> source;
@@ -231,8 +239,10 @@ class AnalyzeRuntime {
   presenter::DerivedQueryNode<PathKey, CacheEntry> path_{ presenter::CachePolicy::Lru(8) };
   presenter::FrozenLampScene frozen_lamp_;
   presenter::LampQuerySlice lamp_slice_;
-  presenter::LampDistanceProfile lamp_distance_profile_;
   presenter::DerivedQueryNode<SelectedLampKey, presenter::SelectedLampCapture> selected_lamp_{
+    presenter::CachePolicy::PinLatest()
+  };
+  presenter::DerivedQueryNode<LampReferenceKey, presenter::LampPathReference> lamp_reference_{
     presenter::CachePolicy::PinLatest()
   };
   presenter::DerivedQueryNode<LampQueryKey, presenter::LampPreview> lamp_query_{ presenter::CachePolicy::PinLatest() };
