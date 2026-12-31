@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798745653810,
+  "lastUpdate": 1798745656879,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14467,6 +14467,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 6979388.7,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "87af459bcf243e132701d79593ef53a9d87adcb3",
+          "message": "Merge pull request #953 from LoveDaisy/goal/keep-lamp-distance-profiles-independent-of-range\n\nKeep Lamp distance profiles independent of range filters",
+          "timestamp": "2027-01-01T03:30:19+08:00",
+          "tree_id": "b231cadeb51efda65006a32610f1389f5133a3da",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/87af459bcf243e132701d79593ef53a9d87adcb3"
+        },
+        "date": 1798745655943,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 7784062.9,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
