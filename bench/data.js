@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798739474240,
+  "lastUpdate": 1798739476676,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14437,6 +14437,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 10941805.1,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fd74d5e81ba921455cf26ae0512fb621ac986108",
+          "message": "Merge pull request #952 from LoveDaisy/goal/align-lamp-inspector-ux-whole-sky-scope-adaptive\n\nAlign Lamp Inspector UX, Whole-Sky scope, adaptive bins, and smooth 256x128 preview",
+          "timestamp": "2027-01-01T01:47:42+08:00",
+          "tree_id": "bb6fd8aca8402fc1eda3f2dfe67b084b098bf0b3",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/fd74d5e81ba921455cf26ae0512fb621ac986108"
+        },
+        "date": 1798739476018,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 6979388.7,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
