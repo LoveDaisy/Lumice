@@ -139,7 +139,7 @@ class AnalyzeRuntime {
   void SetMainSkyOpen(bool open);
   bool MainViewBusy() const;
   std::string BandSumStatus() const;
-  void Reset();
+  void Reset(bool preserve_display = false);
   void Poll();
   void Apply(const InspectorEdit& edit);
   void Cancel();

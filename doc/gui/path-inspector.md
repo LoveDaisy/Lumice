@@ -510,6 +510,19 @@ The UI, outline payload and scientific palette selectively adapt
 [GalliumBoride's commit 8b322c72d5](https://github.com/GalliumBoride/Lumice/commit/8b322c72d5042ffaea8622cdc8b5ef9bfcc9f0f5),
 with stricter Lamp-only read-only controls and convex spatial clipping.
 
+### Lamp host and frozen-result lifetime
+
+An open same-source Lamp host survives Run and Run Analyze without a new focus request,
+window placement or layout reset. Its previous path/result label remains visible during
+pending, stopped, interrupted or failed discovery. Only the final successful read of a
+naturally completed run can replace it automatically, using the captured stable crystal
+identity and full physical symmetry class. Missing and ambiguous classes produce explicit
+empty states; neither partial reads nor errors establish absence. No old Inspector data
+can supply an invalidated main canvas. Selection withdrawal leaves the Lamp host empty;
+explicit close revokes follow and releases sampling when no valid sky consumer remains.
+Source/document switches still reset the host. See the [interaction contract](analyze-interaction-contract.md)
+for selection and completion rules.
+
 ### Frozen Lamp distance reference data
 
 The sampled Lamp branch captures the selected physical path over Whole Sky once,

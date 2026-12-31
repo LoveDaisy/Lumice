@@ -3212,6 +3212,172 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     };
   }
   {
+    auto* test =
+        IM_REGISTER_TEST(engine, "lamp_continuity", "real_reruns_keep_geometry_follow_identity_and_respect_close");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      auto& state = gui::g_state;
+      state.use_lamp = true;
+      state.layers = { gui::Layer{ 0, { gui::EntryCard{ 1 } } } };
+      state.lamp.distance = 20;
+      state.lamp.altitude = 12;
+      state.lamp.radius = 0.15f;
+      state.sim.infinite = false;
+      state.sim.ray_num_millions = 0.03f;
+      IM_CHECK(StartServer(ctx));
+      ctx->SetRef("//##TopBar");
+      ctx->ItemClick(ICON_FA_PLAY " Run");
+      IM_CHECK(WaitFor(ctx, [] { return gui::g_state.sim_state == gui::GuiState::SimState::kDone; }, 45));
+      ctx->ItemClick(kWhole);
+      state.analysis.list.SetBudget(0.05f, false);
+      ctx->ItemClick(kRun);
+      IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
+      IM_CHECK(!state.analysis.inspector_open && !ActiveWindow("Path Inspector"));
+      auto& list = state.analysis.list;
+      IM_CHECK(list.Payload() && !list.Payload()->entries.empty());
+      // A common refracting class, not a transient low-count tail.
+      const auto row = std::find_if(list.Payload()->entries.begin(), list.Payload()->entries.end(), [](const auto& e) {
+        return e.chain_len == 1 && e.chain[0].segment_len == 2 && e.chain[0].segment[0] == 3 &&
+               e.chain[0].segment[1] == 5;
+      });
+      IM_CHECK(row != list.Payload()->entries.end());
+      ctx->SetRef(kList);
+      ctx->ItemDoubleClick(RowRef(row->display).c_str());
+      auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(state.analysis.inspector_open && runtime.SelectedLampResult());
+      ctx->WindowMove("//Path Inspector", ImVec2(40, 150));
+      ctx->WindowResize("//Path Inspector", ImVec2(900, 650));
+      ctx->Yield(2);
+      const auto position = ActiveWindow("Path Inspector")->Pos;
+      const auto size = ActiveWindow("Path Inspector")->Size;
+      runtime.Apply({ gui::InspectorEdit::Kind::kLampOutline, 0, 0, false });
+      const auto profile = runtime.DistanceProfile();
+      IM_CHECK(profile);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_01_before.png"));
+      // Infinite discovery provides an observable pending state without a timing race.
+      list.SetBudget(0.05f, true);
+      ctx->ItemClick(kRun);
+      ctx->Yield(3);
+      IM_CHECK(state.analysis.inspector_open && ActiveWindow("Path Inspector"));
+      IM_CHECK(runtime.DistanceProfile() == profile);
+      IM_CHECK(!gui::AnalysisPathPreviewActive() && !runtime.Display().lamp_preview);
+      IM_CHECK(RenderedText(ctx).find("waiting for a complete final read") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_02_analyzing.png"));
+      ctx->ItemClick(kStop);
+      IM_CHECK(WaitFor(ctx, [&] { return list.RunStatus() == pres::AnalysisRunStatus::kStopped; }, 20));
+      IM_CHECK(runtime.DistanceProfile() == profile && !list.Selection());
+      IM_CHECK(RenderedText(ctx).find("path presence is unresolved") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_03_stopped.png"));
+      list.SetBudget(0.05f, false);
+      ctx->ItemClick(kRun);
+      IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
+      IM_CHECK(list.SelectedEntry() && state.analysis.inspector_open);
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(!runtime.Display().lamp_outline);
+      IM_CHECK(ActiveWindow("Path Inspector")->Pos.x == position.x &&
+               ActiveWindow("Path Inspector")->Pos.y == position.y);
+      IM_CHECK(ActiveWindow("Path Inspector")->Size.x == size.x && ActiveWindow("Path Inspector")->Size.y == size.y);
+      IM_CHECK(ImGui::GetCurrentContext()->NavWindow->RootWindow != ActiveWindow("Path Inspector"));
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_04_followed.png"));
+      const auto frozen_distance = runtime.Input().lamp->distance;
+      state.lamp.distance += 5;
+      state.MarkStructHardDirty();
+      ctx->Yield(3);
+      IM_CHECK(state.analysis.inspector_open && !gui::AnalysisPathPreviewActive());
+      IM_CHECK(!runtime.Display().lamp_preview);
+      IM_CHECK(runtime.Input().lamp->distance == frozen_distance);
+      ctx->SetRef("//##TopBar");
+      ctx->ItemClick(ICON_FA_PLAY " Run");
+      IM_CHECK(WaitFor(ctx, [] { return gui::g_state.sim_state == gui::GuiState::SimState::kDone; }, 45));
+      IM_CHECK(state.analysis.inspector_open && runtime.Input().lamp->distance == frozen_distance);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_05_run_keeps_frozen.png"));
+      ctx->ItemClick(kRun);
+      IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
+      IM_CHECK(list.SelectedEntry() && state.analysis.inspector_open);
+      IM_CHECK(runtime.Input().lamp->distance == state.lamp.distance);
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(ActiveWindow("Path Inspector")->Pos.x == position.x && ActiveWindow("Path Inspector")->Size.x == size.x);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_06_new_lamp.png"));
+      // Close through the actual title-bar control while discovery owns pending follow.
+      list.SetBudget(0.05f, true);
+      ctx->ItemClick(kRun);
+      ctx->Yield(2);
+      ctx->WindowClose("//Path Inspector");
+      ctx->Yield(3);
+      IM_CHECK(!state.analysis.inspector_open && !ActiveWindow("Path Inspector"));
+      IM_CHECK(!runtime.SelectedLampResult() && !runtime.LampQueryResult());
+      ctx->ItemClick(kStop);
+      IM_CHECK(WaitFor(ctx, [&] { return list.RunStatus() == pres::AnalysisRunStatus::kStopped; }, 20));
+      list.SetBudget(0.05f, false);
+      ctx->ItemClick(kRun);
+      IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
+      IM_CHECK(!state.analysis.inspector_open && !ActiveWindow("Path Inspector") && !list.Selection());
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_07_closed.png"));
+    };
+  }
+  {
+    auto* test = IM_REGISTER_TEST(engine, "lamp_continuity", "missing_ambiguous_failure_and_empty_hosts_remain_honest");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      auto& state = gui::g_state;
+      state.use_lamp = true;
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 60), Entry("C0:1-2", 30, 0, 0, { 1, 2 }) })));
+      ctx->SetRef(kList);
+      ctx->ItemDoubleClick(RowRef("C0:3-5").c_str());
+      auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      ctx->WindowMove("//Path Inspector", ImVec2(30, 180));
+      auto& list = state.analysis.list;
+      const auto rerun = [&](const std::shared_ptr<const pres::AnalysisListPayload>& result) {
+        bool installed = false;
+        g_frame_observer.before_swap = [&] {
+          if (!installed) {
+            installed = true;
+            gui::CaptureAnalysisScene(state, list.BuildRequest());
+            gui::FinishAnalysisRun(state, result, false);
+          }
+        };
+        ctx->Yield();
+        g_frame_observer = {};
+        ctx->Yield(3);
+      };
+      rerun({});
+      IM_CHECK(state.analysis.inspector_open && runtime.Input().faces == std::vector<int>({ 3, 5 }));
+      IM_CHECK(RenderedText(ctx).find("final read failed") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_08_failed.png"));
+      rerun(Payload({ Entry("other", 30, 0, 0, { 1, 2 }) }));
+      IM_CHECK(state.analysis.inspector_open && !list.Selection() && runtime.Input().faces.empty());
+      IM_CHECK(RenderedText(ctx).find("not found in this completed run") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_09_missing.png"));
+      ctx->ItemClick(RowRef("other").c_str());
+      ctx->Yield(3);
+      IM_CHECK(runtime.Input().faces == std::vector<int>({ 1, 2 }) && state.analysis.inspector_open);
+      ctx->ItemClick("B");
+      ctx->Yield(3);
+      IM_CHECK(!list.Selection() && state.analysis.inspector_open && runtime.Input().faces.empty());
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_10_empty.png"));
+      // Restore the full physical reduction, then present duplicate physical candidates.
+      list.SetReadSymmetry(7);
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 60) })));
+      list.Select("C0:3-5");
+      ctx->Yield(3);
+      rerun(Payload({ Entry("one", 20), Entry("two", 10) }));
+      IM_CHECK(state.analysis.inspector_open && runtime.Input().faces.empty() && !list.Selection());
+      IM_CHECK(RenderedText(ctx).find("cannot be identified uniquely") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_11_ambiguous.png"));
+      state.use_lamp = false;
+      ctx->Yield(3);
+      IM_CHECK(!state.analysis.inspector_open && !ActiveWindow("Path Inspector"));
+    };
+  }
+  {
     auto* test = IM_REGISTER_TEST(engine, "lamp_discovery", "stop_before_first_poll_and_retired_stop_are_fenced");
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {

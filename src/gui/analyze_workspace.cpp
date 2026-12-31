@@ -56,7 +56,51 @@ bool g_raster_dirty = true;
 bool g_path_scene_invalidated = false;
 bool g_captured_inspector_requested = false;
 
+struct LampInspectorBinding {
+  std::optional<presenter::LampPathIdentity> identity;
+  std::string origin, notice;
+  bool bound = false, following = false;
+  presenter::AnalysisListParameters parameters;
+};
+LampInspectorBinding g_lamp_inspector;
+
 bool SceneMatches(const GuiState& state);
+presenter::AnalysisDocumentValue DocumentValue(const SceneDocument& state);
+
+bool SameSelectionDomain(const presenter::AnalysisListParameters& a, const presenter::AnalysisListParameters& b) {
+  return a.region == b.region && a.symmetry == b.symmetry && a.cone_center == b.cone_center &&
+         a.cone_center_valid == b.cone_center_valid && a.display_radius_deg == b.display_radius_deg;
+}
+
+void ClearCanvasPath() {
+  g_path_active = false;
+  g_canvas_layers.show_path_density = false;
+  g_inspector.SetBandSumEnabled(false);
+  if (g_inspector.Display().lamp_preview) {
+    g_inspector.SetLampPreviewEnabled(false);
+  }
+  g_inspector.SetMainSkyOpen(false);
+  g_preview.ClearPathRaster();
+  g_uploaded_raster = {};
+  g_raster_dirty = true;
+  g_picture_press.suppressed |= !g_picture_press.action.empty();
+  g_picture_press.action.clear();
+}
+
+void RememberLampSelection(const GuiState& state) {
+  if (!state.analysis.inspector_open || !state.use_lamp || !state.analysis.capture) {
+    return;
+  }
+  g_lamp_inspector.identity = state.analysis.list.SelectedLampIdentity(DocumentValue(state.analysis.capture->document));
+  const auto* row = state.analysis.list.SelectedEntry();
+  g_lamp_inspector.origin = row ? state.analysis.list.RowLabel(*row) : "Unknown path";
+  if (const auto payload = state.analysis.list.Payload()) {
+    g_lamp_inspector.origin += " | frozen result " + std::to_string(payload->info.snapshot_generation);
+  }
+  g_lamp_inspector.bound = true;
+  g_lamp_inspector.following = false;
+  g_lamp_inspector.notice.clear();
+}
 
 bool LampAnalysis(const GuiState& state) {
   return state.analysis.capture && state.analysis.capture->document.use_lamp;
@@ -107,22 +151,43 @@ void CloseInvalidInspector(GuiState& state) {
   g_inspector.SetInspectorOpen(false);
 }
 
+}  // namespace
+
 void SyncPathPreview(GuiState& state) {
-  const auto discovery_generation = LampAnalysis(state) && state.analysis.list.Payload() ?
-                                        state.analysis.list.Payload()->info.snapshot_generation :
-                                        0;
-  if (!AnalysisCapabilities(state).HasInspectorPanes()) {
-    state.analysis.inspector_open = false;
-    g_captured_inspector_requested = false;
-    if (!SceneMatches(state)) {
-      state.analysis.list.Select(std::nullopt);
-    }
-  } else if (state.analysis.capture && state.use_lamp != LampAnalysis(state)) {
-    // A frozen result must never cross a live source switch.
-    state.analysis.inspector_open = false;
+  const bool lamp = LampAnalysis(state) && state.use_lamp;
+  const bool lamp_host = lamp && state.analysis.inspector_open;
+  const auto discovery_generation =
+      lamp && state.analysis.list.Payload() ? state.analysis.list.Payload()->info.snapshot_generation : 0;
+  if (state.analysis.capture && state.use_lamp != LampAnalysis(state)) {
+    CloseInvalidInspector(state);
+    g_lamp_inspector = {};
     if (g_path_active || g_inspector.Busy() || !g_inspector.Input().faces.empty()) {
       g_inspector.Reset();
     }
+    state.analysis.list.Select(std::nullopt);
+    ClearCanvasPath();
+    return;
+  }
+  if (!state.analysis.inspector_open && (g_lamp_inspector.bound || g_lamp_inspector.following)) {
+    // User close revokes follow intent, including completions not yet read.
+    g_lamp_inspector = {};
+    g_captured_inspector_requested = false;
+    if (!g_path_active) {
+      g_inspector.Reset(true);
+    }
+  }
+  if (g_lamp_inspector.following &&
+      (!SameSelectionDomain(g_lamp_inspector.parameters, state.analysis.list.Parameters()) ||
+       state.analysis.list.Selection())) {
+    g_lamp_inspector.following = false;
+    g_lamp_inspector.notice.clear();
+  }
+  if (!lamp && (!AnalysisCapabilities(state).HasInspectorPanes() || !state.analysis.list.Selection())) {
+    state.analysis.inspector_open = false;
+    if (g_captured_inspector_requested) {
+      g_inspector.Cancel();
+    }
+    g_captured_inspector_requested = false;
     if (!SceneMatches(state)) {
       state.analysis.list.Select(std::nullopt);
     }
@@ -130,71 +195,61 @@ void SyncPathPreview(GuiState& state) {
   if (state.analysis_result.analyzed_scene && !SceneMatches(state)) {
     g_path_scene_invalidated = true;
   }
-  if (!state.analysis.list.Selection()) {
-    state.analysis.inspector_open = false;
-    if (g_captured_inspector_requested) {
-      g_inspector.Cancel();
-    }
-    g_captured_inspector_requested = false;
-  }
-  g_inspector.SetInspectorOpen(state.analysis.inspector_open && AnalysisCapabilities(state).HasInspectorPanes());
-  if (g_path_scene_invalidated) {
-    if (g_path_active) {
-      g_path_active = false;
-      g_canvas_layers = {};
-      g_preview.ClearPathRaster();
-      g_uploaded_raster = {};
-      g_raster_dirty = true;
-      // An open Lamp Inspector owns its frozen capture independently of canvas validity.
-      if (!state.analysis.inspector_open || !g_inspector.Input().lamp) {
-        g_inspector.Cancel();
-      }
-      g_picture_press.suppressed |= !g_picture_press.action.empty();
-      g_picture_press.action.clear();
-    }
-    // A live Inspector kept open across invalidation also follows the captured selection.
-    if (state.analysis.inspector_open) {
-      const auto key = state.analysis.list.Selection().value_or("");
-      const int symmetry = state.analysis.list.Parameters().symmetry;
-      if (key != g_path_key || symmetry != g_path_symmetry) {
-        g_path_key = key;
-        g_path_symmetry = symmetry;
-        std::string reason;
-        if (const auto input = AnalysisInspectorInput(state, reason)) {
-          g_inspector.Open(*input, g_analysis_generation, FrozenLampForSelection(state));
-          g_inspector.SetBandSumEnabled(false);
-        } else {
-          CloseInvalidInspector(state);
-        }
-      }
-    }
+  g_inspector.SetInspectorOpen(lamp_host ? g_lamp_inspector.bound : state.analysis.inspector_open);
+  if (lamp_host && g_lamp_inspector.following) {
+    ClearCanvasPath();
     return;
   }
   const auto key = state.analysis.list.Selection().value_or("");
   const int symmetry = state.analysis.list.Parameters().symmetry;
-  if (key == g_path_key && symmetry == g_path_symmetry && discovery_generation == g_path_discovery_generation) {
+  const bool changed = key != g_path_key || symmetry != g_path_symmetry ||
+                       discovery_generation != g_path_discovery_generation ||
+                       (lamp_host && g_lamp_inspector.bound && !state.analysis.list.Selection());
+  if (g_path_scene_invalidated) {
+    if (g_path_active && (!state.analysis.inspector_open || !g_inspector.Input().lamp)) {
+      g_inspector.Cancel();
+    }
+    ClearCanvasPath();
+    // Frozen inspection follows explicit row changes but never reinstates stale canvas ink.
+    if (!changed) {
+      return;
+    }
+  } else if (!changed) {
     return;
   }
   g_path_key = key;
   g_path_symmetry = symmetry;
   g_path_discovery_generation = discovery_generation;
   g_raster_dirty = true;
-  // A held gesture cannot become a pick on another path after a row change.
   g_picture_press.suppressed |= !g_picture_press.action.empty();
   g_picture_press.action.clear();
   std::string reason;
   const auto input = AnalysisInspectorInput(state, reason);
-  g_path_active = input.has_value();
   if (input) {
+    g_path_active = !g_path_scene_invalidated;
     g_inspector.Open(*input, g_analysis_generation, FrozenLampForSelection(state));
-    g_inspector.SetBandSumEnabled(g_canvas_layers.show_path_density);
-    g_inspector.SetLampPreviewEnabled(g_canvas_layers.show_path_density && input->lamp.has_value());
+    RememberLampSelection(state);
+    g_inspector.SetInspectorOpen(state.analysis.inspector_open);
+    g_inspector.SetBandSumEnabled(g_path_active && g_canvas_layers.show_path_density);
+    g_inspector.SetLampPreviewEnabled(g_path_active && g_canvas_layers.show_path_density && input->lamp.has_value());
   } else {
-    g_canvas_layers = {};
-    g_preview.ClearPathRaster();
-    CloseInvalidInspector(state);
+    ClearCanvasPath();
+    if (lamp_host) {
+      // An empty host keeps geometry/preferences, but no obsolete path or query owners.
+      g_lamp_inspector.bound = false;
+      g_lamp_inspector.identity.reset();
+      if (g_lamp_inspector.notice.empty()) {
+        g_lamp_inspector.notice = "No path selected. Select another AnalysisList row to inspect it.";
+      }
+      g_inspector.Reset(true);
+      g_inspector.SetInspectorOpen(false);
+    } else {
+      CloseInvalidInspector(state);
+    }
   }
 }
+
+namespace {
 
 views::InspectorFrame PathFrame() {
   return { g_inspector.Model(),
@@ -348,7 +403,7 @@ void DrawPathControls(bool quick_toggles) {
 }
 
 
-presenter::AnalysisDocumentValue DocumentValue(const GuiState& state) {
+presenter::AnalysisDocumentValue DocumentValue(const SceneDocument& state) {
   presenter::AnalysisDocumentValue out;
   out.crystals.resize(static_cast<size_t>(state.crystals.NextKey()));
   for (const auto id : state.crystals.Keys()) {
@@ -646,7 +701,8 @@ void DrawAnalysisList(GuiState& state) {
   const bool busy = g_inspector.Busy();
   components::Command actions[]{
     { "inspect", "Inspect Path", nullptr, inspectable, reason.c_str() },
-    { "clear", busy ? "Stop" : "Clear", nullptr, busy || list.Selection().has_value(), "No raypath selected." },
+    { "clear", busy ? "Stop" : "Clear", nullptr, busy || list.Selection().has_value() || g_lamp_inspector.following,
+      "No raypath selected." },
     { "exclude", "Exclude", nullptr, *exclude_reason == '\0', exclude_reason },
   };
   actions[0].notice = LampAnalysis(state) ? "Open Path Inspector for Distance Profile and Text Information." :
@@ -662,6 +718,8 @@ void DrawAnalysisList(GuiState& state) {
       g_inspector.Cancel();
     } else if (*action == "clear") {
       list.Select(std::nullopt);
+      g_lamp_inspector.following = false;
+      g_lamp_inspector.notice.clear();
       session.scroll_to.reset();
       SyncPathPreview(state);
     } else {
@@ -1048,6 +1106,7 @@ bool AnalysisPathPreviewActive() {
   return g_path_active;
 }
 void ResetAnalyzeWorkspace(bool revert) {
+  g_lamp_inspector = {};
   g_crystal_cards = {};
   g_path_key.clear();
   g_path_symmetry = 0;
@@ -1072,7 +1131,26 @@ void ResetAnalyzeWorkspace(bool revert) {
 
 void CaptureAnalysisScene(GuiState& state, const LUMICE_RaypathAnalysisRequest& request, ScenePtr submitted_scene,
                           unsigned long long epoch, unsigned long long generation_floor) {
-  ResetAnalyzeWorkspace(false);
+  const bool keep_lamp = state.analysis.inspector_open && state.use_lamp && LampAnalysis(state);
+  if (keep_lamp) {
+    SyncPathPreview(state);
+    if (!g_lamp_inspector.bound && state.analysis.list.SelectedEntry()) {
+      RememberLampSelection(state);
+    }
+    ClearCanvasPath();
+    g_path_key.clear();
+    g_path_discovery_generation = 0;
+    g_path_scene_invalidated = false;
+    g_inspector_focus = false;
+    g_lamp_inspector.following = true;
+    g_lamp_inspector.parameters = state.analysis.list.Parameters();
+    g_lamp_inspector.notice = g_lamp_inspector.bound ?
+                                  "Analyzing. Previous frozen result retained; waiting for a complete final read." :
+                                  "Analyzing. Select an AnalysisList row when results are available.";
+  } else {
+    state.analysis.inspector_open = false;
+    ResetAnalyzeWorkspace(false);
+  }
   ++g_analysis_generation;
   const auto parameters = state.analysis.list.Parameters();
   state.analysis.list = {};
@@ -1103,6 +1181,7 @@ void CaptureAnalysisScene(GuiState& state, const LUMICE_RaypathAnalysisRequest& 
   state.analysis_result.analyzed_scene = GuiState::AnalysisSceneIdentity::From(state);
   state.analysis.message.clear();
   state.analysis.summary_key.clear();
+  state.analysis.summary.clear();
   state.analysis.scroll_to.reset();
 }
 
@@ -1119,6 +1198,9 @@ bool AdoptAnalysisSnapshot(GuiState& state, const std::shared_ptr<const presente
 void FinishAnalysisRun(GuiState& state, const std::shared_ptr<const presenter::AnalysisListPayload>& payload,
                        bool stopped) {
   auto& list = state.analysis.list;
+  if (list.Selection()) {
+    g_lamp_inspector.following = false;
+  }
   // Do not replace a good partial table with info-only rows before a read succeeds.
   // The first result can be this final read; the poller need not have published one.
   if (payload && payload->info.present) {
@@ -1133,10 +1215,49 @@ void FinishAnalysisRun(GuiState& state, const std::shared_ptr<const presenter::A
                         presenter::AnalysisRunStatus::kFailed);
   state.analysis.started = false;
   state.analysis_run_in_progress = false;
+  if (g_lamp_inspector.following) {
+    if (!state.analysis.inspector_open || !state.use_lamp || !LampAnalysis(state)) {
+      g_lamp_inspector = {};
+    } else if (!SameSelectionDomain(g_lamp_inspector.parameters, list.Parameters()) || list.Selection()) {
+      g_lamp_inspector.following = false;
+    } else if (!read || stopped) {
+      g_lamp_inspector.notice =
+          stopped ?
+              "Analyze stopped with partial results. Previous frozen result retained; path presence is unresolved." :
+              "Analyze final read failed. Previous frozen result retained; path presence is unresolved.";
+    } else {
+      const auto match =
+          g_lamp_inspector.identity ?
+              list.FindLampPath(*g_lamp_inspector.identity, DocumentValue(state.analysis.capture->document)) :
+              presenter::LampPathMatch{};
+      g_lamp_inspector.following = false;
+      if (match.status == presenter::LampPathMatchStatus::kMatched) {
+        list.Select(match.selection);
+      } else {
+        g_lamp_inspector.bound = false;
+        g_inspector.Reset(true);
+        g_inspector.SetInspectorOpen(false);
+        switch (match.status) {
+          case presenter::LampPathMatchStatus::kMissing:
+            g_lamp_inspector.notice = "Previous path not found in this completed run. This does not prove zero light.";
+            break;
+          case presenter::LampPathMatchStatus::kAmbiguous:
+            g_lamp_inspector.notice = "Previous path cannot be identified uniquely in this run. Select another row.";
+            break;
+          default:
+            g_lamp_inspector.notice = "Previous path identity unavailable. Select another AnalysisList row.";
+            break;
+        }
+      }
+    }
+  }
 }
 
 void InterruptAnalysisRun(GuiState& state) {
   state.analysis.list.SetRunStatus(presenter::AnalysisRunStatus::kInterrupted);
+  if (g_lamp_inspector.following) {
+    g_lamp_inspector.notice = "Analyze interrupted. Previous frozen result retained; path presence is unresolved.";
+  }
   state.analysis.started = false;
   state.analysis_run_in_progress = false;
 }
@@ -1306,6 +1427,7 @@ bool OpenAnalysisInspector(GuiState& state) {
     g_inspector.SetBandSumEnabled(false);
   }
   state.analysis.inspector_open = true;
+  RememberLampSelection(state);
   g_inspector.SetInspectorOpen(true);
   if (input->lamp && !g_path_scene_invalidated) {
     SetDensityVisible(true);
@@ -1385,7 +1507,9 @@ bool ExcludeAnalysisSelection(GuiState& state) {
 
 void RenderAnalyzeInspectorWindow(GuiState& state) {
   SyncPathPreview(state);
-  g_inspector.SetInspectorOpen(state.analysis.inspector_open && AnalysisCapabilities(state).HasInspectorPanes());
+  g_inspector.SetInspectorOpen(
+      state.analysis.inspector_open &&
+      (LampAnalysis(state) ? g_lamp_inspector.bound : AnalysisCapabilities(state).HasInspectorPanes()));
   g_inspector.SetMainSkyOpen(g_path_active && state.workspace.mode == GuiState::WorkspaceMode::kAnalyze);
   g_inspector.Poll();
   if (!state.analysis.inspector_open) {
@@ -1399,12 +1523,28 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
   }
   components::SetNextOwnedToolViewport();
   if (ImGui::Begin("Path Inspector", &state.analysis.inspector_open, ImGuiWindowFlags_NoCollapse)) {
+    if (LampAnalysis(state)) {
+      if (!g_lamp_inspector.origin.empty()) {
+        ImGui::TextWrapped("%s", g_lamp_inspector.origin.c_str());
+      }
+      if (!g_lamp_inspector.notice.empty()) {
+        ImGui::TextWrapped("%s", g_lamp_inspector.notice.c_str());
+      }
+    }
     if (g_path_scene_invalidated) {
       ImGui::TextWrapped("Scene changed. Inspecting the captured scene. Run Analyze to refresh.");
     }
-    views::DrawPathInspector(g_inspector, DrawInspectorSky);
+    if (!LampAnalysis(state) || g_lamp_inspector.bound) {
+      views::DrawPathInspector(g_inspector, DrawInspectorSky);
+    } else if (g_lamp_inspector.notice.empty()) {
+      ImGui::TextWrapped("No path selected. Select an AnalysisList row to inspect it.");
+    }
   }
   ImGui::End();
+  if (!state.analysis.inspector_open) {
+    SyncPathPreview(state);
+    g_inspector.SetInspectorOpen(false);
+  }
 }
 
 void RenderAnalyzeWorkspace(GLFWwindow* window, float width, float height) {

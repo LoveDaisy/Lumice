@@ -347,6 +347,64 @@ std::optional<AnalysisChainIdentity> AnalysisList::SelectedChain() const {
   }
   return result;
 }
+
+std::optional<LampPathIdentity> AnalysisList::LampIdentity(const LUMICE_RaypathHistogramEntry& entry,
+                                                           const AnalysisDocumentValue& document) const {
+  if (!lamp_capture_ || !payload_ || entry.chain_len != 1) {
+    return std::nullopt;
+  }
+  const auto& segment = entry.chain[0];
+  const auto found = core_to_pool_.find(segment.crystal_id);
+  if (found == core_to_pool_.end() || found->second < 0 ||
+      found->second >= static_cast<int>(document.crystals.size())) {
+    return std::nullopt;
+  }
+  LampPathIdentity identity;
+  identity.crystal_pool = found->second;
+  identity.members = ClassWords(document.crystals[static_cast<size_t>(found->second)], segment,
+                                payload_->entries_symmetry, LUMICE_SYMMETRY_SEMANTICS_PHYSICAL);
+  if (identity.members.empty()) {
+    return std::nullopt;
+  }
+  std::sort(identity.members.begin(), identity.members.end());
+  return identity;
+}
+
+std::optional<LampPathIdentity> AnalysisList::SelectedLampIdentity(const AnalysisDocumentValue& document) const {
+  const auto* entry = SelectedEntry();
+  return entry ? LampIdentity(*entry, document) : std::nullopt;
+}
+
+LampPathMatch AnalysisList::FindLampPath(const LampPathIdentity& identity,
+                                         const AnalysisDocumentValue& document) const {
+  if (!payload_ || EntriesNeedRefresh() || identity.members.empty()) {
+    return {};
+  }
+  LampPathMatch result{ LampPathMatchStatus::kMissing, std::nullopt };
+  for (const auto& entry : payload_->entries) {
+    const auto candidate = LampIdentity(entry, document);
+    if (!candidate) {
+      return {};
+    }
+    if (candidate->crystal_pool != identity.crystal_pool) {
+      continue;
+    }
+    if (candidate->members == identity.members) {
+      if (result.selection) {
+        return { LampPathMatchStatus::kAmbiguous, std::nullopt };
+      }
+      result = { LampPathMatchStatus::kMatched, entry.display };
+    } else {
+      for (const auto& word : candidate->members) {
+        if (std::binary_search(identity.members.begin(), identity.members.end(), word)) {
+          // A split/merged class cannot silently substitute one member for the old class.
+          return { LampPathMatchStatus::kAmbiguous, std::nullopt };
+        }
+      }
+    }
+  }
+  return result;
+}
 std::string AnalysisList::Csv(std::string_view exported_at) const {
   const std::string status =
       run_status_ == AnalysisRunStatus::kNotStarted ? "" : std::string("# run_status: ") + RunStatusText() + "\n";

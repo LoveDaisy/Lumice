@@ -52,6 +52,18 @@ struct AnalysisChainIdentity {
   std::uint8_t symmetry = 0;
 };
 
+// Document-stable crystal identity plus the complete physical class, including
+// unobserved legal words. Display text and first-reference engine IDs are not identity.
+struct LampPathIdentity {
+  int crystal_pool = -1;
+  std::vector<std::vector<int>> members;
+};
+enum class LampPathMatchStatus { kMatched, kMissing, kAmbiguous, kUnavailable };
+struct LampPathMatch {
+  LampPathMatchStatus status = LampPathMatchStatus::kUnavailable;
+  std::optional<std::string> selection;
+};
+
 // A projection of document slots, NOT a second document model. The adapter supplies
 // crystals in pool order, entries in layer order and filter rows in their canonical
 // editor text form (one OR summand per string, including non-raypath summands).
@@ -134,6 +146,8 @@ class AnalysisList {
   const std::optional<std::string>& Selection() const { return selected_; }
   const LUMICE_RaypathHistogramEntry* SelectedEntry() const;
   std::optional<AnalysisChainIdentity> SelectedChain() const;
+  std::optional<LampPathIdentity> SelectedLampIdentity(const AnalysisDocumentValue& document) const;
+  LampPathMatch FindLampPath(const LampPathIdentity& identity, const AnalysisDocumentValue& document) const;
   std::string Csv(std::string_view exported_at) const;
 
   AnalysisExcludeEligibility ExcludeEligibility(const AnalysisDocumentValue& document) const;
@@ -141,6 +155,8 @@ class AnalysisList {
   bool Exclude(AnalysisDocumentValue& document) const;
 
  private:
+  std::optional<LampPathIdentity> LampIdentity(const LUMICE_RaypathHistogramEntry& entry,
+                                               const AnalysisDocumentValue& document) const;
   void RecomputeDisplay();
   void RecordReadAttempt();
   AnalysisRunStatus run_status_ = AnalysisRunStatus::kNotStarted;

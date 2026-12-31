@@ -69,8 +69,16 @@ The analysis freezes the complete submitted source, spectrum, crystals, entry pr
 filters, beam, sphere radius, range, crystal bounds, eye reference and extinction, together
 with the ROI and run identity. Live edits do not reinterpret old rows. Refresh with Run
 and then Run Analyze after scene edits. An open Inspector retains its frozen snapshot and
-shows a scene-changed warning; main-canvas overlays clear. Source switches or a fresh Analyze
-close the Inspector. ROI or symmetry changes withdraw Lamp selection;
+shows a scene-changed warning; main-canvas overlays clear. Same-source Run and Run Analyze
+keep an open Inspector in place with its layout and
+display preferences. During Analyze the previous frozen path stays labeled as old data;
+main-canvas overlays clear. A complete successful final read follows the same crystal
+and physical path class if uniquely identifiable. Otherwise the window stays open with
+“not found in this run” or an identity warning; click another row to continue. Stopped,
+failed, interrupted or pending reads keep the previous result with unresolved presence.
+A closed window never opens from a later result. Source switches and document replacement
+reset the Inspector. Clear, missing selection, ROI or symmetry changes keep the Lamp
+window open in an empty state and withdraw selection and pending follow;
 a failed symmetry read retains the previous table and labels its actual reduction.
 The selected summary gives **nominal crystal** wedge/slab/orientation-family readouts at
 **n = 1.31**, not a Lamp sky position, broadband measurement or unique physical ray.

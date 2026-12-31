@@ -18,7 +18,23 @@ retain the submitted scene and request identity; live edits never reinterpret th
 Selection exposes nominal crystal readouts, search, CSV and applicable Exclude.
 ROI/symmetry changes withdraw that selection. Live scene edits retain the frozen selection and open
 Inspector, warn that the scene changed, and clear main-canvas overlays. Source switches and
-fresh Analyze results close/reset the Inspector. Selecting a supported 1/2-DOF
+document replacement close/reset the Inspector. Repeated same-source Lamp Analyze
+keeps an already-open Inspector, its window geometry, layout and display preferences;
+a closed Inspector never opens automatically. While discovery is running, draining,
+stopped, interrupted or its final read failed, the old frozen path remains explicitly
+identified as previous data with unresolved presence, and cannot supply main-canvas ink.
+Only natural completion with a successful final immutable read may follow the same
+stable document crystal and complete physical face-word class into the new capture.
+First-reference engine IDs, display names and row order never establish identity.
+Split/merged classes, duplicates and unavailable identity refuse automatic matching.
+A completed run with no match leaves the window open with “not found in this run”
+(no claim of physical zero); an ambiguous/unavailable match has its own empty-state
+notice. Clicking another valid row immediately fills that host without a focus request.
+Clear, missing selection, ROI and symmetry changes withdraw selection and path results
+while keeping the open Lamp host empty; they also revoke pending follow intent.
+User close revokes follow before late completions and releases frozen sampling when
+there is no valid canvas consumer. Source/document isolation and Sun behavior remain
+unchanged. Selecting a supported 1/2-DOF
 single-crystal row activates **Lamp Outline** (default on); hovering its read-only
 segments reports observer-distance endpoint values in meters. **Eye-adjacent Arcs**
 is separate and default off, enabled only when the frozen layer contains z = 0,

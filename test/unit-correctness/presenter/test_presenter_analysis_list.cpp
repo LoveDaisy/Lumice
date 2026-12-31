@@ -619,3 +619,88 @@ TEST(PresenterAnalysisList, LampAsymmetricPyramidNeverSubstitutesALabelOrbitForI
 
 }  // namespace
 }  // namespace lumice::presenter
+
+namespace lumice::presenter {
+TEST(PresenterAnalysisList, LampFollowUsesStableCrystalAndCompletePhysicalClassRatherThanTextOrRow) {
+  auto document = Document();
+  AnalysisList old;
+  old.BeginCapture(true);
+  old.SetSceneDisplay({ { 1, 0 } }, {});
+  const auto original = ExcludePayload(1);
+  ASSERT_TRUE(old.Adopt(original));
+  ASSERT_TRUE(old.ApplyRead(original));
+  old.Select(original->entries[0].display);
+  const auto identity = old.SelectedLampIdentity(document);
+  ASSERT_TRUE(identity);
+  ASSERT_EQ(identity->crystal_pool, 0);
+  ASSERT_GT(identity->members.size(), 1u);
+
+  AnalysisList next;
+  next.BeginCapture(true);
+  next.SetReadSymmetry(1);
+  // First-reference numbering changed; pool identity did not. The wrong crystal
+  // deliberately retains exactly the old text, while the physical rotation has new text.
+  next.SetSceneDisplay({ { 0, 0 }, { 1, 1 } }, {});
+  auto rows = ExcludePayload(1);
+  rows->entries.push_back(rows->entries.front());
+  auto& correct = rows->entries.back();
+  correct.chain[0].crystal_id = 0;
+  correct.chain[0].segment[0] = 4;
+  correct.chain[0].segment[1] = 6;
+  std::snprintf(correct.display, sizeof(correct.display), "new-representative");
+  ASSERT_TRUE(next.Adopt(rows));
+  ASSERT_TRUE(next.ApplyRead(rows));
+  auto match = next.FindLampPath(*identity, document);
+  ASSERT_EQ(match.status, LampPathMatchStatus::kMatched);
+  EXPECT_EQ(match.selection, "new-representative");
+
+  auto duplicate = std::make_shared<AnalysisListPayload>(*rows);
+  duplicate->entries.push_back(correct);
+  ASSERT_TRUE(next.ApplyRead(duplicate));
+  EXPECT_EQ(next.FindLampPath(*identity, document).status, LampPathMatchStatus::kAmbiguous);
+
+  auto split = std::make_shared<AnalysisListPayload>(*rows);
+  split->entries_symmetry = 0;
+  next.SetReadSymmetry(0);
+  ASSERT_TRUE(next.ApplyRead(split));
+  EXPECT_EQ(next.FindLampPath(*identity, document).status, LampPathMatchStatus::kAmbiguous);
+
+  auto absent = std::make_shared<AnalysisListPayload>(*rows);
+  absent->entries.resize(1);  // Same name/word, different crystal.
+  absent->entries_symmetry = 0;
+  ASSERT_TRUE(next.ApplyRead(absent));
+  EXPECT_EQ(next.FindLampPath(*identity, document).status, LampPathMatchStatus::kMissing);
+  next.SetReadSymmetry(7);
+  EXPECT_EQ(next.FindLampPath(*identity, document).status, LampPathMatchStatus::kUnavailable);
+}
+
+TEST(PresenterAnalysisList, LampFollowHonorsAsymmetricShapeAndFaceOrder) {
+  auto document = Document();
+  document.crystals[0].face_distance[0].center = 1.2f;
+  AnalysisList list;
+  list.BeginCapture(true);
+  list.SetSceneDisplay({ { 1, 0 } }, {});
+  auto payload = ExcludePayload(0);
+  list.SetReadSymmetry(0);
+  ASSERT_TRUE(list.Adopt(payload));
+  ASSERT_TRUE(list.ApplyRead(payload));
+  list.Select(payload->entries[0].display);
+  const auto identity = list.SelectedLampIdentity(document);
+  ASSERT_TRUE(identity);
+  auto reverse = std::make_shared<AnalysisListPayload>(*payload);
+  std::swap(reverse->entries[0].chain[0].segment[0], reverse->entries[0].chain[0].segment[1]);
+  ASSERT_TRUE(list.ApplyRead(reverse));
+  EXPECT_EQ(list.FindLampPath(*identity, document).status, LampPathMatchStatus::kMissing);
+  auto rotate = std::make_shared<AnalysisListPayload>(*payload);
+  rotate->entries_symmetry = 1;
+  list.SetReadSymmetry(1);
+  rotate->entries[0].chain[0].segment[0] = 4;
+  rotate->entries[0].chain[0].segment[1] = 6;
+  ASSERT_TRUE(list.ApplyRead(rotate));
+  EXPECT_EQ(list.FindLampPath(*identity, document).status, LampPathMatchStatus::kMissing);
+  rotate = std::make_shared<AnalysisListPayload>(*rotate);
+  rotate->entries[0].chain_len = 2;
+  ASSERT_TRUE(list.ApplyRead(rotate));
+  EXPECT_EQ(list.FindLampPath(*identity, document).status, LampPathMatchStatus::kUnavailable);
+}
+}  // namespace lumice::presenter
