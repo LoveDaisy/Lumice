@@ -16,14 +16,19 @@ Lamp 支持 **Run → Analyze → Run Analyze**、**Whole sky** 和 **Point** �
 普通点击不选择解析节点或查询 Fiber。冻结的单晶体行可双击或点击 **Inspect Path** 打开统一 Inspector；
 解析 Profile、Fiber、Blur 和 u-Sphere 仍仅适用于 Sun。
 
-**MC Path Preview 与 Distance Profile**：在 Layers 或 Inspector 中启用 **MC Path Preview**，
-按需对冻结路径做单层 CPU 采样（32 MiB 捕获 / 16 MiB 归约），主天空画布显示 Y/sr 贡献。
-在距离图中右键拖选，或左键拖动区间边界，以米为单位刷选观察者距离 `b` 的 `[lower, upper)`；
-数值输入可选择尾部。**Complement** 选择冻结 ROI 内的区间外贡献，**Reset Brush** 恢复全部距离。
-刷选复用捕获，只重新归约，联动更新天空与 Text Information。可切换 contribution/m、原始 Y/m、
-bin 比例或能量，以及线性/对数距离轴。两端尾部单独报告质量，不赋予虚构密度宽度。
-拖动时保留参考分布，统计读数显示当前选择。SE 与独立重复采样计数只描述有限 CPU 采样，
-不证明收敛，不是置信界，也不是完整 Render 分解；视锥捕获不能声称全天空密度。关闭预览可释放资源。
+**MC Path Preview 与 Distance Profile**：打开符合条件的冻结 Lamp 行的 Inspector 即自动启动
+单层 CPU 采样（32 MiB 捕获 / 16 MiB 归约）并显示主画布预览，无需在 Inspector 内另勾选开关。
+采样始终覆盖 **Whole Sky**，即使该路径来自 Point Cone 发现。**Layers → MC Path Preview** 只控制
+主画布覆盖层；关闭它仍保留已打开 Inspector 的距离剖面。Inspector 关闭时，启用该覆盖层会按需采样。
+
+主天空以平滑插值的 **256×128** 图显示 Y/sr 贡献。在距离图中右键拖选，或左键拖动区间边界，
+以米为单位选择 **Distance Range**（距离范围）`[lower, upper)`。数值输入可选择尾部；**Invert**
+选择全天空内的区间外贡献，**Reset** 恢复全部距离。范围编辑复用捕获，只重新归约并联动更新天空与
+Text Information。可选择 contribution/m、原始 Y/m、bin 比例或能量。64 个内部 bin 按捕获样本的
+距离范围自适应生成；切换线性/对数轴只对相同样本重新分箱，保留当前范围与反选状态。
+拖动时保留参考分布。图外尾部仅占一行摘要，完整质量/比例读数、采样状态和统计说明移至可折叠的
+**Text Information**；**(i)** 提示说明手势与 SE。SE 与独立重复采样计数描述有限 CPU 采样，
+不证明收敛，不是置信界，也不是完整 Render 分解；尾部不赋予虚构的密度宽度。
 
 **Lamp Outline 近似**：理想全向点光源，忽略灯的有限半径、取向展宽和光束锥；启用 beam 时
 画布会明确提示未按光束裁切。使用冻结灯的方向/距离与标称晶体（n = 1.31），对 Fold、
@@ -37,7 +42,8 @@ bin 比例或能量，以及线性/对数距离轴。两端尾部单独报告质
 
 分析冻结完整提交场景：光源与光谱、晶体、条目比例与过滤器、光束、球灯半径、射程、晶层边界、
 眼高参考、消光，以及 ROI 和运行身份。编辑不会重新解释旧行；改场景后先 Run，再 Run Analyze。
-改 ROI 或对称性撤回 Lamp 选择；对称重读失败保留上次表格并标出其实际归并。
+编辑场景时保留已打开 Inspector 的冻结快照并提示场景已变，清除主画布覆盖层；切换 Lamp/Sun 或
+新的 Analyze 结果会关闭 Inspector。改 ROI 或对称性撤回 Lamp 选择；对称重读失败保留上次表格并标出其实际归并。
 选中摘要只给出 **n = 1.31 下名义晶体**的楔角、平板与取向族内禀信息，不是 Lamp 天空位置、
 宽谱测量或唯一真实光线。
 

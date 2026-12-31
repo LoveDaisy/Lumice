@@ -20,18 +20,25 @@ ordinary clicks do not select analytic nodes or query Fibers. Double-click or **
 opens the unified Inspector for a frozen single-crystal row. Analytic Profile, Fiber, Blur
 and u-Sphere remain Sun-only.
 
-**MC Path Preview and Distance Profile:** enable **MC Path Preview** in Layers or
-the Inspector to sample the frozen path on CPU (32 MiB capture / 16 MiB reduction).
-The main sky shows sampled contribution in Y/sr. In the Inspector, right-drag the
-distance plot or drag its edges to brush observer distance `b` in meters, using
-`[lower, upper)`. Numeric bounds include the tails; **Complement** selects outside
-the interval within the frozen ROI; **Reset Brush** restores all distances.
-Brushing reuses the capture and updates the sky and Text Information without retracing.
-Choose contribution/m, raw Y/m, bin fraction or energy, and linear/log distance.
-Tails show mass separately, with no assigned density width. The reference distribution
-stays visible while the current selection updates. SE and replication counts describe
-finite CPU sampling, not convergence, a confidence bound or a full Render decomposition;
-cone captures cannot assert whole-sky density. Preview is on demand and can be disabled.
+**MC Path Preview and Distance Profile:** opening an eligible frozen Lamp row's
+Inspector automatically samples the path on CPU (32 MiB capture / 16 MiB reduction)
+and enables its main-canvas preview. Sampling always covers **Whole Sky**, even for a
+path discovered in Point Cone. **Layers → MC Path Preview** controls the canvas overlay;
+turning it off leaves an open Inspector's distance profile available. With Inspector closed,
+turning it on starts sampling on demand.
+
+The main sky shows sampled contribution in Y/sr on a smoothly interpolated **256×128**
+map. Right-drag the distance plot or left-drag its edges to select **Distance Range**
+`[lower, upper)` in meters. Numeric bounds include the tails; **Invert** selects outside
+the interval over Whole Sky and **Reset** restores all distances. Range changes reuse the
+capture and update the sky and Text Information without retracing. Choose contribution/m,
+raw Y/m, bin fraction or energy. The 64 interior bins adapt to the captured distance extent;
+linear/log distance changes re-bin the same sample and preserve the active filter.
+The reference distribution stays visible while the selection updates. Out-of-range tails
+have a compact summary; detailed mass and fraction readouts, sampling status and caveats are
+in collapsible **Text Information**. The **(i)** tooltip explains gestures and SE bars.
+SE and replication counts describe finite CPU sampling, not convergence, a confidence bound
+or a full Render decomposition. Tails have no assigned density width.
 
 **Lamp Outline approximation:** an ideal omnidirectional point source, ignoring finite
 lamp radius, orientation broadening and the beam cone (explicitly flagged when enabled).
@@ -50,7 +57,9 @@ is geometric support information, not an intensity, broadband or extinction meas
 The analysis freezes the complete submitted source, spectrum, crystals, entry proportions,
 filters, beam, sphere radius, range, crystal bounds, eye reference and extinction, together
 with the ROI and run identity. Live edits do not reinterpret old rows. Refresh with Run
-and then Run Analyze after scene edits. ROI or symmetry changes withdraw Lamp selection;
+and then Run Analyze after scene edits. An open Inspector retains its frozen snapshot and
+shows a scene-changed warning; main-canvas overlays clear. Source switches or a fresh Analyze
+close the Inspector. ROI or symmetry changes withdraw Lamp selection;
 a failed symmetry read retains the previous table and labels its actual reduction.
 The selected summary gives **nominal crystal** wedge/slab/orientation-family readouts at
 **n = 1.31**, not a Lamp sky position, broadband measurement or unique physical ray.

@@ -146,7 +146,8 @@ TEST(LampPreviewPresentation, FrozenSpatialIdentityAndSliceAreIndependentValues)
   EXPECT_EQ(whole.lower_m, 0);
   EXPECT_TRUE(std::isinf(whole.upper_m));
   EXPECT_FALSE(whole.complement);
-  EXPECT_EQ(whole.distance_edges_m.size(), 5u);
+  EXPECT_TRUE(whole.distance_edges_m.empty());
+  EXPECT_EQ(whole.distance_scale, LampDistanceScale::kLinear);
 }
 
 TEST(LampPreviewPresentation, FrozenRowEnablesDistanceAndSkyAndAtlasRequiresACompleteEstimate) {

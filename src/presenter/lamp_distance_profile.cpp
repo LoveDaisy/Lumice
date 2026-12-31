@@ -130,7 +130,7 @@ std::string LampDistanceMassText(const LUMICE_LampMass& mass) {
 std::vector<std::string> LampDistanceReadouts(const LUMICE_LampQuerySummary& summary) {
   std::vector<std::string> out{
     "Single-layer CPU sampling; not a full Render decomposition.",
-    "Coverage: frozen capture ROI only; finite sampling does not certify convergence or physical zero.",
+    "Coverage: Whole Sky in the frozen scene; finite sampling does not certify convergence or physical zero.",
     "SE uses independent replications, including failed roots; asymptotic, not a confidence bound.",
     "Exposure " + Number(summary.exposure) + "; roots " + std::to_string(summary.initialized_roots) + "/" +
         std::to_string(summary.attempted_roots) + " initialized/attempted"

@@ -2898,7 +2898,6 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->SetRef("//Path Inspector");
       ctx->Yield(3);
       IM_CHECK(state.analysis.inspector_open && runtime.Capabilities().has_distance_profile);
-      ctx->ItemClick("**/MC Path Preview");
       IM_CHECK(runtime.Display().lamp_preview);
       IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       const auto capture = runtime.SelectedLampResult();
@@ -2908,7 +2907,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->MouseMoveToPos({ plot.Min.x + plot.GetWidth() * 0.7f, plot.GetCenter().y });
       ctx->MouseUp(ImGuiMouseButton_Right);
       IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
-      IM_CHECK(runtime.LampSlice().lower_m > 1 && runtime.LampSlice().upper_m < 18);
+      const auto axis = *pres::LampDistanceAxisRange(*runtime.DistanceProfile(), runtime.Display().distance_scale);
+      IM_CHECK(runtime.LampSlice().lower_m > axis[0] && runtime.LampSlice().upper_m < axis[1]);
       IM_CHECK(runtime.SelectedLampResult() == capture);
       const auto query = runtime.LampQueryResult();
       IM_CHECK(query && query->Layer().Valid());
@@ -2941,7 +2941,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
         GLint width = 0, height = 0;
         glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
         glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &height);
-        uploaded = width == static_cast<int>(query->atlas.columns) && height == static_cast<int>(query->atlas.rows);
+        uploaded = width == 256 && height == 128;
         if (uploaded) {
           std::vector<float> pixels(query->atlas.count);
           glGetTexImage(GL_TEXTURE_2D, 0, GL_RED, GL_FLOAT, pixels.data());
@@ -2967,12 +2967,26 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       g_frame_observer = {};
       ctx->LogInfo("Lamp upload: %s", upload_diagnostic.c_str());
       IM_CHECK(uploaded);
-      state.analysis.inspector_open = false;
-      ctx->Yield(2);
       ctx->SetRef(kList);
       ToggleCanvasLayer(ctx, "path");
       ctx->Yield(2);
       IM_CHECK(!runtime.Display().lamp_preview && !gui::AnalyzeMainCanvasLayers().show_path_density);
+      IM_CHECK(state.analysis.inspector_open && runtime.DistanceProfile());
+      IM_CHECK(runtime.SelectedLampResult() == capture);
+      const auto frozen_profile = runtime.DistanceProfile()->summary.run;
+      state.lamp.distance += 1;
+      state.MarkStructHardDirty();
+      ctx->Yield(3);
+      IM_CHECK(state.analysis.inspector_open && state.analysis.list.Selection());
+      IM_CHECK(runtime.SelectedLampResult() == capture);
+      IM_CHECK(runtime.DistanceProfile()->summary.run == frozen_profile);
+      IM_CHECK(!gui::AnalysisPathPreviewActive() && !gui::AnalyzeMainCanvasLayers().show_path_density);
+      IM_CHECK(RenderedText(ctx).find("Scene changed. Inspecting the captured scene") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_inspector_frozen_scene.png"));
+      state.use_lamp = false;
+      ctx->Yield(3);
+      IM_CHECK(!state.analysis.inspector_open && !state.analysis.list.Selection());
+      IM_CHECK(!runtime.SelectedLampResult());
     };
   }
   {
@@ -3369,14 +3383,16 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const auto result = list.Payload();
       state.lamp.radius += 0.1f;
       ctx->Yield(3);
-      IM_CHECK(!list.Selection());
+      IM_CHECK(list.Selection() && *list.Selection() == selected);
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
       IM_CHECK(list.Payload() == result);
       IM_CHECK(frozen->document.lamp.radius != state.lamp.radius);
       IM_CHECK(StaleWarningVisible(ctx));
-      state.analysis.inspector_open = true;  // A withdrawn selection cannot admit a cached Inspector.
+      IM_CHECK(gui::OpenAnalysisInspector(state));
       ctx->Yield(2);
-      IM_CHECK(!state.analysis.inspector_open);
-      IM_CHECK(!ActiveWindow("Path Inspector"));
+      IM_CHECK(state.analysis.inspector_open);
+      IM_CHECK(ActiveWindow("Path Inspector"));
+      IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_path_density);
       ctx->SetRef(kLeft);
       ctx->ItemClick("**/light_source/sun/###command");
       ctx->Yield(2);
@@ -3451,7 +3467,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick(kExclude);
       ctx->Yield(2);
       IM_CHECK(!gui::g_state.filters.empty());
-      IM_CHECK(!list.Selection());
+      IM_CHECK(list.Selection());
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      IM_CHECK(!Enabled(ctx, kExclude));
       IM_CHECK(RenderedText(ctx).find("Run in the top bar") != std::string::npos);
     };
   }

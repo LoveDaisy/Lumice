@@ -1026,11 +1026,21 @@ vec3 pathRasterColor(vec3 sky, vec2 pos) {
       ivec2 size = textureSize(u_path_texture, 0);
       float longitude = display.x == 0.0 && display.y == 0.0 ? 0.5 :
                         (atan(display.y, display.x) + PI) / (2.0 * PI);
-      // Both signed zeros on the -X ray belong to the first longitude cell.
-      int col = display.x < 0.0 && display.y == 0.0 ? 0 :
-                clamp(int(floor(longitude * float(size.x))), 0, size.x - 1);
-      int row = clamp(int(floor((display.z + 1.0) * 0.5 * float(size.y))), 0, size.y - 1);
-      value = texelFetch(u_path_texture, ivec2(col, row), 0).r;
+      vec2 sample_pos = vec2(longitude, (display.z + 1.0) * 0.5) * vec2(size) - 0.5;
+      ivec2 base = ivec2(floor(sample_pos));
+      vec2 f = fract(sample_pos);
+      float sum = 0.0, weight = 0.0;
+      for (int j = 0; j < 2; ++j) {
+        for (int i = 0; i < 2; ++i) {
+          // Longitude is periodic; latitude clamps at the polar rows.
+          int col = ((base.x + i) % size.x + size.x) % size.x;
+          int row = clamp(base.y + j, 0, size.y - 1);
+          float v = texelFetch(u_path_texture, ivec2(col, row), 0).r;
+          float w = (i == 0 ? 1.0-f.x : f.x) * (j == 0 ? 1.0-f.y : f.y);
+          if (v >= 0.0) { sum += w * v; weight += w; }
+        }
+      }
+      if (weight > 0.0) value = sum / weight;
     } else {
       // DualFisheyeGrid::Project in pixel-edge coordinates, same world sight-line frame.
       ivec2 size = textureSize(u_path_texture, 0);

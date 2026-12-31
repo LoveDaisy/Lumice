@@ -16,7 +16,9 @@ selected sky region?
 Lamp admits independent CPU discovery over the first scattering layer. Results
 retain the submitted scene and request identity; live edits never reinterpret them.
 Selection exposes nominal crystal readouts, search, CSV and applicable Exclude.
-Scene/ROI/symmetry changes withdraw that selection. Selecting a supported 1/2-DOF
+ROI/symmetry changes withdraw that selection. Live scene edits retain the frozen selection and open
+Inspector, warn that the scene changed, and clear main-canvas overlays. Source switches and
+fresh Analyze results close/reset the Inspector. Selecting a supported 1/2-DOF
 single-crystal row activates **Lamp Outline** (default on); hovering its read-only
 segments reports observer-distance endpoint values in meters. **Eye-adjacent Arcs**
 is separate and default off, enabled only when the frozen layer contains z = 0,
@@ -24,25 +26,35 @@ including its boundary. Both leave camera/ROI gestures intact and supply no arc-
 or Fiber picks. A frozen single-crystal Lamp row opens the unified Path Inspector
 via double-click or Inspect Path. Its Distance Profile and Text Information panes
 are capability-driven; analytic Profile, Fiber, Blur and u-Sphere remain Sun-only.
-**MC Path Preview** in Layers defaults off. A frozen single-crystal Lamp row can
-request an independent single-layer CPU sample (32 MiB capture, 16 MiB reduction);
-this is not a full Render decomposition. Its Y/sr equal-solid-angle sky atlas
-uses the main canvas density layer, with Lamp Outline independently overlaid.
-Status reports pending, cancellation, memory limits, unsupported scenes and
-coverage; a cone capture cannot assert whole-sky density. Cancel/Retry is explicit.
-Row/scene changes, disabling the preview or leaving Analyze cancel pending work
-and fence stale completions. Distance slice changes reduce the retained capture
-without tracing again. In the unified Inspector, enable MC Path Preview, then right-drag
-the Distance Profile or drag its interval edges to select `[lower_m, upper_m)`;
-metric inputs also reach the tails. Complement selects the other side within the
-frozen ROI; Reset Brush restores `[0, infinity)` and clears Complement. Only the
-LampQuery key changes: SelectedLamp stays pinned. The main sky atlas and current
-Text Information update after each reduction; a small reference profile remains
-visible during dragging. Metric and linear/log distance controls affect display
-only. Interior densities use actual meter widths; both tails retain explicit mass
-and fraction readouts without invented widths. SE cues use independent replications,
-report missing precision honestly, and do not certify convergence or physical zero.
-Closing both sky and Inspector, or disabling preview, releases the capture.
+**MC Path Preview** in Layers defaults off and controls only the main-canvas overlay.
+Opening an eligible frozen Lamp row's Inspector automatically requests an independent
+single-layer CPU sample (32 MiB capture, 16 MiB reduction) and enables its main-canvas
+preview. No Inspector checkbox is required. Sampling and distance readouts remain active
+when the canvas toggle is off while Inspector is open. With Inspector closed, enabling
+the canvas toggle requests sampling on demand. This is not a full Render decomposition.
+Both SelectedLamp and LampQuery always cover **Whole Sky**, independent of whether
+Discovery used Whole Sky or Point Cone; there is no Inspector scope toggle.
+The Y/sr equal-solid-angle sky atlas uses **256×128** cells with valid-only bilinear
+interpolation, wrapping longitude and clamping polar rows. Lamp Outline remains independent.
+Status reports pending, cancellation, memory limits and unsupported scenes; Cancel/Retry
+is explicit. Row/source replacement fences stale completions. Live scene edits keep the
+frozen Inspector available while suppressing main-canvas overlays until fresh Analyze.
+Right-drag the Distance Profile or drag its interval edges to select a **Distance Range**
+`[lower_m, upper_m)`; numeric inputs also reach the tails. **Invert** selects the other
+side over Whole Sky; **Reset** restores `[0, infinity)` and clears Invert. Range changes
+reduce the retained capture without tracing again. The main sky atlas and current Text
+Information update after each reduction; the reference profile stays visible while dragging.
+A compact two-row control bar leaves the plot primary. Gesture help and SE qualifications
+live in the `(i)` tooltip and collapsible Text Information pane. Tails have a single-line
+summary, emphasized only with nonzero energy; full mass/fraction readouts remain in Text
+Information without invented widths.
+Distance bins adapt to the captured distance extent with 64 finite interior bins: linearly
+spaced on linear axes and logarithmically spaced on log axes, with a positive fallback for
+empty/nonpositive samples. Switching scale re-bins via LampQuery only, preserving the active
+range and inversion. Metric selection is display-only. Interior densities use actual meter
+widths. SE cues use independent replications and report missing precision honestly; they do
+not certify convergence or physical zero. Closing both sky and Inspector, or disabling the
+canvas preview with Inspector closed, releases the capture.
 The legend identifies approximation and search status. See
 [Lamp discovery](../user-manual/06-raypath-analysis.md#lamp-discovery) for scientific
 coverage and [Lamp outline geometry](../raypath/lamp-outline.md) for the engine model.

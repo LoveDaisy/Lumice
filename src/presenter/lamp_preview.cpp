@@ -1,6 +1,7 @@
 #include "presenter/lamp_preview.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <tuple>
 
 namespace lumice::presenter {
@@ -11,8 +12,8 @@ bool FrozenLampScene::operator==(const FrozenLampScene& other) const {
          std::equal(std::begin(roi.outgoing_center), std::end(roi.outgoing_center), other.roi.outgoing_center);
 }
 bool LampQuerySlice::operator==(const LampQuerySlice& other) const {
-  return std::tie(lower_m, upper_m, complement, distance_edges_m) ==
-         std::tie(other.lower_m, other.upper_m, other.complement, other.distance_edges_m);
+  return std::tie(lower_m, upper_m, complement, distance_edges_m, distance_scale) ==
+         std::tie(other.lower_m, other.upper_m, other.complement, other.distance_edges_m, other.distance_scale);
 }
 SkyRasterLayer LampPreview::Layer() const {
   SkyRasterLayer layer;
@@ -25,6 +26,26 @@ SkyRasterLayer LampPreview::Layer() const {
   layer.revision = summary.run;
   layer.valid = owner && error == LUMICE_OK && summary.status == LUMICE_LAMP_QUERY_COMPLETE && summary.has_estimate;
   return layer;
+}
+std::vector<double> AdaptiveLampDistanceEdges(const LUMICE_SelectedLampSummary& summary, LampDistanceScale scale) {
+  const bool log = scale == LampDistanceScale::kLog;
+  double lower = summary.min_b_m, upper = summary.max_b_m;
+  if (!std::isfinite(lower) || !std::isfinite(upper) || upper <= 0 || lower < 0 || lower > upper) {
+    lower = log ? 0.001 : 0;
+    upper = 1;
+  } else {
+    // Pad the captured extent so endpoint events remain in finite interior bins.
+    lower = log ? (lower > 0 ? lower * 0.95 : upper * 1e-6) : lower * 0.95;
+    upper *= 1.05;
+  }
+  constexpr std::size_t kInteriorBins = 64;
+  std::vector<double> edges;
+  edges.reserve(kInteriorBins + 1);
+  for (std::size_t i = 0; i <= kInteriorBins; ++i) {
+    const double t = static_cast<double>(i) / kInteriorBins;
+    edges.push_back(log ? std::exp(std::log(lower) * (1 - t) + std::log(upper) * t) : lower * (1 - t) + upper * t);
+  }
+  return edges;
 }
 SelectedLampCapture CaptureSelectedLamp(const FrozenLampScene& frozen, const std::vector<int>& faces,
                                         const LUMICE_QueryControl* control) {
@@ -42,7 +63,8 @@ SelectedLampCapture CaptureSelectedLamp(const FrozenLampScene& frozen, const std
   request.discovery_generation = frozen.discovery_generation;
   request.crystal_id = frozen.crystal_id;
   request.physical_symmetry = frozen.physical_symmetry;
-  request.roi = frozen.roi;
+  // Inspector sampling covers the complete path, independently of discovery ROI.
+  request.roi = {};
   request.memory_bytes = SelectedLampCapture::kMemoryBytes;
   request.representative_count = faces.size();
   std::copy(faces.begin(), faces.end(), request.representative);
@@ -54,26 +76,32 @@ SelectedLampCapture CaptureSelectedLamp(const FrozenLampScene& frozen, const std
   }
   return result;
 }
-LampPreview ReduceSelectedLamp(const SelectedLampCapture& capture, const LUMICE_LampRoi& roi,
-                               const LampQuerySlice& slice, const LUMICE_QueryControl* control) {
+LampPreview ReduceSelectedLamp(const SelectedLampCapture& capture, const LampQuerySlice& slice,
+                               const LUMICE_QueryControl* control) {
   LampPreview result;
   LUMICE_LampQueryRequest request{};
   result.error = LUMICE_LampQueryDefaults(&request);
   if (result.error != LUMICE_OK) {
     return result;
   }
-  request.roi = roi;
+  request.roi = {};
   request.lower_m = slice.lower_m;
   request.upper_m = slice.upper_m;
   request.complement = slice.complement;
-  request.distance_edges_m = slice.distance_edges_m.data();
-  request.distance_edge_count = slice.distance_edges_m.size();
+  const auto adaptive_edges = slice.distance_edges_m.empty() ?
+                                  AdaptiveLampDistanceEdges(capture.summary, slice.distance_scale) :
+                                  std::vector<double>{};
+  const auto& edges = slice.distance_edges_m.empty() ? adaptive_edges : slice.distance_edges_m;
+  request.distance_edges_m = edges.data();
+  request.distance_edge_count = edges.size();
   // Reserve adapter space for the public POD views in addition to the engine payload.
-  constexpr std::size_t kViewReserve = 1024 * 1024;
-  static_assert(1025 * sizeof(LUMICE_LampDistanceBin) + 64 * 32 * sizeof(LUMICE_LampMass) + sizeof(LampPreview) <
-                kViewReserve);
-  request.sky_columns = 64;
-  request.sky_rows = 32;
+  constexpr std::size_t kViewBytes =
+      1025 * sizeof(LUMICE_LampDistanceBin) + 256 * 128 * sizeof(LUMICE_LampMass) + sizeof(LampPreview);
+  constexpr std::size_t kMiB = 1024 * 1024;
+  constexpr std::size_t kViewReserve = (kViewBytes / kMiB + 1) * kMiB;
+  static_assert(kViewReserve < LampPreview::kMemoryBytes);
+  request.sky_columns = 256;
+  request.sky_rows = 128;
   request.memory_bytes = LampPreview::kMemoryBytes - kViewReserve;
   LUMICE_LampQuery* raw = nullptr;
   result.error = LUMICE_LampQueryRun(capture.owner.get(), &request, control, &raw);

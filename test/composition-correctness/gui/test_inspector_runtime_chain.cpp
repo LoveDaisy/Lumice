@@ -13,7 +13,7 @@ namespace vm = lumice::presenter;
 namespace fixture = lumice::test;
 using Kind = gui::InspectorEdit::Kind;
 
-TEST(InspectorRuntimeChain, LampPreviewIsOnDemandAndDistanceSlicesReuseOnlyTheLatestCapture) {
+TEST(InspectorRuntimeChain, LampInspectorSamplesAutomaticallyAndDistanceSlicesReuseOnlyTheLatestCapture) {
   auto frozen = fixture::InspectorLampScene();
   ASSERT_TRUE(frozen.scene);
   auto input = fixture::InspectorPrism();
@@ -31,8 +31,10 @@ TEST(InspectorRuntimeChain, LampPreviewIsOnDemandAndDistanceSlicesReuseOnlyTheLa
   EXPECT_FALSE(runtime.Display().lamp_preview);
   EXPECT_FALSE(runtime.SelectedLampResult());
   EXPECT_FALSE(runtime.LampQueryResult());
-  runtime.SetLampPreviewEnabled(true);
+  runtime.SetInspectorOpen(true);
+  EXPECT_FALSE(runtime.Display().lamp_preview);
   EXPECT_TRUE(runtime.SelectedLampBusy());
+  runtime.SetLampPreviewEnabled(true);
   EXPECT_EQ(runtime.Snapshot().lamp, outline);
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   const auto capture = runtime.SelectedLampResult();
@@ -69,12 +71,14 @@ TEST(InspectorRuntimeChain, LampPreviewIsOnDemandAndDistanceSlicesReuseOnlyTheLa
   ASSERT_TRUE(selected);
   EXPECT_NE(selected, whole);
   EXPECT_EQ(selected->summary.run, whole->summary.run);
-  EXPECT_EQ(selected->bin_count, 6u);
+  EXPECT_EQ(selected->bin_count, 66u);
+  EXPECT_EQ(selected->atlas.columns, 256u);
+  EXPECT_EQ(selected->atlas.rows, 128u);
   ASSERT_TRUE(runtime.DistanceProfile());
   EXPECT_EQ(runtime.DistanceProfile()->summary.run, whole->summary.run);
   EXPECT_DOUBLE_EQ(runtime.DistanceProfile()->summary.selected.y, whole->summary.selected.y);
   EXPECT_EQ(runtime.PathRaster().pixels, selected->atlas.sky_per_sr);
-  const auto oracle = vm::ReduceSelectedLamp(*capture, frozen.roi, runtime.LampSlice(), nullptr);
+  const auto oracle = vm::ReduceSelectedLamp(*capture, runtime.LampSlice(), nullptr);
   ASSERT_EQ(oracle.error, LUMICE_OK);
   ASSERT_EQ(oracle.atlas.count, selected->atlas.count);
   for (std::size_t pixel = 0; pixel < oracle.atlas.count; ++pixel) {
@@ -82,9 +86,18 @@ TEST(InspectorRuntimeChain, LampPreviewIsOnDemandAndDistanceSlicesReuseOnlyTheLa
   }
   EXPECT_LE(selected->summary.selected.y, whole->summary.selected.y);
   runtime.Apply({ Kind::kDistanceMetric, 2 });
-  runtime.Apply({ Kind::kDistanceScale, 0, 0, true });
   EXPECT_FALSE(runtime.Busy());
   EXPECT_EQ(runtime.LampQueryResult(), selected);
+  runtime.Apply({ Kind::kDistanceScale, 0, 0, true });
+  EXPECT_TRUE(runtime.LampQueryBusy());
+  EXPECT_FALSE(runtime.SelectedLampBusy());
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.SelectedLampResult(), capture);
+  EXPECT_EQ(runtime.LampSlice().lower_m, slice.lower_m);
+  EXPECT_EQ(runtime.LampSlice().upper_m, slice.upper_m);
+  ASSERT_TRUE(runtime.DistanceProfile());
+  EXPECT_EQ(runtime.DistanceProfile()->reference_slice.distance_scale, vm::LampDistanceScale::kLog);
+  EXPECT_GT(runtime.DistanceProfile()->interior.front().lower_m, 0);
   runtime.Apply({ Kind::kDistanceComplement, 0, 0, true });
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   ASSERT_TRUE(runtime.LampQueryResult());
@@ -107,6 +120,10 @@ TEST(InspectorRuntimeChain, LampPreviewIsOnDemandAndDistanceSlicesReuseOnlyTheLa
   EXPECT_EQ(runtime.Input().ensemble.zenith.center, input.ensemble.zenith.center);
   runtime.SetLampPreviewEnabled(false);
   EXPECT_FALSE(runtime.PathRaster().Valid());
+  EXPECT_EQ(runtime.SelectedLampResult(), capture);
+  EXPECT_TRUE(runtime.LampQueryResult());
+  EXPECT_TRUE(runtime.DistanceProfile());
+  runtime.SetInspectorOpen(false);
   EXPECT_FALSE(runtime.SelectedLampResult());
   EXPECT_FALSE(runtime.LampQueryResult());
 }
@@ -171,8 +188,8 @@ TEST(InspectorRuntimeChain, LampWorkersCancelIndependentlyAndFenceSupersededRows
   EXPECT_FALSE(runtime.SelectedLampResult());
 }
 
-TEST(InspectorRuntimeChain, FrozenConeReportsMissingSkyCoverageAndDoesNotBecomeWholeSky) {
-  auto frozen = fixture::InspectorLampScene();
+TEST(InspectorRuntimeChain, DiscoveryConeInspectsTheSameWholeSkyPath) {
+  auto frozen = fixture::InspectorLampScene(200);
   ASSERT_TRUE(frozen.scene);
   frozen.roi.cone = 1;
   frozen.roi.outgoing_center[0] = -1;
@@ -180,15 +197,38 @@ TEST(InspectorRuntimeChain, FrozenConeReportsMissingSkyCoverageAndDoesNotBecomeW
   auto input = fixture::InspectorPrism();
   input.lamp.emplace();
   gui::AnalyzeRuntime runtime;
-  runtime.SetInspectorOpen(false);
-  runtime.SetMainSkyOpen(true);
+  runtime.SetInspectorOpen(true);
   runtime.Open(input, 1, frozen);
-  runtime.SetLampPreviewEnabled(true);
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   ASSERT_TRUE(runtime.LampQueryResult());
-  EXPECT_FALSE(runtime.PathRaster().Valid());
-  EXPECT_EQ(runtime.LampQueryResult()->atlas.sky_per_sr, nullptr);
-  EXPECT_NE(runtime.LampPreviewStatus().find("coverage"), std::string::npos);
+  EXPECT_TRUE(runtime.LampQueryResult()->Layer().Valid());
+  ASSERT_TRUE(runtime.DistanceProfile());
+  const auto populated = [&] {
+    std::size_t count = 0;
+    for (const auto& bin : runtime.DistanceProfile()->interior) {
+      count += bin.mass.events;
+    }
+    return count;
+  };
+  EXPECT_GT(populated(), 0u);
+  EXPECT_GT(runtime.DistanceProfile()->interior.back().upper_m, 18);
+  runtime.Apply({ Kind::kDistanceScale, 0, 0, true });
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_GT(populated(), 0u);
+  runtime.Apply({ Kind::kDistanceScale, 0, 0, false });
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  const auto cone_capture = runtime.SelectedLampResult();
+  const auto cone_query = runtime.LampQueryResult();
+  frozen.roi = {};
+  const auto whole_capture = vm::CaptureSelectedLamp(frozen, input.faces, nullptr);
+  const auto whole_query = vm::ReduceSelectedLamp(whole_capture, {}, nullptr);
+  ASSERT_EQ(whole_query.error, LUMICE_OK);
+  EXPECT_EQ(cone_capture->summary.events, whole_capture.summary.events);
+  EXPECT_DOUBLE_EQ(cone_query->summary.selected.y, whole_query.summary.selected.y);
+  ASSERT_EQ(cone_query->atlas.count, whole_query.atlas.count);
+  for (std::size_t i = 0; i < whole_query.atlas.count; ++i) {
+    EXPECT_DOUBLE_EQ(cone_query->atlas.sky_per_sr[i], whole_query.atlas.sky_per_sr[i]);
+  }
 }
 
 TEST(InspectorRuntimeChain, LampOutlineUsesFrozenMetricBoundsWithoutSunDerivedPayloads) {
