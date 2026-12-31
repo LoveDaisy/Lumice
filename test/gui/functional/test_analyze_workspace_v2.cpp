@@ -3302,6 +3302,23 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(ActiveWindow("Path Inspector")->Pos.x == position.x && ActiveWindow("Path Inspector")->Size.x == size.x);
       IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_06_new_lamp.png"));
+      // Remove that physical class through the product filter command, then let
+      // the real engine's natural completion establish absence from this run.
+      ctx->SetRef(kList);
+      ctx->ItemClick(kExclude);
+      ctx->SetRef("//##TopBar");
+      ctx->ItemClick(ICON_FA_PLAY " Run");
+      IM_CHECK(WaitFor(ctx, [] { return gui::g_state.sim_state == gui::GuiState::SimState::kDone; }, 45));
+      ctx->ItemClick(kRun);
+      IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
+      IM_CHECK(state.analysis.inspector_open && !list.Selection() && runtime.Input().faces.empty());
+      IM_CHECK(RenderedText(ctx).find("not found in this completed run") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_12_real_excluded.png"));
+      IM_CHECK(list.Payload() && !list.Payload()->entries.empty());
+      ctx->SetRef(kList);
+      ctx->ItemClick(RowRef(list.Payload()->entries.front().display).c_str());
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(state.analysis.inspector_open && list.SelectedEntry() && !runtime.Input().faces.empty());
       // Close through the actual title-bar control while discovery owns pending follow.
       list.SetBudget(0.05f, true);
       ctx->ItemClick(kRun);
@@ -3363,6 +3380,10 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK(!list.Selection() && state.analysis.inspector_open && runtime.Input().faces.empty());
       IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_10_empty.png"));
+      rerun({});
+      IM_CHECK(state.analysis.inspector_open && runtime.Input().faces.empty());
+      IM_CHECK(RenderedText(ctx).find("No frozen path selected") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_13_empty_failed.png"));
       // Restore the full physical reduction, then present duplicate physical candidates.
       list.SetReadSymmetry(7);
       IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 60) })));

@@ -1225,10 +1225,10 @@ void FinishAnalysisRun(GuiState& state, const std::shared_ptr<const presenter::A
     } else if (!SameSelectionDomain(g_lamp_inspector.parameters, list.Parameters()) || list.Selection()) {
       g_lamp_inspector.following = false;
     } else if (!read || stopped) {
-      g_lamp_inspector.notice =
-          stopped ?
-              "Analyze stopped with partial results. Previous frozen result retained; path presence is unresolved." :
-              "Analyze final read failed. Previous frozen result retained; path presence is unresolved.";
+      g_lamp_inspector.notice = stopped ? "Analyze stopped with partial results." : "Analyze final read failed.";
+      g_lamp_inspector.notice +=
+          g_lamp_inspector.bound ? " Previous frozen result retained;" : " No frozen path selected;";
+      g_lamp_inspector.notice += " path presence is unresolved.";
     } else {
       const auto match =
           g_lamp_inspector.identity ?
@@ -1260,7 +1260,9 @@ void FinishAnalysisRun(GuiState& state, const std::shared_ptr<const presenter::A
 void InterruptAnalysisRun(GuiState& state) {
   state.analysis.list.SetRunStatus(presenter::AnalysisRunStatus::kInterrupted);
   if (g_lamp_inspector.following) {
-    g_lamp_inspector.notice = "Analyze interrupted. Previous frozen result retained; path presence is unresolved.";
+    g_lamp_inspector.notice = g_lamp_inspector.bound ?
+                                  "Analyze interrupted. Previous frozen result retained; path presence is unresolved." :
+                                  "Analyze interrupted. No frozen path selected; path presence is unresolved.";
   }
   state.analysis.started = false;
   state.analysis_run_in_progress = false;
