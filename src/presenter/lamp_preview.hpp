@@ -39,6 +39,7 @@ struct SelectedLampCapture {
 };
 struct LampPreview {
   static constexpr std::size_t kMemoryBytes = 16 * 1024 * 1024;
+  static constexpr std::size_t kReferenceBytes = 1024 * 1024;
   std::shared_ptr<LUMICE_LampQuery> owner;
   LUMICE_LampQuerySummary summary{};
   const LUMICE_LampDistanceBin* bins = nullptr;

@@ -99,10 +99,10 @@ LampPreview ReduceSelectedLamp(const SelectedLampCapture& capture, const LampQue
       1025 * sizeof(LUMICE_LampDistanceBin) + 256 * 128 * sizeof(LUMICE_LampMass) + sizeof(LampPreview);
   constexpr std::size_t kMiB = 1024 * 1024;
   constexpr std::size_t kViewReserve = (kViewBytes / kMiB + 1) * kMiB;
-  static_assert(kViewReserve < LampPreview::kMemoryBytes);
+  static_assert(kViewReserve + LampPreview::kReferenceBytes < LampPreview::kMemoryBytes);
   request.sky_columns = 256;
   request.sky_rows = 128;
-  request.memory_bytes = LampPreview::kMemoryBytes - kViewReserve;
+  request.memory_bytes = LampPreview::kMemoryBytes - kViewReserve - LampPreview::kReferenceBytes;
   LUMICE_LampQuery* raw = nullptr;
   result.error = LUMICE_LampQueryRun(capture.owner.get(), &request, control, &raw);
   result.owner = { raw, [](LUMICE_LampQuery* p) { LUMICE_LampQueryDestroy(&p); } };
