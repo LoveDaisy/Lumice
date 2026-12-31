@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798745650915,
+  "lastUpdate": 1798745653810,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "5c9be6d2e7121ea975f1b720e14907050fd31560",
-          "message": "Merge pull request #847 from LoveDaisy/goal/enforce-engine-api-boundaries-for-gui-and-presen\n\nEnforce engine API boundaries for GUI and Presenter",
-          "timestamp": "2026-12-22T17:20:26+08:00",
-          "tree_id": "edc42ee29071e8c58b8375baec9c38132aac2931",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/5c9be6d2e7121ea975f1b720e14907050fd31560"
-        },
-        "date": 1797931408951,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 75.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.6,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 90.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "656ca45deab0050a738723c339cb83a5775924e9",
           "message": "Merge pull request #848 from LoveDaisy/goal/align-solar-defaults-and-gui-tint-import-behavio\n\nAlign solar defaults and GUI tint import behavior",
           "timestamp": "2026-12-22T19:10:10+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "87af459bcf243e132701d79593ef53a9d87adcb3",
+          "message": "Merge pull request #953 from LoveDaisy/goal/keep-lamp-distance-profiles-independent-of-range\n\nKeep Lamp distance profiles independent of range filters",
+          "timestamp": "2027-01-01T03:30:19+08:00",
+          "tree_id": "b231cadeb51efda65006a32610f1389f5133a3da",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/87af459bcf243e132701d79593ef53a9d87adcb3"
+        },
+        "date": 1798745652917,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 81.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.1,
             "unit": "%"
           }
         ]
