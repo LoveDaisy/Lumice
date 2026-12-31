@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798733237434,
+  "lastUpdate": 1798733240207,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "6a29ba077e7ada90fd5e8bf3b3310663a487f6ed",
-          "message": "Merge pull request #845 from LoveDaisy/goal/ship-guarded-cpu-lamp-acceleration-with-compensa\n\nShip guarded CPU lamp acceleration with compensated fallback",
-          "timestamp": "2026-12-22T11:38:40+08:00",
-          "tree_id": "dee78a1098e7d08034e05df2c0bb71a70b483a5e",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/6a29ba077e7ada90fd5e8bf3b3310663a487f6ed"
-        },
-        "date": 1797910900425,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 94.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.1,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.4,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "7cb0f5ce7493ceaad7df226e4a322d372fd0fca6",
           "message": "Merge pull request #846 from LoveDaisy/goal/improve-ordinary-cpu-d65-lamp-quality-through-sp\n\nImprove ordinary CPU D65 lamp quality through spectral sampling",
           "timestamp": "2026-12-22T14:33:00+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.2,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "96402e69fb857ee156fff9b035a8fc95e79a9c08",
+          "message": "Merge pull request #951 from LoveDaisy/goal/expose-lamp-distance-extent-and-256x128-sky-grid\n\nExpose Lamp distance extent and 256x128 sky grid",
+          "timestamp": "2027-01-01T00:03:17+08:00",
+          "tree_id": "a279c3a90bb4ad38b24bf80b5b44fe54e17c75b4",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/96402e69fb857ee156fff9b035a8fc95e79a9c08"
+        },
+        "date": 1798733239524,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.4,
             "unit": "%"
           }
         ]
