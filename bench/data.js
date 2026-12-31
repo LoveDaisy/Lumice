@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798733232447,
+  "lastUpdate": 1798733237434,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "6a29ba077e7ada90fd5e8bf3b3310663a487f6ed",
-          "message": "Merge pull request #845 from LoveDaisy/goal/ship-guarded-cpu-lamp-acceleration-with-compensa\n\nShip guarded CPU lamp acceleration with compensated fallback",
-          "timestamp": "2026-12-22T11:38:40+08:00",
-          "tree_id": "dee78a1098e7d08034e05df2c0bb71a70b483a5e",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/6a29ba077e7ada90fd5e8bf3b3310663a487f6ed"
-        },
-        "date": 1797910898088,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 950651.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 990073.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1063321.7,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 582810.2,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "7cb0f5ce7493ceaad7df226e4a322d372fd0fca6",
           "message": "Merge pull request #846 from LoveDaisy/goal/improve-ordinary-cpu-d65-lamp-quality-through-sp\n\nImprove ordinary CPU D65 lamp quality through spectral sampling",
           "timestamp": "2026-12-22T14:33:00+08:00",
@@ -9588,6 +9540,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 934699.4,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "96402e69fb857ee156fff9b035a8fc95e79a9c08",
+          "message": "Merge pull request #951 from LoveDaisy/goal/expose-lamp-distance-extent-and-256x128-sky-grid\n\nExpose Lamp distance extent and 256x128 sky grid",
+          "timestamp": "2027-01-01T00:03:17+08:00",
+          "tree_id": "a279c3a90bb4ad38b24bf80b5b44fe54e17c75b4",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/96402e69fb857ee156fff9b035a8fc95e79a9c08"
+        },
+        "date": 1798733236936,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 2518808.6,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1352980.6,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1053174.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 786247.6,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
