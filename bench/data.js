@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798758152152,
+  "lastUpdate": 1798758155170,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "656ca45deab0050a738723c339cb83a5775924e9",
-          "message": "Merge pull request #848 from LoveDaisy/goal/align-solar-defaults-and-gui-tint-import-behavio\n\nAlign solar defaults and GUI tint import behavior",
-          "timestamp": "2026-12-22T19:10:10+08:00",
-          "tree_id": "3a924225c26b28bd1b53d6a22d4a3a87e9816e9d",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/656ca45deab0050a738723c339cb83a5775924e9"
-        },
-        "date": 1797937994526,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 90.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.2,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "acac8089eca8d0311a53b6a9f79c3b772c612b28",
           "message": "Merge pull request #850 from LoveDaisy/goal/unify-lens-mappings-and-view-enum-validation\n\nUnify lens mappings and view enum validation",
           "timestamp": "2026-12-22T21:08:49+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a02fd98b36e47ebd64e2a08d94f64c0d27afaa4c",
+          "message": "Merge pull request #958 from LoveDaisy/goal/stabilize-lamp-path-selection-and-clarify-outlin\n\nStabilize Lamp path selection and clarify outline legends",
+          "timestamp": "2027-01-01T06:59:50+08:00",
+          "tree_id": "73b9105d085d331dd6546ee4d75f38e41959b1cb",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/a02fd98b36e47ebd64e2a08d94f64c0d27afaa4c"
+        },
+        "date": 1798758154253,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 86.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.7,
             "unit": "%"
           }
         ]
