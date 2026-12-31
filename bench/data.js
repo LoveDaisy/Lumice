@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798758155170,
+  "lastUpdate": 1798758158182,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14497,6 +14497,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 7784062.9,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a02fd98b36e47ebd64e2a08d94f64c0d27afaa4c",
+          "message": "Merge pull request #958 from LoveDaisy/goal/stabilize-lamp-path-selection-and-clarify-outlin\n\nStabilize Lamp path selection and clarify outline legends",
+          "timestamp": "2027-01-01T06:59:50+08:00",
+          "tree_id": "73b9105d085d331dd6546ee4d75f38e41959b1cb",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/a02fd98b36e47ebd64e2a08d94f64c0d27afaa4c"
+        },
+        "date": 1798758157278,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 10906403.2,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
