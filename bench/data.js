@@ -1,56 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798745656879,
+  "lastUpdate": 1798758145191,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "656ca45deab0050a738723c339cb83a5775924e9",
-          "message": "Merge pull request #848 from LoveDaisy/goal/align-solar-defaults-and-gui-tint-import-behavio\n\nAlign solar defaults and GUI tint import behavior",
-          "timestamp": "2026-12-22T19:10:10+08:00",
-          "tree_id": "3a924225c26b28bd1b53d6a22d4a3a87e9816e9d",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/656ca45deab0050a738723c339cb83a5775924e9"
-        },
-        "date": 1797937984505,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 384583.9,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 497048.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 522428,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 306446.5,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -4794,6 +4746,54 @@ window.BENCHMARK_DATA = {
             "value": 397858.6,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a02fd98b36e47ebd64e2a08d94f64c0d27afaa4c",
+          "message": "Merge pull request #958 from LoveDaisy/goal/stabilize-lamp-path-selection-and-clarify-outlin\n\nStabilize Lamp path selection and clarify outline legends",
+          "timestamp": "2027-01-01T06:59:50+08:00",
+          "tree_id": "73b9105d085d331dd6546ee4d75f38e41959b1cb",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/a02fd98b36e47ebd64e2a08d94f64c0d27afaa4c"
+        },
+        "date": 1798758142192,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 966922.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 679473.9,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 524139.1,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 475698.6,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
           }
         ]
       }
