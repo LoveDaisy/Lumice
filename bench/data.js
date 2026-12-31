@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798760218620,
+  "lastUpdate": 1798760221423,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14527,6 +14527,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 10906403.2,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6bae9a1732430b88fb5439a40aae33512de0fcf3",
+          "message": "Merge pull request #959 from LoveDaisy/goal/extend-street-lamp-distance-controls-to-kilometr\n\nExtend street lamp distance controls to kilometre scales",
+          "timestamp": "2027-01-01T07:33:43+08:00",
+          "tree_id": "4d8b7dbd7baa148070a09de53dc431b6da67fd2f",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/6bae9a1732430b88fb5439a40aae33512de0fcf3"
+        },
+        "date": 1798760220710,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 7852670.8,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
