@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798733240207,
+  "lastUpdate": 1798733242881,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14407,6 +14407,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 7959136.1,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "96402e69fb857ee156fff9b035a8fc95e79a9c08",
+          "message": "Merge pull request #951 from LoveDaisy/goal/expose-lamp-distance-extent-and-256x128-sky-grid\n\nExpose Lamp distance extent and 256x128 sky grid",
+          "timestamp": "2027-01-01T00:03:17+08:00",
+          "tree_id": "a279c3a90bb4ad38b24bf80b5b44fe54e17c75b4",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/96402e69fb857ee156fff9b035a8fc95e79a9c08"
+        },
+        "date": 1798733242156,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 10941805.1,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
