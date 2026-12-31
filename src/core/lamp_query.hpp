@@ -34,6 +34,7 @@ struct LampSelectionPlane {
   double offset = 0;
 };
 struct LampSkyGrid {
+  static constexpr size_t kMaxCells = 32768;
   size_t columns = 64, rows = 32;
   // Proper orthonormal world-to-display rotation. Does not change the observer.
   std::array<double, 9> rotation{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <set>
@@ -105,6 +106,56 @@ Captured SameRun(const lumice::SceneConfig& scene, lumice::SelectedLampRequest r
   }
   result.selected = collector.Finish();
   return result;
+}
+
+void CheckDistanceBounds(const lumice::SelectedLampResult& result) {
+  const auto& bounds = result.DistanceBounds();
+  if (result.EventCount() == 0) {
+    EXPECT_TRUE(std::isnan(bounds.min_b_m));
+    EXPECT_TRUE(std::isnan(bounds.max_b_m));
+    EXPECT_TRUE(std::isnan(bounds.y_p01_b_m));
+    EXPECT_TRUE(std::isnan(bounds.y_p99_b_m));
+    return;
+  }
+  double minimum = INFINITY, maximum = 0;
+  long double total = 0;
+  double sum = 0;
+  for (size_t i = 0; i < result.EventCount(); ++i) {
+    const auto& event = result.EventAt(i);
+    minimum = std::min(minimum, double(event.placement.b));
+    maximum = std::max(maximum, double(event.placement.b));
+    total += std::max(0.0, event.y);
+    sum += event.y;
+  }
+  EXPECT_DOUBLE_EQ(bounds.min_b_m, minimum);
+  EXPECT_DOUBLE_EQ(bounds.max_b_m, maximum);
+  EXPECT_DOUBLE_EQ(result.SumY(), sum);
+  EXPECT_LE(result.RetainedBytes() + result.EventCount() * sizeof(size_t), result.Request().memory_bytes);
+  if (!(total > 0)) {
+    EXPECT_TRUE(std::isnan(bounds.y_p01_b_m));
+    EXPECT_TRUE(std::isnan(bounds.y_p99_b_m));
+    return;
+  }
+  // Independent CDF inequalities, without sorting or using summary Y.
+  auto check_quantile = [&](double bound, long double fraction) {
+    EXPECT_GE(bound, minimum);
+    EXPECT_LE(bound, maximum);
+    long double below = 0, through = 0;
+    bool sampled = false;
+    for (size_t i = 0; i < result.EventCount(); ++i) {
+      const auto& e = result.EventAt(i);
+      if (e.y > 0) {
+        below += e.placement.b < bound ? e.y : 0;
+        through += e.placement.b <= bound ? e.y : 0;
+        sampled = sampled || e.placement.b == bound;
+      }
+    }
+    EXPECT_TRUE(sampled);
+    EXPECT_LT(below / total, fraction);
+    EXPECT_GE(through / total, fraction);
+  };
+  check_quantile(bounds.y_p01_b_m, .01L);
+  check_quantile(bounds.y_p99_b_m, .99L);
 }
 
 double CheckGeometry(const lumice::SelectedLampResult& result) {
@@ -432,6 +483,7 @@ TEST(SelectedLamp, EmptyUnobservedLongWordsAndGpuHaveExplicitCoverage) {
   const auto result = lumice::RunSelectedLamp(scene, request);
   EXPECT_TRUE(result->HasEstimate());
   EXPECT_EQ(result->EventCount(), 0u);
+  CheckDistanceBounds(*result);
   EXPECT_EQ(result->EstimateY(), 0);
   EXPECT_GT(result->Exposure(), 0);
   EXPECT_EQ(result->LegalMembers().front().size_, 64u);
@@ -458,6 +510,7 @@ TEST(SelectedLamp, CapacityCancellationAndOldIdentityNeverPublishBiasedOrDanglin
   EXPECT_TRUE(std::isnan(limited->EstimateY()));
   EXPECT_LE(limited->UsedBytes(), limited->RetainedBytes());
   EXPECT_LE(limited->RetainedBytes(), request.memory_bytes);
+  CheckDistanceBounds(*limited);
   for (size_t i = 0; i < limited->BatchCount(); ++i) {
     EXPECT_EQ(limited->BatchAt(i).roots, 128u);
   }
@@ -469,6 +522,7 @@ TEST(SelectedLamp, CapacityCancellationAndOldIdentityNeverPublishBiasedOrDanglin
   const auto stopped = lumice::RunSelectedLamp(scene, Request(), &cancelled);
   EXPECT_EQ(stopped->Status(), lumice::SelectedLampStatus::kCancelled);
   EXPECT_EQ(stopped->BatchCount(), 0u);
+  CheckDistanceBounds(*stopped);
   cancelled = false;
   const auto old = lumice::RunSelectedLamp(scene, Request(), &cancelled);
   ASSERT_GT(old->EventCount(), 0u);
@@ -625,6 +679,7 @@ TEST(SelectedLamp, CancellationAtPublicationRollsBackTheWholeWavelengthAndRestar
   EXPECT_EQ(stopped->Status(), lumice::SelectedLampStatus::kCancelled);
   EXPECT_EQ(stopped->BatchCount(), 0u);
   EXPECT_EQ(stopped->EventCount(), 0u);
+  CheckDistanceBounds(*stopped);
   EXPECT_EQ(stopped->OpticalCount(), 0u);
   EXPECT_EQ(stopped->GeometryCount(), 0u);
   EXPECT_TRUE(std::isnan(stopped->EstimateY()));
@@ -1043,6 +1098,33 @@ TEST(SelectedLamp, RealBackscatterKeepsTheUnboundedDistanceTail) {
   EXPECT_GT(tail_y, 0);
   EXPECT_GT(rest_y, 0);
   EXPECT_NEAR(tail_y + rest_y, result->SumY(), result->SumY() * 3e-13);
+  CheckDistanceBounds(*result);
+  EXPECT_LT(result->DistanceBounds().y_p99_b_m, maximum_b);
+}
+
+TEST(SelectedLamp, DistanceBoundsCoverDistantCapturesAndZeroPhotometry) {
+  auto scene = Scene();
+  auto request = Request();
+  request.roots_per_replication = 512;
+  request.batch_roots = 256;
+  auto check_distance = [&](float distance) {
+    SCOPED_TRACE(distance);
+    scene.light_source_.lamp_->distance_ = distance;
+    const auto result = lumice::RunSelectedLamp(scene, request);
+    ASSERT_TRUE(result->HasEstimate());
+    ASSERT_GT(result->EventCount(), 0u);
+    CheckDistanceBounds(*result);
+  };
+  for (float distance : { 20.f, 50.f, 2000.f }) {
+    check_distance(distance);
+  }
+  // Outside the photometric table: accepted optical placements still exist.
+  scene.light_source_.spectrum_ = std::vector<lumice::WlParam>{ { 850, 1 } };
+  const auto dark = lumice::RunSelectedLamp(scene, request);
+  ASSERT_TRUE(dark->HasEstimate());
+  ASSERT_GT(dark->EventCount(), 0u);
+  EXPECT_DOUBLE_EQ(dark->SumY(), 0);
+  CheckDistanceBounds(*dark);
 }
 
 TEST(SelectedLamp, ReplicationCannotSpliceFreshOrRestartedSimulatorRuns) {

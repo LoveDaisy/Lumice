@@ -661,6 +661,9 @@
 // Existing layouts and the standalone analytic ABI are unchanged.
 // ADDED (v5.09): frozen-scene CPU selected Lamp capture, spatial reductions,
 // paged points and event replay in lumice_query.h. Standalone analytic ABI unchanged.
-#define LUMICE_API_VERSION 509
+// BREAKING (v5.10): LUMICE_SelectedLampSummary appends observer-distance support
+// and positive-Y 1%/99% empirical quantiles; recompile query clients. Lamp sky
+// grids now accept up to 32768 cells. Standalone analytic ABI unchanged.
+#define LUMICE_API_VERSION 510
 
 #endif  // LUMICE_API_VERSION_H_

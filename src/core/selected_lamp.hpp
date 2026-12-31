@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -115,6 +116,17 @@ struct SelectedLampReplay {
   bool valid = false;
 };
 
+// Captured observer distances in metres, including committed prefixes of failed
+// runs. Support includes zero-Y events; empty support is NaN. Positive-Y bounds
+// are inverse empirical CDFs (smallest b reaching 1%/99% of raw Y), with no
+// interpolation. Both are NaN without positive Y. These are not confidence bounds.
+struct SelectedLampDistanceBounds {
+  double min_b_m = std::numeric_limits<double>::quiet_NaN();
+  double max_b_m = std::numeric_limits<double>::quiet_NaN();
+  double y_p01_b_m = std::numeric_limits<double>::quiet_NaN();
+  double y_p99_b_m = std::numeric_limits<double>::quiet_NaN();
+};
+
 class SelectedLampCollector;
 class SelectedLampResult {
  public:
@@ -143,10 +155,12 @@ class SelectedLampResult {
   double Exposure() const;
   double EstimateY() const;  // NaN for incomplete/unsupported/zero-exposure runs.
   double ReplicationY(size_t replication) const;
+  const SelectedLampDistanceBounds& DistanceBounds() const { return distance_bounds_; }
   size_t RetainedBytes() const { return retained_bytes_; }
   size_t UsedBytes() const;
   // All records, including provenance, are charged. Allocator and trace-workspace
-  // overhead are separately measured; this is a managed-payload budget.
+  // overhead are separately measured; this is a managed-payload budget. Capture
+  // also reserves one index per event for publication scratch, not retained here.
   bool CompleteRenderDecomposition() const { return false; }
 
  private:
@@ -164,6 +178,9 @@ class SelectedLampResult {
   size_t event_count_ = 0, optical_count_ = 0, geometry_count_ = 0, batch_count_ = 0, entry_count_ = 0;
   size_t event_capacity_ = 0, optical_capacity_ = 0, geometry_capacity_ = 0, batch_capacity_ = 0, entry_capacity_ = 0;
   size_t retained_bytes_ = 0, fixed_bytes_ = 0;
+  SelectedLampDistanceBounds distance_bounds_;
+  double sum_y_ = 0;
+  void SummarizeDistances();
 };
 
 // Producer-thread only; cancellation is the sole cross-thread channel. Publication

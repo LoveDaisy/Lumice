@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -126,11 +127,48 @@ SelectedLampReplay SelectedLampResult::Replay(SelectedLampIdentity id) const {
   return result;
 }
 double SelectedLampResult::SumY() const {
-  double sum = 0;
-  for (size_t i = 0; i < event_count_; ++i) {
-    sum += events_[i].y;
+  return sum_y_;
+}
+void SelectedLampResult::SummarizeDistances() {
+  if (event_count_ == 0) {
+    return;
   }
-  return sum;
+  auto& bounds = distance_bounds_;
+  bounds.min_b_m = bounds.max_b_m = events_[0].placement.b;
+  for (size_t i = 0; i < event_count_; ++i) {
+    const auto& e = events_[i];
+    bounds.min_b_m = std::min(bounds.min_b_m, double(e.placement.b));
+    bounds.max_b_m = std::max(bounds.max_b_m, double(e.placement.b));
+    sum_y_ += e.y;
+  }
+  if (!(sum_y_ > 0)) {
+    return;
+  }
+  // Sort indices, preserving process-local event identities and batch ranges.
+  // The collector reserved this peak scratch alongside every retained event.
+  auto order = std::make_unique<size_t[]>(event_count_);
+  std::iota(order.get(), order.get() + event_count_, size_t{ 0 });
+  std::sort(order.get(), order.get() + event_count_,
+            [&](size_t a, size_t b) { return events_[a].placement.b < events_[b].placement.b; });
+  long double positive_y = 0;
+  for (size_t i = 0; i < event_count_; ++i) {
+    positive_y += std::max(0.0, events_[order[i]].y);
+  }
+  long double cumulative = 0;
+  for (size_t i = 0; i < event_count_; ++i) {
+    const auto& e = events_[order[i]];
+    if (!(e.y > 0)) {
+      continue;
+    }
+    cumulative += e.y;
+    if (std::isnan(bounds.y_p01_b_m) && cumulative >= .01L * positive_y) {
+      bounds.y_p01_b_m = e.placement.b;
+    }
+    if (cumulative >= .99L * positive_y) {
+      bounds.y_p99_b_m = e.placement.b;
+      break;
+    }
+  }
 }
 double SelectedLampResult::Exposure() const {
   double sum = 0;
@@ -247,7 +285,7 @@ SelectedLampCollector::SelectedLampCollector(const SceneConfig& scene, SelectedL
     return;
   }
   const size_t available = r.request_.memory_bytes - r.fixed_bytes_ - metadata;
-  r.event_capacity_ = (available / 2) / sizeof(SelectedLampEvent);
+  r.event_capacity_ = (available / 2) / (sizeof(SelectedLampEvent) + sizeof(size_t));
   r.optical_capacity_ = (available / 4) / sizeof(SelectedLampOptical);
   r.geometry_capacity_ = (available - available / 2 - available / 4) / sizeof(SelectedLampGeometry);
   r.events_ = std::make_unique<SelectedLampEvent[]>(r.event_capacity_);
@@ -494,6 +532,10 @@ std::shared_ptr<const SelectedLampResult> SelectedLampCollector::Finish() {
     result_->status_ = SelectedLampStatus::kCancelled;
   }
   if (result_->status_ == SelectedLampStatus::kComplete && result_->batch_count_ != result_->batch_capacity_) {
+    result_->status_ = SelectedLampStatus::kCancelled;
+  }
+  result_->SummarizeDistances();
+  if (cancel_ && cancel_->load(std::memory_order_relaxed)) {
     result_->status_ = SelectedLampStatus::kCancelled;
   }
   sealed_ = true;

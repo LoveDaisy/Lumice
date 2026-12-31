@@ -136,6 +136,61 @@ TEST_F(CApiSelectedLamp, DefaultsAndBoundedCapture) {
   EXPECT_DOUBLE_EQ(summary_.y, reference_->SumY());
   EXPECT_DOUBLE_EQ(summary_.exposure, reference_->Exposure());
   EXPECT_DOUBLE_EQ(summary_.estimate_y, summary_.y / summary_.exposure);
+  const auto& bounds = reference_->DistanceBounds();
+  EXPECT_DOUBLE_EQ(summary_.min_b_m, bounds.min_b_m);
+  EXPECT_DOUBLE_EQ(summary_.max_b_m, bounds.max_b_m);
+  EXPECT_DOUBLE_EQ(summary_.y_p01_b_m, bounds.y_p01_b_m);
+  EXPECT_DOUBLE_EQ(summary_.y_p99_b_m, bounds.y_p99_b_m);
+}
+
+TEST_F(CApiSelectedLamp, FullSkyAtlasWith64AdaptiveDistanceBins) {
+  LUMICE_LampQueryRequest request{};
+  ASSERT_EQ(LUMICE_LampQueryDefaults(&request), LUMICE_OK);
+  request.sky_columns = 256;
+  request.sky_rows = 128;
+  double edges[65];
+  for (size_t i = 0; i < 65; ++i) {
+    edges[i] = std::exp(std::log(summary_.y_p01_b_m) + std::log(summary_.y_p99_b_m / summary_.y_p01_b_m) * i / 64);
+  }
+  request.distance_edges_m = edges;
+  request.distance_edge_count = 65;
+  Query query;
+  ASSERT_EQ(LUMICE_LampQueryRun(source_, &request, nullptr, &query.value), LUMICE_OK);
+  LUMICE_LampQuerySummary summary{};
+  ASSERT_EQ(LUMICE_LampQueryGetSummary(query.value, &summary), LUMICE_OK);
+  ASSERT_EQ(summary.status, LUMICE_LAMP_QUERY_COMPLETE);
+  EXPECT_EQ(summary.has_estimate, 1);
+  EXPECT_LE(summary.payload_bytes, request.memory_bytes);
+  LUMICE_LampSkyAtlas atlas{};
+  ASSERT_EQ(LUMICE_LampQueryGetSkyAtlas(query.value, &atlas), LUMICE_OK);
+  ASSERT_EQ(atlas.count, size_t(LUMICE_LAMP_SKY_MAX_CELLS));
+  ASSERT_NE(atlas.sky, nullptr);
+  ASSERT_NE(atlas.sky_per_sr, nullptr);
+  EXPECT_EQ(atlas.columns, 256u);
+  EXPECT_EQ(atlas.rows, 128u);
+  double sky_y = 0;
+  size_t sky_events = 0;
+  for (size_t i = 0; i < atlas.count; ++i) {
+    sky_y += atlas.sky[i].y;
+    sky_events += atlas.sky[i].events;
+  }
+  EXPECT_NEAR(sky_y, summary.selected.y, summary.selected.y * 2e-12);
+  EXPECT_EQ(sky_events, summary_.events);
+  const LUMICE_LampDistanceBin* bins = nullptr;
+  size_t count = 0;
+  ASSERT_EQ(LUMICE_LampQueryGetDistanceBins(query.value, &bins, &count), LUMICE_OK);
+  ASSERT_EQ(count, 66u);
+  RecordProperty("pod_adapter_bytes",
+                 static_cast<int>(atlas.count * sizeof(LUMICE_LampMass) + count * sizeof(LUMICE_LampDistanceBin)));
+  double distance_y = 0;
+  for (size_t i = 0; i < count; ++i) {
+    distance_y += bins[i].mass.y;
+  }
+  EXPECT_NEAR(distance_y, summary.selected.y, summary.selected.y * 2e-12);
+  request.sky_rows = 129;
+  Query invalid;
+  EXPECT_EQ(LUMICE_LampQueryRun(source_, &request, nullptr, &invalid.value), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(invalid.value, nullptr);
 }
 
 TEST_F(CApiSelectedLamp, ReductionConservesRawPointMassAndExposesDensities) {
@@ -354,6 +409,10 @@ TEST_F(CApiSelectedLamp, MemoryCoverageAndSourceFailuresHaveNamedStatuses) {
   LUMICE_SelectedLampSummary summary{};
   ASSERT_EQ(LUMICE_SelectedLampGetSummary(limited.value, &summary), LUMICE_OK);
   EXPECT_EQ(summary.status, LUMICE_SELECTED_LAMP_MEMORY_LIMIT);
+  EXPECT_TRUE(std::isnan(summary.min_b_m));
+  EXPECT_TRUE(std::isnan(summary.max_b_m));
+  EXPECT_TRUE(std::isnan(summary.y_p01_b_m));
+  EXPECT_TRUE(std::isnan(summary.y_p99_b_m));
   Query incomplete;
   auto q = QueryRequest();
   ASSERT_EQ(LUMICE_LampQueryRun(limited.value, &q, nullptr, &incomplete.value), LUMICE_OK);

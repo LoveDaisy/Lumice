@@ -607,6 +607,50 @@ TEST(LampQuery, InvalidQueryBinsPlanesAndRotationsRejectBeforeReplacement) {
   EXPECT_TRUE(original->Run()->HasEstimate());
 }
 
+TEST(LampQuery, SunSizedAtlasAndAdaptive64BinProfileFitDefaultBudget) {
+  const auto source = Side();
+  const auto& bounds = source->DistanceBounds();
+  LampQueryRequest q;
+  q.sky.columns = 256;
+  q.sky.rows = 128;
+  q.distance_edges_m.resize(65);
+  for (size_t i = 0; i < q.distance_edges_m.size(); ++i) {
+    q.distance_edges_m[i] = bounds.y_p01_b_m + (bounds.y_p99_b_m - bounds.y_p01_b_m) * i / 64;
+  }
+  const auto result = Query(source, q);
+  ASSERT_TRUE(result->HasEstimate());
+  EXPECT_EQ(result->sky.size(), 32768u);
+  EXPECT_EQ(result->sky_per_sr.size(), 32768u);
+  EXPECT_EQ(result->distance.size(), 66u);
+  EXPECT_LE(result->payload_bytes, q.memory_bytes);
+  // Price all 262144 identities even if this capture retained fewer events.
+  const auto full_payload =
+      result->payload_bytes + (q.identity_limit - result->identities.capacity()) * sizeof(lumice::SelectedLampIdentity);
+  EXPECT_LT(full_payload, q.memory_bytes);
+  RecordProperty("full_identity_payload_bytes", static_cast<int>(full_payload));
+  RecordProperty("lamp_mass_bytes", static_cast<int>(sizeof(lumice::LampMass)));
+  Reconcile(*source, *result, q);
+  double sky_y = 0;
+  for (const auto& cell : result->sky) {
+    sky_y += cell.y;
+  }
+  EXPECT_NEAR(sky_y, result->selected.y, result->selected.y * 2e-12);
+  q.memory_bytes = result->payload_bytes;
+  EXPECT_TRUE(Query(source, q)->HasEstimate());
+  --q.memory_bytes;
+  const auto limited = Query(source, q);
+  EXPECT_EQ(limited->status, lumice::LampQueryStatus::kMemoryLimit);
+  EXPECT_TRUE(limited->sky.empty());
+  EXPECT_TRUE(limited->distance.empty());
+  EXPECT_TRUE(limited->identities.empty());
+  q = {};
+  q.sky.columns = 256;
+  q.sky.rows = 129;
+  EXPECT_THROW(Query(source, q), std::invalid_argument);
+  q.sky.columns = std::numeric_limits<size_t>::max();
+  EXPECT_THROW(Query(source, q), std::invalid_argument);
+}
+
 TEST(LampQuery, FloatConeTiesUsePropagationAndNeverChordDistance) {
   // Real weak-path placement, row 192212 in the independently checked dataset.
   // Its float direction is not exactly unit length. In double diagnostic

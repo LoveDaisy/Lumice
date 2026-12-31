@@ -8,7 +8,6 @@
 namespace lumice {
 namespace {
 constexpr double kPi = 3.14159265358979323846;
-constexpr size_t kMaxCells = 16384;
 constexpr size_t kMaxEdges = 1024;
 constexpr size_t kMaxIdentities = 1 << 20;
 constexpr size_t kMaxBytes = 64 * 1024 * 1024;
@@ -38,8 +37,8 @@ SelectedLampRoi QueryRoi(const SelectedLampRoi& submitted, const SelectedLampRoi
 void Validate(const LampQueryRequest& q, const SelectedLampResult& source) {
   if (!std::isfinite(q.lower_m) || q.lower_m < 0 || !(q.upper_m > q.lower_m) || q.planes.size() > 32 ||
       q.distance_edges_m.empty() || q.distance_edges_m.size() > kMaxEdges || q.sky.columns == 0 || q.sky.rows == 0 ||
-      q.sky.columns > kMaxCells || q.sky.rows > kMaxCells / q.sky.columns || q.identity_limit > kMaxIdentities ||
-      q.memory_bytes > kMaxBytes) {
+      q.sky.columns > LampSkyGrid::kMaxCells || q.sky.rows > LampSkyGrid::kMaxCells / q.sky.columns ||
+      q.identity_limit > kMaxIdentities || q.memory_bytes > kMaxBytes) {
     throw std::invalid_argument("invalid Lamp query bounds");
   }
   double previous = -1;
