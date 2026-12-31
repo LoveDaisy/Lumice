@@ -135,7 +135,7 @@ to this independently sampled result or mistaken for Monte Carlo uncertainty.
 
 ## Cost and cancellation
 
-Queries scan accepted events once, then reduce at most 16,384 sky cells and 1,025
+Queries scan accepted events once, then reduce at most 32,768 sky cells and 1,025
 distance bins over at most 64 independent replications. They do not duplicate the
 producer's optical/geometry backing. At most 32 world planes and 1,048,576 IDs
 are accepted. Defaults retain at most 262,144 IDs with a 16 MiB query payload
@@ -145,6 +145,12 @@ result arrays, ID capacity, request metadata, temporary replication sums and
 integer positive-event support counts. It excludes shared producer backing, allocator overhead, submitting job/request,
 older retained queries and thread stack. These add to actual process peak RSS.
 The maximum is a safety bound, not a latency promise.
+
+The default eight-replication, 16 MiB budget fits a 256×128 atlas with 64 interior
+distance bins and all 262,144 default identities. C POD atlas/bin copies occupy
+additional adapter storage, as specified in [c_api.md](c_api.md#frozen-scene-lamp-spatial-queries-lumice_queryh).
+Use the source's cached `DistanceBounds()` to build adaptive linear/log edges;
+keep both tails when using its positive-Y 1%/99% bulk interval.
 
 Cancellation is polled every 256 accepted-source records and after reduction.
 Cancelled work cannot publish; no partially accumulated estimates are returned.

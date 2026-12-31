@@ -75,6 +75,14 @@ contribution is `SumY()/Exposure()`. A bin contributes `sum(bin Y)/Exposure()`;
 its conditional fraction is instead `sum(bin Y)/SumY()`. Per-metre density also
 divides by the actual bin width. Keep both distance tails.
 
+`DistanceBounds()` is cached at publication over committed events: `min_b_m` and
+`max_b_m` include zero-Y events; `y_p01_b_m` and `y_p99_b_m` are the inverse
+positive-raw-Y empirical CDF at 1% and 99%, without interpolation. Empty support
+is NaN, and no positive Y yields NaN quantiles. Incomplete results describe only
+their retained diagnostic prefix. These descriptive sample bounds do not certify
+population support or confidence. Sorting temporary event indices preserves
+event identity and batch ranges; summary reads require no event scan.
+
 Discrete spectrum lines retain their production weights and denominators.
 Illuminants retain the traced wavelength/importance weight and the production
 band-expectation denominator. The standalone run starts the existing allocation
@@ -195,11 +203,14 @@ roots per replication, physics batches of 1–1024 and at most 256 MiB. These ar
 interactive safety limits, not convergence guarantees. Weak paths may still have
 too few independent observations; retain that limitation in the downstream view.
 
-Arrays are reserved once: approximately half the remaining payload for events,
+Arrays are reserved once: approximately half the remaining payload for events
+and their publication index scratch (one `size_t` per event),
 one quarter for optical provenance and one quarter for frozen geometry, after
 charging the scene, request, legal members, batch and entry metadata. There is
 no geometric compression or grid approximation. `RetainedBytes()` includes
 unused capacity; `UsedBytes()` includes live records and frozen metadata.
+Publication scratch is charged against the same budget but released before
+returning, so neither retained nor used bytes includes that temporary allocation.
 Allocator overhead, the submitting copy, Simulator workspace, temporary outgoing
 arrays and an older retained result add to process peak RSS. Holding two default
 results therefore retains approximately 64 MiB before those additional costs.

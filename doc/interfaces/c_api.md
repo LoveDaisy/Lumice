@@ -68,6 +68,26 @@ with cell steradians and normalized Y/sr for whole-sky sampling. Ratio standard
 errors use independent replications, never event counts as independent samples.
 Bounded POD adapter storage is additional to the core payload budget.
 
+The capture summary caches observer-distance support `min_b_m` / `max_b_m` and
+positive-raw-Y weighted `y_p01_b_m` / `y_p99_b_m` in metres. Quantiles use the
+smallest captured distance whose cumulative positive Y reaches 1% / 99%, without
+interpolation. Empty support is NaN; quantiles are NaN without positive Y.
+Failed captures describe only their committed prefix. These descriptive sample
+bounds do not certify population support or statistical confidence. Callers can
+use bulk bounds for adaptive linear/log edges while preserving both explicit
+tails; use `nextafter(max_b_m, +infinity)` to include the exact maximum in a
+half-open interior bin. Capture reserves publication index scratch in its managed
+budget; this scratch is released before the result is retained.
+
+Sky grids support up to `LUMICE_LAMP_SKY_MAX_CELLS` (32,768), including 256×128.
+`payload_bytes` charges internal retained capacities and peak replication/ratio
+scratch against `memory_bytes`; the pinned capture is separate. C POD copies add
+`sky_cells * sizeof(LUMICE_LampMass) + (distance_edge_count + 1) *
+sizeof(LUMICE_LampDistanceBin)` outside that budget. The default 16 MiB reduction
+budget fits 256×128 with 64 interior distance bins, eight replications and up to
+262,144 retained identities. More replications or identities may require a larger
+explicit budget (up to 64 MiB); exhaustion reports MEMORY_LIMIT without estimates.
+
 ROI uses outgoing propagation (minus sky). Spatial selection intersects the
 distance interval and all `normal·X <= offset` planes; complement is within ROI.
 Reduction never retraces optics; expanding beyond the sampled ROI reports
@@ -95,7 +115,9 @@ underlying sampling, coverage and uncertainty contracts.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 509        // ABI version, encoded major*100 + minor (v5.09)
+#define LUMICE_API_VERSION 510        // ABI version, encoded major*100 + minor (v5.10)
+// v5.10 appends capture distance bounds to SelectedLampSummary; recompile query clients.
+// Lamp sky grids now accept 32768 cells; standalone analytic ABI is unchanged.
 // v5.09 adds frozen-scene Lamp queries in lumice_query.h; standalone analytic ABI unchanged.
 // v5.08 adds controlled finite-distance Lamp outlines; existing layouts unchanged.
 // v5.07 adds AnalyzeTraceGrazingBoundariesControlled; existing symbols and layouts are unchanged.

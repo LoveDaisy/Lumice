@@ -63,6 +63,22 @@ Destroy 接受 NULL 并清空槽。结果不可变，归约独立持有源；借
 全天采样下的归一化 Y/sr。比率的标准误差以独立 replication 为单位，不把事件数当样本量。
 POD 转换视图的有界额外存储不计入 core 的 payload 预算。
 
+捕获摘要缓存以米计的观察者距离范围 `min_b_m` / `max_b_m` 和正原始 Y 加权的
+`y_p01_b_m` / `y_p99_b_m`。分位点取累积正 Y 首次达到 1% / 99% 的最小采样距离，
+不插值。空捕获的范围为 NaN；没有正 Y 时分位点为 NaN。未完成捕获只描述已提交前缀。
+这些是样本描述量，不保证总体支持范围，也不是置信区间。调用者可用主体范围构造自适应
+线性/对数边界，同时保留两端显式尾质量；半开内部箱要包含精确最大值，可用
+`nextafter(max_b_m, +infinity)` 作上边界。发布摘要的临时索引已预留在捕获预算内，
+发布前释放，不计入 retained_bytes。
+
+天空网格最多 `LUMICE_LAMP_SKY_MAX_CELLS`（32,768）格，支持 256×128。
+`payload_bytes` 将内部保留容量及 replication/比率工作区峰值计入 `memory_bytes`，
+独立持有的捕获不计入。C POD 数组额外占用
+`sky_cells * sizeof(LUMICE_LampMass) + (distance_edge_count + 1) * sizeof(LUMICE_LampDistanceBin)`。
+默认 16 MiB 归约预算可容纳 256×128、64 个内部距离箱、8 次 replication 和最多
+262,144 个保留身份；更多 replication 或身份可能需要显式提高预算（最多 64 MiB）。
+预算不足返回 MEMORY_LIMIT，不发布成功估计。
+
 ROI 使用出射传播方向（负 sky）。空间选中为距离与所有 `normal·X <= offset` 的交集；
 补集仅在 ROI 内求。归约不重跑光学，超出捕获 ROI 报 COVERAGE_UNAVAILABLE。
 点流不受 identity_limit 截断，但每次 Read 必须指定原查询；其他视图报 STALE_VIEW 且不推进。
@@ -83,7 +99,9 @@ GetSummary 的 status/has_estimate。未完成捕获的 estimate_y 为 NaN。
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 509        // ABI 版本，编码为 major*100 + minor（v5.09）
+#define LUMICE_API_VERSION 510        // ABI 版本，编码为 major*100 + minor（v5.10）
+// v5.10 在 SelectedLampSummary 末尾增加距离范围；须重新编译查询客户端。
+// Lamp 天空网格上限增至 32768 格；独立 analytic ABI 不变。
 // v5.09 新增 lumice_query.h 冻结场景 Lamp 查询；独立 analytic ABI 不变。
 // v5.08 新增有限距离 Lamp 轮廓受控查询；已有布局不变。
 // v5.07 新增 AnalyzeTraceGrazingBoundariesControlled；已有符号和布局不变。

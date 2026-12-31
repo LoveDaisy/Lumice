@@ -15,6 +15,7 @@
 #include "server/c_api_scene_internal.hpp"
 
 static_assert(LUMICE_QUERY_MAX_HITS == lumice::kMaxHits);
+static_assert(LUMICE_LAMP_SKY_MAX_CELLS == lumice::LampSkyGrid::kMaxCells);
 static_assert(LUMICE_LAMP_POINT_MAX_POINTS == lumice::LampQueryPointStream::kMaxPoints);
 static_assert(LUMICE_LAMP_POINT_MAX_SCAN == lumice::LampQueryPointStream::kMaxScan);
 
@@ -298,7 +299,11 @@ LUMICE_ErrorCode LUMICE_SelectedLampGetSummary(const LUMICE_SelectedLamp* result
              r.SumY(),
              r.Exposure(),
              r.EstimateY(),
-             r.CompleteRenderDecomposition() };
+             r.CompleteRenderDecomposition(),
+             r.DistanceBounds().min_b_m,
+             r.DistanceBounds().max_b_m,
+             r.DistanceBounds().y_p01_b_m,
+             r.DistanceBounds().y_p99_b_m };
   });
 }
 void LUMICE_SelectedLampDestroy(LUMICE_SelectedLamp** slot) {

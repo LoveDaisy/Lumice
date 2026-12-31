@@ -23,6 +23,7 @@ typedef struct LUMICE_LampQuery_ LUMICE_LampQuery;
 typedef struct LUMICE_LampPointStream_ LUMICE_LampPointStream;
 
 #define LUMICE_QUERY_MAX_HITS LUMICE_MAX_CONFIG_RAYPATH_LEN
+#define LUMICE_LAMP_SKY_MAX_CELLS 32768
 #define LUMICE_LAMP_POINT_MAX_POINTS 4096
 #define LUMICE_LAMP_POINT_MAX_SCAN 65536
 
@@ -72,6 +73,13 @@ typedef struct LUMICE_SelectedLampSummary_ {
   size_t retained_bytes, used_bytes;
   double y, exposure, estimate_y;     // Estimate is NaN unless complete with exposure.
   int complete_render_decomposition;  // Always 0: no direct/residual transmission.
+  // Observer-distance support of committed captured events, including zero Y.
+  // Both NaN if empty. Incomplete runs describe only their retained prefix.
+  double min_b_m, max_b_m;
+  // Positive-raw-Y inverse empirical CDF at 1%/99%: smallest b reaching the
+  // fraction, without interpolation. Both NaN without positive Y. Metres;
+  // descriptive sample bounds, not population support or confidence intervals.
+  double y_p01_b_m, y_p99_b_m;
 } LUMICE_SelectedLampSummary;
 
 // Defaults: 8 x 2048 roots, batches 256, 32 MiB, seed 73, Auto, whole sky.
@@ -120,7 +128,7 @@ typedef struct LUMICE_LampQueryRequest_ {
   int complement;      // Complement of distance AND planes within ROI.
   const double* distance_edges_m;
   size_t distance_edge_count;           // 1..1024 strictly increasing finite nonnegative edges.
-  size_t sky_columns, sky_rows;         // Nonzero, product <=16384.
+  size_t sky_columns, sky_rows;         // Nonzero, product <=LUMICE_LAMP_SKY_MAX_CELLS (256x128).
   double sky_rotation[9];               // Row-major proper orthonormal world-to-display.
   size_t identity_limit, memory_bytes;  // <=2^20 identities, <=64 MiB reduction budget.
   LUMICE_LampDiscoveryDiagnostics discovery;
@@ -160,7 +168,10 @@ typedef struct LUMICE_LampSkyAtlas_ {
 // rotation, 64x32 sky cells, 16 MiB, whole sky and [0,+infinity).
 // A query retains its source independently of the source handle. Reductions
 // never retrace optics. A larger ROI than the capture reports unavailable coverage.
-// POD view copies add bounded adapter storage outside the internal payload budget.
+// memory_bytes / payload_bytes cover peak internal reduction payload, including
+// replication scratch and retained identities, excluding the pinned capture.
+// POD view copies add sky_cells*sizeof(LUMICE_LampMass) +
+// (distance_edge_count+1)*sizeof(LUMICE_LampDistanceBin) outside that budget.
 LUMICE_API LUMICE_ErrorCode LUMICE_LampQueryDefaults(LUMICE_LampQueryRequest* out);
 LUMICE_API LUMICE_ErrorCode LUMICE_LampQueryRun(const LUMICE_SelectedLamp* source,
                                                 const LUMICE_LampQueryRequest* request,
