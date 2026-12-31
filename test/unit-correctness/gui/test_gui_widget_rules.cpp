@@ -874,6 +874,8 @@ struct NonlinearRow {
 
 float NormToValueForRow(const NonlinearRow& row, float norm) {
   switch (row.scale) {
+    case SliderScale::kLogOffset:
+      return slider_mapping::LogOffsetNormToValueSnapped(norm, row.min_value, row.max_value);
     case SliderScale::kLog:
       return LogNormToValue(norm, row.min_value, row.max_value);
     case SliderScale::kLogLinear:
@@ -999,6 +1001,7 @@ TEST(SliderFormatGate, EveryLawHasABoundThatCanSayNo) {
     { "kSqrt", SliderScale::kSqrt, 0.0f, 90.0f, "%.3g", "%.1f" },
     { "kLog", SliderScale::kLog, 0.2f, 5.0f, "%.3g", "%.2f" },
     { "kLogLinear", SliderScale::kLogLinear, 1e-4f, 100.0f, "%.4g", "%.2f" },
+    { "kLogOffset", SliderScale::kLogOffset, 0.0f, 2000.0f, "%.2f", "%.0f" },
   };
   for (const Case& c : kCases) {
     EXPECT_TRUE(FormatIsFineEnough(c.fine_enough, c.scale, c.min_value, c.max_value)) << c.name;
@@ -1036,6 +1039,7 @@ TEST(SliderFormatGate, NothingTheBoundAcceptsMeasuresFrozen) {
     { "Amplitude", 0.0f, 90.0f, "", SliderScale::kSqrt },
     { "bg_scale", 0.2f, 5.0f, "", SliderScale::kLog },
     { "wide log", 0.01f, 100.0f, "", SliderScale::kLog },
+    { "Lamp distance", 0.0f, 2000.0f, "", SliderScale::kLogOffset },
   };
   const char* kFormats[] = { "%.1f", "%.2f", "%.3f", "%.4f", "%.5f", "%.1g", "%.2g", "%.3g", "%.4g", "%.5g" };
   int accepted = 0;

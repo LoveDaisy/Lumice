@@ -616,7 +616,7 @@ void RenderLampScene(GuiState& state) {
           { "top", "Top", nullptr, true, nullptr, Role::kChoice, view == ls::View::kTop,
             "Show an orthographic top view; height-only handles are hidden." },
           { "fit", "Fit", nullptr, true, nullptr, Role::kAction, false,
-            "Fit the schematic scene in the canvas without changing physical values." },
+            "Fit the lamp, eye and schematic scene after distance edits without changing physical values." },
           { "grid", "Grid", nullptr, true, nullptr, Role::kToggle, session.grid,
             "Show or hide the ground reference grid; it does not block light." }
         };
@@ -661,7 +661,8 @@ void RenderLampScene(GuiState& state) {
         if (ImGui::BeginChild("lamp_parameters", { parameter_width, height }))
           Parameters(state);
         ImGui::EndChild();
-        Paint(LampSceneSnapshot(state.lamp), state.lamp.aim_at_observer);
+        const auto current = LampSceneSnapshot(state.lamp);
+        Paint(current, state.lamp.aim_at_observer);
         const auto target = session.target != ls::Object::kNone ? session.target : session.hover;
         if (target != ls::Object::kNone) {
           const auto readout = Readout(state.lamp, target);
@@ -673,7 +674,11 @@ void RenderLampScene(GuiState& state) {
           }
         } else {
           const comp::ControlColors secondary{ ImGuiCol_Text, comp::ControlColor(ImGuiCol_TextDisabled) };
-          ImGui::TextUnformatted("Drag objects to edit / blank to orbit / right-drag to pan / wheel to zoom");
+          if (ls::Valid(current) && (!ls::Visible(session.camera, Viewport(), ls::Lamp(current)) ||
+                                     !ls::Visible(session.camera, Viewport(), ls::Eye(current))))
+            ImGui::TextUnformatted("Lamp or eye outside view / Fit above or F over canvas to reframe");
+          else
+            ImGui::TextUnformatted("Drag objects to edit / blank to orbit / right-drag to pan / wheel to zoom");
         }
       });
   if ((!visible || !session.open) && session.original)

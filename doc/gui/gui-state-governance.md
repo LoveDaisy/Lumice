@@ -232,7 +232,9 @@ GUI 旧头只转发。字段约束/标签在 `presenter/field_schema`，默认�
 
 主面板、Settings 字段编辑器及 Summary 共用 `field_schema` 的 `ReadFloat/EditFloat`，派生坐标没有可写槽；读回、舍入及坐标偏好切换均不提交。物理模拟与 JSON 仍只消费相对眼高的旧字段，JSON 不携带地面参考。后续 Lamp Scene 应消费世界快照并返回具名、带单位的单量意图，调用此接口，不能回写屏幕格式化数值或自行平移晶层。
 
-`app.lamp_main_coordinates` 和 `app.lamp_scene_coordinates`（`ground` / `eye`，缺失或非法回 `ground`）只保存在应用覆盖文件。启动时各自初始化进程内的显示选择。两窗的 Position 只写本窗选择，Settings 保存只更新下次启动的默认值。关闭工具窗、切换光源和 New/Open/Revert 均不重置选择。选择不进 `SceneDocument`、物理导出、采样身份或 Revert 基线。
+`app.lamp_main_coordinates`（`ground` / `eye`）只保存在应用覆盖文件，启动时初始化两处 Lamp 编辑入口共享的进程内显示选择。仅在该键缺失时回读旧 `app.lamp_scene_coordinates`；主键存在但非法时回 `ground`，两键都缺失时也回 `ground`。Settings 仅提供统一的 Lamp startup coordinates，保存只更新下次启动默认值。任一窗口的 Position 同步更新两处表达，不写工程或物理值。关闭工具窗、切换光源和 New/Open/Revert 均不重置选择。选择不进 `SceneDocument`、物理导出、采样身份或 Revert 基线。
+
+Lamp 距离标量由 `field_schema.cpp` 统一声明：Ground distance、Eye distance、Range 使用以米计 `log(1+d)` 的 0–2000 m 拖轨，精确输入保留原物理域，Range=0 表示 Unlimited。高度含负值，保留原近距线性轨道。场景手柄不使用标量映射或加速，仍反解捕获时的几何投影；相机只由显式 Fit/F、复位、缩放、平移和旋转改变，标量编辑不触发自动 Fit。灯或眼出画时空闲底栏提示显式重新框选；手柄悬停和拖动读数/帮助保持优先。
 
 Lamp Scene 的 camera/grid/window/capture 是视图宿主的 T-session，不进文档或快照；关闭保留视角和已提交修改，切 Sun 收起。`ResetLampScene` 在 `ResetFrontendState` 的所有 reason（含 Revert）丢弃 press rollback，不将旧文档写进新文档。唯一跨帧模型副本 `original` 是正在进行的按压事务的撤销值：按下捕获、Esc/宿主消失恢复、松开释放、文档重置直接丢弃；它不是逐帧回写的镜像。`aim_at_observer` 是项目意图，由 `UpdateLampAim` 与 `EditLampCoordinate` 更新有效方向；仅由 FieldSchema 的显式跟随取消编辑将 tilt/局部方位归零（竖直向下），半角和灯位不变；Omni 禁用跟随编辑并保留选择，加载、切光源和关窗不触发此编辑。预设由 `LampBeamPresets` / `ApplyLampBeamPreset` 统一裁定资格与原子修改，不在视图直接写多个字段。物理 JSON 不写跟随意图。
 

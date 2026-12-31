@@ -6,6 +6,7 @@
 #include "presenter/config_summary_presenter.hpp"
 #include "presenter/field_schema.hpp"
 #include "util/compact_number.hpp"
+#include "util/slider_mapping.hpp"
 
 namespace lumice::gui {
 TEST(FieldSchema, RegisteredLeavesHaveTypedSlotsAndFiniteDomains) {
@@ -223,7 +224,7 @@ TEST(FieldSchema, LampFollowOwnsDirectionAndTracksCanonicalCoordinateEdits) {
   EXPECT_FLOAT_EQ(scene.lamp.beam_azimuth, 0);
   const auto c = SchemaConstraintFor("lamp.distance", scene);
   ASSERT_TRUE(c.slider_domain);
-  EXPECT_EQ(c.slider_domain->second, 100);
+  EXPECT_EQ(c.slider_domain->second, 2000);
   EXPECT_GT(c.max_value, 1e30);
   EXPECT_TRUE(FindFieldSchema("lamp.distance")->EditFloat(scene, 2000));
   EXPECT_FLOAT_EQ(scene.lamp.distance, 2000);
@@ -297,5 +298,41 @@ TEST(ConfigSummaryPresenter, EmptyDocumentSettingsAndClipboardAreLive) {
   const auto after = FormatConfigSummaryAsText(BuildConfigSummary(scene));
   EXPECT_NE(after, text);
   EXPECT_NE(after.find("37"), std::string::npos);
+}
+
+TEST(FieldSchema, LampDistanceTracksResolveNearAndKilometreValuesWithoutLimitingExactInput) {
+  SceneDocument scene;
+  scene.use_lamp = true;
+  for (const char* key : { "lamp.ground_distance", "lamp.distance", "lamp.range" }) {
+    const auto c = SchemaConstraintFor(key, scene);
+    if (!c.slider_domain) {
+      ADD_FAILURE() << "Missing distance track " << key;
+      continue;
+    }
+    EXPECT_EQ(*c.slider_domain, std::make_pair(0.0f, 2000.0f));
+    EXPECT_EQ(c.scale, SliderScale::kLogOffset);
+    EXPECT_EQ(c.min_value, 0);
+    EXPECT_GT(c.max_value, 2000);
+    EXPECT_TRUE(c.compact_exact);
+    const auto* field = FindFieldSchema(key);
+    EXPECT_TRUE(field->EditFloat(scene, 3456.789f));
+    EXPECT_NEAR(field->ReadFloat(scene), 3456.789f, 0.001f);
+  }
+  float previous = -1;
+  for (float d : { 0.0f, 0.001f, 5.0f, 20.0f, 50.0f, 300.0f, 1000.0f, 2000.0f }) {
+    const float t = slider_mapping::LogOffsetValueToNorm(d, 0, 2000);
+    EXPECT_GT(t, previous);
+    EXPECT_NEAR(t, std::log1p(static_cast<double>(d)) / std::log(2001.0), 1e-7);
+    EXPECT_NEAR(slider_mapping::LogOffsetNormToValueSnapped(t, 0, 2000), d, std::max(1e-8f, d * 5e-7f));
+    previous = t;
+  }
+  EXPECT_FLOAT_EQ(slider_mapping::LogOffsetNormToValueSnapped(0, 0, 2000), 0);
+  EXPECT_FLOAT_EQ(slider_mapping::LogOffsetNormToValueSnapped(1, 0, 2000), 2000);
+  EXPECT_NEAR(slider_mapping::LogOffsetNormToValueSnapped(0.5f, 0, 2000), std::sqrt(2001.0) - 1, 1e-5);
+  for (const char* key : { "lamp.height", "lamp.eye_height", "lamp.z_min", "lamp.z_max" })
+    EXPECT_EQ(SchemaConstraintFor(key, scene).scale, SliderScale::kLinear);
+  EXPECT_EQ(*SchemaConstraintFor("lamp.height", scene).slider_domain, std::make_pair(-10.0f, 30.0f));
+  EXPECT_TRUE(FindFieldSchema("lamp.range")->EditFloat(scene, 0));
+  EXPECT_EQ(scene.lamp.range, 0);
 }
 }  // namespace lumice::gui
