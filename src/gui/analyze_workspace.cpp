@@ -73,6 +73,7 @@ bool SameSelectionDomain(const presenter::AnalysisListParameters& a, const prese
 }
 
 void ClearCanvasPath() {
+  const bool was_active = g_path_active;
   g_path_active = false;
   g_canvas_layers.show_path_density = false;
   g_inspector.SetBandSumEnabled(false);
@@ -83,8 +84,11 @@ void ClearCanvasPath() {
   g_preview.ClearPathRaster();
   g_uploaded_raster = {};
   g_raster_dirty = true;
-  g_picture_press.suppressed |= !g_picture_press.action.empty();
-  g_picture_press.action.clear();
+  if (was_active) {
+    // Withdraw a path gesture once; stale/pending frames still admit camera and ROI drags.
+    g_picture_press.suppressed |= !g_picture_press.action.empty();
+    g_picture_press.action.clear();
+  }
 }
 
 void RememberLampSelection(const GuiState& state) {
