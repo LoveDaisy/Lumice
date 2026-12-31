@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798760210434,
+  "lastUpdate": 1798760216049,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "acac8089eca8d0311a53b6a9f79c3b772c612b28",
-          "message": "Merge pull request #850 from LoveDaisy/goal/unify-lens-mappings-and-view-enum-validation\n\nUnify lens mappings and view enum validation",
-          "timestamp": "2026-12-22T21:08:49+08:00",
-          "tree_id": "a36ab52ef437c8ed8c2654a9dedb5d4d0a5895bc",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/acac8089eca8d0311a53b6a9f79c3b772c612b28"
-        },
-        "date": 1797945649423,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 1197397.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 997464.9,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 830563.3,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 614142,
-            "unit": "rays/sec",
-            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "ffdc2c9056b8eace6cc70156ddaff5de009b2922",
           "message": "Merge pull request #851 from LoveDaisy/docs/clarify-ray-color-and-project-notices\n\ndocs(gui): clarify fixed tint and reopen notices",
           "timestamp": "2026-12-22T21:44:31+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 881534.3,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6bae9a1732430b88fb5439a40aae33512de0fcf3",
+          "message": "Merge pull request #959 from LoveDaisy/goal/extend-street-lamp-distance-controls-to-kilometr\n\nExtend street lamp distance controls to kilometre scales",
+          "timestamp": "2027-01-01T07:33:43+08:00",
+          "tree_id": "4d8b7dbd7baa148070a09de53dc431b6da67fd2f",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/6bae9a1732430b88fb5439a40aae33512de0fcf3"
+        },
+        "date": 1798760215489,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1721501,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1362598.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1115371.7,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 1169058.4,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
           }
         ]
       }
