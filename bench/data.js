@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798739465446,
+  "lastUpdate": 1798739471404,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "7cb0f5ce7493ceaad7df226e4a322d372fd0fca6",
-          "message": "Merge pull request #846 from LoveDaisy/goal/improve-ordinary-cpu-d65-lamp-quality-through-sp\n\nImprove ordinary CPU D65 lamp quality through spectral sampling",
-          "timestamp": "2026-12-22T14:33:00+08:00",
-          "tree_id": "44e5442debf4ec9c117f62288efb3482602baa75",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/7cb0f5ce7493ceaad7df226e4a322d372fd0fca6"
-        },
-        "date": 1797921398042,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 879204.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 996508.7,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1018595.5,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 611491.1,
-            "unit": "rays/sec",
-            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "5c9be6d2e7121ea975f1b720e14907050fd31560",
           "message": "Merge pull request #847 from LoveDaisy/goal/enforce-engine-api-boundaries-for-gui-and-presen\n\nEnforce engine API boundaries for GUI and Presenter",
           "timestamp": "2026-12-22T17:20:26+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 786247.6,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fd74d5e81ba921455cf26ae0512fb621ac986108",
+          "message": "Merge pull request #952 from LoveDaisy/goal/align-lamp-inspector-ux-whole-sky-scope-adaptive\n\nAlign Lamp Inspector UX, Whole-Sky scope, adaptive bins, and smooth 256x128 preview",
+          "timestamp": "2027-01-01T01:47:42+08:00",
+          "tree_id": "bb6fd8aca8402fc1eda3f2dfe67b084b098bf0b3",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/fd74d5e81ba921455cf26ae0512fb621ac986108"
+        },
+        "date": 1798739470829,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1635796.2,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1473936.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1533237,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 1117562.5,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
           }
         ]
       }
