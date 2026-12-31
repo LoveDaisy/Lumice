@@ -1,4 +1,5 @@
 #include "analyze_test_helpers.hpp"
+#include "imgui_te_internal.h"
 
 namespace lumice::test::analyze {
 void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
@@ -2989,6 +2990,102 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!runtime.SelectedLampResult());
     };
   }
+  for (const char* name : { "whole_first_direct_double", "whole_eighth_direct_double", "point_first_direct_double",
+                            "point_eighth_direct_double" }) {
+    auto* test = IM_REGISTER_TEST(engine, "lamp_selection", name);
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      auto& state = gui::g_state;
+      auto& list = state.analysis.list;
+      auto& runtime = gui::WorkspaceInspector();
+      state.use_lamp = true;
+      state.lamp.distance = 20;
+      state.lamp.altitude = 12;
+      g_probe.upload_picture = true;
+      const std::string name = ctx->Test->Name;
+      const bool point = name.find("point") == 0, eighth = name.find("eighth") != std::string::npos;
+      auto payload = std::make_shared<pres::AnalysisListPayload>(
+          *Payload({ Entry("C0:3-5", 100), Entry("C0:1-2", 90, 0, 0, { 1, 2 }), Entry("C0:3-4", 80, 0, 0, { 3, 4 }),
+                     Entry("C0:4-5", 70, 0, 0, { 4, 5 }), Entry("C0:4-6", 60, 0, 0, { 4, 6 }),
+                     Entry("C0:5-6", 50, 0, 0, { 5, 6 }), Entry("C0:1-3", 40, 0, 0, { 1, 3 }),
+                     Entry("C0:3-6", 30, 0, 0, { 3, 6 }) }));
+      if (point) {
+        list.SetRegion(pres::AnalysisRegion::kPoint);
+        list.SetConeCenter({ -1, 0, 0 }, true);
+        payload->info.roi_mode = LUMICE_RAYPATH_ROI_CONE;
+      }
+      IM_CHECK(InstallPayload(ctx, payload));
+      ctx->Yield(3);
+      IM_CHECK(!list.Selection());
+      const std::string target = eighth ? "C0:3-6" : "C0:3-5";
+      const auto row = RowRef(target.c_str());
+      const auto first = ctx->ItemInfo(RowRef("C0:3-5").c_str()).RectFull;
+      const auto last = ctx->ItemInfo(RowRef("C0:3-6").c_str()).RectFull;
+      auto* host = ActiveWindow("##AnalyzeShareList");
+      const float table_bottom = ImGui::TableFindByID(host->GetID("analysis_records"))->OuterRect.Max.y;
+      const auto stable = [&] {
+        return ctx->ItemInfo(RowRef("C0:3-5").c_str()).RectFull.Min.y == first.Min.y &&
+               ctx->ItemInfo(RowRef("C0:3-6").c_str()).RectFull.Min.y == last.Min.y &&
+               ImGui::TableFindByID(host->GetID("analysis_records"))->OuterRect.Max.y == table_bottom;
+      };
+      IM_CHECK(FullyVisible(ctx, row.c_str()));
+      IM_CHECK(CaptureWorkspace(ctx, (name + "_before.png").c_str()));
+      ctx->MouseMoveToPos(ctx->ItemInfo(row.c_str()).RectFull.GetCenter());
+      // Keep the physical target unchanged across the two presses, 150 ms apart
+      // at the correctness pool's 60 Hz. ItemDoubleClick may re-aim between clicks.
+      const auto advance_press_frames = [&](int count) {
+        for (int frame = 0; frame < count; ++frame) {
+          ImGuiTestEngine_SetDeltaTime(ctx->Engine, 1.0f / 60);
+          ctx->Yield();
+        }
+      };
+      ctx->Inputs->MouseButtonsValue = 1;
+      advance_press_frames(3);
+      ctx->Inputs->MouseButtonsValue = 0;
+      advance_press_frames(6);
+      const double first_press = ImGui::GetIO().MouseClickedTime[0];
+      const bool single_preview = list.Selection() && *list.Selection() == target && !state.analysis.inspector_open;
+      ctx->Inputs->MouseButtonsValue = 1;
+      advance_press_frames(1);
+      const double press_gap = ImGui::GetIO().MouseClickedTime[0] - first_press;
+      IM_CHECK(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left));
+      IM_CHECK(single_preview && std::abs(press_gap - .15) < .001);
+      ctx->Inputs->MouseButtonsValue = 0;
+      ctx->Yield(3);
+      IM_CHECK(state.analysis.inspector_open);
+      IM_CHECK(runtime.Input().faces == (eighth ? std::vector<int>{ 3, 6 } : std::vector<int>{ 3, 5 }));
+      IM_CHECK(stable());
+      ctx->LogInfo("Stationary double-click: %s gap=%.3fs first_y=%.1f eighth_y=%.1f selected=%s", name.c_str(),
+                   press_gap, first.GetCenter().y, last.GetCenter().y, list.Selection()->c_str());
+      IM_CHECK(CaptureWorkspace(ctx, (name + "_opened.png").c_str()));
+      state.analysis.inspector_open = false;
+      ctx->Yield(2);
+      runtime.CancelLampPreview();
+      ctx->Yield(2);
+      IM_CHECK(stable());
+      IM_CHECK(RenderedText(ctx).find("MC Path Preview cancelled") != std::string::npos);
+      // Cancellation is immediate; its worker may still be draining under load.
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.SelectedLampBusy() && !runtime.LampQueryBusy(); }));
+      IM_CHECK(stable());
+      ctx->SetRef(kList);
+      IM_CHECK(Enabled(ctx, "**/retry_lamp_preview/###command"));
+      IM_CHECK(CaptureWorkspace(ctx, (name + "_cancelled.png").c_str()));
+      ctx->ItemClick("**/retry_lamp_preview/###command");
+      IM_CHECK(stable());
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.SelectedLampBusy() && !runtime.LampQueryBusy(); }));
+      IM_CHECK(stable());
+      // Switching and single-click preview must retain both row origins too.
+      ctx->SetRef(kList);
+      ctx->ItemClick(RowRef(eighth ? "C0:3-5" : "C0:3-6").c_str());
+      IM_CHECK(!state.analysis.inspector_open && stable());
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(stable());
+      IM_CHECK(OnboardingHelp(ctx, ICON_FA_CIRCLE_INFO "##analysis_measure", "direct integration is bypassed"));
+    };
+  }
   {
     auto* test = IM_REGISTER_TEST(engine, "lamp_outline", "layers_hover_and_roi_remain_read_only");
     test->GuiFunc = DrawFixture;
@@ -3012,9 +3109,14 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(runtime.Snapshot().lamp && !runtime.Snapshot().lamp->lines.empty());
       IM_CHECK(runtime.Display().lamp_outline && !runtime.Display().eye_adjacent);
       IM_CHECK(Enabled(ctx, kInspect));
-      IM_CHECK(DrawnAscii(*ActiveWindow("##AnalyzePanorama")->DrawList).find("Idealomnidirectionalpointsource") !=
+      ctx->SetRef("//##AnalyzePanorama");
+      IM_CHECK(OnboardingHelp(ctx, ICON_FA_CIRCLE_INFO "##lamp_outline_model", "Ideal omnidirectional point source"));
+      IM_CHECK(RenderedText(ctx).find("Beam cone ignored (beam enabled)") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_outline_beam_help.png", true));
+      ctx->MouseMoveToPos(ImVec2(-100, -100));
+      ctx->Yield(2);
+      IM_CHECK(DrawnAscii(*ActiveWindow("##AnalyzePanorama")->DrawList).find("Idealomnidirectionalpointsource") ==
                std::string::npos);
-      IM_CHECK(DrawnAscii(*ActiveWindow("##AnalyzePanorama")->DrawList).find("Beamconeignored") != std::string::npos);
       ctx->ItemClick(kLayers);
       ctx->SetRef("//$FOCUSED");
       IM_CHECK(Enabled(ctx, "###lamp_outline") && Enabled(ctx, "###eye_adjacent"));
@@ -3313,7 +3415,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::WorkspaceInspector().Capabilities().has_distance_profile);
       state.analysis.inspector_open = false;
       ctx->Yield(2);
-      IM_CHECK(RenderedText(ctx).find("direct integration is bypassed") != std::string::npos);
+      IM_CHECK(OnboardingHelp(ctx, ICON_FA_CIRCLE_INFO "##analysis_measure", "direct integration is bypassed"));
       IM_CHECK(CaptureWorkspace(ctx, "lamp_whole_selected.png"));
       std::ofstream(GuiTestTempPath("lamp_whole.csv")) << list.Csv("interaction-evidence");
       const auto toggle_and_check = [&](const char* bit) {
