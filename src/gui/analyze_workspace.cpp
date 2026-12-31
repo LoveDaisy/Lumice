@@ -574,21 +574,33 @@ void DrawAnalysisList(GuiState& state) {
   auto& session = state.analysis;
   auto& list = session.list;
   list.RefreshEntries(g_server);
-  if (const auto captured = list.Payload(); captured && CaptureNeedsRefresh(state, *captured)) {
-    components::DrawWorkspaceWarning(
-        IsModified(state.sim_state) ?
-            "Scene or ROI changed. Click Run in the top bar first, then Run Analyze to refresh this captured table." :
-            "Scene or ROI changed. Run Analyze to refresh this captured table.");
-  }
   ImGui::TextUnformatted("AnalysisList");
-  if (state.analysis.capture && !LampAnalysis(state) && state.use_lamp) {
-    ImGui::TextWrapped("Captured source: Sun. The live source is Lamp; Run then Run Analyze to replace this table.");
-  }
-  if (LampAnalysis(state)) {
-    ImGui::TextWrapped("Lamp: independent CPU discovery, first scattering layer. Render picture retained.");
-    if (g_path_active) {
+  InfoIcon("analysis_measure", "%s\n%s",
+           "E % and Cum. % show energy shares and cumulative shares of the captured sky region. "
+           "+/- % is relative Monte Carlo counting uncertainty; (-x) is the bounded-record takeover fraction.",
+           LampAnalysis(state) ?
+               "Lamp: independent CPU discovery, first scattering layer. Render picture retained. "
+               "Coverage differs from Render: direct integration is bypassed. Zero hits do not prove zero light. "
+               "Discovery uses ordinary chain tracing; selected-path MC is a separate on-demand sample, "
+               "not a full Render decomposition (32 MiB capture / 16 MiB reduction). No Sun Inspector. "
+               "+/- is a counting heuristic, not a confidence interval for weighted, correlated root events. "
+               "P/B/D groups physical members; filters use label equivalence. "
+               "Only first-layer entries contribute; entries sharing a crystal are aggregated, not separated. "
+               "Discovery retains no distance/placement samples. Radius, beam, medium and spectrum are frozen at "
+               "submission. "
+               "Select for Lamp Outline; double-click a frozen single-crystal row for Distance Profile." :
+               "Click a raypath to preview on sky; double-click to open Path Inspector.");
+  // All asynchronous and selection-dependent prose lives below the table. Its fixed
+  // viewport keeps both row origins and the scrollable table extent stable.
+  const auto draw_status = [&] {
+    if (const auto captured = list.Payload(); captured && CaptureNeedsRefresh(state, *captured)) {
+      components::DrawWorkspaceWarning(
+          IsModified(state.sim_state) ?
+              "Scene or ROI changed. Click Run in the top bar first, then Run Analyze to refresh this captured table." :
+              "Scene or ROI changed. Run Analyze to refresh this captured table.");
+    }
+    if (LampAnalysis(state) && g_path_active) {
       ImGui::TextWrapped("%s", g_inspector.LampPreviewStatus().c_str());
-      ImGui::TextWrapped("Independent single-layer CPU sample; not a full Render decomposition.");
       const bool preview_busy =
           g_inspector.Display().lamp_preview && (g_inspector.SelectedLampBusy() || g_inspector.LampQueryBusy());
       if (preview_busy || g_inspector.Cancelled() || g_inspector.LampPreviewCancelled()) {
@@ -607,23 +619,22 @@ void DrawAnalysisList(GuiState& state) {
         }
       }
     }
-
-    ImGui::TextWrapped(
-        "Coverage differs from Render: direct integration is bypassed. Zero hits do not prove zero light.");
-    InfoIcon(
-        "lamp_discovery_coverage", "%s",
-        "Discovery uses ordinary chain tracing; selected-path MC is a separate on-demand sample. No Sun Inspector. "
-        "+/- is a counting heuristic, not a confidence interval for weighted, correlated root events. "
-        "P/B/D groups physical members; filters use label equivalence. "
-        "Only first-layer entries contribute; entries sharing a crystal are aggregated, not separated. "
-        "Discovery retains no distance/placement samples. Radius, beam, medium and spectrum are frozen at submission.");
-  }
-  InfoIcon("analysis_measure", "%s\n%s",
-           "E % and Cum. % show energy shares and cumulative shares of the captured sky region. "
-           "+/- % is relative Monte Carlo counting uncertainty; (-x) is the bounded-record takeover fraction.",
-           LampAnalysis(state) ?
-               "Select for Lamp Outline; double-click a frozen single-crystal row for Distance Profile." :
-               "Click a raypath to preview on sky; double-click to open Path Inspector.");
+    if (state.analysis.capture && !LampAnalysis(state) && state.use_lamp) {
+      ImGui::TextWrapped("Captured source: Sun. The live source is Lamp; Run then Run Analyze to replace this table.");
+    }
+    ImGui::TextWrapped("%s", list.RunStatusText());
+    if (!session.message.empty()) {
+      ImGui::TextWrapped("%s", session.message.c_str());
+    }
+    const auto payload = list.Payload();
+    if (payload && payload->entries_symmetry != list.Parameters().symmetry) {
+      ImGui::TextWrapped("Symmetry reread unavailable; the table and CSV retain the last successful reduction.");
+    }
+    if (LampAnalysis(state) && payload && payload->entries.empty() && payload->info.other_count == 0) {
+      ImGui::TextWrapped("No paths recorded in this region; this is not evidence of physically zero light.");
+    }
+    ImGui::TextWrapped("%s", session.summary.c_str());
+  };
   std::string reason;
   const bool inspectable =
       AnalysisCapabilities(state).HasInspectorPanes() && AnalysisInspectorInput(state, reason).has_value();
@@ -638,7 +649,8 @@ void DrawAnalysisList(GuiState& state) {
     { "clear", busy ? "Stop" : "Clear", nullptr, busy || list.Selection().has_value(), "No raypath selected." },
     { "exclude", "Exclude", nullptr, *exclude_reason == '\0', exclude_reason },
   };
-  actions[0].notice = "Open Path Inspector for curves, 3D crystal, and u-Sphere.";
+  actions[0].notice = LampAnalysis(state) ? "Open Path Inspector for Distance Profile and Text Information." :
+                                            "Open Path Inspector for curves, 3D crystal, and u-Sphere.";
   actions[1].notice = busy ? "Stop current path calculation." : "Clear selection and path overlays.";
   actions[2].notice = "Exclude this raypath from the scene filter.";
   actions[1].tone = busy ? components::CommandLayout::Tone::kStop : components::CommandLayout::Tone::kDefault;
@@ -691,26 +703,17 @@ void DrawAnalysisList(GuiState& state) {
                                                   ImGui::GetContentRegionAvail().x);
   // Symmetry edits above can replace the payload and its display order in this frame.
   const auto payload = list.Payload();
-  ImGui::TextWrapped("%s", list.RunStatusText());
   if (!payload) {
+    draw_status();
     if (list.RunStatus() == presenter::AnalysisRunStatus::kNotStarted) {
       ImGui::TextWrapped("No analysis yet. Choose a region and press Run Analyze.");
     }
-    if (!session.message.empty()) {
-      ImGui::TextWrapped("%s", session.message.c_str());
-    }
     return;
-  }
-  if (LampAnalysis(state) && payload->entries.empty() && payload->info.other_count == 0) {
-    ImGui::TextWrapped("No paths recorded in this region; this is not evidence of physically zero light.");
   }
   const bool captured_point = payload->info.roi_mode == LUMICE_RAYPATH_ROI_CONE;
   ImGui::Text("Captured: %s | %s", captured_point ? "Point" : "Whole sky",
               SymmetryBitsLabel(payload->entries_symmetry).c_str());
 
-  if (payload->entries_symmetry != list.Parameters().symmetry) {
-    ImGui::TextWrapped("Symmetry reread unavailable; the table and CSV retain the last successful reduction.");
-  }
   const std::string query = session.search.data();
   const bool filtering = !query.empty();
   const auto matches = [&](const LUMICE_RaypathHistogramEntry& entry) { return list.MatchesSearch(entry, query); };
@@ -737,13 +740,8 @@ void DrawAnalysisList(GuiState& state) {
     session.summary = AnalysisSelectionSummary(state);
     session.summary_key = summary_key;
   }
-  const float gap = ImGui::GetStyle().ItemSpacing.y;
-  const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x);
-  const float summary_h = ImGui::CalcTextSize(session.summary.c_str(), nullptr, false, width).y;
-  const float message_h =
-      session.message.empty() ? 0 : ImGui::CalcTextSize(session.message.c_str(), nullptr, false, width).y + gap;
-  const float footer = summary_h + message_h + gap * 2;
-  const float table_h = std::max(1.0f, ImGui::GetContentRegionAvail().y - footer);
+  const float status_h = (ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y) * 7;
+  const float table_h = std::max(1.0f, ImGui::GetContentRegionAvail().y - status_h - ImGui::GetStyle().ItemSpacing.y);
   const auto& display = list.Display();
   float error_width = ImGui::CalcTextSize("+/- %").x;
   for (size_t i = 0; i < payload->entries.size(); ++i) {
@@ -809,10 +807,10 @@ void DrawAnalysisList(GuiState& state) {
         }
       });
   session.scroll_to.reset();
-  ImGui::TextWrapped("%s", session.summary.c_str());
-  if (!session.message.empty()) {
-    ImGui::TextWrapped("%s", session.message.c_str());
+  if (ImGui::BeginChild("analysis_status", ImVec2(0, status_h))) {
+    draw_status();
   }
+  ImGui::EndChild();
 }
 
 void DrawRoi(const LUMICE_AnnotationView& view, const components::CanvasRect& rect, float sx, float sy) {

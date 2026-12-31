@@ -1,4 +1,5 @@
 #include "gui/components/picture_input.hpp"
+#include "gui/semantic_colors.hpp"
 #include "gui/views/inspector_drawing.hpp"
 #include "gui/viz_palette.hpp"
 #include "include/lumice_render.h"
@@ -10,6 +11,9 @@ struct SkyProjection {
   comp::CanvasRect rect;
   float sx, sy;
   ImVec2 operator()(const double* sky) const {
+    if (!std::isfinite(sky[0]) || !std::isfinite(sky[1]) || !std::isfinite(sky[2])) {
+      return { NAN, NAN };
+    }
     // Analytic sky positions cross into the renderer's propagation-direction contract.
     const float direction[]{ -static_cast<float>(sky[0]), -static_cast<float>(sky[1]), -static_cast<float>(sky[2]) };
     float x = 0, y = 0;
@@ -31,6 +35,26 @@ struct SkyProjection {
     const float middle = (rect.min.x + rect.max.x) / 2;
     return !dual || (a.x < middle) == (b.x < middle);
   }
+  bool Visible(ImVec2 a, ImVec2 b) const {
+    if (!Connected(a, b)) {
+      return false;
+    }
+    float lower = 0, upper = 1;
+    for (int axis = 0; axis < 2; ++axis) {
+      const float start = axis ? a.y : a.x, delta = axis ? b.y - a.y : b.x - a.x;
+      const float minimum = axis ? rect.min.y : rect.min.x, maximum = axis ? rect.max.y : rect.max.x;
+      if (delta == 0) {
+        if (start < minimum || start > maximum) {
+          return false;
+        }
+      } else {
+        const float first = (minimum - start) / delta, last = (maximum - start) / delta;
+        lower = std::max(lower, std::min(first, last));
+        upper = std::min(upper, std::max(first, last));
+      }
+    }
+    return lower <= upper;
+  }
 };
 
 struct LampStyle {
@@ -49,8 +73,9 @@ constexpr LampStyle kLampStyles[]{
 };
 
 // No hit identities: Lamp Outline can describe a distance without taking a sky pick.
-void DrawLampOutline(const InspectorFrame& frame, const SkyProjection& project, comp::PickRequest pick,
-                     comp::CanvasTooltip& hover) {
+std::array<bool, std::size(kLampStyles)> DrawLampOutline(const InspectorFrame& frame, const SkyProjection& project,
+                                                         comp::PickRequest pick, comp::CanvasTooltip& hover) {
+  std::array<bool, std::size(kLampStyles)> drawn{};
   auto* ink = ImGui::GetWindowDrawList();
   for (const auto& line : frame.data.lamp->lines) {
     const auto style = std::find_if(std::begin(kLampStyles), std::end(kLampStyles),
@@ -60,9 +85,10 @@ void DrawLampOutline(const InspectorFrame& frame, const SkyProjection& project, 
     }
     for (size_t i = 1; i < line.sky.size(); ++i) {
       const auto a = project(line.sky[i - 1].data()), b = project(line.sky[i].data());
-      if (!project.Connected(a, b)) {
+      if (!project.Visible(a, b)) {
         continue;
       }
+      drawn[style - std::begin(kLampStyles)] = true;
       if (std::hypot(a.x - b.x, a.y - b.y) < UiPx(.1f)) {
         ink->AddCircle(b, UiPx(3), style->ink, 0, UiPx(1.5));
       } else {
@@ -91,6 +117,7 @@ void DrawLampOutline(const InspectorFrame& frame, const SkyProjection& project, 
       }
     }
   }
+  return drawn;
 }
 
 struct GrazingStyle {
@@ -492,90 +519,9 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
     DrawGrazing(frame, project, pick, hover);
   }
   const bool lamp = frame.display.lamp_outline && (frame.data.lamp || capabilities.has_lamp_outline);
+  std::array<bool, std::size(kLampStyles)> lamp_drawn{};
   if (lamp && frame.data.lamp) {
-    DrawLampOutline(frame, project, pick, hover);
-  }
-  if (capabilities.has_lamp_outline || frame.data.lamp ||
-      (show_arc_curves && !frame.model.Curves().boundaries.empty()) || grazing) {
-    ImVec2 position(rect.min.x + UiPx(8), rect.min.y + UiPx(8));
-    const auto text_color = ImGui::GetColorU32(ImGuiCol_Text);
-    const auto legend = [&](const char* label, ImU32 color, int pattern) {
-      const float y = position.y + ImGui::GetTextLineHeight() / 2;
-      if (pattern == 3) {
-        ink->AddLine({ position.x, y }, { position.x + UiPx(18), y }, color, UiPx(1.6));
-      } else if (pattern == 4) {
-        ink->AddLine({ position.x, y }, { position.x + UiPx(8), y }, color, UiPx(1.6));
-        ink->AddLine({ position.x + UiPx(11), y }, { position.x + UiPx(13), y }, color, UiPx(1.6));
-      } else if (pattern == 2) {
-        ink->AddQuad({ position.x + UiPx(8), y - UiPx(3) }, { position.x + UiPx(11), y },
-                     { position.x + UiPx(8), y + UiPx(3) }, { position.x + UiPx(5), y }, color);
-      } else {
-        for (int i = 0; i < 3; ++i) {
-          const float x = position.x + UiPx(i * 6);
-          if (pattern == 1) {
-            ink->AddCircleFilled({ x, y }, UiPx(.8), color);
-          } else {
-            ink->AddLine({ x, y }, { x + UiPx(4), y }, color, UiPx(1.5));
-          }
-        }
-      }
-      ink->AddText({ position.x + UiPx(24), position.y }, text_color, label);
-      position.y += ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
-    };
-    if (capabilities.has_lamp_outline || frame.data.lamp) {
-      for (const auto& note : presenter::InspectorSkyNotices(frame.input)) {
-        legend(note.c_str(), viz::kLampFold, 3);
-      }
-      if (lamp) {
-        const auto reason = presenter::InspectorLampUnavailable(frame.input, frame.model);
-        if (reason) {
-          legend(reason, viz::kLampFold, 3);
-        } else if (!frame.data.lamp) {
-          legend(frame.busy ? "Lamp Outline (pending)" : "Lamp Outline (unsearched / stopped)", viz::kLampFold, 3);
-        } else {
-          legend(frame.data.lamp->incomplete    ? "Lamp Outline (incomplete / refused)" :
-                 frame.data.lamp->lines.empty() ? "Lamp Outline (none sampled in layer / range)" :
-                                                  "Lamp Outline (sampled; not a completeness proof)",
-                 viz::kLampFold, 3);
-          for (const auto& report : frame.data.lamp->reports) {
-            if (report.error != LUMICE_OK) {
-              const auto label =
-                  "Lamp member " + std::to_string(report.member + 1) + " / C API error " + std::to_string(report.error);
-              legend(label.c_str(), viz::kLampFold, 3);
-            } else if (report.info.collapsed) {
-              legend("Collapsed optics (no area)", viz::kLampFold, 3);
-            }
-          }
-          for (const auto& style : kLampStyles) {
-            if (std::any_of(frame.data.lamp->lines.begin(), frame.data.lamp->lines.end(),
-                            [&](const auto& line) { return line.kind == style.kind; })) {
-              legend(style.label, style.ink, 3);
-            }
-          }
-        }
-      }
-      if (show_arc_curves) {
-        legend("Eye-adjacent Arcs (b -> 0; read-only)", viz::kArc, 3);
-      }
-    }
-    if (show_arc_curves && capabilities.has_analytic_profile && frame.model.LayerVisible(presenter::CurveLayer::kTir)) {
-      legend("TIR Arcs", viz::kTirArc, 0);
-    }
-    if (show_arc_curves && frame.display.corridor_walls) {
-      legend("Corridor Walls (geometry)", viz::kCorridorWall, 1);
-    }
-    if (show_arc_curves && frame.display.tir_markers) {
-      legend("TIR Markers (onsets)", viz::kArc, 2);
-    }
-    if (grazing) {
-      for (const auto& style : kGrazingStyles) {
-        if (frame.display.*style.visible) {
-          const auto label = std::string(style.label) + " (" +
-                             presenter::InspectorGrazingStatus(frame.data.grazing.get(), style.kind, frame.busy) + ")";
-          legend(label.c_str(), style.ink, style.kind == LUMICE_ANALYZE_ENTRY_GRAZING ? 3 : 4);
-        }
-      }
-    }
+    lamp_drawn = DrawLampOutline(frame, project, pick, hover);
   }
   // Walls have no source hits, list entries, step/face labels or independent cursor.
   if (show_arc_curves && frame.display.corridor_walls) {
@@ -602,6 +548,7 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
       }
     }
   }
+  bool eye_adjacent_drawn = false;
   const auto& curves = frame.model.Curves().curves;
   for (int c = 0; c < static_cast<int>(curves.size()); ++c) {
     const auto& curve = curves[c];
@@ -630,6 +577,11 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
           point_images.push_back(point_image);
         }
         if (Finite(point)) {
+          if (capabilities.has_lamp_outline &&
+              ((point_image && Contains(rect, point)) ||
+               (!storage.back().empty() && project.Visible(storage.back().back().position, point)))) {
+            eye_adjacent_drawn = true;
+          }
           storage.back().push_back({ point, comp::NodeHit{ static_cast<uint64_t>(c), static_cast<size_t>(n) } });
         }
       }
@@ -706,6 +658,106 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
                    { point.x - r, point.y }, color, UiPx(1.5f));
       ink->AddLine({ point.x - r * 1.5f, point.y }, { point.x + r * 1.5f, point.y }, color);
       ink->AddLine({ point.x, point.y - r * 1.5f }, { point.x, point.y + r * 1.5f }, color);
+    }
+  }
+  if (capabilities.has_lamp_outline || frame.data.lamp ||
+      (show_arc_curves && !frame.model.Curves().boundaries.empty()) || grazing) {
+    ImVec2 position(rect.min.x + UiPx(8), rect.min.y + UiPx(8));
+    const auto text_color = ImGui::GetColorU32(ImGuiCol_Text);
+    const auto legend = [&](const char* label, ImU32 color, int pattern) {
+      const float y = position.y + ImGui::GetTextLineHeight() / 2;
+      if (pattern == 3) {
+        ink->AddLine({ position.x, y }, { position.x + UiPx(18), y }, color, UiPx(1.6));
+      } else if (pattern == 4) {
+        ink->AddLine({ position.x, y }, { position.x + UiPx(8), y }, color, UiPx(1.6));
+        ink->AddLine({ position.x + UiPx(11), y }, { position.x + UiPx(13), y }, color, UiPx(1.6));
+      } else if (pattern == 2) {
+        ink->AddQuad({ position.x + UiPx(8), y - UiPx(3) }, { position.x + UiPx(11), y },
+                     { position.x + UiPx(8), y + UiPx(3) }, { position.x + UiPx(5), y }, color);
+      } else {
+        for (int i = 0; i < 3; ++i) {
+          const float x = position.x + UiPx(i * 6);
+          if (pattern == 1) {
+            ink->AddCircleFilled({ x, y }, UiPx(.8), color);
+          } else {
+            ink->AddLine({ x, y }, { x + UiPx(4), y }, color, UiPx(1.5));
+          }
+        }
+      }
+      ink->AddText({ position.x + UiPx(24), position.y }, text_color, label);
+      position.y += ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
+    };
+    if (capabilities.has_lamp_outline || frame.data.lamp) {
+      const auto saved_cursor = ImGui::GetCursorScreenPos();
+      ImGui::SetCursorScreenPos(position);
+      ImGui::TextUnformatted(frame.display.lamp_outline ? "Lamp Outline" : "Lamp Outline (hidden)");
+      std::string explanation;
+      for (const auto& note : presenter::InspectorSkyNotices(frame.input)) {
+        explanation += note + "\n";
+      }
+      explanation +=
+          "Frozen source direction/distance; nominal crystal at n = 1.31. "
+          "Clipped to frozen layer and observer-centered range. "
+          "Sampled boundaries, not a completeness proof. Collapsed optics have no area. "
+          "Hover a boundary for sampled observer-distance endpoints. Read-only.";
+      InfoIcon("lamp_outline_model", "%s", explanation.c_str());
+      ImGui::SetCursorScreenPos(saved_cursor);
+      position.y += ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
+      const auto warning = [&](const std::string& label) {
+        const float width = std::max(1.0f, Width(rect) - UiPx(16));
+        const float height = ImGui::CalcTextSize(label.c_str(), nullptr, false, width).y;
+        ink->AddRectFilled(position, Plus(position, ImVec2(width, height)), ImGui::GetColorU32(ImGuiCol_WindowBg));
+        ink->AddText(nullptr, 0, position, ImGui::GetColorU32(WarningTextColor()), label.c_str(), nullptr, width);
+        position.y += height + ImGui::GetStyle().ItemSpacing.y;
+      };
+      if (lamp) {
+        const auto reason = presenter::InspectorLampUnavailable(frame.input, frame.model);
+        if (reason) {
+          warning(std::string("Lamp Outline unavailable: ") + reason);
+        } else if (!frame.data.lamp) {
+          warning(frame.busy ? "Lamp Outline pending" : "Lamp Outline unsearched / stopped");
+        } else {
+          if (frame.data.lamp->incomplete) {
+            warning("Lamp Outline incomplete / refused");
+          } else if (frame.data.lamp->lines.empty()) {
+            warning("Lamp Outline: none sampled in layer / range");
+          }
+          for (const auto& report : frame.data.lamp->reports) {
+            if (report.error != LUMICE_OK) {
+              warning("Lamp member " + std::to_string(report.member + 1) + " / C API error " +
+                      std::to_string(report.error));
+            } else if (report.info.collapsed) {
+              warning("Collapsed optics (no area)");
+            }
+          }
+          for (size_t i = 0; i < std::size(kLampStyles); ++i) {
+            if (lamp_drawn[i]) {
+              legend(kLampStyles[i].label, kLampStyles[i].ink, 3);
+            }
+          }
+        }
+      }
+      if (eye_adjacent_drawn) {
+        legend("Eye-adjacent Arcs (b -> 0; read-only)", viz::kArc, 3);
+      }
+    }
+    if (show_arc_curves && capabilities.has_analytic_profile && frame.model.LayerVisible(presenter::CurveLayer::kTir)) {
+      legend("TIR Arcs", viz::kTirArc, 0);
+    }
+    if (show_arc_curves && frame.display.corridor_walls) {
+      legend("Corridor Walls (geometry)", viz::kCorridorWall, 1);
+    }
+    if (show_arc_curves && frame.display.tir_markers) {
+      legend("TIR Markers (onsets)", viz::kArc, 2);
+    }
+    if (grazing) {
+      for (const auto& style : kGrazingStyles) {
+        if (frame.display.*style.visible) {
+          const auto label = std::string(style.label) + " (" +
+                             presenter::InspectorGrazingStatus(frame.data.grazing.get(), style.kind, frame.busy) + ")";
+          legend(label.c_str(), style.ink, style.kind == LUMICE_ANALYZE_ENTRY_GRAZING ? 3 : 4);
+        }
+      }
     }
   }
   ink->PopClipRect();

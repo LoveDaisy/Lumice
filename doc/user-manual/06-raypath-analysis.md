@@ -20,6 +20,13 @@ ordinary clicks do not select analytic nodes or query Fibers. Double-click or **
 opens the unified Inspector for a frozen single-crystal row. Analytic Profile, Fiber, Blur
 and u-Sphere remain Sun-only.
 
+You can double-click an unselected row directly in either Whole sky or Point. The
+first click previews it; selection, sampling, cancellation and row changes keep the
+list rows in place. The fixed status area below the table shows discovery and preview
+status, failures and **Cancel preview / Retry preview**. Scroll that area for longer
+selection details. The **(i)** beside **AnalysisList** explains CPU sampling provenance,
+coverage limits and energy/uncertainty columns.
+
 **MC Path Preview and Distance Profile:** opening an eligible frozen Lamp row's
 Inspector automatically samples the path on CPU (32 MiB capture / 16 MiB reduction)
 and enables its main-canvas preview. Sampling always covers **Whole Sky**, even for a
@@ -41,7 +48,11 @@ SE and replication counts describe finite CPU sampling, not convergence, a confi
 or a full Render decomposition. Tails have no assigned density width.
 
 **Lamp Outline approximation:** an ideal omnidirectional point source, ignoring finite
-lamp radius, orientation broadening and the beam cone (explicitly flagged when enabled).
+lamp radius, orientation broadening and the beam cone. Hover the **(i)** beside
+**Lamp Outline** on the sky for these assumptions, including an explicit beam-enabled
+notice and the sampled-search limitation. Colored line samples label only boundary
+types actually drawn in the current view. Pending, incomplete/refused, unavailable
+and error states remain separate visible warnings; they are never pink Fold legend entries.
 It uses the frozen source direction/distance and nominal crystal at n = 1.31. Fold,
 aperture, internal TIR, entry/exit grazing and corner curves are clipped to the frozen
 crystal layer `[z_min, z_max]` and observer-centered range. No extra curves are drawn

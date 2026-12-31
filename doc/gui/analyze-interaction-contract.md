@@ -55,7 +55,17 @@ range and inversion. Metric selection is display-only. Interior densities use ac
 widths. SE cues use independent replications and report missing precision honestly; they do
 not certify convergence or physical zero. Closing both sky and Inspector, or disabling the
 canvas preview with Inspector closed, releases the capture.
-The legend identifies approximation and search status. See
+An unselected valid row admits a stationary double-click in Whole sky and Point:
+first press selects/previews, second press opens that same path without re-aiming.
+Selection, path replacement and preview status changes must preserve table origin,
+row positions and scrollable extent. Async status, Cancel/Retry and selection details
+occupy a fixed-height scrolling area below the table. Discovery provenance and coverage
+qualifications live in the information tooltip beside AnalysisList.
+The Lamp Outline information marker owns point-source, radius, orientation and beam
+assumptions and sampled-search qualifications. A colored legend sample identifies only
+a boundary type with drawable geometry in the current projection. Pending, stopped,
+incomplete/refused, unavailable, collapsed and C API error messages are independent
+visible notices without boundary-colored swatches. See
 [Lamp discovery](../user-manual/06-raypath-analysis.md#lamp-discovery) for scientific
 coverage and [Lamp outline geometry](../raypath/lamp-outline.md) for the engine model.
 

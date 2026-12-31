@@ -16,6 +16,11 @@ Lamp 支持 **Run → Analyze → Run Analyze**、**Whole sky** 和 **Point** �
 普通点击不选择解析节点或查询 Fiber。冻结的单晶体行可双击或点击 **Inspect Path** 打开统一 Inspector；
 解析 Profile、Fiber、Blur 和 u-Sphere 仍仅适用于 Sun。
 
+Whole sky 和 Point 均可直接双击尚未选中的行：首击预览，第二击打开对应路径。
+选择、采样、取消及切换光路不会挪动列表行。表格下方固定高度的状态区显示发现与预览状态、
+失败和 **Cancel preview / Retry preview**；较长的选择详情可在该区滚动查看。
+**AnalysisList** 旁的 **(i)** 提供 CPU 采样来源、覆盖限制及能量/不确定度列的解释。
+
 **MC Path Preview 与 Distance Profile**：打开符合条件的冻结 Lamp 行的 Inspector 即自动启动
 单层 CPU 采样（32 MiB 捕获 / 16 MiB 归约）并显示主画布预览，无需在 Inspector 内另勾选开关。
 采样始终覆盖 **Whole Sky**，即使该路径来自 Point Cone 发现。**Layers → MC Path Preview** 只控制
@@ -30,8 +35,12 @@ Text Information。可选择 contribution/m、原始 Y/m、bin 比例或能量�
 **Text Information**；**(i)** 提示说明手势与 SE。SE 与独立重复采样计数描述有限 CPU 采样，
 不证明收敛，不是置信界，也不是完整 Render 分解；尾部不赋予虚构的密度宽度。
 
+天空中 **Lamp Outline** 旁的 **(i)** 集中解释模型假设、启用 beam 时忽略光束锥的提示及
+有限搜索限制。彩色线样只对应当前视图实际绘出的边界种类；等待、未完成/拒绝、不可用和错误
+作为独立可见警告保留，不使用粉色 Fold 线样。
+
 **Lamp Outline 近似**：理想全向点光源，忽略灯的有限半径、取向展宽和光束锥；启用 beam 时
-画布会明确提示未按光束裁切。使用冻结灯的方向/距离与标称晶体（n = 1.31），对 Fold、
+信息提示会明确说明未按光束裁切。使用冻结灯的方向/距离与标称晶体（n = 1.31），对 Fold、
 孔径、内部 TIR、入/出射掠射和 Corner 曲线按冻结晶层 `[z_min, z_max]` 和观察者中心射程裁剪。
 不会额外绘制晶层平面或射程球面的截边。有限采样不证明完备；超过灯距 1000 倍的距离和
 非孤立放置连续族会被省略。Random 3 自由度、单面路径及接近天顶/天底的灯不可用。

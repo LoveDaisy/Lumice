@@ -363,8 +363,10 @@ inline bool Resize(ImGuiTestContext* ctx, int width, int height) {
   return true;
 }
 
-inline bool CaptureWorkspace(ImGuiTestContext* ctx, const char* filename) {
-  ctx->MouseMoveToPos(ImVec2(-100, -100));
+inline bool CaptureWorkspace(ImGuiTestContext* ctx, const char* filename, bool keep_hover = false) {
+  if (!keep_hover) {
+    ctx->MouseMoveToPos(ImVec2(-100, -100));
+  }
   g_fullframe_capture.Reset();
   g_fullframe_capture.requested.store(true);
   if (!WaitFor(ctx, [] { return g_fullframe_capture.done.load(); }, 5)) {
@@ -463,8 +465,12 @@ inline bool StaleWarningVisible(ImGuiTestContext* ctx) {
   const auto warning = ImGui::ColorConvertFloat4ToU32(gui::WarningTextColor());
   return list && text.find("Scene or ROI changed") != std::string::npos &&
          text.find(ICON_FA_TRIANGLE_EXCLAMATION) != std::string::npos &&
-         std::any_of(list->DrawList->VtxBuffer.begin(), list->DrawList->VtxBuffer.end(),
-                     [&](const auto& vertex) { return vertex.col == warning; });
+         std::any_of(ImGui::GetCurrentContext()->Windows.begin(), ImGui::GetCurrentContext()->Windows.end(),
+                     [&](const auto* window) {
+                       return window->Active && window->RootWindow == list &&
+                              std::any_of(window->DrawList->VtxBuffer.begin(), window->DrawList->VtxBuffer.end(),
+                                          [&](const auto& vertex) { return vertex.col == warning; });
+                     });
 }
 
 inline bool NumericColumnsFit() {
@@ -702,7 +708,8 @@ struct InspectorProbe {
   bool synthetic_profile = false, synthetic_crystal = false, capture_text = false;
   bool deterministic_waits = false, waiting_for_worker = false;
   int status_mode = 0, profile_kind = 0, reach_status = -1, pole_mode = 0;
-  bool crossing_ink = false;
+  bool crossing_ink = false, lamp_sky = false;
+  std::shared_ptr<const pres::LampOverlay> lamp_override;
   views::InspectorEdits crossing_edits;
   bool clip_profile = false, other_member_fiber = true, radial_sky = false;
   ImRect footer;
@@ -724,7 +731,28 @@ inline void DrawInspectorProbe(ImGuiTestContext*) {
   ImGui::SetNextWindowSize(g_inspector.size, ImGuiCond_Always);
   ImGui::Begin("Inspector test", nullptr, ImGuiWindowFlags_NoSavedSettings);
   auto& runtime = *g_inspector.runtime;
-  if (g_inspector.synthetic_crystal) {
+  if (g_inspector.lamp_sky) {
+    auto data = runtime.Snapshot();
+    data.lamp = g_inspector.lamp_override;
+    auto input = runtime.Input();
+    if (g_inspector.status_mode == 2) {
+      input.faces.resize(1);
+    }
+    const views::InspectorFrame frame{
+      runtime.Model(), input, data, runtime.Display(), runtime.Status(), g_inspector.status_mode == 1
+    };
+    const auto rect = views::Canvas("Lamp sky");
+    views::CanvasBackground(rect);
+    LUMICE_AnnotationView view{};
+    view.width = static_cast<int>(views::Width(rect));
+    view.height = static_cast<int>(views::Height(rect));
+    view.lens_type = LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA;
+    view.lens_fov = 360;
+    view.visible = LUMICE_VISIBLE_FULL;
+    views::InspectorEdits edits;
+    views::DrawAnalyzeSky(frame, view, rect, 1, 1, {}, edits);
+    views::ReserveCanvas(rect);
+  } else if (g_inspector.synthetic_crystal) {
     auto data = runtime.Snapshot();
     if (data.selected.profile) {
       auto& p = *data.selected.profile;

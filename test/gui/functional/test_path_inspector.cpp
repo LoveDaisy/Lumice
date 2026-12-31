@@ -3,6 +3,68 @@
 namespace lumice::test::analyze {
 void RegisterInspectorTests(ImGuiTestEngine* engine) {
   {
+    auto* test = IM_REGISTER_TEST(engine, "lamp_outline", "legend_tracks_drawn_boundaries_and_separates_warnings");
+    test->GuiFunc = DrawInspectorProbe;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      g_inspector = {};
+      g_inspector.runtime = std::make_unique<gui::AnalyzeRuntime>();
+      struct Cleanup {
+        ~Cleanup() { g_inspector = {}; }
+      } cleanup;
+      auto input = fixture::InspectorPrism();
+      input.lamp.emplace();
+      input.lamp->distance = 20;
+      input.lamp->beam_enabled = true;
+      g_inspector.runtime->SetInspectorOpen(false);
+      g_inspector.runtime->Open(input);
+      ctx->Yield(2);
+      IM_CHECK(WaitInspector(ctx));
+      // Controlled producer states through the real canvas: one visible aperture,
+      // an invalid projected fold and a singleton fold with no drawable segment.
+      auto overlay = std::make_shared<pres::LampOverlay>();
+      overlay->lines.push_back(
+          { LUMICE_ANALYZE_LAMP_CORRIDOR_WALL, 0, -1, -1, { { 1, 0, 0 }, { .98, .2, 0 } }, { 10, 11 } });
+      overlay->lines.push_back({ LUMICE_ANALYZE_LAMP_FOLD, 0, -1, -1, { { NAN, 0, 0 }, { NAN, 0, 0 } }, { 10, 11 } });
+      overlay->lines.push_back({ LUMICE_ANALYZE_LAMP_FOLD, 0, -1, -1, { { 1, 0, 0 } }, { 10 } });
+      g_inspector.lamp_override = overlay;
+      g_inspector.lamp_sky = true;
+      ctx->Yield(3);
+      ctx->SetRef("//Inspector test");
+      const auto text = [] { return DrawnAscii(*ActiveWindow("Inspector test")->DrawList); };
+      const auto no_fold_ink = [] {
+        const auto* window = ActiveWindow("Inspector test");
+        return std::none_of(window->DrawList->VtxBuffer.begin(), window->DrawList->VtxBuffer.end(),
+                            [](const auto& v) { return v.col == gui::viz::kLampFold; });
+      };
+      ctx->LogInfo("Lamp legend text: %s; no Fold ink=%d", text().c_str(), no_fold_ink());
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_legend_aperture_only.png"));
+      IM_CHECK(text().find("LampAperture") != std::string::npos && no_fold_ink());
+      ctx->MouseMove(ICON_FA_CIRCLE_INFO "##lamp_outline_model");
+      ctx->Yield(3);
+      const auto* tooltip = ActiveWindow("##Tooltip_00");
+      IM_CHECK(tooltip && DrawnAscii(*tooltip->DrawList).find("Beamconeignored(beamenabled)") != std::string::npos);
+      ctx->MouseMoveToPos(ImVec2(-100, -100));
+      overlay->incomplete = true;
+      overlay->reports.push_back({ 0, LUMICE_ERR_INVALID_VALUE, {} });
+      ctx->Yield(3);
+      IM_CHECK(text().find("incomplete/refused") != std::string::npos);
+      IM_CHECK(text().find("CAPIerror") != std::string::npos && no_fold_ink());
+      IM_CHECK(text().find("LampAperture") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_legend_incomplete_error.png"));
+      g_inspector.lamp_override.reset();
+      g_inspector.status_mode = 1;
+      ctx->Yield(3);
+      IM_CHECK(text().find("LampOutlinepending") != std::string::npos && no_fold_ink());
+      IM_CHECK(text().find("LampAperture") == std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_legend_pending.png"));
+      g_inspector.status_mode = 2;
+      ctx->Yield(3);
+      IM_CHECK(text().find("LampOutlineunavailable") != std::string::npos && no_fold_ink());
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_legend_unavailable.png"));
+    };
+  }
+  {
     auto* test = IM_REGISTER_TEST(engine, "lamp_distance", "unified_inspector_mouse_brush_complement_and_reset");
     test->GuiFunc = DrawInspectorProbe;
     test->TestFunc = [](ImGuiTestContext* ctx) {
