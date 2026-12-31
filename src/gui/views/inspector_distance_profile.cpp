@@ -29,17 +29,15 @@ void DestroyInspectorPlotContext() {
 void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::PressCapture& press,
                                   InspectorEdits& edits) {
   using Kind = InspectorEdit::Kind;
-  ImGui::TextUnformatted("Distance Profile / observer distance b (m)");
-  bool preview = runtime.Display().lamp_preview;
-  if (Checkbox("MC Path Preview", &preview)) {
-    edits.push_back(Edit(Kind::kLampPreview, preview));
-  }
-  ImGui::TextWrapped("%s", runtime.LampPreviewStatus().c_str());
   const auto* profile = runtime.DistanceProfile();
   if (!profile) {
+    ImGui::TextWrapped("%s", runtime.LampPreviewStatus().c_str());
     press = {};
     return;
   }
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("Distance Profile");
+  ImGui::SameLine();
   std::array<components::Command, 4> metrics{};
   const char* keys[]{ "contribution", "y_per_m", "fraction", "energy" };
   for (int metric = 0; metric < static_cast<int>(metrics.size()); ++metric) {
@@ -59,41 +57,47 @@ void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::Pre
     edit.index = *metric;
     edits.push_back(edit);
   }
-  ImGui::SameLine();
-  ImGui::TextUnformatted("Metric");
   bool log_x = runtime.Display().distance_scale == presenter::LampDistanceScale::kLog;
   ImGui::SameLine();
   if (Checkbox("Log distance", &log_x)) {
     edits.push_back(Edit(Kind::kDistanceScale, log_x));
   }
-  if (components::DrawAction("Reset Brush")) {
-    edits.push_back(Edit(Kind::kDistanceReset));
-  }
   ImGui::SameLine();
-  bool complement = runtime.LampSlice().complement;
-  if (Checkbox("Complement", &complement)) {
-    edits.push_back(Edit(Kind::kDistanceComplement, complement));
-  }
-  if (const auto lower_m = components::DrawDomainDouble("distance_lower", "Lower (m)", runtime.LampSlice().lower_m)) {
+  ImGui::TextDisabled("(i)");
+  components::ItemTooltip(
+      "Whole Sky, independent of discovery region. Right-drag to select a distance range; "
+      "left-drag its edges. Invert selects distances outside the range. Reset restores all distances. "
+      "Linear/log changes re-bin the retained sample, preserving the filter. "
+      "SE bars are estimates, not confidence bounds; missing SE is unavailable. "
+      "Details and sampling status are in Text Information.");
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("Distance Range");
+  ImGui::SameLine();
+  if (const auto lower_m =
+          components::DrawDomainDouble("distance_lower", "Lower (m)", runtime.LampSlice().lower_m, 75)) {
     Brush(edits, *lower_m, runtime.LampSlice().upper_m);
   }
   ImGui::SameLine();
-  if (const auto upper_m = components::DrawDomainDouble("distance_upper", "Upper (m)", runtime.LampSlice().upper_m)) {
+  if (const auto upper_m =
+          components::DrawDomainDouble("distance_upper", "Upper (m)", runtime.LampSlice().upper_m, 75)) {
     Brush(edits, runtime.LampSlice().lower_m, *upper_m);
   }
-  ImGui::Text("Brush: %s[%.5g, %.5g) m", complement ? "outside " : "", runtime.LampSlice().lower_m,
-              runtime.LampSlice().upper_m);
-  ImGui::Text("Reference: %s[%.5g, %.5g) m in captured ROI", profile->reference_slice.complement ? "outside " : "",
-              profile->reference_slice.lower_m, profile->reference_slice.upper_m);
-  ImGui::TextWrapped("Right-drag to brush; left-drag interval edges. SE bars are not confidence bounds.");
-  ImGui::TextWrapped("Lower tail [0, %.5g) m: %s", profile->lower_tail.upper_m,
-                     presenter::LampDistanceMassText(profile->lower_tail.mass).c_str());
-  ImGui::TextWrapped("Upper tail [%.5g, infinity) m: %s", profile->upper_tail.lower_m,
-                     presenter::LampDistanceMassText(profile->upper_tail.mass).c_str());
-  ImGui::TextDisabled("Tails retain mass only; no per-meter width is assigned.");
-  ImGui::TextWrapped(
-      "SE bars show available estimates only; missing SE is unavailable, never zero. Raw Y metrics have no SE "
-      "supplied.");
+  ImGui::SameLine();
+  bool complement = runtime.LampSlice().complement;
+  if (Checkbox("Invert", &complement)) {
+    edits.push_back(Edit(Kind::kDistanceComplement, complement));
+  }
+  ImGui::SameLine();
+  if (components::DrawAction("Reset")) {
+    edits.push_back(Edit(Kind::kDistanceReset));
+  }
+  const auto tails = "Outside plot: lower Y " + std::to_string(profile->lower_tail.mass.y) + "; upper Y " +
+                     std::to_string(profile->upper_tail.mass.y);
+  if (profile->lower_tail.mass.y > 0 || profile->upper_tail.mass.y > 0) {
+    ImGui::TextUnformatted(tails.c_str());
+  } else {
+    ImGui::TextDisabled("Outside plot: no sampled energy");
+  }
   if (profile->interior.empty()) {
     ImGui::TextUnformatted("No finite interior bins.");
     return;
@@ -180,13 +184,27 @@ void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::Pre
 }
 void DrawInspectorDistanceReadouts(const AnalyzeRuntime& runtime) {
   ImGui::TextWrapped("%s", runtime.LampPreviewStatus().c_str());
+  ImGui::TextWrapped("Distance Range: %s[%.5g, %.5g) m (Whole Sky)", runtime.LampSlice().complement ? "outside " : "",
+                     runtime.LampSlice().lower_m, runtime.LampSlice().upper_m);
+  ImGui::TextWrapped(
+      "Right-drag to select; left-drag interval edges. Tails retain mass without a per-meter width. "
+      "Raw Y metrics have no supplied SE; missing SE is unavailable, never zero.");
+  if (const auto* profile = runtime.DistanceProfile()) {
+    ImGui::TextWrapped("Reference profile: %s[%.5g, %.5g) m", profile->reference_slice.complement ? "outside " : "",
+                       profile->reference_slice.lower_m, profile->reference_slice.upper_m);
+    ImGui::TextWrapped("Lower tail [0, %.5g) m: %s", profile->lower_tail.upper_m,
+                       presenter::LampDistanceMassText(profile->lower_tail.mass).c_str());
+    ImGui::TextWrapped("Upper tail [%.5g, infinity) m: %s", profile->upper_tail.lower_m,
+                       presenter::LampDistanceMassText(profile->upper_tail.mass).c_str());
+  }
   if (const auto result = runtime.LampQueryResult()) {
     for (const auto& line : presenter::LampDistanceReadouts(result->summary)) {
       ImGui::TextWrapped("%s", line.c_str());
     }
   } else {
     ImGui::TextWrapped(
-        "Current brush readouts pending. The reference profile is retained while reducing the pinned capture.");
+        "Current distance range readouts pending. The reference profile is retained while reducing the pinned "
+        "capture.");
   }
 }
 }  // namespace lumice::gui::views

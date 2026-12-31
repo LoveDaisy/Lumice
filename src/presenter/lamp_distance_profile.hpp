@@ -10,7 +10,6 @@
 namespace lumice::presenter {
 
 enum class LampDistanceMetric { kContributionPerMeter, kYPerMeter, kFraction, kEnergy };
-enum class LampDistanceScale { kLinear, kLog };
 struct LampDistancePoint {
   double lower_m, upper_m, y_per_m, contribution_per_m, standard_error_per_m;
   LUMICE_LampMass mass;

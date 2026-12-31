@@ -830,6 +830,7 @@ void AnalyzeRuntime::Reset() {
   input_ = {};
   frozen_lamp_ = {};
   lamp_slice_ = {};
+  lamp_slice_.distance_scale = display_.distance_scale;
   lamp_distance_profile_ = {};
   display_.lamp_preview = lamp_cancelled_ = false;
   display_.eye_adjacent = false;
@@ -913,7 +914,7 @@ void AnalyzeRuntime::SetInspectorOpen(bool open) {
     display_.preview_step = -1;
   }
   WithdrawGrazing();
-  if (!open && !main_sky_open_) {
+  if (!open && (!main_sky_open_ || !display_.lamp_preview)) {
     selected_lamp_.Invalidate();
   }
   StartLampPreview();
@@ -946,13 +947,13 @@ bool AnalyzeRuntime::MainViewBusy() const {
                          (WorkerBusy() && active_->node.WorkerCurrent() && active_->main_view));
 }
 bool AnalyzeRuntime::LampPreviewWanted() const {
-  return opened_ && !cancelled_ && !lamp_cancelled_ && (main_sky_open_ || inspector_open_) && display_.lamp_preview &&
+  return opened_ && !cancelled_ && !lamp_cancelled_ && (inspector_open_ || (main_sky_open_ && display_.lamp_preview)) &&
          LampPreviewEligible();
 }
 void AnalyzeRuntime::SetLampPreviewEnabled(bool enabled) {
   display_.lamp_preview = enabled;
   lamp_cancelled_ = false;
-  if (!enabled) {
+  if (!enabled && !inspector_open_) {
     selected_lamp_.Invalidate();
   }
   StartLampPreview();
@@ -981,8 +982,8 @@ void AnalyzeRuntime::StartLampPreview() {
   const auto source = selected_lamp_.Value();
   if (source && source->error == LUMICE_OK && source->owner) {
     // An incomplete capture still gets an honest source-incomplete reduction status.
-    lamp_query_.Start({ source, lamp_slice_ }, [roi = frozen_lamp_.roi](const auto& key, const auto& ticket) {
-      return presenter::ReduceSelectedLamp(*key.source, roi, key.slice, ticket->SpatialControl());
+    lamp_query_.Start({ source, lamp_slice_ }, [](const auto& key, const auto& ticket) {
+      return presenter::ReduceSelectedLamp(*key.source, key.slice, ticket->SpatialControl());
     });
   }
 }
@@ -996,7 +997,8 @@ void AnalyzeRuntime::PollLampPreview() {
   if (const auto reduction = lamp_query_.Poll(); reduction && reduction->key_current && !reduction->stopped) {
     if (const auto query = lamp_query_.Value();
         query && query->error == LUMICE_OK &&
-        (!lamp_distance_profile_.available || lamp_distance_profile_.summary.run != query->summary.run)) {
+        (!lamp_distance_profile_.available || lamp_distance_profile_.summary.run != query->summary.run ||
+         lamp_distance_profile_.reference_slice.distance_scale != lamp_slice_.distance_scale)) {
       lamp_distance_profile_ = presenter::MakeLampDistanceProfile(query->bins, query->bin_count, query->summary);
       lamp_distance_profile_.reference_slice = lamp_slice_;
     }
@@ -1012,8 +1014,8 @@ void AnalyzeRuntime::PollLampPreview() {
 }
 presenter::SkyRasterLayer AnalyzeRuntime::PathRaster() const {
   if (input_.lamp) {
-    auto layer =
-        LampPreviewWanted() && lamp_query_.Value() ? lamp_query_.Value()->Layer() : presenter::SkyRasterLayer{};
+    auto layer = display_.lamp_preview && LampPreviewWanted() && lamp_query_.Value() ? lamp_query_.Value()->Layer() :
+                                                                                       presenter::SkyRasterLayer{};
     layer.revision = lamp_raster_revision_;
     return layer;
   }
@@ -1026,7 +1028,7 @@ std::string AnalyzeRuntime::LampPreviewStatus() const {
   if (cancelled_ || lamp_cancelled_) {
     return "MC Path Preview cancelled; retry explicitly.";
   }
-  if (!display_.lamp_preview) {
+  if (!display_.lamp_preview && !inspector_open_) {
     return "MC Path Preview off (on demand; 32 MiB capture / 16 MiB reduction).";
   }
   if (!main_sky_open_ && !inspector_open_) {
@@ -1396,6 +1398,11 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
     case Kind::kDistanceScale:
       display_.distance_scale =
           edit.enabled ? presenter::LampDistanceScale::kLog : presenter::LampDistanceScale::kLinear;
+      {
+        auto slice = lamp_slice_;
+        slice.distance_scale = display_.distance_scale;
+        SetLampQuerySlice(std::move(slice));
+      }
       break;
     case Kind::kLampPreview:
       SetLampPreviewEnabled(edit.enabled);

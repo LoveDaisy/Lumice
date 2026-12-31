@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <string>
 #include <thread>
 
 #include "gui/analyze_runtime.hpp"
@@ -31,8 +32,8 @@ inline presenter::InspectorInput InspectorPrism(bool random = false) {
   return input;
 }
 
-inline presenter::FrozenLampScene InspectorLampScene() {
-  const char* json = R"({"crystal":[{"id":7,"type":"prism","shape":{"height":1},
+inline presenter::FrozenLampScene InspectorLampScene(double distance = 20) {
+  std::string json = R"({"crystal":[{"id":7,"type":"prism","shape":{"height":1},
     "axis":{"zenith":90,"roll":0,"azimuth":{"type":"uniform","mean":0,"std":360}}}],
     "filter":[],"render":[],"scene":{"ray_num":2048,"max_hits":8,
     "light_source":{"type":"lamp","altitude":20,"azimuth":0,"distance":20,"radius":0.15,"range":0,"extinction":0,
@@ -40,7 +41,9 @@ inline presenter::FrozenLampScene InspectorLampScene() {
     "scattering":[{"prob":0,"entries":[{"crystal":7,"proportion":1}]}]}})";
   LUMICE_Scene* raw = nullptr;
   presenter::FrozenLampScene frozen;
-  if (LUMICE_SceneFromJson(json, &raw) == LUMICE_OK) {
+  const std::string distance_field = "\"distance\":20";
+  json.replace(json.find(distance_field), distance_field.size(), "\"distance\":" + std::to_string(distance));
+  if (LUMICE_SceneFromJson(json.c_str(), &raw) == LUMICE_OK) {
     frozen.scene = { raw, [](const LUMICE_Scene* p) { LUMICE_SceneDestroy(const_cast<LUMICE_Scene*>(p)); } };
   }
   frozen.capture_id = 71;

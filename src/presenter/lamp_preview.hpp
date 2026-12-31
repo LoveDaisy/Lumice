@@ -19,11 +19,15 @@ struct FrozenLampScene {
   bool operator==(const FrozenLampScene& other) const;
 };
 
+enum class LampDistanceScale { kLinear, kLog };
+
 // Owning values: workers never borrow controls from a live distance-profile widget.
 struct LampQuerySlice {
   double lower_m = 0, upper_m = std::numeric_limits<double>::infinity();
   bool complement = false;
-  std::vector<double> distance_edges_m{ 1, 4, 10, 15, 18 };
+  // Empty edges select adaptive bins from the captured distance extent.
+  std::vector<double> distance_edges_m;
+  LampDistanceScale distance_scale = LampDistanceScale::kLinear;
   bool operator==(const LampQuerySlice& other) const;
 };
 
@@ -43,9 +47,10 @@ struct LampPreview {
   LUMICE_ErrorCode error = LUMICE_OK;
   SkyRasterLayer Layer() const;
 };
+std::vector<double> AdaptiveLampDistanceEdges(const LUMICE_SelectedLampSummary& summary, LampDistanceScale scale);
 SelectedLampCapture CaptureSelectedLamp(const FrozenLampScene& frozen, const std::vector<int>& faces,
                                         const LUMICE_QueryControl* control);
-LampPreview ReduceSelectedLamp(const SelectedLampCapture& capture, const LUMICE_LampRoi& roi,
-                               const LampQuerySlice& slice, const LUMICE_QueryControl* control);
+LampPreview ReduceSelectedLamp(const SelectedLampCapture& capture, const LampQuerySlice& slice,
+                               const LUMICE_QueryControl* control);
 
 }  // namespace lumice::presenter

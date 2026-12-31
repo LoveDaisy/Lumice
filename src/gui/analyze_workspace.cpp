@@ -108,10 +108,6 @@ void CloseInvalidInspector(GuiState& state) {
 }
 
 void SyncPathPreview(GuiState& state) {
-  // Frozen Lamp selection expires with its scene, independently of available panes.
-  if (LampAnalysis(state) && !SceneMatches(state)) {
-    state.analysis.list.Select(std::nullopt);
-  }
   const auto discovery_generation = LampAnalysis(state) && state.analysis.list.Payload() ?
                                         state.analysis.list.Payload()->info.snapshot_generation :
                                         0;
@@ -121,10 +117,10 @@ void SyncPathPreview(GuiState& state) {
     if (!SceneMatches(state)) {
       state.analysis.list.Select(std::nullopt);
     }
-  } else if (state.use_lamp && !LampAnalysis(state)) {
-    // A frozen Sun result must never become a Lamp query after a live source switch.
+  } else if (state.analysis.capture && state.use_lamp != LampAnalysis(state)) {
+    // A frozen result must never cross a live source switch.
     state.analysis.inspector_open = false;
-    if (g_path_active || g_inspector.Busy()) {
+    if (g_path_active || g_inspector.Busy() || !g_inspector.Input().faces.empty()) {
       g_inspector.Reset();
     }
     if (!SceneMatches(state)) {
@@ -149,7 +145,10 @@ void SyncPathPreview(GuiState& state) {
       g_preview.ClearPathRaster();
       g_uploaded_raster = {};
       g_raster_dirty = true;
-      g_inspector.Cancel();
+      // An open Lamp Inspector owns its frozen capture independently of canvas validity.
+      if (!state.analysis.inspector_open || !g_inspector.Input().lamp) {
+        g_inspector.Cancel();
+      }
       g_picture_press.suppressed |= !g_picture_press.action.empty();
       g_picture_press.action.clear();
     }
@@ -877,7 +876,7 @@ void DrawRoi(const LUMICE_AnnotationView& view, const components::CanvasRect& re
 }
 
 void UploadPathRaster() {
-  const auto layer = g_inspector.PathRaster();
+  const auto layer = g_path_scene_invalidated ? presenter::SkyRasterLayer{} : g_inspector.PathRaster();
   if (g_raster_dirty || layer != g_uploaded_raster) {
     g_preview.ClearPathRaster();
     if (layer.Valid()) {
@@ -1241,8 +1240,8 @@ static std::optional<presenter::InspectorInput> AnalysisPathInput(const GuiState
 }
 
 std::optional<presenter::InspectorInput> AnalysisInspectorInput(const GuiState& state, std::string& reason) {
-  if (state.use_lamp && !LampAnalysis(state)) {
-    reason = "The captured Sun result has no Lamp Outline. Run Analyze again.";
+  if (state.use_lamp != LampAnalysis(state)) {
+    reason = "The captured source differs from the live source. Run Analyze again.";
     return std::nullopt;
   }
   return AnalysisPathInput(state, reason);
@@ -1309,6 +1308,10 @@ bool OpenAnalysisInspector(GuiState& state) {
     g_inspector.SetBandSumEnabled(false);
   }
   state.analysis.inspector_open = true;
+  g_inspector.SetInspectorOpen(true);
+  if (input->lamp && !g_path_scene_invalidated) {
+    SetDensityVisible(true);
+  }
   g_inspector_focus = true;
   return true;
 }
@@ -1398,10 +1401,10 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
   }
   components::SetNextOwnedToolViewport();
   if (ImGui::Begin("Path Inspector", &state.analysis.inspector_open, ImGuiWindowFlags_NoCollapse)) {
-    views::DrawPathInspector(g_inspector, DrawInspectorSky);
-    if (g_inspector.Input().lamp) {
-      g_canvas_layers.show_path_density = g_inspector.Display().lamp_preview;
+    if (g_path_scene_invalidated) {
+      ImGui::TextWrapped("Scene changed. Inspecting the captured scene. Run Analyze to refresh.");
     }
+    views::DrawPathInspector(g_inspector, DrawInspectorSky);
   }
   ImGui::End();
 }

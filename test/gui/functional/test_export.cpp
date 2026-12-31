@@ -584,22 +584,29 @@ void RunPathRasterProbe() {
   layer.valid = true;
   probe.native_dual_ok &= renderer.SetPathRaster(layer) && render({ false, true }) && pixels == legacy_pixels;
 
-  // Native atlas cells are constant across each half-open bin, including immediately
-  // on either side of a boundary. A bilinear/resampled atlas fails these probes.
+  // Equal-solid-angle taps interpolate in longitude and z, including across the seam.
   std::vector<double> atlas(8 * 4, 0);
   layer.layout = lumice::presenter::SkyRasterLayout::kEqualSolidAngleAtlas;
   layer.pixels = atlas.data();
   layer.pixel_count = atlas.size();
   layer.width = 8;
   layer.height = 4;
-  const auto at = [&](double longitude, double z, bool bright) {
+  const auto at = [&](double longitude, double z, double value) {
     params.view_proj.azimuth = static_cast<float>(longitude);
     params.view_proj.elevation = static_cast<float>(std::asin(z) * 180 / 3.14159265358979323846);
-    const bool ok = render({ false, true }) && (bright ? rgb(32, 255, 232, 140) : rgb(32, 23, 6, 31));
+    const double level = std::log1p(100 * value) / std::log(101.0);
+    const double ramp[][3]{ { .09, .025, .12 }, { .55, .08, .22 }, { .95, .40, .08 }, { 1, .91, .55 } };
+    const int segment = std::min(2, static_cast<int>(level * 3));
+    const double t = level * 3 - segment;
+    int expected[3];
+    for (int i = 0; i < 3; ++i) {
+      expected[i] = static_cast<int>(std::lround(255 * (ramp[segment][i] * (1 - t) + ramp[segment + 1][i] * t)));
+    }
+    const bool ok = render({ false, true }) && rgb(32, expected[0], expected[1], expected[2]);
     if (!ok && pixels.size() == 65 * 65 * 4) {
       const size_t p = (32 * 65 + 32) * 4;
-      std::fprintf(stderr, "[path-atlas] longitude=%.8g z=%.8g bright=%d RGB=(%d,%d,%d)\n", longitude, z, bright,
-                   pixels[p], pixels[p + 1], pixels[p + 2]);
+      std::fprintf(stderr, "[path-atlas] longitude=%.8g z=%.8g value=%g RGB=(%d,%d,%d) expected=(%d,%d,%d)\n",
+                   longitude, z, value, pixels[p], pixels[p + 1], pixels[p + 2], expected[0], expected[1], expected[2]);
     }
     return ok;
   };
@@ -609,18 +616,18 @@ void RunPathRasterProbe() {
       atlas[row * 8 + col] = 4;
       probe.atlas_ok &= renderer.SetPathRaster(layer);
       const double longitude = -180 + (col + .5) * 45, z = -1 + (row + .5) * .5;
-      probe.atlas_ok &= at(longitude, z, true);
-      probe.atlas_ok &= at(-180 + col * 45 + .01, z, true);
-      probe.atlas_ok &= at(-180 + col * 45 - .01, z, false);
+      probe.atlas_ok &= at(longitude, z, 1);
+      probe.atlas_ok &= at(longitude - 11.25, z, .75);
+      probe.atlas_ok &= at(longitude - 22.5, z, .5);
       if (row > 0) {
-        probe.atlas_ok &= at(longitude, -1 + row * .5 + .0001, true);
-        probe.atlas_ok &= at(longitude, -1 + row * .5 - .0001, false);
+        probe.atlas_ok &= at(longitude, z - .25, .5);
+        probe.atlas_ok &= at(longitude - 22.5, z - .25, .25);
       }
     }
   }
   std::fill(atlas.begin(), atlas.end(), 0);
   atlas[2 * 8 + 4] = 4;
-  probe.atlas_ok &= renderer.SetPathRaster(layer) && at(0, 0, true) && at(-.01, 0, false) && at(0, -.0001, false);
+  probe.atlas_ok &= renderer.SetPathRaster(layer) && at(0, 0, .25);
   // A nonsymmetric rotation detects row/column transposition during uniform upload.
   std::fill(atlas.begin(), atlas.end(), 0);
   atlas[2 * 8 + 6] = 4;  // Display longitude +112.5, z=+.25.
@@ -629,12 +636,17 @@ void RunPathRasterProbe() {
   std::fill(atlas.begin(), atlas.end(), 0);
   atlas[2 * 8 + 5] = 4;
   layer.rotation = { 0, 0, 1, 1, 0, 0, 0, 1, 0 };
-  probe.atlas_ok &= renderer.SetPathRaster(layer) && at(30, .5, true) && at(-30, .5, false);
-  // Rotate an exact +X sky ray onto -X: the seam belongs to column zero.
+  // Invert the cyclic rotation at the bright cell center (longitude 67.5, z=.25).
+  const double display_x = std::sqrt(1 - .25 * .25) * std::cos(67.5 * 3.14159265358979323846 / 180);
+  const double display_y = std::sqrt(1 - .25 * .25) * std::sin(67.5 * 3.14159265358979323846 / 180);
+  const double world_longitude = std::atan2(.25, display_y) * 180 / 3.14159265358979323846;
+  probe.atlas_ok &=
+      renderer.SetPathRaster(layer) && at(world_longitude, display_x, 1) && at(-world_longitude, display_x, 0);
+  // Rotate an exact +X sky ray onto -X: the seam blends the last and first columns.
   std::fill(atlas.begin(), atlas.end(), 0);
   atlas[2 * 8] = 4;
   layer.rotation = { -1, 0, 0, 0, -1, 0, 0, 0, 1 };
-  probe.atlas_ok &= renderer.SetPathRaster(layer) && at(0, .25, true) && at(.01, .25, true) && at(-.01, .25, false);
+  probe.atlas_ok &= renderer.SetPathRaster(layer) && at(0, .25, .5) && at(.01, .25, .5) && at(-.01, .25, .5);
   layer.rotation = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
   std::fill(atlas.begin(), atlas.end(), 0);
   std::fill(atlas.begin() + 3 * 8, atlas.end(), 4);

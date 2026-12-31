@@ -91,6 +91,50 @@ TEST(LampDistanceProfile, LinearAndLogAxesUseOnlyFiniteInteriorEdges) {
   EXPECT_EQ(*vm::LampDistanceAxisRange(profile, vm::LampDistanceScale::kLog), (std::array<double, 2>{ 0.001, 5 }));
 }
 
+TEST(LampDistanceProfile, AdaptiveEdgesFrameMetersAndKilometersInBothScales) {
+  for (const auto extent : { std::array<double, 2>{ 2, 8 }, { 150, 250 }, { 1000, 5000 }, { 200, 200 } }) {
+    LUMICE_SelectedLampSummary summary{};
+    summary.min_b_m = extent[0];
+    summary.max_b_m = extent[1];
+    for (const auto scale : { vm::LampDistanceScale::kLinear, vm::LampDistanceScale::kLog }) {
+      const auto edges = vm::AdaptiveLampDistanceEdges(summary, scale);
+      if (edges.size() != 65u) {
+        ADD_FAILURE() << "Expected 64 interior bins, got " << edges.size() << " edges";
+        continue;
+      }
+      EXPECT_LT(edges.front(), extent[0]);
+      EXPECT_GT(edges.back(), extent[1]);
+      const auto coordinate = [&](double x) { return scale == vm::LampDistanceScale::kLog ? std::log(x) : x; };
+      const double step = coordinate(edges[1]) - coordinate(edges[0]);
+      for (std::size_t i = 1; i < edges.size(); ++i) {
+        EXPECT_TRUE(std::isfinite(edges[i]));
+        EXPECT_GT(edges[i], edges[i - 1]);
+        EXPECT_NEAR(coordinate(edges[i]) - coordinate(edges[i - 1]), step, step * 1e-10);
+      }
+    }
+  }
+  for (const auto extent : { std::array<double, 2>{ kNaN, kNaN }, { 0, 0 }, { 0, 200 } }) {
+    LUMICE_SelectedLampSummary summary{};
+    summary.min_b_m = extent[0];
+    summary.max_b_m = extent[1];
+    for (const auto scale : { vm::LampDistanceScale::kLinear, vm::LampDistanceScale::kLog }) {
+      const auto edges = vm::AdaptiveLampDistanceEdges(summary, scale);
+      if (edges.size() != 65u) {
+        ADD_FAILURE() << "Expected 64 interior bins, got " << edges.size() << " edges";
+        continue;
+      }
+      EXPECT_GE(edges.front(), 0);
+      if (scale == vm::LampDistanceScale::kLog) {
+        EXPECT_GT(edges.front(), 0);
+      }
+      for (std::size_t i = 1; i < edges.size(); ++i) {
+        EXPECT_TRUE(std::isfinite(edges[i]));
+        EXPECT_GT(edges[i], edges[i - 1]);
+      }
+    }
+  }
+}
+
 TEST(LampDistanceProfile, HalfOpenBrushNormalizesPhysicalBoundsAndPreservesEdges) {
   vm::LampQuerySlice slice;
   const auto original = slice;
@@ -135,8 +179,8 @@ TEST(LampDistanceProfile, ReadoutsPreservePrecisionSupportCoverageAndMissingUnce
     text += line + '\n';
   }
   for (const auto* expected :
-       { "Single-layer CPU", "not a full Render", "frozen capture ROI", "physical zero", "independent replications",
-         "not a confidence bound", "18/20", "SE unavailable", "few replications",
+       { "Single-layer CPU", "not a full Render", "Whole Sky in the frozen scene", "physical zero",
+         "independent replications", "not a confidence bound", "18/20", "SE unavailable", "few replications",
          "replications 8, useful 5, other-side useful 4", "Identity detail capped" }) {
     EXPECT_NE(text.find(expected), std::string::npos) << expected;
   }
