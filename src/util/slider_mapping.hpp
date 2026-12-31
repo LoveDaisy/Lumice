@@ -43,6 +43,22 @@ inline float LogNormToValue(float norm, float min_val, float max_val) {
   return min_val * std::exp(norm * log_ratio);
 }
 
+// Offset logarithm in the field's units: log(1 + value), usable at zero.
+// Requires 0 <= min_val < max_val. Double intermediates preserve tiny values.
+inline float LogOffsetValueToNorm(float value, float min_val, float max_val) {
+  const double low = std::log1p(static_cast<double>(min_val));
+  return static_cast<float>((std::log1p(static_cast<double>(std::clamp(value, min_val, max_val))) - low) /
+                            (std::log1p(static_cast<double>(max_val)) - low));
+}
+inline float LogOffsetNormToValueSnapped(float norm, float min_val, float max_val) {
+  if (norm <= 0)
+    return min_val;
+  if (norm >= 1)
+    return max_val;
+  const double low = std::log1p(static_cast<double>(min_val));
+  return static_cast<float>(std::expm1(low + norm * (std::log1p(static_cast<double>(max_val)) - low)));
+}
+
 // LogLinear hybrid: compute normalized [0,1] position from value in [min_val, max_val].
 // Linear in [min_val, x0], log in [x0, max_val], C0 continuous at x0.
 // REQUIRES: 0 <= min_val < kLogLinearX0 < max_val (see the constants above).

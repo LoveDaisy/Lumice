@@ -392,9 +392,9 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
         return c;
       };
     };
-    slider("ground_distance", 0, 100, "Dist. (m)");
+    slider("ground_distance", 0, 2000, "Dist. (m)", SliderScale::kLogOffset);
     slider("height", -10, 30, "Height (m)");
-    slider("distance", 0, 100, "Eye d. (m)");
+    slider("distance", 0, 2000, "Eye d. (m)", SliderScale::kLogOffset);
     slider("altitude", -90, 90, "Alt. (deg)");
     slider("radius", 0, 1, "Radius (m)", SliderScale::kSqrt);
     slider("eye_height", 0, 3, "Eye h. (m)");
@@ -403,7 +403,7 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
     slider("beam_azimuth", -180, 180, "Az. (deg)");
     slider("z_min", -10, 50, "Lower (m)");
     slider("z_max", -10, 50, "Upper (m)");
-    slider("range", 0, 200, "Range (m)");
+    slider("range", 0, 2000, "Range (m)", SliderScale::kLogOffset);
     slider("extinction_per_km", 0, 10, "Ext. (/km)");
     lamp_bool("aim_at_observer", "Aim at observer", &LampConfig::aim_at_observer);
     map.at("lamp.aim_at_observer").edit_bool = [](SceneDocument& s, bool value) {
@@ -421,12 +421,13 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
     const auto help = [&](const char* key, const char* text) { map.at(std::string("lamp.") + key).help = text; };
     help("ground_distance",
          "Ground distance (m). Move the lamp horizontally; keep lamp height fixed. Drag the track or type an exact "
-         "value beyond it.");
+         "value beyond it. Track: 0-2000 m, log(1+d) for fine near-distance control.");
     help("height",
          "Lamp height above ground (m). Move the lamp vertically; keep ground distance fixed. Type an exact value, "
          "including negative heights.");
     help("distance",
-         "Eye distance (m). Change slant distance; keep altitude fixed. Exact input accepts values beyond the track.");
+         "Eye distance (m). Change slant distance; keep altitude fixed. Track: 0-2000 m, log(1+d). Exact input accepts "
+         "values beyond the track.");
     help("altitude",
          "Altitude (deg). Change elevation above the eye's horizon; keep eye distance fixed. Exact input includes -90 "
          "and +90.");
@@ -455,7 +456,7 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
     help("z_max", "Upper crystal height above ground (m). Set the top of the layer; keep the lower bound unchanged.");
     help("range",
          "Range (m). Limit crystal-to-eye distance (eye-centered radius b), not lamp-to-crystal distance a. 0 is "
-         "unlimited; heights constrain the layer separately.");
+         "unlimited; heights constrain the layer separately. Track: 0-2000 m, log(1+d); exact input can exceed it.");
     help("extinction_per_km",
          "Extinction (/km). Attenuate the total lamp-crystal-eye path a+b, not just eye distance b. 0 means no "
          "attenuation; Range is a separate cutoff.");

@@ -1818,8 +1818,8 @@ GUI 的日志文件原先无条件写在 `$HOME` 下，现改为与此目录同�
 | `worker_count` | 整数；`0` 自动 | 新文档仿真 worker 数；界面编辑范围 ≥ 0 |
 | `entry_edit_preview_style` | 整数 `0`–`3` | Entry Edit 启动风格：Wireframe、Hidden Line、X-Ray、Shaded；默认 `1` |
 | `ui_scale_multiplier` | `0.75`、`1.0`、`1.25`、`1.5`、`2.0` | UI 缩放倍率；默认 `1.0` |
-| `lamp_main_coordinates` | `"ground"` / `"eye"` | Lamp 主面板启动坐标；默认 `"ground"` |
-| `lamp_scene_coordinates` | `"ground"` / `"eye"` | Lamp Scene 启动坐标；默认 `"ground"` |
+| `lamp_main_coordinates` | `"ground"` / `"eye"` | 两处 Lamp 编辑入口共享启动坐标；默认 `"ground"` |
+| `lamp_scene_coordinates` | `"ground"` / `"eye"` | 旧设置回读；仅在 `lamp_main_coordinates` 缺失时采用 |
 
 文档默认值只接纳可用作默认值的字段；晶体、散射层、过滤器和着色集合不会从此文件导入为新文档内容。
 

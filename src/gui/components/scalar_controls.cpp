@@ -18,7 +18,7 @@
 namespace lumice::gui::components {
 
 namespace {
-// Render a slider with nonlinear scale mapping (sqrt/log/loglinear/linear).
+// Render a slider with nonlinear scale mapping (sqrt/log/log-offset/loglinear/linear).
 // Must be called between PushItemWidth/PopItemWidth. Does NOT clamp — caller must clamp after.
 // Note: `fmt` is only used for kLinear mode; nonlinear modes display a blank slider label.
 static bool RenderNonlinearSlider(const char* slider_id, float* value, float min_val, float max_val, const char* fmt,
@@ -44,6 +44,12 @@ static bool RenderNonlinearSlider(const char* slider_id, float* value, float min
       *value = slider_mapping::LogNormToValueSnapped(norm, min_val, max_val);
       changed = true;
     }
+  } else if (scale == SliderScale::kLogOffset && min_val >= 0.0f) {
+    float norm = slider_mapping::LogOffsetValueToNorm(*value, min_val, max_val);
+    if (ImGui::SliderFloat(slider_id, &norm, 0.0f, 1.0f, "", ImGuiSliderFlags_NoInput)) {
+      *value = slider_mapping::LogOffsetNormToValueSnapped(norm, min_val, max_val);
+      changed = true;
+    }
   } else if (scale == SliderScale::kLogLinear && min_val >= 0.0f) {
     // Any non-negative floor, not just exactly 0: the law's linear segment now runs
     // [min_val, kLogLinearX0]. Its upper limit (min_val < kLogLinearX0) is not re-checked here
@@ -56,7 +62,7 @@ static bool RenderNonlinearSlider(const char* slider_id, float* value, float min
       changed = true;
     }
   } else {
-    // Linear: no *Snapped counterpart, and none is needed. The three branches above snap because
+    // Linear: no *Snapped counterpart, and none is needed. The nonlinear branches above snap because
     // they round-trip the value through a transform and its inverse, which lands a few ULP short
     // of the bound at a stop. This branch hands `value` to ImGui untransformed, and ImGui itself
     // special-cases the extents -- ScaleValueFromRatioT (imgui_widgets.cpp) opens with

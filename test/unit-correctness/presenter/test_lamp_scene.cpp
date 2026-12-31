@@ -783,4 +783,40 @@ TEST(LampScene, InvalidInputsDoNotStartGesturesOrYieldInvalidGeometry) {
   EXPECT_TRUE(drag.Cancel().restore);
 }
 }  // namespace
+TEST(LampScene, KilometreFitAndPointerAnchoredZoomPreserveProjectionDragGeometry) {
+  for (double distance : { 5.0, 20.0, 50.0, 300.0, 1000.0, 2000.0, 4500.0 }) {
+    Scene scene;
+    scene.lamp_x = distance;
+    for (auto view : { View::kSide, View::kTop, View::kOblique }) {
+      Camera c;
+      c.view = view;
+      Fit(c, kViewport, BuildGeometry(scene));
+      EXPECT_TRUE(Visible(c, kViewport, Lamp(scene)));
+      EXPECT_TRUE(Visible(c, kViewport, Eye(scene)));
+      const auto anchor = Project(c, kViewport, Lamp(scene));
+      Zoom(c, kViewport, anchor, 3);
+      const auto zoomed = Project(c, kViewport, Lamp(scene));
+      EXPECT_NEAR(zoomed.x, anchor.x, 1e-8);
+      EXPECT_NEAR(zoomed.y, anchor.y, 1e-8);
+      // Captured constrained handle follows the projected physical displacement.
+      const auto dot = Position(scene, c, Object::kLampX);
+      const Vec3 desired{ distance + 0.1 * distance, 0, scene.lamp_height };
+      const auto from = Project(c, kViewport, Lamp(scene)), to = Project(c, kViewport, desired);
+      Drag drag;
+      if (!drag.Begin(scene, c, kViewport, Object::kLampX, dot)) {
+        ADD_FAILURE() << "Cannot begin kilometre drag";
+        continue;
+      }
+      const auto edit = drag.Move({ dot.x + to.x - from.x, dot.y + to.y - from.y });
+      if (!edit.lamp_x) {
+        ADD_FAILURE() << "No kilometre drag edit";
+        continue;
+      }
+      EXPECT_NEAR(*edit.lamp_x, desired.x, 1e-7);
+      EXPECT_FALSE(edit.lamp_height);
+      Fit(c, kViewport, BuildGeometry(scene));
+      EXPECT_TRUE(Visible(c, kViewport, Eye(scene)));
+    }
+  }
+}
 }  // namespace lumice::lamp_scene

@@ -2017,8 +2017,8 @@ The `app` subtree holds application preferences separately from document default
 | `worker_count` | integer; `0` auto | Simulation workers for new documents; the editor allows values ≥ 0 |
 | `entry_edit_preview_style` | integer `0`–`3` | Entry Edit startup style: Wireframe, Hidden Line, X-Ray, Shaded; default `1` |
 | `ui_scale_multiplier` | `0.75`, `1.0`, `1.25`, `1.5`, `2.0` | UI scale multiplier; default `1.0` |
-| `lamp_main_coordinates` | `"ground"` / `"eye"` | Lamp main-panel startup coordinates; default `"ground"` |
-| `lamp_scene_coordinates` | `"ground"` / `"eye"` | Lamp Scene startup coordinates; default `"ground"` |
+| `lamp_main_coordinates` | `"ground"` / `"eye"` | Shared Lamp editor startup coordinates; default `"ground"` |
+| `lamp_scene_coordinates` | `"ground"` / `"eye"` | Legacy fallback used only when `lamp_main_coordinates` is absent |
 
 Only fields eligible for defaults are accepted from the document portion; crystal, layer, filter and color collections are not imported as new-document content.
 

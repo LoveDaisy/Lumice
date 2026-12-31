@@ -1005,8 +1005,10 @@ LampCoordinateMode ReadLampMainCoordinatesFromDoc(const nlohmann::json& doc) {
     const auto app = doc.find("app");
     if (app != doc.end() && app->is_object()) {
       const auto value = app->find("lamp_main_coordinates");
-      if (value != app->end() && *value == "eye")
-        return LampCoordinateMode::kEye;
+      if (value != app->end())
+        return *value == "eye" ? LampCoordinateMode::kEye : LampCoordinateMode::kGround;
+      // Older overlays may have configured only the scene editor.
+      return ReadLampSceneCoordinatesFromDoc(doc);
     }
   }
   return LampCoordinateMode::kGround;
@@ -1015,13 +1017,13 @@ void WriteLampMainCoordinatesToDoc(nlohmann::json& doc, LampCoordinateMode mode)
   AppObjectForWrite(doc)["lamp_main_coordinates"] = mode == LampCoordinateMode::kEye ? "eye" : "ground";
 }
 namespace {
-LampCoordinateMode lamp_main_coordinates = LampCoordinateMode::kGround;
+LampCoordinateMode lamp_coordinates = LampCoordinateMode::kGround;
 }
 LampCoordinateMode LampMainCoordinates() {
-  return lamp_main_coordinates;
+  return lamp_coordinates;
 }
 void SetLampMainCoordinates(LampCoordinateMode mode) {
-  lamp_main_coordinates = mode;
+  lamp_coordinates = mode;
 }
 void LoadLampMainCoordinatesAtStartup(std::optional<std::filesystem::path> override_dir) {
   const auto dir = override_dir ? override_dir : GetActiveUserConfigDir();
@@ -1042,18 +1044,14 @@ LampCoordinateMode ReadLampSceneCoordinatesFromDoc(const nlohmann::json& doc) {
 void WriteLampSceneCoordinatesToDoc(nlohmann::json& doc, LampCoordinateMode mode) {
   AppObjectForWrite(doc)["lamp_scene_coordinates"] = mode == LampCoordinateMode::kEye ? "eye" : "ground";
 }
-namespace {
-LampCoordinateMode lamp_scene_coordinates = LampCoordinateMode::kGround;
-}
 LampCoordinateMode LampSceneCoordinates() {
-  return lamp_scene_coordinates;
+  return LampMainCoordinates();
 }
 void SetLampSceneCoordinates(LampCoordinateMode mode) {
-  lamp_scene_coordinates = mode;
+  SetLampMainCoordinates(mode);
 }
 void LoadLampSceneCoordinatesAtStartup(std::optional<std::filesystem::path> override_dir) {
-  const auto dir = override_dir ? override_dir : GetActiveUserConfigDir();
-  SetLampSceneCoordinates(ReadLampSceneCoordinatesFromDoc(dir ? ReadOverlayJsonIfPresent(*dir) : nlohmann::json{}));
+  LoadLampMainCoordinatesAtStartup(override_dir);
 }
 
 std::optional<int> ReadEntryEditPreviewStyleFromDoc(const nlohmann::json& doc) {

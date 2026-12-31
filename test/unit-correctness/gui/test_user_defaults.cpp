@@ -490,7 +490,7 @@ TEST_F(UserDefaults, LampCoordinatePreferenceAppliesAtStartupWithoutDocumentEffe
   }
 }
 
-TEST_F(UserDefaults, LampWindowPreferencesRemainIndependentAcrossSaveAndStartupLoad) {
+TEST_F(UserDefaults, LampEditorsShareCurrentChoiceAndUseOneStartupDefault) {
   const auto dir = FreshOverlayDir("lamp_window_coordinates");
   ScopedUserConfigSource source(gui::UserConfigSource::kExplicitDir, dir);
   struct Restore {
@@ -517,15 +517,19 @@ TEST_F(UserDefaults, LampWindowPreferencesRemainIndependentAcrossSaveAndStartupL
       settings.Open(scene, gui::ReadActiveOverlayDoc());
       gui::WriteWorkerCountToDoc(settings.Working(), 3);
       EXPECT_TRUE(settings.Commit(scene));
-      EXPECT_EQ(gui::LampMainCoordinates(), opposite(main_mode));
+      EXPECT_EQ(gui::LampMainCoordinates(), opposite(tool_mode));
       EXPECT_EQ(gui::LampSceneCoordinates(), opposite(tool_mode));
       gui::LoadLampMainCoordinatesAtStartup(dir);
       gui::LoadLampSceneCoordinatesAtStartup(dir);
       EXPECT_EQ(gui::LampMainCoordinates(), main_mode);
-      EXPECT_EQ(gui::LampSceneCoordinates(), tool_mode);
+      EXPECT_EQ(gui::LampSceneCoordinates(), main_mode);
     }
   }
   EXPECT_EQ(gui::SerializeGuiStateJson(scene), before);
+  WriteRawOverlay(dir, json{ { "app", { { "lamp_scene_coordinates", "eye" } } } }.dump());
+  gui::LoadLampMainCoordinatesAtStartup(dir);
+  EXPECT_EQ(gui::LampMainCoordinates(), gui::LampCoordinateMode::kEye);
+  EXPECT_EQ(gui::LampSceneCoordinates(), gui::LampCoordinateMode::kEye);
   EXPECT_EQ(gui::ReadLampSceneCoordinatesFromDoc(json{ { "app", { { "lamp_scene_coordinates", 17 } } } }),
             gui::LampCoordinateMode::kGround);
 }

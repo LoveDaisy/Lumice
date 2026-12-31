@@ -711,8 +711,8 @@ std::optional<int> ReadWorkerCountFromDoc(const nlohmann::json& doc);
 void WriteWorkerCountToDoc(nlohmann::json& doc, int value);
 void EraseWorkerCountFromDoc(nlohmann::json& doc);
 
-// Startup defaults live in the overlay. Each editor keeps its own process-local selection
-// through Settings saves and document replacement.
+// One process-local coordinate choice serves both editors through Settings saves and document
+// replacement. The main startup key takes precedence; the old scene key is a read fallback.
 enum class LampCoordinateMode { kGround, kEye };
 inline constexpr const char* kLampCoordinateModeNames[]{ "Ground distance & height", "Eye distance & altitude" };
 LampCoordinateMode ReadLampMainCoordinatesFromDoc(const nlohmann::json& doc);
@@ -720,6 +720,7 @@ void WriteLampMainCoordinatesToDoc(nlohmann::json& doc, LampCoordinateMode mode)
 LampCoordinateMode LampMainCoordinates();
 void SetLampMainCoordinates(LampCoordinateMode mode);
 void LoadLampMainCoordinatesAtStartup(std::optional<std::filesystem::path> override_dir = std::nullopt);
+// Legacy overlay helpers; the scene live accessors below alias the shared current choice.
 LampCoordinateMode ReadLampSceneCoordinatesFromDoc(const nlohmann::json& doc);
 void WriteLampSceneCoordinatesToDoc(nlohmann::json& doc, LampCoordinateMode mode);
 LampCoordinateMode LampSceneCoordinates();

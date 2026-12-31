@@ -118,7 +118,8 @@ inline constexpr char kLampCoordinatesHelp[] =
     "All lengths are meters; heights are above ground. Ground coordinates fix height when editing distance, and "
     "distance when editing height. Eye coordinates fix altitude or slant distance. Eye-height edits keep the world "
     "lamp and retained layer bounds fixed. Radius 0 is a point source. Tracks cover common values; exact input "
-    "keeps the full physical domain, including small nonzero values.";
+    "keeps the full physical domain, including small nonzero values. Distance and Range tracks use log(1+d) "
+    "over 0-2000 m; heights keep linear near-distance tracks.";
 struct LampBeamPreset {
   const char* key;
   const char* caption;

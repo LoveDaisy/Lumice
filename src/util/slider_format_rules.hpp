@@ -173,6 +173,8 @@ constexpr SliderScale EffectiveScale(SliderScale scale, double min_v) {
       return min_v >= 0.0 ? SliderScale::kSqrt : SliderScale::kLinear;
     case SliderScale::kLog:
       return min_v > 0.0 ? SliderScale::kLog : SliderScale::kLinear;
+    case SliderScale::kLogOffset:
+      return min_v >= 0.0 ? SliderScale::kLogOffset : SliderScale::kLinear;
     case SliderScale::kLogLinear:
       return min_v >= 0.0 ? SliderScale::kLogLinear : SliderScale::kLinear;
     case SliderScale::kLinear:
@@ -217,6 +219,8 @@ constexpr bool AbsoluteStepResolves(SliderScale scale, double min_v, double max_
       return k * max_v / (w * w) >= quantum;
     case SliderScale::kLog:
       return PowerAtMost(1.0 + quantum / (k * min_v), width_px, max_v / min_v);
+    case SliderScale::kLogOffset:
+      return PowerAtMost(1.0 + quantum / (k * (1.0 + min_v)), width_px, (1.0 + max_v) / (1.0 + min_v));
     case SliderScale::kLogLinear:
       return k * (x0 - min_v) / (w * ts) >= quantum &&
              PowerAtMost(1.0 + quantum / (k * x0), LogLinearLogSegmentPixels(width_px), max_v / x0);
@@ -245,6 +249,10 @@ constexpr bool RelativeStepResolves(SliderScale scale, double min_v, double max_
       return k * (2.0 * w - 1.0) / ((w - 1.0) * (w - 1.0)) >= quantum;
     case SliderScale::kLog:
       return PowerAtMost(1.0 + quantum / k, width_px, max_v / min_v);
+    case SliderScale::kLogOffset:
+      // Relative steps decrease towards the upper stop; use its finite-pixel step.
+      return max_v > 0 && quantum * max_v < k * (1.0 + max_v) &&
+             PowerAtMost(1.0 / (1.0 - quantum * max_v / (k * (1.0 + max_v))), width_px, (1.0 + max_v) / (1.0 + min_v));
     case SliderScale::kLogLinear:
       return k * (x0 - min_v) / (w * ts * x0) >= quantum &&
              PowerAtMost(1.0 + quantum / k, LogLinearLogSegmentPixels(width_px), max_v / x0);
