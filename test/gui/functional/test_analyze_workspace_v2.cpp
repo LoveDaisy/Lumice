@@ -3383,14 +3383,16 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const auto result = list.Payload();
       state.lamp.radius += 0.1f;
       ctx->Yield(3);
-      IM_CHECK(!list.Selection());
+      IM_CHECK(list.Selection() && *list.Selection() == selected);
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
       IM_CHECK(list.Payload() == result);
       IM_CHECK(frozen->document.lamp.radius != state.lamp.radius);
       IM_CHECK(StaleWarningVisible(ctx));
-      state.analysis.inspector_open = true;  // A withdrawn selection cannot admit a cached Inspector.
+      IM_CHECK(gui::OpenAnalysisInspector(state));
       ctx->Yield(2);
-      IM_CHECK(!state.analysis.inspector_open);
-      IM_CHECK(!ActiveWindow("Path Inspector"));
+      IM_CHECK(state.analysis.inspector_open);
+      IM_CHECK(ActiveWindow("Path Inspector"));
+      IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_path_density);
       ctx->SetRef(kLeft);
       ctx->ItemClick("**/light_source/sun/###command");
       ctx->Yield(2);
@@ -3465,7 +3467,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick(kExclude);
       ctx->Yield(2);
       IM_CHECK(!gui::g_state.filters.empty());
-      IM_CHECK(!list.Selection());
+      IM_CHECK(list.Selection());
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      IM_CHECK(!Enabled(ctx, kExclude));
       IM_CHECK(RenderedText(ctx).find("Run in the top bar") != std::string::npos);
     };
   }
