@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798770849106,
+  "lastUpdate": 1798770851447,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "63a23ad38c160455e579416ae67995b9698483ae",
-          "message": "Merge pull request #853 from LoveDaisy/goal/restore-exact-two-face-lamp-transmission-across\n\nRestore exact two-face lamp transmission across CPU CUDA and Metal",
-          "timestamp": "2026-12-23T02:25:59+08:00",
-          "tree_id": "b06bdbe1793b0eca34acaf82492186987e8bac31",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/63a23ad38c160455e579416ae67995b9698483ae"
-        },
-        "date": 1797964127673,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 91.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.8,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "7f1d90c737e0926db779562f75e79393df5aa85b",
           "message": "Merge pull request #854 from LoveDaisy/goal/restore-equal-height-point-lamp-paths-through-ho\n\nRestore equal-height point lamp paths through horizontal columns on all backends",
           "timestamp": "2026-12-23T04:48:32+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "378bf5734431c918df54533f43edf9e2186c8fc6",
+          "message": "Merge pull request #963 from LoveDaisy/goal/enable-direct-distance-sweeping-with-comparable\n\nEnable direct distance sweeping with comparable Lamp heatmaps",
+          "timestamp": "2027-01-01T10:31:08+08:00",
+          "tree_id": "c9a207e15ed15d6cb22ecea6fe121a4d4d323ef9",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/378bf5734431c918df54533f43edf9e2186c8fc6"
+        },
+        "date": 1798770850880,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 94.1,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.5,
             "unit": "%"
           }
         ]
