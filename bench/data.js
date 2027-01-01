@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798763005487,
+  "lastUpdate": 1798763007709,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14557,6 +14557,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 7852670.8,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "27f32b19014497a68db03d74aefd45fc613e23e7",
+          "message": "Merge pull request #960 from LoveDaisy/goal/keep-lamp-inspector-open-across-repeated-analysi\n\nKeep Lamp Inspector open across repeated analysis runs",
+          "timestamp": "2027-01-01T08:20:30+08:00",
+          "tree_id": "1e0674adf83f2ad1d969efcb6b221f5ae75947b8",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/27f32b19014497a68db03d74aefd45fc613e23e7"
+        },
+        "date": 1798763007247,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 8501846.6,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
