@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798832652775,
+  "lastUpdate": 1798832655331,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14857,6 +14857,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 10100683.8,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8eea5918fe9ffec6e3fb0425536021b01eced6a5",
+          "message": "Merge pull request #970 from LoveDaisy/goal/overhaul-user-manual-prebuilt-path-concepts-and\n\nOverhaul user manual: prebuilt path, concepts, and Recipe 3",
+          "timestamp": "2027-01-02T03:40:57+08:00",
+          "tree_id": "27d037fe1f93995d81736858ac2e87a45539a9da",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/8eea5918fe9ffec6e3fb0425536021b01eced6a5"
+        },
+        "date": 1798832654508,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 10676746.5,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
