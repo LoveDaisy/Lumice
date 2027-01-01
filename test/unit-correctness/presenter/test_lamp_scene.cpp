@@ -290,7 +290,9 @@ TEST(LampScene, PerspectiveFitSwitchAndCursorZoomCoverMetreScalesAndCompactAspec
       SetView(c, mode);
       const Viewport viewport{ 300, 540 };
       Fit(c, viewport, geometry);
-      for (const auto& stroke : geometry.strokes)
+      for (const auto& stroke : geometry.strokes) {
+        if (stroke.object == Object::kGround)
+          continue;
         for (auto p : stroke.points) {
           EXPECT_TRUE(Visible(c, viewport, p));
           const auto q = mode == View::kOblique ? Pinhole(c, viewport, p) : Project(c, viewport, p);
@@ -299,6 +301,7 @@ TEST(LampScene, PerspectiveFitSwitchAndCursorZoomCoverMetreScalesAndCompactAspec
           EXPECT_GE(q.y, 0);
           EXPECT_LE(q.y, viewport.height);
         }
+      }
       const Vec2 cursor{ 57, 311 };
       const auto anchor = Unproject(c, viewport, cursor);
       const auto ray = ScreenRay(c, viewport, cursor);
@@ -527,7 +530,7 @@ TEST(LampScene, BeamAxisSideInverseAndTopAzimuthAreCapturedWithoutSnap) {
   EXPECT_EQ(Pick(s, c, kViewport, p, 1), Object::kBeamAxis);
   ASSERT_TRUE(drag.Begin(s, c, kViewport, Object::kBeamAxis, { p.x + 3, p.y - 2 }));
   EXPECT_NEAR(*drag.Move({ p.x + 3, p.y - 2 }).tilt, 45, 1e-12);
-  const double length = DisplayExtent(s) * 0.65;
+  const double length = BeamDisplayLength(s);
   const auto q = Project(c, kViewport, Lamp(s) + Vec3{ -1, 0, 0 } * length);
   auto e = drag.End({ q.x + 3, q.y - 2 });
   EXPECT_NEAR(*e.tilt, 90, 1e-10);
@@ -557,7 +560,7 @@ TEST(LampScene, BeamWidthPickSolveAndCancelAreAngularNotLinear) {
   ASSERT_TRUE(drag.Begin(s, c, kViewport, Object::kBeamWidth, { p.x + 4, p.y + 3 }));
   EXPECT_NEAR(*drag.Move({ p.x + 4, p.y + 3 }).half_angle, 20, 1e-10);
   // Downward axis, transverse +x: the known 60-degree edge is (sqrt(3)/2,0,-1/2).
-  const auto q = Project(c, kViewport, Lamp(s) + Vec3{ std::sqrt(3.0) / 2, 0, -0.5 } * (DisplayExtent(s) * 0.65));
+  const auto q = Project(c, kViewport, Lamp(s) + Vec3{ std::sqrt(3.0) / 2, 0, -0.5 } * BeamDisplayLength(s));
   EXPECT_NEAR(*drag.Move({ q.x + 4, q.y + 3 }).half_angle, 60, 1e-8);
   EXPECT_DOUBLE_EQ(*drag.Cancel().half_angle, 20);
 }
@@ -569,7 +572,7 @@ TEST(LampScene, BeamWidthPreservesLegalAnglesBeyondMillidegreeDisplayResolution)
     Camera c = Side();
     const auto p = Position(s, c, Object::kBeamWidth);
     const double a = requested * std::acos(-1.0) / 180;
-    const auto q = Project(c, kViewport, Lamp(s) + Vec3{ std::sin(a), 0, -std::cos(a) } * (DisplayExtent(s) * 0.65));
+    const auto q = Project(c, kViewport, Lamp(s) + Vec3{ std::sin(a), 0, -std::cos(a) } * BeamDisplayLength(s));
     Drag drag;
     ASSERT_TRUE(drag.Begin(s, c, kViewport, Object::kBeamWidth, p));
     const auto e = drag.End(q);
@@ -578,6 +581,60 @@ TEST(LampScene, BeamWidthPreservesLegalAnglesBeyondMillidegreeDisplayResolution)
   };
   solve(20, 0.0002);
   solve(160, 179.9998);
+}
+TEST(LampScene, LocalBeamSketchAndHandlesStayLocalAcrossKilometreSceneExtents) {
+  Scene s;
+  s.lamp_height = 12.071784;
+  s.beam_enabled = true;
+  s.half_angle = 20;
+  const double length = BeamDisplayLength(s);
+  EXPECT_LT(length, 30);
+  for (double distance : { 20.0, 410.0, 999.945169 }) {
+    s.lamp_x = distance;
+    for (double range : { 0.0, 5000.0 }) {
+      s.range = range;
+      EXPECT_DOUBLE_EQ(BeamDisplayLength(s), length);
+      const auto g = BuildGeometry(s);
+      bool inside = false, outside = false;
+      for (const auto& stroke : g.strokes) {
+        if (stroke.object != Object::kBeamAxis && stroke.object != Object::kBeamWidth)
+          continue;
+        for (auto p : stroke.points)
+          EXPECT_LE(Length(p - Lamp(s)), length + 1e-9);
+        const auto mid = (stroke.points.front() + stroke.points.back()) * 0.5;
+        EXPECT_EQ(stroke.inside_layer, mid.z >= 0 && mid.z <= 30);
+        inside |= stroke.inside_layer;
+        outside |= !stroke.inside_layer;
+      }
+      EXPECT_TRUE(inside);
+      EXPECT_TRUE(outside);
+      Camera c = Side();
+      Fit(c, kViewport, g);
+      for (const auto& h : Handles(s, c, kViewport)) {
+        EXPECT_EQ(Pick(Handles(s, c, kViewport), h.screen), h.object);
+        if (h.object == Object::kBeamAxis || h.object == Object::kBeamWidth)
+          EXPECT_NEAR(Length(h.position - Lamp(s)), length, 1e-9);
+      }
+    }
+  }
+}
+TEST(LampScene, SideFitUsesTheLampEyeAndLayerHeightsInsteadOfPlanePerimeters) {
+  Scene s;
+  s.lamp_x = 1000;
+  s.lamp_height = 12.071784;
+  s.beam_enabled = true;
+  s.half_angle = 20;
+  for (Viewport v : { Viewport{ 728, 500 }, Viewport{ 390, 210 } }) {
+    auto c = Side();
+    Fit(c, v, BuildGeometry(s));
+    const auto eye = Project(c, v, Eye(s)), lamp = Project(c, v, Lamp(s));
+    EXPECT_GT(lamp.x - eye.x, v.width * 0.6);
+    const auto ground = Project(c, v, { s.lamp_x, 0, 0 });
+    // An independent equal-scale ruler: physical rise/run equals projected rise/run.
+    EXPECT_NEAR((ground.y - lamp.y) / (lamp.x - eye.x), s.lamp_height / s.lamp_x, 1e-12);
+    EXPECT_TRUE(Visible(c, v, Eye(s)));
+    EXPECT_TRUE(Visible(c, v, Lamp(s)));
+  }
 }
 TEST(LampScene, CenterAxisClipsAtAnalyticSlabAndSphereCrossings) {
   Scene s;
@@ -632,14 +689,14 @@ TEST(LampScene, ConeRimAndGeneratorsUseTheSamePhysicalClippingAsItsAxis) {
     }
     if (stroke.part == 0) {
       ++rim_count;
-      // Rim z=10-6.5*cos(60)=6.75: inside the slab, outside the radius-5 sphere.
-      EXPECT_TRUE(stroke.inside_layer);
+      // Rim z=10-20*cos(60)=0: below the slab, outside the radius-5 sphere.
+      EXPECT_FALSE(stroke.inside_layer);
       EXPECT_FALSE(stroke.inside_range);
-      EXPECT_NEAR(stroke.points.front().z, 6.75, 1e-10);
+      EXPECT_NEAR(stroke.points.front().z, 0, 1e-10);
     }
   }
   EXPECT_EQ(rim_count, 64);
-  ASSERT_EQ(generator.size(), 2u);
+  ASSERT_EQ(generator.size(), 3u);
   EXPECT_NEAR(generator[0].points.back().z, 8, 1e-10);
   EXPECT_FALSE(generator[0].inside_layer);
   EXPECT_TRUE(generator[1].inside_layer);
@@ -680,6 +737,8 @@ TEST(LampScene, UnlimitedFitAndCameraOperationsNeverProducePhysicalEdits) {
   Fit(c, kViewport, g);
   EXPECT_TRUE(Valid(c, kViewport));
   for (const auto& stroke : g.strokes) {
+    if (stroke.object == Object::kGround)
+      continue;
     for (const auto& p : stroke.points) {
       const auto q = Project(c, kViewport, p);
       EXPECT_GE(q.x, 0);
@@ -730,8 +789,7 @@ TEST(LampScene, TopWidthSolverHidesItsSingularityAndPreservesAngleWinding) {
   Drag drag;
   ASSERT_TRUE(drag.Begin(s, c, kViewport, Object::kBeamWidth, p));
   const double angle = 40 * std::acos(-1.0) / 180;
-  const auto q =
-      Project(c, kViewport, Lamp(s) + Vec3{ 0, std::sin(angle), -std::cos(angle) } * (DisplayExtent(s) * 0.65));
+  const auto q = Project(c, kViewport, Lamp(s) + Vec3{ 0, std::sin(angle), -std::cos(angle) } * BeamDisplayLength(s));
   EXPECT_NEAR(*drag.End(q).half_angle, 40, 1e-8);
   s.half_angle = 90;
   EXPECT_FALSE(Has(s, c, Object::kBeamWidth));

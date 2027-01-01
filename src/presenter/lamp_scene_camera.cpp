@@ -204,9 +204,17 @@ void Fit(Camera& c, Viewport v, const Geometry& g, double inset_pixels) {
     zmax = std::max(zmax, z + radius);
     bounds.emplace_back(p, radius);
   };
-  for (const auto& s : g.strokes)
+  // Reference-plane perimeters are display clipping, not finite scene objects.
+  // Fit physical anchors and local illustrations so distant lamps use the canvas.
+  add({}, 0);
+  for (const auto& anchor : g.anchors)
+    add(anchor.position, 0);
+  for (const auto& s : g.strokes) {
+    if (s.object == Object::kGround || s.object == Object::kLayerLower || s.object == Object::kLayerUpper)
+      continue;
     for (auto p : s.points)
       add(p, 0);
+  }
   for (const auto& m : g.markers)
     add(m.position, m.radius);
   if (bounds.empty())

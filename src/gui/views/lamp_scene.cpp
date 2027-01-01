@@ -347,18 +347,10 @@ void Paint(const ls::Scene& scene, bool following) {
         else
           ink->AddLine(a, b, color, UiPx(Highlight(stroke.object) ? 2 : 1));
       }
-      if (stroke.object == ls::Object::kBeamWidth && stroke.part == 0) {
-        const auto polygon =
-            ls::ProjectPolygon(session.camera, Viewport(), { ls::Lamp(scene), stroke.points[i - 1], stroke.points[i] });
-        std::vector<ImVec2> points;
-        for (auto point : polygon)
-          points.push_back(CanvasPoint(point));
-        if (points.size() >= 3)
-          ink->AddConvexPolyFilled(points.data(), static_cast<int>(points.size()),
-                                   Color(ls::Object::kBeamWidth, 0.025f));
-      }
     }
   }
+  // Passive sightline: shares the world projection, never a simulation ray or handle.
+  line(ls::Eye(scene), ls::Lamp(scene), Color(ls::Object::kEye, 0.35f));
   const auto handles = SceneHandles(scene, following);
   const auto screen_handle = [&](ls::Vec2 p) {
     return ImVec2(rect.min.x + static_cast<float>(p.x), rect.min.y + static_cast<float>(p.y));
@@ -447,31 +439,87 @@ void Paint(const ls::Scene& scene, bool following) {
   }
   if (ls::Visible(session.camera, Viewport(), eye_world))
     ink->AddCircleFilled(Screen(eye_world), UiPx(2), Color(ls::Object::kEye));
-  // Labels are passive layout, never pick targets. Keep crowded scenes legible without moving geometry.
+  // Keep the passive compass off manipulation dots and their physical anchors.
+  // Prefer the usual bottom-right corner; move only the overlay when crowded.
+  auto compass = rect;
+  comp::CanvasRect compass_box{};
+  size_t fewest_hits = handles.size() + 1;
+  for (int corner = 0; corner < 4; ++corner) {
+    auto candidate = rect;
+    if (corner & 1)
+      candidate.max.y = rect.min.y + UiPx(80);
+    if (corner & 2)
+      candidate.max.x = rect.min.x + UiPx(80);
+    const comp::CanvasRect box{ { candidate.max.x - UiPx(84), candidate.max.y - UiPx(84) }, candidate.max };
+    const auto inside = [&](ls::Vec2 p) {
+      const auto point = screen_handle(p);
+      return point.x >= box.min.x - UiPx(7) && point.x <= box.max.x + UiPx(7) && point.y >= box.min.y - UiPx(7) &&
+             point.y <= box.max.y + UiPx(7);
+    };
+    const size_t hits = std::count_if(handles.begin(), handles.end(),
+                                      [&](const auto& h) { return inside(h.screen) || inside(h.anchor); });
+    if (hits < fewest_hits) {
+      fewest_hits = hits;
+      compass = candidate;
+      compass_box = box;
+    }
+    if (hits == 0)
+      break;
+  }
+  // Labels refer to the displayed dots. Leaders to those dots and the separate
+  // dot-to-world leaders preserve identity even at subpixel physical separations.
   std::vector<comp::CanvasRect> labels;
   const auto label = [&](ImVec2 point, const char* text, ls::Object object) {
     const auto size = ImGui::CalcTextSize(text);
-    for (int row = 0; row < 4; ++row) {
-      const ImVec2 p{ point.x + UiPx(9), point.y - UiPx(18) - row * (size.y + UiPx(3)) };
+    const auto place = [&](ImVec2 p) {
       const comp::CanvasRect box{ p, { p.x + size.x, p.y + size.y } };
-      if (box.min.x < rect.min.x || box.min.y < rect.min.y || box.max.x > rect.max.x || box.max.y > rect.max.y ||
-          std::any_of(labels.begin(), labels.end(), [&](const auto& other) {
-            return box.min.x < other.max.x + UiPx(3) && box.max.x + UiPx(3) > other.min.x &&
-                   box.min.y < other.max.y + UiPx(3) && box.max.y + UiPx(3) > other.min.y;
+      if (box.min.x < rect.min.x + UiPx(4) || box.min.y < rect.min.y + UiPx(4) || box.max.x > rect.max.x - UiPx(4) ||
+          box.max.y > rect.max.y - UiPx(34) ||
+          (box.min.x < compass_box.max.x && box.max.x > compass_box.min.x && box.min.y < compass_box.max.y &&
+           box.max.y > compass_box.min.y) ||
+          std::any_of(labels.begin(), labels.end(),
+                      [&](const auto& other) {
+                        return box.min.x < other.max.x + UiPx(4) && box.max.x + UiPx(4) > other.min.x &&
+                               box.min.y < other.max.y + UiPx(4) && box.max.y + UiPx(4) > other.min.y;
+                      }) ||
+          std::any_of(handles.begin(), handles.end(), [&](const auto& h) {
+            const auto dot = screen_handle(h.screen);
+            return dot.x + UiPx(7) > box.min.x && dot.x - UiPx(7) < box.max.x && dot.y + UiPx(7) > box.min.y &&
+                   dot.y - UiPx(7) < box.max.y;
           }))
-        continue;
+        return false;
+      const ImVec2 end{ std::clamp(point.x, box.min.x, box.max.x), std::clamp(point.y, box.min.y, box.max.y) };
+      ink->AddLine(point, end, Color(object, 0.6f));
+      ink->AddRectFilled({ p.x - UiPx(2), p.y - UiPx(1) }, { box.max.x + UiPx(2), box.max.y + UiPx(1) },
+                         ImGui::GetColorU32(ImGuiCol_WindowBg));
       ink->AddText(p, Color(object, 0.9f), text);
       labels.push_back(box);
-      break;
+      return true;
+    };
+    for (int row = 0; row < 8; ++row) {
+      for (float side : { 1.0f, -1.0f }) {
+        for (float vertical : { -1.0f, 1.0f }) {
+          const ImVec2 p{ point.x + (side > 0 ? UiPx(10) : -UiPx(10) - size.x),
+                          point.y + vertical * (UiPx(12) + row * (size.y + UiPx(4))) - size.y * 0.5f };
+          if (place(p))
+            return;
+        }
+      }
     }
   };
   for (const auto& h : handles) {
     if (h.screen.x < 0 || h.screen.x > Viewport().width || h.screen.y < 0 || h.screen.y > Viewport().height)
       continue;
-    const char* name = h.object == ls::Object::kLampX      ? "X" :
-                       h.object == ls::Object::kLampHeight ? "H" :
-                                                             Name(h.object);
-    label(screen_handle(h.screen), name, h.object);
+    const auto meters = [](double v) { return FormatCompactNumber(v) + " m"; };
+    const std::string text =
+        h.object == ls::Object::kLampX      ? "X " + meters(scene.lamp_x) :
+        h.object == ls::Object::kLampHeight ? "H " + meters(scene.lamp_height) :
+        h.object == ls::Object::kEye        ? "Eye " + meters(scene.eye_height) :
+        h.object == ls::Object::kLayerLower ? "Lower " + meters(*scene.layer_lower) :
+        h.object == ls::Object::kLayerUpper ? "Upper " + meters(*scene.layer_upper) :
+        h.object == ls::Object::kBeamWidth  ? "Half angle " + FormatCompactNumber(scene.half_angle) + " deg" :
+                                              Name(h.object);
+    label(screen_handle(h.screen), text.c_str(), h.object);
   }
   // Passive dimensions use the same world projection. Offset only the dimension
   // ink in screen space; values remain the unrounded physical scene quantities.
@@ -480,6 +528,8 @@ void Paint(const ls::Scene& scene, bool following) {
       if (!ls::Visible(session.camera, Viewport(), a) || !ls::Visible(session.camera, Viewport(), b))
         return;
       const auto pa = Screen(a), pb = Screen(b);
+      if (std::hypot(pb.x - pa.x, pb.y - pa.y) < UiPx(8))
+        return;
       const ImVec2 da{ pa.x + offset.x, pa.y + offset.y }, db{ pb.x + offset.x, pb.y + offset.y };
       const auto color = Color(object, 0.5f);
       ink->AddLine(pa, da, color, UiPx(1));
@@ -503,7 +553,7 @@ void Paint(const ls::Scene& scene, bool following) {
   const auto view = object_orbit::ViewMatrix({ { frame.right.x, frame.right.y, frame.right.z },
                                                { frame.up.x, frame.up.y, frame.up.z },
                                                { -frame.forward.x, -frame.forward.y, -frame.forward.z } });
-  comp::DrawFrameCompass(rect, view.data(), true);
+  comp::DrawFrameCompass(compass, view.data(), true);
   ink->AddText({ rect.min.x + UiPx(12), rect.max.y - UiPx(24) }, Color(ls::Object::kGround, 0.6f),
                session.camera.view == ls::View::kOblique ? "Meters / perspective 30 deg / schematic handles" :
                                                            "Meters / orthographic / equal scale");
@@ -616,7 +666,8 @@ void RenderLampScene(GuiState& state) {
           { "top", "Top", nullptr, true, nullptr, Role::kChoice, view == ls::View::kTop,
             "Show an orthographic top view; height-only handles are hidden." },
           { "fit", "Fit", nullptr, true, nullptr, Role::kAction, false,
-            "Fit the lamp, eye and schematic scene after distance edits without changing physical values." },
+            "Fit lamp, eye, layer heights and finite range without changing physical values; reference planes may "
+            "extend beyond view." },
           { "grid", "Grid", nullptr, true, nullptr, Role::kToggle, session.grid,
             "Show or hide the ground reference grid; it does not block light." }
         };
@@ -641,7 +692,26 @@ void RenderLampScene(GuiState& state) {
             "cursor. "
             "Double-click blank: reset. F over canvas: fit. Esc: cancel current drag, not close. "
             "Separate named dots and leader lines distinguish overlapping objects; grab the dot. "
+            "The eye-to-lamp line is a sightline, not a traced ray. Beam wires illustrate angles over a local "
+            "length: their end is not a light cutoff. Solid wire segments lie inside layer and range; dashed "
+            "segments lie outside. This is not a map of scattering or brightness. At long distances, heights "
+            "can be smaller than a pixel at equal scale: read the ground values above and zoom near the lamp "
+            "or eye for detail. Ground is a reference plane, not a light blocker. "
             "Top hides height handles; singular views edit only observable coordinates. Close keeps edits and camera.");
+        const auto geometry_scene = LampSceneSnapshot(state.lamp);
+        const auto meters = [](double v) { return FormatCompactNumber(v) + " m"; };
+        ImGui::TextWrapped("Ground X %s / Lamp H %s / Eye H %s (above z=0)", meters(geometry_scene.lamp_x).c_str(),
+                           meters(geometry_scene.lamp_height).c_str(), meters(geometry_scene.eye_height).c_str());
+        const auto lower = geometry_scene.layer_lower ? meters(*geometry_scene.layer_lower) : "unbounded below";
+        const auto upper = geometry_scene.layer_upper ? meters(*geometry_scene.layer_upper) : "unbounded above";
+        const auto range = geometry_scene.range == 0 ? "Unlimited" : meters(geometry_scene.range);
+        ImGui::TextWrapped("Crystal z: %s to %s / Range: %s (from eye)", lower.c_str(), upper.c_str(), range.c_str());
+        if (geometry_scene.beam_enabled) {
+          ImGui::TextWrapped("Beam sketch %s, not reach / solid: in layer & range / dashed: outside",
+                             meters(ls::BeamDisplayLength(geometry_scene)).c_str());
+        } else {
+          ImGui::TextWrapped("Omnidirectional / eye-to-lamp line: sightline, not a traced ray");
+        }
         const auto available = ImGui::GetContentRegionAvail();
         const float gap = ImGui::GetStyle().ItemSpacing.x;
         const float parameter_width = std::max(UiPx(310), available.x / 3);

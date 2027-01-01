@@ -90,7 +90,8 @@ struct Geometry {
 };
 // Unlimited regions are clipped for presentation only; finite inputs remain untouched.
 Geometry BuildGeometry(const Scene& scene);
-// Shared display length used by geometry and manipulator endpoints.
+// Shared local illustration length used by geometry and manipulator endpoints.
+// This is not a physical illumination cutoff.
 double DisplayExtent(const Scene& scene);
 double BeamDisplayLength(const Scene& scene);
 // Horizontal anchors must not move when the corresponding height is edited.
