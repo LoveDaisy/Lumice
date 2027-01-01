@@ -123,7 +123,7 @@ From left to right, the Top Bar exposes:
   of every axis of every storable preset (Column / Plate / Parry / Lowitz and Random; old files
   without a retuned Random resolve to its built-in definition), and each saved wedge preset's
   Miller indices are editable in place (the angle follows).
-- **⚠ Revert**: at the right end of the bar, beside the right panel toggle. Appears only after parameters have been changed since the last simulation finished (status `Modified`); restores the configuration that produced the last result. Its slot is held while it is hidden, so nothing else on the bar moves when it appears.
+- **⚠ Revert**: at the right end of the bar, beside the right panel toggle. Appears only after parameters have been changed since the last simulation finished (status `MC modified`); restores the configuration that produced the last result. Its slot is held while it is hidden, so nothing else on the bar moves when it appears.
   The Colored/Full Spectrum control and warning reserve a fixed slot, so signal or run-state updates never move neighbouring commands or change the label tier.
 - **Right panel collapse**: `<` / `>` mirror the left toggle (also bound to the `]` key).
 
@@ -398,8 +398,8 @@ For the filter architecture behind this editor (physical gate semantics, the `Co
 
 From left to right:
 
-- **Simulation state**: `Ready` (good/green), `Simulating...` (accent), `Stopping...` (dimmed), `Done` (neutral), `Modified` (warning).
-- **Analysis activity**: `Analyzing...` is appended after the simulation state while Inspector background queries are active.
+- **Simulation state**: `MC ready` (good/green), `MC simulating...` (accent), `MC stopping...` (dimmed), `MC done` (neutral), `MC modified` (warning).
+- **Background activity**: `| Background...` is appended after the MC simulation state while discovery runs, path queries or MC sampling are active. Hover it to see the separate task states.
 - **Rays accumulated** (when non-zero): scaled to `x10^3 / x10^6 / x10^9`.
 - **Sampling density** (when the ray count is non-zero): `shape … · orient …` reports shape and orientation draw frequencies; hover for raw counts and explanations.
 - **Resolution / lens / FOV**: e.g. `1024x512 Fisheye Equal Area FOV:180`.
@@ -532,7 +532,7 @@ When the project has unsaved changes (`*` indicator in the status bar), the appl
 
 The warning popup offers `Save`, `Don't Save`, and `Cancel`.
 
-Saving while the status is `Modified` raises a separate **Save Modified Config** prompt because the on-screen picture still reflects the previous simulation config. **Run first** starts a fresh render and cancels the pending save; **Save anyway** writes the current config together with the stale preview only after this explicit confirmation and leaves the `Modified` cue intact; **Cancel** does neither.
+Saving while the status is `MC modified` raises a separate **Save Modified Config** prompt because the on-screen picture still reflects the previous simulation config. **Run first** starts a fresh render and cancels the pending save; **Save anyway** writes the current config together with the stale preview only after this explicit confirmation and leaves the `MC modified` cue intact; **Cancel** does neither.
 
 ## Simulation Workflow
 
@@ -540,11 +540,11 @@ Saving while the status is `Modified` raises a separate **Save Modified Config**
 2. **Run**: click `Run` in the Top Bar. The current configuration is submitted to the simulation core and accumulation starts from zero.
 3. **Edit while running**: parameter controls remain available. Simulation-affecting edits are live-committed at most once per 70 ms; view/display edits update the current frame without discarding accumulated rays.
 4. **Monitor**: the Status Bar reports lifecycle and accumulated ray count; the Render Preview updates continuously.
-5. **Finish or Stop**: a bounded run ends at `Done`. `Stop` first shows `Stopping...` while the backend drains, then preserves the partial accumulation as `Done`.
+5. **Finish or Stop**: a bounded run ends at `MC done`. `Stop` first shows `MC stopping...` while the backend drains, then preserves the partial accumulation as `MC done`.
 6. **Continue**: after a completed or stopped render, use `Continue` to add the current ray budget to the same accumulation. If simulation-affecting configuration changed, use `Run` to start over instead.
-7. **Revert**: after a finished render, a simulation-affecting edit changes the status to `Modified`; `Revert` restores the configuration that produced the picture while keeping view/display choices that are not part of the simulation baseline.
+7. **Revert**: after a finished render, a simulation-affecting edit changes the status to `MC modified`; `Revert` restores the configuration that produced the picture while keeping view/display choices that are not part of the simulation baseline.
 
-The status bar derives `Ready` / `Simulating...` / `Stopping...` / `Done` / `Modified` from the current run intent, backend lifecycle, committed generation, and whether the document differs from that generation. The Top Bar gates each action from the same lifecycle facts.
+The status bar derives `MC ready` / `MC simulating...` / `MC stopping...` / `MC done` / `MC modified` from the current run intent, backend lifecycle, committed generation, and whether the document differs from that generation. The Top Bar gates each action from the same lifecycle facts.
 
 ## Related Documentation
 
