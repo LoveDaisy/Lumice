@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798833518232,
+  "lastUpdate": 1798833521320,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14887,6 +14887,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 10676746.5,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b379cf54e138b7ee1cae38a5aa08a01ddb3102a0",
+          "message": "Merge pull request #971 from LoveDaisy/goal/add-3d-spatial-density-and-box-brushing-to-lamp\n\nAdd 3D spatial density and box brushing to Lamp Inspector",
+          "timestamp": "2027-01-02T03:55:34+08:00",
+          "tree_id": "8094f87c5780a7bcdc0f7673d9202386d8b005b1",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/b379cf54e138b7ee1cae38a5aa08a01ddb3102a0"
+        },
+        "date": 1798833520434,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 10476352.5,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
