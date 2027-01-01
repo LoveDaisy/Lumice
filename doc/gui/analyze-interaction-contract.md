@@ -72,8 +72,9 @@ Left-drag empty Distance Profile space to create `[lower_m, upper_m)`, including
 the default full range. Edge hit zones take priority over interior translation, then
 creation. Right-drag also creates. Translation preserves metres on linear axes and
 endpoint ratio on log axes, stopping the whole interval at plot bounds. Invert selects
-outside the outlined interval; that interval remains the manipulation target. Esc
-restores the pre-drag interval. Empty-space double-click and Reset restore `[0,infinity)`
+outside the outlined interval; that interval remains the manipulation target. Translucent
+amber fill marks the selected side; bright amber boundaries and small handles stay on the
+original interval, including when inverted. Esc restores the pre-drag interval. Empty-space double-click and Reset restore `[0,infinity)`
 and clear Invert. Exact inputs can include tails, with round-trip editing precision
 and compact idle values. The two-row controls keep Invert/Reset reachable in narrow hosts.
 Each held-frame edit requests a revision-fenced reduction of the same capture; current
@@ -81,13 +82,15 @@ readouts and main-sky pixels update during the drag. No earlier completion may o
 newer selection. Pending readouts are explicitly updating, never relabeled old results.
 
 The single main curve is full-distance contribution per metre normalized by emitted
-exposure, with a faint fill. The linked right axis is full-path percent per metre:
+exposure, in blue with a light fill. The vertical range uses finite curve values plus 10%
+headroom (or 1 for an empty/zero curve), without reserving space for uncertainty.
+The linked right axis is full-path percent per metre:
 its limits are the left limits multiplied by `100 / full_path_contribution`.
 An unavailable/zero denominator omits that axis. Both axes use actual metre widths,
 including nonuniform/log bins; selection never changes their denominator. Hover shows
-distance, density, whole-bin percentage, raw Y and contextual gestures. The default-on
-SE band is optional in Layers; missing estimates leave gaps. Range, selected percentage
-and sample counts remain visible by the plot; tails and statistical details are collapsible.
+distance, density, whole-bin percentage, raw Y, numeric SE and contextual gestures. Missing
+SE is explicitly unavailable; sampling details retain replication and precision readouts.
+Range, selected percentage and sample counts remain visible by the plot; tails and statistical details are collapsible.
 The 64-bin adaptive linear/log references and the 256×128 sky atlas belong to the same
 Whole Sky capture and survive brushes, inversion and axis switching without retracing.
 

@@ -43,7 +43,8 @@ unavailable cells retain a hatch. Valid cells interpolate on the **256×128** sk
 
 Left-drag empty plot space to create **Distance Range** `[lower, upper)` in meters,
 even from the default full range. Drag inside the outlined interval to move it; drag either
-edge to resize (edges have priority). Linear movement preserves meter width; log movement
+edge to resize (edges have priority). The translucent amber area marks the selected side;
+bright amber boundaries and small handles mark the original interval, including when inverted. Linear movement preserves meter width; log movement
 preserves the endpoint ratio. The whole interval stops at the plot boundary. **Invert**
 selects outside the outlined interval; that same interval remains the drag target.
 Right-drag also creates a range. **Esc** restores the range before the current drag;
@@ -55,9 +56,10 @@ reducing the retained capture without retracing.
 One full-distance reference curve shows contribution per meter, normalized by emitted
 exposure. The linked right axis shows full-path **%/m**, including tails in its denominator;
 actual meter bin widths apply on both linear and log axes. Hover gives distance, density,
-whole-bin percentage, raw Y and gesture hints. Current range, selected percentage and
-sample counts stay beside the plot. **Layers → SE band** controls the faint standard-error
-band (on by default); missing SE leaves gaps. Sampling details and tails are collapsible
+whole-bin percentage, raw Y, standard error (or unavailable) and gesture hints. Current range,
+selected percentage and sample counts stay beside the plot. The blue curve has a light fill;
+its vertical range follows contribution values with 10% headroom. SE remains a numeric
+readout in hover and sampling details. Sampling details and tails are collapsible
 in **Text Information**. SE describes finite independent CPU replications, not convergence,
 a confidence bound or a full Render decomposition. Tails have mass without an invented density.
 

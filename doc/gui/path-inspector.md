@@ -565,7 +565,10 @@ valid-only interpolation and unavailable-cell hatching remain. Sun keeps its ori
 The curve uses contribution/m and a linked percent/m axis with scale `100/full_path_contribution`;
 missing/zero full contribution omits the percent axis. Direct interval input uses the shared
 canvas press owner, snapshots the pre-drag interval for Esc, and translates in linear/log
-axis space with whole-interval boundary clamping. SE is a display-only default-on band.
+axis space with whole-interval boundary clamping. Amber fill marks the selected side,
+with bright boundaries and small handles on the original interval even when inverted.
+The blue curve has a light fill; its range uses finite values plus 10% headroom.
+SE is numeric in hover and sampling details, with missing estimates explicitly unavailable.
 
 中文技术摘要：同一次冻结光路以 Whole Sky 捕获一次，保存线性、对数全距参考剖面和全距热图。
 刷选、反选只更新区间统计与选区热图，切轴保留物理选区，Reset 恢复全距统计。每米按实际米宽计算，
@@ -576,4 +579,5 @@ axis space with whole-interval boundary clamping. SE is a display-only default-o
 默认 Fixed 通过 raster 描述携带全距峰值，Auto 仅改用当前切片峰值，不产生查询；零贡献覆盖不遮暗原图。
 左轴每米贡献与右轴每米百分比按 `100/全光路贡献` 同步；缺失或零分母省略右轴。共享按压路由
 按边界、内部平移、空处创建的顺序裁决，Esc 恢复按下前的范围；平移在轴空间保持宽度并整段限位。
-标准误带默认开启，Layers 中可关闭，缺失估计留空。
+琥珀色填充标记选中侧，亮色边界和小手柄留在原区间，反选时也不移动。蓝色曲线底色轻淡，
+纵轴按有限曲线值加 10% 留白。标准误在悬停和采样详情中以数值呈现，缺失时明确显示 unavailable。

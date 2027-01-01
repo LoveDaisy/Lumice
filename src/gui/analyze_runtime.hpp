@@ -24,7 +24,7 @@ struct InspectorDisplay {
   bool tir_markers = false, optical_bounds = false, corridor_walls = false;
   bool entry_grazing = false, exit_grazing = false;
   bool lamp_preview = false;
-  bool distance_uncertainty = true, lamp_preview_auto = false;
+  bool lamp_preview_auto = false;
   presenter::LampDistanceScale distance_scale = presenter::LampDistanceScale::kLinear;
   bool lamp_outline = true, eye_adjacent = false;  // Independent Lamp-only display preferences.
   bool ShowGrazing() const { return entry_grazing || exit_grazing; }
