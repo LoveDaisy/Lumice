@@ -11,7 +11,9 @@ C++17 编写的冰晕光线追踪模拟器：通过追踪光线在冰晶中的�
 
 [项目主页](https://lovedaisy.github.io/Lumice/) · [下载 Lumice](https://github.com/LoveDaisy/Lumice/releases/latest) · [系统要求与 GPU 加速](doc/system-requirements.md#中文速览) · [CI 性能基准](https://lovedaisy.github.io/Lumice/bench/) · [代码规模历史](https://lovedaisy.github.io/Lumice/loc/)
 
-<img src="doc/figs/sim05E_50M.jpg" width="600">
+<img src="doc/figs/example_img_01.jpg" width="600">
+
+*`examples/config_example.json` 的 CLI 直接输出，第 1 视图，4.5 亿条光线，CPU seed 7。*
 
 ## 功能特点
 
@@ -25,6 +27,8 @@ C++17 编写的冰晕光线追踪模拟器：通过追踪光线在冰晶中的�
   下图为渲染得到的 44° 幻日。
 
   <img src="doc/figs/44-degree parhelia.jpg" width="500">
+
+  *`examples/44-parhelia.json`，500 万条光线，CPU seed 7：两次经过过滤的片晶折射。*
 
 * **光路分析。** 发现哪些路径向场景或天空区域贡献光，再用联动视图检视天空曲线、晶体姿态
   与光学贡献——见[光路分析与 Path Inspector](doc/user-manual/06-raypath-analysis_zh.md)。
@@ -44,6 +48,8 @@ C++17 编写的冰晕光线追踪模拟器：通过追踪光线在冰晶中的�
 CLI 会输出进度信息，并在当前工作目录写出 4 张 JPEG 渲染图（`img_01.jpg` … `img_04.jpg`）。
 
 <img src="doc/figs/cli_screenshot_01.jpg" width="600">
+
+*`quickstart.json`、5 万条光线命令的 CLI 输出记录；下方目录示例图使用完整的 4.5 亿条光线预算。*
 <img src="doc/figs/example_img_01.jpg" width="500">
 
 > **运行时长。** 该示例追踪 9 段光谱 × 5 千万条光线。多核现代机器**约 2 分钟**；
@@ -87,6 +93,8 @@ GUI 前端（`./scripts/build.sh -gj release` 构建，Linux/Windows 用 `./buil
 不必手工编辑 JSON。
 
 <img src="doc/figs/gui_screenshot_example_07.jpg" width="700">
+
+*当前 GUI：`examples/quickstart.json`，100 万条光线。*
 
 GUI 面板涵盖晶体几何与姿态分布、镜头与视角、光路过滤器、多重散射层、`.lmc` 项目保存
 与加载等功能。每个面板（含所有镜头投影、晶体预览模式、编辑弹窗）的逐项说明位于

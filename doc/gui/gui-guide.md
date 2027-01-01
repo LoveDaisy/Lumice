@@ -23,7 +23,7 @@ The GUI requires a display server and a GPU with OpenGL 3.3 Core Profile support
 
 The main window is split into six regions. The same numbering is used in the labels below and in the rest of this document.
 
-![LumiceGUI default layout](../figs/gui_screenshot_default.jpg)
+![Current LumiceGUI layout with quickstart.json, 1M rays](../figs/gui_screenshot_example_06.jpg)
 
 | # | Region | Purpose |
 |---|--------|---------|
@@ -127,6 +127,20 @@ From left to right, the Top Bar exposes:
   The Colored/Full Spectrum control and warning reserve a fixed slot, so signal or run-state updates never move neighbouring commands or change the label tier.
 - **Right panel collapse**: `<` / `>` mirror the left toggle (also bound to the `]` key).
 
+## Analyze — Sun and Lamp inspection
+
+Switch **Render | Analyze**, choose **Whole sky** or **Point**, then press **Run Analyze**. Point's marker is moved by dragging it or Alt/Option-clicking the sky; ordinary dragging still rotates the camera. Click a list row to preview it, then double-click or **Inspect Path** to open the shared Inspector. Search and CSV retain the captured table's energy denominator.
+
+For **Sun**, the profile, Sky Map/u-Sphere, 3D Crystal & Ray Trace and Text Information share a selected point. For **Lamp**, the Inspector instead has **Distance Profile** above **3D Density** and **3D Crystal & Raypath**. Drag the dividers or collapse the information sidebar to make room. Opening an eligible Lamp row samples it independently on CPU and enables **MC Path Preview**; the sample covers Whole Sky even when discovery used Point.
+
+Brush a distance interval in metres, move/resize it or use **Invert**. **Reset** restores all distances but keeps the spatial box. In Spatial Density, **Side / Top** are orthographic and support box selection; the box extends through the hidden depth. **3D** provides orbit/zoom/pan/Fit; **Eye** uses the main sky projection. The box restricts the sky preview and full-distance profile and survives camera changes; Clear or Esc removes it. **Dim outside / Selected only** is display-only, and **Fixed / Auto** controls relative brightness.
+
+The Lamp crystal pane starts empty. Click a density spot without dragging, or choose **Sample → Pick Strongest Sample**. **Next Sample / Clear Sample** cycles/removes the event. A valid pick draws the actual saved crystal pose and ray contacts, with wavelength, distances and weight; the spatial pane marks S → X → O. The enlarged crystal is illustrative in scale, not a mean pose. Selection edits clear it; camera edits preserve it. These views reuse captured samples rather than retracing on each brush.
+
+![Lamp spatial density and one real sampled crystal raypath](../figs/analyze-lamp-sample.jpg)
+
+**Lamp Outline** is idealised geometry, not sampled brightness: it ignores finite lamp radius, orientation spread and beam clipping. Lamp discovery uses only the first scattering layer; direct-through and finite-sample limitations apply. Inspect the separately named discovery, outline and MC sample status below the list and in the footer. Scene changes label frozen old results; Point ROI changes request a table refresh without changing Whole Sky inspection. Follow the [complete Analyze walkthrough](../user-manual/06-raypath-analysis.md) for gestures, interpretation and refresh rules.
+
 ## Colors: populations and paths
 
 Click **Halo color** next to Weight in either Edit Entry layout. Choose red. You can now change it on the crystal card, independently of its link-group color. Open **Colors** to see populations without a base color at bottom left. **Assign colors** acts only on those populations.
@@ -147,7 +161,7 @@ Base colors follow the physical filter in Edit Entry. **Copy filter** makes inde
 
 The left panel holds one or more **scattering layers**, each containing one or more **crystal cards**. Layers stack from top to bottom; rays exit the previous layer and enter the next with the layer's `Prob.` value (disabled when there is only one layer).
 
-![Single vs. multi-scattering examples](../figs/gui_scattering_combined.jpg)
+![Current two-layer scene: examples/44-parhelia.json, 5M rays](../figs/gui_scattering_combined.jpg)
 
 Each crystal card reflects one entry in the scattering layer:
 
@@ -160,7 +174,7 @@ Each crystal card reflects one entry in the scattering layer:
 
 The Popup Editor's **Axes** checkbox shows or hides its coordinate axes. The thumbnail can be drawn in four render styles. The style selector lives in the Popup Editor's preview pane, which both of that editor's shapes keep on screen the whole time — see the [Popup Editor](#popup-editor) section.
 
-![Crystal preview styles: wireframe, hidden line, x-ray, shaded](../figs/gui_crystal_styles_combined.jpg)
+![Current Hidden Line crystal preview in expanded Edit Entry](../figs/gui_crystal_styles_combined.jpg)
 
 The bottom of each layer carries a `+ Crystal` button (add another entry) and the layer header carries a right-aligned `x` (delete the layer; disabled when only one layer remains). A bottom-of-panel `+ Layer` button adds a new scattering layer.
 
@@ -234,7 +248,7 @@ The right panel groups every parameter that influences how the simulated rays ar
 
   The GUI fixes the lamp at azimuth 0. Importing a nonzero lamp azimuth rotates the camera and crystal world-azimuth centers by its negative, preserving their relative directions and the beam's local azimuth; a full-circle uniform azimuth law is unchanged. Panorama seams can move. Source-relative Look At targets, angular-distance rings and markers follow the **active** source (the existing Sun-named reference labels refer to the lamp while Lamp is active). The 22° ring is a measuring reference, not a promised lamp-halo position.
 
-  **Current simulation limits:** Lamp uses the first scattering layer only and ignores continuation probabilities. **+ Layer**, every layer-delete button and every **Prob.** are disabled; later layers stay visible, dimmed and read-only (including card gestures and links). Hover these controls or a later layer's title for the limitation and the reminder to switch back to Sun. An Edit Entry targeting a later layer closes on switching to Lamp; first-layer crystal operations remain available. Existing cross-layer crystal/filter sharing is retained: editing a shared crystal through the first layer also updates its stored siblings. Switching Sun → Lamp → Sun, saving/reopening `.lmc`, and JSON export preserve all layers, links and probabilities. Structural checks still cover all layers; Lamp-specific orientation and filter compatibility checks cover only the participating first layer. The CLI can retain an inactive layer's direction filter, but GUI import refuses filters the editor cannot represent rather than silently deleting them. Orientation restrictions remain the engine's: azimuth must be continuous, and near overhead/underfoot zenith and roll must also be continuous. A narrow downward beam can physically remove the plate refraction path: start with Omni if the image is black. An equal-height point lamp has known sampling degeneracy; a dark image there is not proof of physically zero light. Unfiltered direct-through light can dominate or leak into the image; use an explicit raypath filter to isolate the halo. For Lamp Analyze discovery and read-only **Lamp Outline**, see the [user manual](../user-manual/06-raypath-analysis.md#lamp-discovery); selection and availability rules live in the [interaction contract](analyze-interaction-contract.md#1-workspace-discover-and-select).
+  **Current simulation limits:** Lamp uses the first scattering layer only and ignores continuation probabilities. **+ Layer**, every layer-delete button and every **Prob.** are disabled; later layers stay visible, dimmed and read-only (including card gestures and links). Hover these controls or a later layer's title for the limitation and the reminder to switch back to Sun. An Edit Entry targeting a later layer closes on switching to Lamp; first-layer crystal operations remain available. Existing cross-layer crystal/filter sharing is retained: editing a shared crystal through the first layer also updates its stored siblings. Switching Sun → Lamp → Sun, saving/reopening `.lmc`, and JSON export preserve all layers, links and probabilities. Structural checks still cover all layers; Lamp-specific orientation and filter compatibility checks cover only the participating first layer. The CLI can retain an inactive layer's direction filter, but GUI import refuses filters the editor cannot represent rather than silently deleting them. Orientation restrictions remain the engine's: azimuth must be continuous, and near overhead/underfoot zenith and roll must also be continuous. A narrow downward beam can physically remove the plate refraction path: start with Omni if the image is black. An equal-height point lamp has known sampling degeneracy; a dark image there is not proof of physically zero light. Unfiltered direct-through light can dominate or leak into the image; use an explicit raypath filter to isolate the halo. For Lamp Analyze discovery and read-only **Lamp Outline**, see the [user manual](../user-manual/06-raypath-analysis.md#3-lamp-outline-and-sampled-sky-preview); selection and availability rules live in the [interaction contract](analyze-interaction-contract.md#1-workspace-discover-and-select).
 - **Simulation**: `Infinite rays` checkbox (let the simulator keep accumulating until you stop it), `Rays(M)` count in millions when bounded (0.1 to 100 000 M, i.e. 1e5 to 1e11 rays, on a logarithmic slider so both ends of the range are reachable by hand; the box beside it takes a typed value), and `Max hits` per ray within one crystal trace (1 – 64). The Settings modal's `sim.ray_allocation` — default `adaptive`, switchable to `proportional` — deals each crystal's rays by its measured per-ray energy variance instead of its population share (`scene.ray_allocation` in `configuration.md`): the expected image is unchanged, but noise is made more even across crystals, so a faint halo's edge no longer looks rougher than the rest. The same setting governs the raypath analysis window's own runs (`06-raypath-analysis.md`): a rare raypath on a low-proportion crystal gets a far less noisy row. The choice is saved in the `.lmc` and written to an exported config; a document saved before the setting existed opens on `adaptive`.
 
   **Use GPU** appears only when a Metal or CUDA backend is available and is disabled while simulating or draining Stop. Changing it rebuilds the backend and resets the accumulated image on the next configuration apply/Run; incompatible configurations fall back to CPU.
@@ -247,7 +261,7 @@ The right panel groups every parameter that influences how the simulated rays ar
 
 The lens choice changes the geometry of the projected image dramatically:
 
-![Five lens projections](../figs/gui_lens_projections_combined.jpg)
+![Current equidistant preview and lens controls](../figs/gui_lens_projections_combined.jpg)
 
 ### Display
 
@@ -297,7 +311,7 @@ The central area shows the live, lens-projected halo image. While idle the area 
 
 The preview is also the camera's pointing surface. Dragging with the **left** button orbits the view (azimuth / elevation); dragging with the **right** button rolls it — the picture turns with the cursor around the centre of the preview, by exactly the angle the cursor sweeps, and a small dead zone around the centre keeps a resting cursor from spinning the view. Roll wraps around at ±180°, like the slider's domain. Holding `Alt` hands the drag and the wheel to the background photo (pan / zoom); `Alt` + right drag does nothing, because the photo has no rotate. Under full-sky lenses neither drag acts on the camera (a whole-sky projection has no pose to turn); under Globe a right drag is refused, the same way its `Roll` slider is: nothing is written, the stored roll keeps its value, and the view stays 0 until a lens that uses roll is selected.
 
-![Render Preview with halo](../figs/gui_screenshot_example_04.jpg)
+![Current Render Preview: examples/sun-dogs.json, 1M rays](../figs/gui_screenshot_example_04.jpg)
 
 For Analyze's main picture, Inspector, Lamp Outline and Sun Entry/Exit Grazing, see [User Manual — Raypath Analysis](../user-manual/06-raypath-analysis.md); the [interaction contract](analyze-interaction-contract.md) defines gesture priority and availability.
 

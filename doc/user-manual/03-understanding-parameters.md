@@ -16,6 +16,14 @@ A **prism** is a hexagonal ice crystal; a **pyramid** adds sloping end faces. Sh
 
 In **Edit Entry → Axis**, use **Random** for crystals tumbling in all directions (a ring is possible), **Plate** for nearly vertical c-axes and horizontal basal faces (sun dogs), or **Column** for nearly horizontal c-axes (tangent arcs). **Parry** and **Lowitz** constrain rotations further for specialised arcs. Presets choose orientation parameters; set shape separately. Saved personal presets can differ from factory values; inspect the three distributions rather than relying only on the label. Details: [GUI Axis tab](../gui/gui-guide.md#axis-tab) and [orientation sampling](../geometry/crystal-orientation-sampling.md).
 
+
+The three renders below use the same 20° Sun, D65 spectrum and 100° equidistant view, with 5M rays each (CPU seed 7). They vary both shape and orientation as labelled; these are examples of the resulting morphology, not a comparison of absolute brightness. Reproduce them with the linked figure configs.
+
+| Random prism, h/a = 1.2 | Horizontal plate, h/a = 0.1 | Horizontal column, h/a = 2 |
+| --- | --- | --- |
+| ![Random orientations: ring](../figs/orientation-random.jpg) | ![Plate orientations: sun dogs](../figs/orientation-plate.jpg) | ![Column orientations: tangent arcs](../figs/orientation-column.jpg) |
+| [Config](../figs/configs/orientation-random.json) | [Config](../figs/configs/orientation-plate.json) | [Config](../figs/configs/orientation-column.json) |
+
 ## 3. Default orientation is fixed
 
 In hand-written JSON, omitting `axis` fixes **zenith=0, azimuth=0, roll=0**. It does not make a random population. Omitted individual angles are also fixed at zero. That can yield spots or arcs when you expected a ring. New GUI documents use factory or saved personal defaults, which are a separate path.
@@ -75,6 +83,17 @@ Projection maps sky directions to pixels; it changes the shape on the image, not
 | `globe` | Sky on a globe; useful for spatial relationships and inspecting the far side with Back fade. |
 
 Dual fisheyes and rectangular are always full sky and ignore FOV. Globe has its own camera controls. Orthographic disk rims crowd features together; a feature's pixel distance is not generally its angular distance. Use angular overlays. For FOV limits and lens-specific controls, see [lens reference](../configuration.md#lens-lens-configuration).
+
+
+Compare the same column scene through five lenses, all at 100° FOV and 600×600. These are direct CLI outputs from [lens-comparison.json](../figs/configs/lens-comparison.json) and [lens-orthographic.json](../figs/configs/lens-orthographic.json), 5M rays, CPU seed 7. The optical feature stays the same while its pixel position and curvature change.
+
+| Linear | Equidistant | Equal area |
+| --- | --- | --- |
+| ![Linear projection](../figs/lens-linear.jpg) | ![Equidistant projection](../figs/lens-equidistant.jpg) | ![Equal-area projection](../figs/lens-equal-area.jpg) |
+
+| Stereographic | Orthographic |
+| --- | --- |
+| ![Stereographic projection](../figs/lens-stereographic.jpg) | ![Orthographic projection](../figs/lens-orthographic.jpg) |
 
 ## 9. Visibility and hemispheres
 

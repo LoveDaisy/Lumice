@@ -11,7 +11,9 @@ Inspired by [HaloPoint 2.0](https://www.ursa.fi/blogi/ice-crystal-halos/author/m
 
 [Project site](https://lovedaisy.github.io/Lumice/) · [Download Lumice](https://github.com/LoveDaisy/Lumice/releases/latest) · [User Manual](doc/user-manual/00-overview.md) / [用户手册](doc/user-manual/00-overview_zh.md) · [System requirements and GPU options](doc/system-requirements.md) · [CI Benchmarks](https://lovedaisy.github.io/Lumice/bench/) · [LOC History](https://lovedaisy.github.io/Lumice/loc/)
 
-<img src="doc/figs/sim05E_50M.jpg" width="600">
+<img src="doc/figs/example_img_01.jpg" width="600">
+
+*Direct CLI output of `examples/config_example.json`, view 1, 450M rays, CPU seed 7.*
 
 ## Features
 
@@ -27,6 +29,8 @@ Inspired by [HaloPoint 2.0](https://www.ursa.fi/blogi/ice-crystal-halos/author/m
   randomly-oriented columns) are first-class — see the rendered 44° parhelia below.
 
   <img src="doc/figs/44-degree parhelia.jpg" width="500">
+
+  *`examples/44-parhelia.json`, 5M rays, CPU seed 7: two successive filtered plate refractions.*
 
 * **Ray-path analysis.** Discover which paths contribute to a scene or sky region, then
   inspect their sky curves, crystal poses and optical contributions in linked views —
@@ -59,6 +63,8 @@ For source development, build the CLI and run the bundled example. See [source p
 The CLI prints progress and writes four JPEG renders in the current working directory (`img_01.jpg` … `img_04.jpg`).
 
 <img src="doc/figs/cli_screenshot_01.jpg" width="600">
+
+*Captured CLI output for the 50K-ray `quickstart.json` release command; the catalogue image below uses its full 450M-ray budget.*
 <img src="doc/figs/example_img_01.jpg" width="500">
 
 > **Ray budget.** The catalogue requests 450M total rays. For a short check, add `--rays 50K` to the command; no file edit is needed.
@@ -102,6 +108,8 @@ real-time 3D preview, cycle lens projections, and inspect simulation output with
 hand-editing JSON.
 
 <img src="doc/figs/gui_screenshot_example_06.jpg" width="700">
+
+*Current GUI with `examples/quickstart.json`, 1M rays.*
 
 The GUI panels cover crystal geometry & axis distributions, lens & view, filters,
 multi-scattering layers, and project save/load (`.lmc`). Detailed walkthroughs of each

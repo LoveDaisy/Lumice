@@ -23,7 +23,7 @@ GUI 需要 display server 和支持 OpenGL 3.3 Core Profile 的 GPU。
 
 主窗口分为 6 个区域。下方截图与本文档其余部分使用同一套编号。
 
-![LumiceGUI 默认界面布局](../figs/gui_screenshot_default.jpg)
+![当前 LumiceGUI 布局：quickstart.json，100 万条光线](../figs/gui_screenshot_example_06.jpg)
 
 | # | 区域 | 用途 |
 |---|------|------|
@@ -103,6 +103,20 @@ GUI 需要 display server 和支持 OpenGL 3.3 Core Profile 的 GPU。
   Colored/Full Spectrum 与告警也保留固定槽位，信号刷新或运行态变化不会推动邻钮或触发标签换档。
 - **右面板折叠按钮**：`<` / `>` 与左侧对称（也可用快捷键 `]`）。
 
+## Analyze — Sun 与 Lamp 检视
+
+切换 **Render | Analyze**，选择 **Whole sky** 或 **Point**，再按 **Run Analyze**。拖动 Point 标记或 Alt/Option 单击天空可移动中心；普通拖动仍旋转相机。单击列表行预览，再双击或按 **Inspect Path** 打开共享 Inspector。搜索和 CSV 沿用捕获表格的能量分母。
+
+对 **Sun**，曲线、Sky Map/u-Sphere、3D Crystal & Ray Trace 和 Text Information 共享一个选中点。对 **Lamp**，上方改为 **Distance Profile**，下方为 **3D Density** 和 **3D Crystal & Raypath**。拖动分隔线或折叠信息侧栏腾出空间。打开符合条件的 Lamp 行会独立进行 CPU 采样，并开启 **MC Path Preview**；即使发现使用 Point，样本仍覆盖 Whole Sky。
+
+以米为单位刷选距离区间，可移动/调整边缘或 **Invert**。**Reset** 恢复所有距离，但保留空间框。Spatial Density 的 **Side / Top** 是支持框选的正交视图；框贯穿隐藏的深度。**3D** 支持旋转/缩放/平移/Fit，**Eye** 使用主天空投影。框限制天空预览和全距离曲线，切换相机仍保留；Clear 或 Esc 清除。**Dim outside / Selected only** 只影响显示，**Fixed / Auto** 控制相对亮度。
+
+Lamp 晶体窗格初始为空。单击密度点而不拖动，或选择 **Sample → Pick Strongest Sample**。**Next Sample / Clear Sample** 依次切换/清除事件。有效拾取绘制实际保存的晶体姿态和光线接触点，并提供波长、距离和权重；空间窗格标出 S → X → O。晶体为检视而放大，不是平均姿态。改变选择会清除样本，改变相机则保留。这些视图复用捕获样本，不会每次刷选都重新追迹。
+
+![Lamp 空间密度与一条真实样本的晶体光路](../figs/analyze-lamp-sample.jpg)
+
+**Lamp Outline** 是理想化几何，不是采样亮度：它忽略有限灯半径、取向展宽和光束裁剪。Lamp 发现只用第一散射层，直通光路和有限采样的限制仍适用。在列表下方和页脚分别查看发现、轮廓及 MC 采样的具名状态。场景变化会标记冻结旧结果；Point ROI 变化要求刷新表格，而不改变 Whole Sky 检视。手势、解释与刷新规则见[完整 Analyze 操作章](../user-manual/06-raypath-analysis_zh.md)。
+
 ## Colors（整组与光路配色）
 
 在 Edit Entry 的 Weight 旁点 **Halo color**，选红色。以后可直接点晶体卡片上的红色方块改色，不影响链接身份色。打开 **Colors**，未指定底色的条目在左下方，**Assign colors** 只给这些条目上色。
@@ -123,7 +137,7 @@ GUI 需要 display server 和支持 OpenGL 3.3 Core Profile 的 GPU。
 
 左面板包含一个或多个**散射层（Layer）**，每层包含一个或多个**晶体卡片（Crystal Card）**。Layer 自上而下堆叠；离开上一层的光线按该层的 `Prob.` 概率进入下一层（仅有一层时该滑块禁用）。
 
-![单次散射 vs 多次散射示例](../figs/gui_scattering_combined.jpg)
+![当前两层场景：examples/44-parhelia.json，500 万条光线](../figs/gui_scattering_combined.jpg)
 
 每张晶体卡片对应散射层中的一项条目：
 
@@ -136,7 +150,7 @@ GUI 需要 display server 和支持 OpenGL 3.3 Core Profile 的 GPU。
 
 Popup Editor 预览中的 **Axes** 复选框控制坐标轴显隐。缩略图支持 4 种渲染风格。风格选择器位于 Popup Editor 的预览面板里，两种形态下它都常驻可见 —— 详见下文 [Popup Editor](#popup-editor编辑弹窗) 节。
 
-![晶体预览 4 种风格：线框 / 隐藏线 / 透视 / 着色](../figs/gui_crystal_styles_combined.jpg)
+![当前展开式 Edit Entry 中的 Hidden Line 晶体预览](../figs/gui_crystal_styles_combined.jpg)
 
 每个 Layer 底部有 `+ Crystal` 按钮（添加同层条目），Layer 头部右对齐 `x` 用于删除整个 Layer（仅有一层时禁用）。整个面板底部有 `+ Layer` 按钮新增散射层。
 
@@ -208,7 +222,7 @@ Popup Editor 预览中的 **Axes** 复选框控制坐标轴显隐。缩略图支
 
 不同 lens 的成像几何差异显著：
 
-![五种 lens 投影对比](../figs/gui_lens_projections_combined.jpg)
+![当前等距预览与镜头控件](../figs/gui_lens_projections_combined.jpg)
 
 ### Display（显示）
 
@@ -258,7 +272,7 @@ Settings 中该开关的字段名为 **Show As**。
 
 预览同时是相机的指点操作面：**左键拖动** orbit（方位角 / 仰角）；**右键拖动** roll——画面随光标绕预览中心转动，转过的角度就是光标扫过的角度，中心附近的一小圈死区让停在那里的光标不会转动画面。roll 与 `Roll` 滑条一样在 ±180° 环绕。按住 `Alt` 时拖动与滚轮交给底图照片（平移 / 缩放）；`Alt` + 右键拖动没有动作——照片没有旋转操作。Full-sky lens 下两种拖动都不作用于相机（全天空投影没有可转的视角）；Globe 下右键拖动与 `Roll` 滑条一样被拒绝：不写入任何值，保留的 roll 原样保留，画面保持 0，直到换用支持 roll 的 lens。
 
-![Render Preview 渲染示例](../figs/gui_screenshot_example_04.jpg)
+![当前 Render Preview：examples/sun-dogs.json，100 万条光线](../figs/gui_screenshot_example_04.jpg)
 
 Analyze 的主图、Inspector、Lamp Outline 与 Sun Entry/Exit Grazing 用法见[用户手册 — 光路分析](../user-manual/06-raypath-analysis_zh.md)；手势优先级和可用条件由[交互合同](analyze-interaction-contract.md)说明。
 

@@ -2,317 +2,122 @@
 
 # Raypath Analysis and Path Inspector
 
-Analyze separates two questions: **which paths contribute light to this scene or sky
-region**, and **what one literal path does at a chosen pose or sky direction**.
-MC discovery answers the first; analytic Inspector panes answer the second for Sun scenes.
-Lamp distance contributions use sampled aggregate readouts in the same Inspector window.
+A halo picture tells you where light arrives. **Analyze** helps answer which crystal paths made a feature, and **Path Inspector** lets you explore one path. For a distant **Sun**, inspect sky curves and crystal orientations. For a nearby **Lamp**, also ask where the contributing crystals lie in space and inspect an actual sampled ray.
 
-## Lamp discovery
+Start with [Understanding Parameters](03-understanding-parameters.md) for orientation and face numbers. For a hexagonal prism, `3-5` means enter side face 3 and leave side face 5; `(3-5) -> (3-5)` means two successive crystals. Shape and orientation determine which paths can contribute.
 
-Lamp supports the same **Run → Analyze → Run Analyze** flow, **Whole sky** and **Point**
-cone targeting, list selection, search, physical **P/B/D** grouping, CSV and applicable
-**Exclude**. The Render picture stays on screen. A row is selected only by an explicit
-click or search action. Selecting a single-crystal Lamp row displays **Lamp Outline**
-on the sky canvas (default on) for supported 1-DOF/2-DOF paths such as Plate, Column,
-Parry, Lowitz and fixed-tilt spin. Hover a segment for its observer-distance endpoint values in **meters**.
-This read-only overlay leaves orbit, zoom and Point ROI marker/Alt-click gestures intact;
-ordinary clicks do not select analytic nodes or query Fibers. Double-click or **Inspect Path**
-opens the unified Inspector for a frozen single-crystal row. Analytic Profile, Fiber, Blur
-and u-Sphere remain Sun-only.
+<a id="discover-contributing-paths"></a>
 
-You can double-click an unselected row directly in either Whole sky or Point. The
-first click previews it; selection, sampling, cancellation and row changes keep the
-list rows in place. The fixed status area below the table shows discovery and preview
-status, failures and **Stop MC sample / Retry MC sample**. Scroll that area for longer
-selection details. The **(i)** beside **AnalysisList** explains CPU sampling provenance,
-coverage limits and energy/uncertainty columns.
+## 1. Discover paths: Whole sky or Point
 
-The Lamp Inspector first opens as a compact window at the lower left (up to
-720×380 design pixels, with width/height limited to 65%/42% of the available work area).
-The sky center stays exposed while you brush the distance plot. Move or resize the
-window as needed; switching paths and repeating Analyze retain your layout,
-pane dividers and layer choices. Saved layouts take precedence over this default,
-and detached windows remain supported.
+1. Open a scene, for example [`sun-dogs.json`](../../examples/sun-dogs.json) or [`street_lamp_halo.json`](../../examples/street_lamp_halo.json). Press **Run** to obtain a reference picture. Analyze can also run without a rendered picture.
+2. Switch **Render → Analyze** in the top bar. Scene controls are on the left, the sky picture in the middle, and **AnalysisList** on the right. Switching workspaces does not start a simulation.
+3. Choose **Whole sky** for an overview of contributing paths, or **Point** to investigate a small sky cone. In Point mode, drag the marker or **Alt/Option-click** the picture to place its centre. Set the radius and ray budget in **Options**. Ordinary drag rotates the view; the wheel changes its field of view where supported.
+4. Press **Run Analyze**. This is a separate Monte Carlo discovery run: it samples rays to build a table, while retaining the Render picture. **Stop** keeps the partial table when the run has drained. Wait for **Discovery completed (list only)** before treating the requested budget as complete.
+5. Click a row to preview that path. Double-click it, or choose **Inspect Path**, to open the Inspector. A single-crystal path supports detailed inspection; a multiple-scattering chain remains useful in the table but has no single-crystal Inspector.
 
-Read each status by its named task:
+![Sun path discovery and Inspector for horizontal plates](../figs/analyze-sun.jpg)
 
-| Status owner | What it tells you |
-|---|---|
-| **Discovery** | List acquisition: waiting, running with partial rows, stopping, stopped, completed, interrupted or final-read failure. “Completed (list only)” makes no claim about the selected path or geometric coverage. |
-| **Path query** | Selected-path geometry work is running, settled, failed or stopped. Settled means the query has returned, not that every boundary was found. |
-| **Lamp Outline** | Sampled geometry is pending, unavailable, partial/refused, stopped, or its search has finished. Partial geometry stays visible; member/API warnings refer to the outline only. “None sampled” does not prove absence. |
-| **MC sample / MC Path Preview** | CPU capture and distance/sky reduction have their own progress, stop, memory/coverage errors and finite-sample completion. The preview separately says **visible** or **hidden**. An open Inspector continues sampling and distance updates with the preview hidden. |
+**Read the table in context.** E % is the recorded energy share in the captured sky region; Cum. % is its cumulative share. P/B/D combines physically equivalent paths. The **+/-** column is a counting estimate, not a confidence interval for weighted light energy. **other (not recorded)** indicates energy whose paths were not retained in the bounded record. More rays can reveal rare paths; no recorded path does not prove that no light exists.
 
-The bottom bar's **MC ready / MC done** describes the Render simulation. Its **Background** indicator means work is still active; hover it to see
-the separate discovery, path query and MC sample states. The sky spinner names
-path query and/or MC sample work. An outline warning does not invalidate an available MC distance
-estimate; an MC failure does not certify or invalidate geometric coverage. Inspect
-the status area below the list (scroll for details) and the Inspector footer for
-the relevant reason. No selected path produces an explicit empty Inspector rather
-than a success label. Stopping discovery or geometry work retains available list/geometry results;
-stopping the MC sample releases its capture and requires an explicit retry. Retrying
-with the Inspector open preserves the preview visibility you chose.
+Search by face sequence or crystal label. Typing only filters the visible rows; **Enter** selects the first match. Shares keep their original denominator. Clear search to restore the full table. **Export CSV** exports the captured table, including its provenance, rather than only the search matches. **Exclude** changes an eligible entry's filter in the shared scene; inspect its availability hint, then Run again to see the changed image.
 
-**MC Path Preview and Distance Profile:** opening an eligible frozen Lamp row's
-Inspector automatically samples the path on CPU (32 MiB capture / 16 MiB reduction)
-and enables its main-canvas preview. Sampling always covers **Whole Sky**, even for a
-path discovered in Point Cone. **Layers → MC Path Preview** controls the canvas overlay;
-turning it off leaves an open Inspector's distance profile available. With Inspector closed,
-turning it on starts sampling on demand.
+## 2. Sun: connect a sky feature to a crystal path
 
-The existing canvas controls offer **MC Image** (the original Render), **MC Path Preview**
-(the independent path sample), and **Lamp Outline** in Layers. They can be toggled independently.
-Preview defaults to **Fixed**: all distance slices share this path's full-distance sky peak.
-**Auto** explicitly stretches the current slice to its own peak. Both are relative heatmaps,
-not Render absolute brightness. Zero-contribution background leaves MC Image visible;
-unavailable cells retain a hatch. Valid cells interpolate on the **256×128** sky atlas.
+For a simple first investigation, open `sun-dogs.json`, Run, discover Whole sky and select **3-5**. The main sky view adds the selected path's curves. **Layers** controls the original **MC Image**, **Arc Curves**, optional **Path Density**, **Blur Band** and **Dispersion** independently. Path Density is a diagnostic heatmap for this path, rather than the colour or absolute brightness of the rendered D65 picture.
 
-Left-drag empty plot space to create **Distance Range** `[lower, upper)` in meters,
-even from the default full range. Drag inside the outlined interval to move it; drag either
-edge to resize (edges have priority). The translucent amber area marks the selected side;
-bright amber boundaries and small handles mark the original interval, including when inverted. Linear movement preserves meter width; log movement
-preserves the endpoint ratio. The whole interval stops at the plot boundary. **Invert**
-selects outside the outlined interval; that same interval remains the drag target.
-Right-drag also creates a range. **Esc** restores the range before the current drag;
-double-click empty space or **Reset** restores all distances and clears Invert.
-Exact numeric bounds can include tails; editing retains full precision while idle values
-use compact significant digits. The sky and current readouts update during dragging,
-reducing the retained capture without retracing.
+Open **Inspect Path** and enlarge the window if necessary. Drag the pane dividers to give the plot or crystal more room; collapse **Text Information** with its right-edge chevron. The panes share a selected point:
 
-One full-distance reference curve shows contribution per meter, normalized by emitted
-exposure. The linked right axis shows full-path **%/m**, including tails in its denominator;
-actual meter bin widths apply on both linear and log axes. Hover gives distance, density,
-whole-bin percentage, raw Y, standard error (or unavailable) and gesture hints. Current range,
-selected percentage and sample counts stay beside the plot. The blue curve has a light fill;
-its vertical range follows contribution values with 10% headroom. SE remains a numeric
-readout in hover and sampling details. Sampling details and tails are collapsible
-in **Text Information**. SE describes finite independent CPU replications, not convergence,
-a confidence bound or a full Render decomposition. Tails have mass without an invented density.
+- **Profile** (top): the title follows the selected Arc or Fiber. Hover to preview a point; click or drag to keep it selected. The component curves help separate orientation density, intercepting area and transmission where available. **Fit** / **Full** changes the displayed plot range.
+- **Sky Map** (lower left): shows where the path reaches the sky. Click a visible curve to select a point on it. A stationary click on empty sky asks which crystal orientations can send this path toward that direction; these solutions are called a **Fiber**. This is separate from placing the Point discovery cone.
+- **u-Sphere** (alternative lower-left view): shows source directions relative to the crystal. Drag to orbit and wheel to zoom. The trajectory and selected dot follow the same point as the other panes. Use Reset or double-click to restore the view.
+- **3D Crystal & Ray Trace** (lower right): shows the selected crystal orientation and recovered ray contacts. Switch **World / Crystal** coordinates, orbit and zoom to understand the face sequence. Face labels and **Energy %** help follow each interaction. These camera changes do not change the physical orientation being inspected.
+- **Text Information** (right): gives the path explanation and current-point optical readouts. Expand Diagnostics when a result is partial or unavailable. If a ray cannot be recovered, no replacement ray is invented.
 
-**Lamp Outline approximation:** an ideal omnidirectional point source, ignoring finite
-lamp radius, orientation broadening and the beam cone. Hover the **(i)** beside
-**Lamp Outline** on the sky for these assumptions, including an explicit beam-enabled
-notice and the sampled-search limitation. Colored line samples label only boundary
-types actually drawn in the current view. Pending, incomplete/refused, unavailable
-and error states remain separate visible warnings; they are never pink Fold legend entries.
-It uses the frozen source direction/distance and nominal crystal at n = 1.31. Fold,
-aperture, internal TIR, entry/exit grazing and corner curves are clipped to the frozen
-crystal layer `[z_min, z_max]` and observer-centered range. No extra curves are drawn
-on the clipping planes or range sphere. The finite sampled search is not a completeness
-proof; distances beyond 1000 lamp distances and non-isolated placement continua are
-omitted. Random 3-DOF, single-face paths and lamps near zenith/nadir are unavailable.
+For a random-orientation scene such as `quickstart.json`, the plot can instead show **Radial I(delta)**: how one path's contribution changes with angular deflection. Select a point on that curve to connect the sky ring, u-Sphere and a crystal orientation that produces it. This explains a path's mechanism; it is not a new whole-scene render.
 
-**Layers → Eye-adjacent Arcs** is an independent, default-off b → 0 reference, available
-only when the frozen crystal layer contains the observer (`z = 0`, including its boundary).
-It stays read-only and supplies no Lamp brightness or distance profile. The outline
-is geometric support information, not an intensity, broadband or extinction measurement.
+Researchers can explore **TIR Arcs** (critical-angle limits for internal reflection), **TIR Markers**, **Entry Grazing** and **Exit Grazing** in the relevant Overlays/Layers menus. Disabled items explain unsupported cases. Grazing lines are optical limits that ignore the finite face aperture; they do not supply brightness or selectable ray contacts. **T_B/T_R** compares transmission at two reference refractive indices; it does not integrate the scene's spectrum. Treat partial, stopped and unavailable readouts according to their displayed explanation.
 
-The analysis freezes the complete submitted source, spectrum, crystals, entry proportions,
-filters, beam, sphere radius, range, crystal bounds, eye reference and extinction, together
-with the ROI and run identity. Live edits do not reinterpret old rows. Refresh with Run
-and then Run Analyze after scene edits. An open Inspector retains its frozen snapshot and
-shows a scene-changed warning; main-canvas overlays clear. Same-source Run and Run Analyze
-keep an open Inspector in place with its layout and
-display preferences. During Analyze the previous frozen path stays labeled as old data;
-main-canvas overlays clear. A complete successful final read follows the same crystal
-and physical path class if uniquely identifiable. Otherwise the window stays open with
-“not found in this run” or an identity warning; click another row to continue. Stopped,
-failed, interrupted or pending reads keep the previous result with unresolved presence.
-A closed window never opens from a later result. Source switches and document replacement
-reset the Inspector. Moving the Point marker, Alt/Option placement or switching
-Whole sky/Point only makes the discovery table need refresh; the table keeps its
-captured region and center (shown in its information tooltip). Display radius
-recalculates the recorded rings about that captured center. These actions preserve
-the selected path, Whole Sky inspection and distance interval, and current overlays,
-even with the Inspector closed. Dragging the marker follows every held move until
-release or explicit cancellation. Returning it to the captured location clears the
-ROI warning. ROI edits during Analyze also preserve follow intent. A successful
-unique match restores MC Path Preview when it was enabled, even with MC Image off;
-a preview you disabled stays off. Clear, missing selection or symmetry changes
-leave an open Lamp window empty, remove the old title and revoke pending follow;
-a failed symmetry read retains the previous table and labels its actual reduction.
-The selected summary gives **nominal crystal** wedge/slab/orientation-family readouts at
-**n = 1.31**, not a Lamp sky position, broadband measurement or unique physical ray.
+<a id="lamp-discovery"></a>
 
-**Coverage:** this is a separate CPU single-scattering discovery run over the first
-scattering layer, not a decomposition of the retained Render pixels. Ordinary chain
-tracing bypasses the Render direct-transmission integration and selected-exit optimizations.
-Direct paths can be missing or biased; source-height degeneracies and low-sample artifacts
-remain possible. Zero recorded paths do not establish physically zero light. The CSV
-records this provenance. Energy shares describe recorded discovery energy in the stated
-region. Entries sharing a crystal are aggregated; the list has no per-entry energy or
-joint distance/placement samples. **+/-** remains a counting heuristic, not a confidence interval for weighted,
-correlated events; the separate takeover bound and **other (not recorded)** bucket still
-report bounded-record loss.
+## 3. Lamp: outline and sampled sky preview
 
-Physical P/B/D classes may differ from filter label orbits, especially for asymmetric
-crystals. Exclude writes literal members when label symmetry would enlarge a new filter.
-It refuses an existing Out filter whose symmetry cannot express exactly that physical
-class; use a filter without symmetry or edit it directly. In-filter and multi-layer
-exclusions retain their existing restrictions. Class expansion can include unobserved
-members; it does not certify that each member contributed measurable energy.
+Open `street_lamp_halo.json`, Run and switch to Analyze. Start with **Whole sky**, then try **Point** on a curved branch. Lamp discovery uses a separate CPU run over the **first scattering layer only**. Its table is not a decomposition of the Render pixels: direct-through paths can be missing or biased, and finite sampling can miss faint contributions.
 
+Select a single-crystal row such as **3-5**. Two different tools help interpret it:
 
-## Discover contributing paths
+| Tool | What it answers |
+| --- | --- |
+| **Lamp Outline** (on by default for supported paths) | Where could idealised path boundaries appear? Hover a line for its observer-distance endpoint values in metres. |
+| **MC Path Preview** | Where did light from an independent CPU sample of this selected path arrive? Opening the Inspector starts this sample and enables its sky overlay. |
 
-Switch the top bar from **Render** to **Analyze**. The three-column workspace shares
-the scene document with Render: crystals, Sun and view controls are on the left,
-the main picture in the middle, and AnalysisList on the right. Use the top-bar **Run**
-to render the scene first if no MC image/server is available. Choose **Whole sky**
-or **Point** (the initial choice), set the cone radius and ray budget in **Options**,
-then explicitly press **Run Analyze**. Stop drains the discovery run and retains its final
-partial table, labeled **Discovery stopped: partial results.** in the workspace and CSV.
-Before the first frame the workspace shows a waiting status; a completed budget is labeled
-**Discovery completed (list only).** Selecting a row
-or opening the Inspector does not start one. Drag the Point marker or Alt/Option-click
-the picture to place the cone; ordinary drag and wheel remain camera gestures.
+Lamp Outline assumes an ideal omnidirectional point lamp and a nominal crystal at refractive index 1.31. It ignores lamp radius, orientation spread and beam clipping. It supports selected constrained orientations such as Plate and Column; random three-axis orientations and some degenerate geometries are unavailable. A finite search is not proof that all boundaries were found. Read its information icon and warnings before comparing it with the Render.
 
-The main picture combines the MC preview with the selected path's Sky Map. **Layers**
-independently controls **MC Image**, **Path Density**, **Arc Curves**, **Blur Band**,
-**Dispersion**, **TIR Markers**, **TIR Arcs**, **Corridor Walls** and **Optical Bounds**
-(the last four start off except TIR Arcs). MC and Density together blend a
-dim MC reference with diagnostic brightness; neither layer on leaves the enabled
-curves on dark sky. Density is screen-only: screenshots, full-sky exports and the
-Render workspace do not inherit it. Ordinary stationary clicks on visible arcs
-select native nodes; an empty-sky click queries an independent 3D Fiber. These
-path picks require an inspectable single-crystal selection and do not move the ROI.
+In **Layers**, toggle **MC Image**, **Lamp Outline** and **MC Path Preview** separately. The preview is a relative heatmap. **Fixed** keeps a common full-distance brightness reference while you select distances; **Auto** stretches the current selection to its own peak. Use Fixed when judging how much the selected contribution weakens. Turning off the preview does not stop an open Inspector's distance and spatial inspection. Even if the row was discovered with Point, the Inspector's sample covers **Whole Sky**.
 
-Sun **Entry Grazing** and **Exit Grazing** are separate, default-off items in
-**Layers** and the Inspector's **Overlays** menu. They share eligibility and state:
-an entry/exit path with at least two faces and a Q² reference with exactly two free
-axes (Column or Lowitz). Green solid entry and orange dash-dot exit remain
-independent of Arc Curves. They are read-only optical limits that **ignore finite
-aperture**, allow partial reflections and imply no ray, flux or Profile. They never
-intercept ordinary arc/sky picks, Point marker drags or Alt/Option ROI placement.
-Parallel slab limits coincide and appear under Entry only. Unsupported contexts
-explain disabled items; Lamp uses its separate Lamp Outline layer. Computation starts on demand,
-stops when both toggles or the last display host close, and rejects old
-path/skeleton/generation completions. A pending/incomplete/none-sampled legend and
-per-member Diagnostics describe the finite search; no segments is not proof of
-absence. Hiding a layer preserves the current Inspector selection and plots.
+![Lamp Outline and MC Path Preview on the retained sky picture](../figs/analyze-lamp-sky.jpg)
 
-The AnalysisList presents path identity, energy share, cumulative share and uncertainty.
-P/B/D grouping merges physically equivalent paths; it does not change their total
-energy. The filter editor's similarly named bits mean label equivalence, which can
-cover more paths on a restricted crystal or orientation law.
+![Lamp Inspector with a distance interval and spatial contribution cloud](../figs/analyze-lamp-distance.jpg)
 
-Search filters positive-energy rows by case-insensitive substring without changing
-the captured shares or cumulative percentages. Enter selects/reveals the first match;
-typing alone leaves selection unchanged. Clear the search to restore all rows and **other (not recorded)**.
-**Export CSV** exports the captured table, not only the search matches. **Exclude**
-writes a selected eligible path's filter through the shared scene document; it is
-not a new analytic query. Multiple-scattering rows, stale scenes and incompatible In
-filters have explicit refusals. Pending, stale, stopped, partial and unavailable
-results remain distinct; a displayed result must not be read as a measurement of a
-later edited scene. A scene mismatch clears main-picture path ink back to MC until
-another explicit Analyze capture; the old table remains readable with a refresh warning.
+## 4. Distance Profile: isolate near and far contributions
 
-## Inspect one literal path
+The Lamp Inspector places **Distance Profile** above **3D Density** and **3D Crystal & Raypath**, with **Text Information** at the right. It first opens compactly at the lower left so the sky remains visible. Enlarge it and move the dividers for detailed work; path changes and repeated Lamp discovery preserve your layout.
 
-For Sun, select a row to preview its path, read the compact path/decomposition summary and
-press **Inspect Path** (or double-click the row). Opening the single Inspector window
-reuses the selected path's runtime rather than restarting an identical query.
-Its contribution curve sits above side-by-side sky and crystal panes, with a
-collapsible **Text Information** sidebar and three draggable dividers. One
-shared cursor drives all views:
+The blue curve shows contribution **per metre of crystal-to-eye distance**. The right axis gives full-path **%/m**. Hover for the bin's percentage and available standard error; the selected percentage and sample counts help relate a brushed interval to the full path. Long-distance tails can carry energy without a plotted density. Sampling details are available under Text Information. Standard error describes finite CPU replications, not a convergence guarantee.
 
-- **Sky Map**: the default lower-left pane shares the main sky camera and cursor,
-  with native Family / Caustic / Collapsed / Fiber curves and available local
-  blur/chromatic information. Arcs appear while on-demand density is computing;
-  the bottom status bar reports that work. Layer switches change drawing and picks,
-  not physics. For two-free-axis reference manifolds such as Column and Lowitz,
-  **Overlays → TIR Arcs** shows dashed cyan internal critical-angle arcs; select a
-  step/face/piece in the Arc selector to link its local-sheet profile, sky, u-Sphere and crystal.
-  **Corridor Walls** shows dotted neutral geometry only, with no selection or profile;
-  both layers also obey **Arc Curves**.
-- **u-Sphere**: switch from Sky Map to an interactive 3D Globe of crystal-frame
-  source directions. Blue boundaries, dashed orange TIR arcs, coarse deflection
-  contours and critical points explain the retained support; the native trajectory
-  and dot follow the shared cursor. Drag to orbit, wheel to zoom, Reset or double-click
-  to restore the path-relative view. Click a visible front-side trajectory node to
-  select it. Back-side physical ink is clipped and a back-side cursor is hollow and
-  labeled; finite-search coverage and refusals are not evidence of empty support.
-- **3D Crystal & Ray Trace**: the selected pose's recovered contacts and directions,
-  in **World** or **Crystal** coordinates, with cumulative **Energy %** and optional
-  face tags under Overlays. Orbit/zoom/reset change observation, not the physical
-  pose. A refused recovery does not produce an approximate replacement ray.
-- **Arc** / Fiber plot: the header reads **Arc**, **TIR / local sheet**, or a
-  coordinate-labeled Fiber title according to context. In ordinary Arc/Fiber profiles,
-  Total and toggleable native density, area, transmission and applicable geometric factors share a log10 axis with **Fit** / **Full** ranges.
-  Poles are labeled, physical zeros stay explicit and unavailable stretches break
-  ink. Hover previews a node; click/drag locks it and moves the sky, globe and ray
-  together. **T_B/T_R** adds the blue/red transmission ratio on its own right axis and
-  links spectral-event marks across views; these compare explicit refractive indices,
-  not an integration of the MC spectrum.
-- **Text Information**: decomposition, qualified current-node optics, blur and
-  dispersion, plus expandable Terrain Claims and Diagnostics. Terrain is requested
-  explicitly; readouts do not implement a second set of physics. Under **Selected optical summary**,
-  hover a step/face row's label or value to preview its single-interface Fresnel factor along a
-  supported native profile; **Pin** keeps one curve, **Unpin** clears it, and another Pin replaces it.
-  They use the reference index and are unavailable for aggregate Collapsed Arc or Random Radial statistics.
+- Left-drag empty plot space to create a **Distance Range** `[lower, upper)` in metres. Right-drag also creates a range.
+- Drag inside the outlined interval to move it; drag either edge to resize. On a log axis, moving preserves the endpoint ratio rather than metre width.
+- **Invert** selects outside the outlined interval; that same outlined interval remains the drag target. Exact numeric bounds can include the tails.
+- **Esc** during a drag restores the interval before that drag. Double-click empty plot space or **Reset** restores all distances and clears Invert.
 
-For a **Random 3D** reference, the profile automatically shows **Radial I(delta)**, the single
-literal path's Haar-uniform SO(3) radiance versus deflection; click/drag to link the sky ring,
-u-Sphere contour and crystal witness, or select an entry in **Text Information → Radial Features**.
-The radial legend's **I_R / I_B** toggles the red/blue comparison radiance curves.
-**Overlays → Optical Bounds** adds optical bounds and closed critical rings; an independent
-empty-sky Fiber pick offers **Back to Radial** to restore the saved radial cursor.
+The sky preview and highlighted spatial cloud update from the retained sample while you brush: no new ray tracing is required. **Distance Reset keeps any spatial box selection** described below.
 
-The Inspector starts from a **literal path** and expands the requested physical
-P/B/D class into sky-distinct representatives. Exact retained proper rotations may
-merge members with conserving multiplicity; improper mirrors remain separate.
-The member selector keeps the profile, crystal and u-Sphere together. The reference
-manifold follows the captured axis-law recommendation automatically; it does not
-replace the actual axis density. BandSum sums the representatives' physical brightness
-with multiplicities, displays it on a relative-log scale, and is not the D65 render,
-a display exposure or a convergence certificate. Pinned, truncated, refused and
-partial answers retain their qualifications; rank-zero answers retain total power.
+## 5. 3D Spatial Density: find contributing crystal locations
 
-For a **Collapsed Arc**, the default profile is the whole-fiber average area ×
-transmission, with area and effective-transmission components. **Weighted density**
-uses the captured orientation law; Text Information retains the separate whole-fiber
-integral and dominant witness. **Inspect Fiber** queries the selected base node;
-the curve selector distinguishes **Family (Q^2) / Sky-point fiber #n** from
-**Off-family SO(3) / Sky-point fiber #n**, selecting an available in-family branch first.
-The header follows the branch: **Fiber (Q^2)**, **Off-family SO(3) Fiber** or
-**Full SO(3) Fiber**, followed by sky altitude and azimuth; there is no separate domain selector.
-If no selectable branch is discovered, the evaluated Q² section remains inspectable. **Back to Arc**
-restores the saved branch/node. Independent sky picks instead discover full-dimensional
-Fibers; empty-result explanations and contribution shares describe finite discovered
-support, not guaranteed completeness or whole-sky extinction.
+This pane plots the actual sampled crystal positions, weighted by their light contribution. It is a contribution map, not a measurement of atmospheric crystal concentration. The observer, lamp and available ground/layer references give the cloud physical context.
 
-The header shows **Stop** while work is busy and **Retry** otherwise. Closing the
-window, adjusting dividers/layers or moving its camera is not a discovery run.
-Replacing a document/path invalidates older query intents; cancellation and revision
-fences prevent stale adoption. Stop may wait for a finite operation to drain, but
-cannot turn its obsolete answer into a new success.
+| View | Use it for |
+| --- | --- |
+| **Side** | An orthographic side view for comparing distance and height; draw a selection box here. |
+| **Top** | An orthographic plan view for lateral placement; draw a selection box here too. |
+| **3D** | Orbit, zoom and pan around the cloud; use **Fit** to reframe. |
+| **Eye** | See the contributions in the main sky projection and aspect ratio, as viewed by the observer. |
 
-## Command line and integration
+![Top view of Lamp spatial density with a box selection](../figs/analyze-lamp-box.jpg)
 
-`Lumice analyze` retains CPU Monte Carlo discovery and CSV output:
+![The same selected Lamp sample in Eye view](../figs/analyze-lamp-eye.jpg)
+
+In **Side** or **Top**, drag a box to restrict the contributing positions. The box extends through the unshown depth: it is not a finite 3D cuboid. A new box replaces the old one. It persists when you switch camera views and restricts both the sky preview and the full-distance profile. **Clear** or **Esc** removes the box. Distance brushing and Invert act within the box; combining them answers questions such as “which nearby part of this branch comes from this height band?”
+
+**Dim outside / Selected only** changes how unselected points are drawn, without changing the selection. **Fixed / Auto** controls relative projection brightness. Switching cameras, brushing, or changing these display choices reuses the captured points.
+
+## 6. Pick one real sample: 3D Crystal & Raypath
+
+The Lamp crystal pane starts empty. Click a bright density spot without dragging, or choose **Sample → Pick Strongest Sample**. Picking works in Side, Top, 3D and Eye. Where spots overlap, the strongest active contributor within the pick neighbourhood is selected; it is not necessarily the nearest crystal in space. **Next Sample** cycles through contributing samples; **Clear Sample** removes the selection.
+
+![One picked Lamp sample: spatial source–crystal–observer triangle and its crystal raypath](../figs/analyze-lamp-sample.jpg)
+
+The crystal pane now shows **one real captured event**, with its saved crystal shape, orientation and face contacts. Read the actual face sequence, wavelength, lamp-to-crystal distance **a**, crystal-to-observer distance **b**, and optical weight in Sample Information. The spatial pane marks the actual **S → X → O** triangle: sampled source, crystal and observer. The crystal is enlarged for inspection; its drawing scale is not its physical size in that triangle.
+
+This sample illustrates one contributor, not the average crystal orientation or the whole cloud. Changing the distance or spatial selection clears it, so pick again within the new selection. Changing only the camera preserves it. A new path, retry or capture also requires a new sample. Failed recovery displays an unavailable state rather than a guessed ray. Sun-only analytic Profile, Fiber, Blur and u-Sphere are not Lamp tools.
+
+## 7. Refresh results and interpret status
+
+Keep three activities separate: **Discovery** builds the table, **Path query / Lamp Outline** computes geometry, and **MC sample** supplies the Lamp preview and spatial/distance readouts. The bottom bar's **MC done** refers to the Render simulation; hover **Background** or read the status below the list and the Inspector footer for the active analysis task. An outline warning does not invalidate a separately available distance estimate.
+
+After changing crystals, filters or light geometry, Run again for a matching picture and **Run Analyze** for a matching table. Existing Lamp inspection can remain visible as explicitly labelled old data; it is never silently reinterpreted as the edited scene. Moving the Point marker or switching Whole sky/Point marks the discovery region as needing refresh while preserving the selected path's Whole Sky inspection. A repeat Lamp analysis follows the same path only if it can match it unambiguously; otherwise select a new row. Changing source type or opening another document resets the Inspector.
+
+Use **Stop MC sample / Retry MC sample** for the Lamp sampling task. Stopping it releases the capture; retrying starts a fresh sample. Stopping discovery or geometry can retain partial results, with their status. “Completed” describes the named finite task, not exhaustive geometric coverage or proof of zero light elsewhere.
+
+## 8. Command-line discovery
+
+The CLI can discover contributing paths and export CSV without a GUI:
 
 ```bash
-Lumice analyze -f examples/config_example.json --roi cone --center 43,0 --radius 2 --csv out.csv
-Lumice analyze -f config.json --symmetry none --rays 5M --seed 7
+./Lumice analyze -f examples/sun-dogs.json --roi sky --rays 1M --seed 7 --csv sun-paths.csv
+./Lumice analyze -f examples/config_example.json --roi cone --center 43,0 --radius 2 --rays 1M --seed 7 --csv point-paths.csv
 ```
 
-`--center <alt>,<az>` takes one comma-separated argument: the sky point's **absolute
-altitude and azimuth** in degrees, not an offset from the Sun. The Sun is at
-`<sun_altitude>,<light_source.azimuth>` (`light_source.azimuth` defaults to `0` when omitted);
-`--roi cone` requires both `--center` and `--radius`.
-The example targets altitude 43°, azimuth 0° in the bundled example scene; for another
-scene, choose the sky direction of the halo you want to analyze. An empty table means
-this discovery run recorded no paths in that region, not proof of physically zero light.
+`--center <alt>,<az>` is one comma-separated argument giving **absolute sky altitude and azimuth** in degrees, not an offset from the Sun. Choose a direction that actually contains the feature in your scene. The CLI also supports `--roi frame`; the interactive Inspector remains a GUI workflow. See [CLI Quickstart](03-cli-quickstart.md) for budgets, record capacity and reproducibility.
 
-The CLI additionally supports `--roi frame`; see the [CLI quickstart](03-cli-quickstart.md)
-for budgets, record capacity and reproducibility. `render` and `benchmark` also remain.
-The former `raypath` survey/point/probe/report CLI is retired without an alias.
-Deterministic C integrations use `lumice_analyze.h`, not the removed `lumice_raypath.h`.
-
-## Further reading
-
-- [Current interaction contract](../gui/analyze-interaction-contract.md)
-- [Inspector runtime, measures and views](../gui/path-inspector.md)
-- [C API reference](../interfaces/c_api.md)
-- [Filter and physical-grouping symmetry](../raypath/raypath-symmetry.md)
-- [Historical v1 user guide](../archive/raypath-analysis-guide-v1.md) — retired instructions only
+[Recipes](04-recipes.md) · [GUI guide](../gui/gui-guide.md) · [Filter reference](../configuration.md#filter-filter-configuration)

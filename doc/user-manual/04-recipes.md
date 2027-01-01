@@ -14,7 +14,7 @@ Open [`examples/22-halo.json`](../../examples/22-halo.json). Randomly oriented h
 
 Look for a continuous ring with a sharp inner edge about 22° from the Sun, redder inside and bluer outside. The file explicitly randomises all three axis angles; omitting `axis` would fix the crystal and change the pattern. Its one layer has `prob: 0`, so light leaves after one crystal encounter.
 
-![Historical illustration of a sky with halo structures, not an exact render of this recipe](../figs/sim05E_50M.jpg)
+![22° halo: examples/22-halo.json, 1M rays, CPU seed 7](../figs/recipe-22-halo.jpg)
 
 For shape and orientation, see the [concepts chapter](03-understanding-parameters.md).
 
@@ -27,6 +27,8 @@ Open [`examples/sun-dogs.json`](../../examples/sun-dogs.json). Thin plates (`hei
 ```
 
 Look for bright patches to either side of the Sun, near its altitude and about 22° away at this low Sun. They are **parhelia**, concentrated by orientation. Raise the Sun and Run again to see their position change; widening the tilt distribution softens the features. Shape and orientation are separate settings.
+
+![Sun dogs: examples/sun-dogs.json, 1M rays, CPU seed 7](../figs/recipe-sun-dogs.jpg)
 
 ## Recipe 3 — 44° parhelia from multiple scattering
 
@@ -148,8 +150,7 @@ The complete packaged config is reproduced below for reading and direct executio
 - Each layer binds filter 1, which accepts the `3-5` 60° prism path and its symmetry equivalents. `(3-5) -> (3-5)` describes the two-crystal sequence. This isolates the mechanism; a filtered render is not the brightness of an unfiltered atmospheric scene.
 - In the GUI, use **+ Layer**, select the same plate population and filter in both layers, and set Prob. to 1 then 0. More rays smooth the faint pair; a wide enough FOV keeps it in frame.
 
-![Historical illustration of 44° parhelia; not an exact output of the current config](../figs/44-degree%20parhelia.jpg)
-![Historical plate multiple-scattering illustration](../figs/gui_plate_multi_scatter.jpg)
+![44° parhelia: examples/44-parhelia.json, 5M rays, CPU seed 7](../figs/recipe-44-parhelia.jpg)
 
 ## Recipe 4 — Street-lamp halo
 
@@ -186,6 +187,8 @@ Setting both Range and Extinction to 0 with an open height side may admit sparse
 **Try first**: add a 3–5 raypath filter to the scattering entry to isolate refracted light (fewer rays will be accepted). Change lamp altitude or distance and Run again after a finite run; in the GUI, choose **Position → Eye** under Light Source or in Lamp Scene to edit both quantities. Start with Omni if a narrow downward beam makes the image black. The 22° overlay is a measuring reference, not a promised lamp-halo position.
 
 Field details: [finite-distance lamp](../configuration.md#finite-distance-lamp-type-lamp), [raypath filters](../configuration.md#filter-filter-configuration), and [GUI Scene / current limits](../gui/gui-guide.md#scene); see also the lamp row in [FAQ](05-faq.md#3-gui-vs-json-capabilities).
+
+![Street-lamp halo: examples/street_lamp_halo.json, 500K rays, CPU seed 7](../figs/recipe-street-lamp.jpg)
 
 ## Where to go from here
 

@@ -55,8 +55,8 @@ export const STRINGS = {
     "home.hero.dashLoc": "Codebase LOC History →",
     "home.hero.figId": "Fig. 1",
     "home.hero.figCaption":
-      "Horizontal hexagonal columns with uniform roll at 20° solar altitude, rendered across 9 wavelengths (450–770 nm).",
-    "home.hero.figMeta": "examples/config_example.json · Linear f=14 mm · 450M rays",
+      "Horizontal hexagonal columns at 20° solar altitude; examples/config_example.json, view 1, 450M rays, CPU seed 7.",
+    "home.hero.figMeta": "examples/config_example.json · Linear f=14 mm · 450M rays · CPU seed 7",
 
     // Homepage — Grounded Specs
     "home.spec.speed.label": "High-Throughput Ray Tracing",
@@ -77,42 +77,42 @@ export const STRINGS = {
     "home.plates.subtitle":
       "Unretouched outputs rendered directly by Lumice. Select any plate to inspect it at full scale.",
     "home.plate.1.id": "Fig. 2",
-    "home.plate.1.title": "Full-sky fisheye composite.",
+    "home.plate.1.title": "22° halo from random prisms.",
     "home.plate.1.desc":
-      "Full-sky composite rendered with 50M rays in a fisheye projection.",
+      "examples/22-halo.json, unchanged: 1M rays, equidistant 100° view, CPU seed 7.",
     "home.plate.2.id": "Fig. 3",
     "home.plate.2.title": "Dual equal-area fisheye views.",
     "home.plate.2.desc":
-      "Full-sky dual equal-area fisheye views from examples/config_example.json.",
+      "examples/config_example.json, view 2: full-sky dual equal-area fisheye, 450M rays, CPU seed 7.",
     "home.plate.3.id": "Fig. 4",
     "home.plate.3.title": "44° parhelia via two-layer multi-scattering.",
     "home.plate.3.desc":
-      "Two-layer multi-scattering example: compare the secondary 44° parhelia with the inner 22° parhelia.",
+      "examples/44-parhelia.json, unchanged: 5M rays, CPU seed 7. Two filtered 3-5 plate refractions isolate 44° parhelia; this run does not mix in the single-scattering pair.",
     "home.plate.4.id": "Fig. 6",
-    "home.plate.4.title": "Eleven real-time lens projections.",
+    "home.plate.4.title": "Lens controls in the current GUI.",
     "home.plate.4.desc":
-      "Eleven projections share the same accumulated sky: Linear, Globe, Rectangular, and four fisheye types (Equidistant, Equal Area, Stereographic, Orthographic), each with a dual variant. A selection is shown here.",
+      "quickstart.json at 1M rays: equidistant preview with lens, FOV and exposure controls. The manual compares five direct CLI projections of one scene.",
     "home.plate.5.id": "Fig. 5",
-    "home.plate.5.title": "Single scattering vs. two-layer multi-scattering.",
+    "home.plate.5.title": "Authoring a two-layer scene.",
     "home.plate.5.desc":
-      "Side-by-side GUI views comparing single scattering with two-layer multi-scattering.",
+      "Current GUI with examples/44-parhelia.json, 5M rays: the first layer continues with probability 1, the second exits with probability 0.",
 
     // Homepage — GUI Showcase
     "home.gui.title": "Native Desktop GUI & Analysis Workspace",
     "home.gui.subtitle":
       "Built with C++17, Dear ImGui, GLFW, and OpenGL 3.3 Core. Edit crystal geometry, orientation distributions, filters, and views with live ray accumulation and zero manual JSON editing.",
-    "home.gui.tab.annotated": "Annotated Layout",
+    "home.gui.tab.annotated": "Main Window",
     "home.gui.tab.live": "Live Preview",
     "home.gui.tab.editor": "Crystal, Axis & Filter Editor",
     "home.gui.tab.styles": "3D Crystal Inspection",
     "home.gui.cap.annotated":
-      "Main window layout: Top Bar (Run / Stop / Continue / Revert, Render | Analyze switch), Left Panel (scattering layers & crystal cards), Render Preview, Right Panel (Scene / View / Display / Overlay), and Status Bar.",
+      "Current main window with examples/quickstart.json at 1M rays: Top Bar, crystal layers, Render Preview, Scene/View/Display/Overlay controls and Status Bar.",
     "home.gui.cap.live":
-      "Interactive linear-lens preview accumulating 50M rays for horizontal hexagonal columns (20° solar altitude) with collapsible side panels and real-time projection switching.",
+      "Current GUI with examples/sun-dogs.json, 1M rays: thin horizontal plates and a low 5° Sun produce the refracted sun-dog pair.",
     "home.gui.cap.editor":
-      "Non-modal Edit Entry window with live 3D crystal geometry, orientation presets (Column, Plate, Parry, Lowitz, Random), and P/B/D symmetry raypath filter tabs.",
+      "Expanded Edit Entry for quickstart.json: the real 3D crystal preview, shape, axis distributions and filter editor are visible together.",
     "home.gui.cap.styles":
-      "Four 3D crystal preview rendering modes — Wireframe, Hidden Line, X-Ray, and Shaded — with numbered crystal faces for building exact raypath filters.",
+      "Current Hidden Line preview in Edit Entry; Wireframe, X-Ray and Shaded are also available from its style selector.",
     "home.gui.note1.title": "Non-destructive live workflow",
     "home.gui.note1.desc":
       "Switch lens projections, exposure (EV), Channel B−R diagnostics, and angular-distance overlays without restarting tracing. Press Continue to add rays to an existing accumulation, or save reusable .lmc project files.",
@@ -464,8 +464,8 @@ export const STRINGS = {
     "home.hero.dashLoc": "代码规模历史 →",
     "home.hero.figId": "图 1",
     "home.hero.figCaption":
-      "太阳高度 20° 下、滚转角均匀分布的水平六棱柱晶，以 9 个波长（450–770 nm）渲染。",
-    "home.hero.figMeta": "examples/config_example.json · 线性镜头 f=14 mm · 4.5 亿条光线",
+      "太阳高度 20° 的水平六棱柱晶；examples/config_example.json 第 1 视图，4.5 亿条光线，CPU seed 7。",
+    "home.hero.figMeta": "examples/config_example.json · 线性镜头 f=14 mm · 4.5 亿条光线 · CPU seed 7",
 
     // Homepage — Grounded Specs
     "home.spec.speed.label": "高速光线追踪",
@@ -486,42 +486,42 @@ export const STRINGS = {
     "home.plates.subtitle":
       "以下均为 Lumice 引擎直接输出的未修饰渲染结果。点击任意图版可全尺寸检视。",
     "home.plate.1.id": "图 2",
-    "home.plate.1.title": "全天鱼眼复合冰晕。",
+    "home.plate.1.title": "随机棱柱的 22° 晕。",
     "home.plate.1.desc":
-      "以 5000 万条光线渲染的全天鱼眼合成图。",
+      "examples/22-halo.json 原样输出：100 万条光线，100° 等距视图，CPU seed 7。",
     "home.plate.2.id": "图 3",
     "home.plate.2.title": "等面积双鱼眼视图。",
     "home.plate.2.desc":
-      "来自 examples/config_example.json 的全天等面积双鱼眼视图。",
+      "examples/config_example.json 第 2 视图：全天等面积双鱼眼，4.5 亿条光线，CPU seed 7。",
     "home.plate.3.id": "图 4",
     "home.plate.3.title": "两层多重散射生成 44° 幻日。",
     "home.plate.3.desc":
-      "两层多重散射示例：对照外侧的 44° 幻日与内侧的 22° 幻日。",
+      "examples/44-parhelia.json 原样输出：500 万条光线，CPU seed 7。两次经过过滤的片晶 3-5 折射分离出 44° 幻日；本次没有混入单次散射的幻日对。",
     "home.plate.4.id": "图 6",
-    "home.plate.4.title": "十一种实时镜头投影。",
+    "home.plate.4.title": "当前 GUI 的镜头控件。",
     "home.plate.4.desc":
-      "十一种投影共用已累积的天球：线性、Globe、矩形，以及等距、等面积、球极、正交四类鱼眼及各自的双鱼眼版本。图中展示部分投影。",
+      "quickstart.json，100 万条光线：等距预览及镜头、FOV、曝光控件。手册另以同一场景的五张 CLI 直接输出比较投影。",
     "home.plate.5.id": "图 5",
-    "home.plate.5.title": "单次散射与两层多重散射对比。",
+    "home.plate.5.title": "编辑两层散射场景。",
     "home.plate.5.desc":
-      "GUI 中单次散射与两层多重散射的并排视图。",
+      "当前 GUI 中的 examples/44-parhelia.json，500 万条光线：第一层以概率 1 继续，第二层以概率 0 结束。",
 
     // Homepage — GUI Showcase
     "home.gui.title": "原生桌面 GUI 与分析工作区",
     "home.gui.subtitle":
       "基于 C++17、Dear ImGui、GLFW 与 OpenGL 3.3 Core 构建。无需手写 JSON，即可交互编辑晶体几何、姿态分布、光路过滤器与相机投影并实时累积渲染。",
-    "home.gui.tab.annotated": "界面分区标注",
+    "home.gui.tab.annotated": "主窗口",
     "home.gui.tab.live": "实时渲染预览",
     "home.gui.tab.editor": "晶体 / 姿态 / 过滤器编辑",
     "home.gui.tab.styles": "三维晶体检视模式",
     "home.gui.cap.annotated":
-      "主窗口五大区域：顶栏（Run / Stop / Continue / Revert 与 Render | Analyze 切换）、左侧栏（散射层与晶体卡片）、渲染结果窗口、右侧栏（场景 / 视角 / 显示 / 辅助线）与状态栏。",
+      "当前主窗口：examples/quickstart.json，100 万条光线；包含顶栏、晶体层、Render Preview、Scene/View/Display/Overlay 控件和状态栏。",
     "home.gui.cap.live":
-      "线性镜头实时预览：水平六棱柱晶（太阳高度 20°）累积 5000 万条光线，支持折叠两侧栏并即时切换投影与曝光。",
+      "当前 GUI：examples/sun-dogs.json，100 万条光线；水平薄片晶与 5° 低太阳形成折射幻日对。",
     "home.gui.cap.editor":
-      "非模态 Edit Entry 窗口：内置实时 3D 晶体预览、姿态预设（Column / Plate / Parry / Lowitz / Random）与 P/B/D 对称光路过滤器。",
+      "quickstart.json 的展开式 Edit Entry：同时显示真实 3D 晶体预览、形状、取向分布与过滤器编辑器。",
     "home.gui.cap.styles":
-      "四种三维晶体预览样式——线框、消隐线、透视 X-Ray 与着色面——带晶面编号，便于精准构造光路过滤条件。",
+      "当前 Edit Entry 中的 Hidden Line 预览；样式选择器还提供 Wireframe、X-Ray 和 Shaded。",
     "home.gui.note1.title": "无损实时工作流",
     "home.gui.note1.desc":
       "可随时切换镜头投影、曝光 EV、Channel B−R 色彩诊断与角距辅助线而不中断追踪；点击 Continue 在既有结果上继续追加光线，并可保存为 .lmc 项目文件。",

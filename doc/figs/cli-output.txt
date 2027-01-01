@@ -1,0 +1,9 @@
+$ ./Lumice -f examples/quickstart.json --rays 50K -o output --backend cpu
+2027-01-02 05:21:56.489 [I] Lumice 5.2.3-dev
+2027-01-02 05:21:56.491 [I] ServerImpl: gpu_route=false worker_count=10 analysis_pool_worker_count=0 render_thread_budget=2 (preferred_backend=0)
+2027-01-02 05:21:56.549 [I] GenerateScene: first batch enqueued at 0.0ms after start
+2027-01-02 05:21:56.549 [I] CommitConfig: restart took 51.6ms (Stop 0.0ms + rebuild 49.9ms + Start 1.4ms)
+2027-01-02 05:21:56.638 [I] ConsumeData: first batch consumed (2176 ray segments)
+2027-01-02 05:21:56.796 [I] Consume profile: 391 batches, avg 4.3us (proj 0.0us 0% + accum 4.3us 100%)
+Saved: output/img_01.jpg (600x600)
+Stats: sim_rays=50000, crystals=1, orientations=50000, backend=cpu, fell_back=false

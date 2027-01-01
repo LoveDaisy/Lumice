@@ -14,7 +14,7 @@
 
 寻找距太阳约 22°、内缘清晰、内侧偏红外侧偏蓝的连续环。文件显式随机化三个轴角；省略 `axis` 会固定晶体并改变图样。单层 `prob: 0` 让光在遇到一颗晶体后离开。
 
-![含晕结构的历史天空示意，并非本配方的精确输出](../figs/sim05E_50M.jpg)
+![22° 晕：examples/22-halo.json，100 万条光线，CPU seed 7](../figs/recipe-22-halo.jpg)
 
 形状与取向见[概念章](03-understanding-parameters_zh.md)。
 
@@ -27,6 +27,8 @@
 ```
 
 寻找太阳两侧的亮斑，在这个低太阳场景中约与太阳等高、相距 22°。它们是由取向集中的**幻日**。提高太阳再 Run 可观察位置变化；增大倾斜展宽会软化结构。形状与取向是分开的设置。
+
+![幻日：examples/sun-dogs.json，100 万条光线，CPU seed 7](../figs/recipe-sun-dogs.jpg)
 
 ## 配方 3 — 多次散射产生的 44° 幻日
 
@@ -148,8 +150,7 @@
 - 每层引用过滤器 1，接受 `3-5` 这一 60° 棱镜路径及其对称等价路径。`(3-5) -> (3-5)` 表示两晶体序列。这是机制隔离；过滤后的图不代表未过滤大气场景的亮度。
 - GUI 中用 **+ Layer**，两层选相同片晶群体和过滤器，Prob. 依次设为 1、0。增加光线可平滑微弱亮斑；视场需足够宽以容纳它们。
 
-![44° 幻日历史示意，并非当前配置的精确输出](../figs/44-degree%20parhelia.jpg)
-![片晶多次散射历史示意](../figs/gui_plate_multi_scatter.jpg)
+![44° 幻日：examples/44-parhelia.json，500 万条光线，CPU seed 7](../figs/recipe-44-parhelia.jpg)
 
 ## 配方 4 — 路灯光晕
 
@@ -186,6 +187,8 @@
 **先试什么**：给散射条目加一个 3–5 光路过滤器，隔离折射光（接受的光线会更少）。修改灯的仰角或距离，有限模拟结束后再次 Run；在主窗 Light Source 或 Lamp Scene 中选 **Position → Eye** 即可编辑这两个量。若窄向下光束让图像变黑，先用 Omni。22° 叠加圈只是测量参考，不保证路灯晕就在该位置。
 
 字段详解：[有限距离灯光](../configuration_zh.md#有限距离灯光type-lamp)、[光路过滤器](../configuration_zh.md#filter过滤器配置)、[GUI Scene 与当前限制](../gui/gui-guide_zh.md#scene场景)；另见 [FAQ](05-faq_zh.md#3-gui-与-json-能力差异) 的灯光行。
+
+![路灯冰晕：examples/street_lamp_halo.json，50 万条光线，CPU seed 7](../figs/recipe-street-lamp.jpg)
 
 ## 接下来怎么玩
 

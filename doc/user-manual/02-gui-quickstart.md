@@ -6,7 +6,7 @@
 
 # GUI Quickstart
 
-Follow [Get & Install Lumice](01-install.md) first. This walkthrough uses the extracted release folder and bundled `examples/`; no source build is required. The screenshots illustrate earlier layouts; use the control names below for the current app.
+Follow [Get & Install Lumice](01-install.md) first. This walkthrough uses the extracted release folder and bundled `examples/`; no source build is required. The screenshots show the current application with the bundled examples.
 
 ## 1. Launch
 
@@ -20,13 +20,13 @@ The command above is for macOS. On Linux use `./LumiceGUI`; on Windows PowerShel
 
 A new document opens with factory or saved personal defaults. **Press Run now to render it immediately**; opening a file is optional.
 
-![Earlier default-document layout](../figs/gui_screenshot_default.jpg)
+![Current main window with quickstart.json (1M rays)](../figs/gui_screenshot_example_06.jpg)
 
 ## 2. Tour of the main window
 
-The annotated screenshot below labels five main-window regions; the table describes their roles.
+The screenshot below shows the main window; use the table to locate its five regions.
 
-![Annotated GUI layout (English)](../figs/gui_screenshot_example_06.jpg)
+![Current GUI layout: quickstart.json, 1M rays](../figs/gui_screenshot_example_06.jpg)
 
 | # | Region | Purpose |
 |---|--------|---------|
@@ -44,13 +44,13 @@ Press **Open**, navigate to the release folder's `examples/`, and choose **`quic
 
 `config_example.json` is a larger catalogue of crystal and render settings, with four CLI output views. The GUI has one preview; it may report import differences such as ignored grid settings. See [GUI vs JSON](05-faq.md#3-gui-vs-json-capabilities) before using it as a round-trip format.
 
-![Earlier example-document layout](../figs/gui_screenshot_example_01.jpg)
+![sun-dogs.json in the current GUI, 1M rays](../figs/gui_screenshot_example_01.jpg)
 
 ## 4. Run a simulation and read the preview
 
 The central picture is a projection of sky directions, not a view of individual crystals. In `quickstart.json`, look for a ring with a sharp inner edge about **22° from the Sun**, redder inside and bluer outside. Random grain is sampling noise; smooth arcs and spots that persist as more rays arrive are candidate halo structures. The Sun marker locates the source even when its disk is not drawn as a photograph-like Sun.
 
-![Earlier preview and overlay layout](../figs/gui_screenshot_example_02.jpg)
+![Current preview and lens controls for quickstart.json](../figs/gui_screenshot_example_06.jpg)
 
 - **Status Bar**: the ray count increases while tracing. More rays normally smooth speckles; increasing exposure alone does not reduce noise.
 - **View → Lens Type / FOV**: change the framing while reusing the traced data. Distances in pixels are not generally angles. A 22° circle centred on the Sun helps distinguish a physical feature from projection distortion.
@@ -65,7 +65,7 @@ See [Understanding Parameters](03-understanding-parameters.md) for the physics. 
 
 1. Press **New**. Click a crystal card to open **Edit Entry**.
 
-   ![Earlier Edit Entry layout](../figs/gui_edit_crystal.jpg)
+   ![Current expanded Edit Entry with Crystal, Axis and Filter](../figs/gui_edit_modal_combined.jpg)
 
 2. In **Crystal**, choose Prism or Pyramid and adjust Height. In **Axis**, choose **Random** for a ring, **Plate** for sun dogs, or **Column** for tangent-arc experiments. Orientation and shape are independent: for plates also try Height `0.1`. Valid edits apply immediately; close the window to keep them.
 3. Use **+ Crystal** in a layer to add a different population to that encounter. Its **Weight** sets relative crystal proportion. Make sure you edit a card actually used in the layer; a separately defined but unreferenced crystal changes no output.

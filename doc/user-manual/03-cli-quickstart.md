@@ -19,6 +19,10 @@ Use the [installed release](01-install.md) for repeatable, headless renders. Com
 
 `render` is optional: `./Lumice render -f examples/quickstart.json --rays 50K -o output --backend cpu` does the same thing. The CLI creates the output directory, including missing parents. Open **`output/img_01.jpg`**. Increase to `--rays 5M` for a smoother image. The override does not edit the file; omit it to use `scene.ray_num`. Positive integers may use K/M/G suffixes.
 
+![Captured CLI output for quickstart.json at 50K rays; verbatim text, line-wrapped for readability](../figs/cli_screenshot_01.jpg)
+
+![Direct output of that 50K-ray command](../figs/quickstart-50k.jpg)
+
 ## 2. Read the result
 
 Look for `Saved:` messages and a final `Stats: sim_rays=..., crystals=..., orientations=..., backend=..., fell_back=...` line. Long runs can save intermediate pictures. Confirm exit status 0 before treating the output as complete. `backend` tells you the actual tracing backend, including CPU fallback.
@@ -39,6 +43,14 @@ It writes four views:
 | `img_04.jpg` | equal-area fisheye, FOV 120° |
 
 Match the IDs and settings in the [example file](../../examples/config_example.json) when changing views. The smaller recipe files each use one view.
+
+![Catalogue view 1: examples/config_example.json at its full 450M-ray budget, CPU seed 7](../figs/example_img_01.jpg)
+
+![Catalogue view 2 from the same run](../figs/example_img_02.jpg)
+
+![Catalogue view 3: 40° linear lens, same 450M-ray run](../figs/example_img_03.jpg)
+
+![Catalogue view 4: 120° equal-area fisheye, same run](../figs/example_img_04.jpg)
 
 ## 3. Repeat, export and compare
 
