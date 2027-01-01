@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798790684994,
+  "lastUpdate": 1798790690023,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "fe381501bb6dcf0e032b6dcabae707aeaa3a91c6",
-          "message": "Merge pull request #856 from LoveDaisy/goal/shard-gui-parallel-py-by-case-duration-with-lpt\n\nShard gui_parallel.py by case duration with LPT balancing",
-          "timestamp": "2026-12-23T11:23:36+08:00",
-          "tree_id": "b2cbff24a9791d1b64d98d45f74ba5e9d49fec68",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/fe381501bb6dcf0e032b6dcabae707aeaa3a91c6"
-        },
-        "date": 1797996435720,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 898871.9,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1074975.8,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-V3\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 826184.2,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 692941.1,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "4ff2ac61d5b2da56d80ace3b0f422816d255e3a9",
           "message": "Merge pull request #857 from LoveDaisy/goal/add-test-sh-slow-scope-and-tiered-local-verifica\n\nAdd test.sh slow scope and tiered local verification policy",
           "timestamp": "2026-12-23T11:42:44+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 938503.2,
             "unit": "rays/sec",
             "extra": "CPU: Intel(R) Xeon(R) 6973P-C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "204afe6360efcfbef60ae8676918d0dbd145d893",
+          "message": "Merge pull request #966 from LoveDaisy/goal/distinguish-lamp-distance-selections-and-simplif\n\nClarify Lamp distance selections and simplify uncertainty display",
+          "timestamp": "2027-01-01T16:01:50+08:00",
+          "tree_id": "22c11e0c70933c5d1df320062f9cdff70cee352a",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/204afe6360efcfbef60ae8676918d0dbd145d893"
+        },
+        "date": 1798790689530,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 2178226,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1365048.7,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1141778,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 744991.4,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
         ]
       }
