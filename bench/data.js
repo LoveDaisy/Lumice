@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798766396888,
+  "lastUpdate": 1798766400092,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14587,6 +14587,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 8501846.6,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3695c7bcc2b2d080f895c4f60ccd7dbb80632512",
+          "message": "Merge pull request #961 from LoveDaisy/goal/document-gui-automation-input-troubleshooting\n\nDocument GUI automation input troubleshooting",
+          "timestamp": "2027-01-01T09:17:19+08:00",
+          "tree_id": "5ff2150ceba55b9d0419e53449ed0b1c0e6a8f44",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/3695c7bcc2b2d080f895c4f60ccd7dbb80632512"
+        },
+        "date": 1798766399195,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 9125347,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
