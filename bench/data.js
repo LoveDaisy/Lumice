@@ -1,56 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798830745934,
+  "lastUpdate": 1798832644891,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "8263832d8d64903a0ddb7ab14049b90692211bea",
-          "message": "Merge pull request #860 from LoveDaisy/goal/ship-time-efficient-cpu-single-exit-sampling-for\n\nShip time-efficient CPU single-exit sampling for ordinary horizontal-column lamps",
-          "timestamp": "2026-12-23T14:37:25+08:00",
-          "tree_id": "0428823f7972cfb95f97e1c7efba6c3a6d26be9e",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/8263832d8d64903a0ddb7ab14049b90692211bea"
-        },
-        "date": 1798008122006,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 341805.5,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 540282.5,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-V3\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 402248.7,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 309947.1,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -4792,6 +4744,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 420750.8,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8eea5918fe9ffec6e3fb0425536021b01eced6a5",
+          "message": "Merge pull request #970 from LoveDaisy/goal/overhaul-user-manual-prebuilt-path-concepts-and\n\nOverhaul user manual: prebuilt path, concepts, and Recipe 3",
+          "timestamp": "2027-01-02T03:40:57+08:00",
+          "tree_id": "27d037fe1f93995d81736858ac2e87a45539a9da",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/8eea5918fe9ffec6e3fb0425536021b01eced6a5"
+        },
+        "date": 1798832641981,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 862377.7,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 680918,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 724407.1,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 442320.1,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
