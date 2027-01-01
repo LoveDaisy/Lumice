@@ -25,9 +25,6 @@ std::ostringstream Text() {
   out << std::setprecision(8);
   return out;
 }
-bool FullTurn(const LUMICE_AnalyzeDistribution& d) {
-  return d.type == LUMICE_DIST_UNIFORM && d.spread == 360;
-}
 CurveLayer Layer(int kind) {
   switch (kind) {
     case LUMICE_ANALYZE_CAUSTIC_2D:
@@ -137,13 +134,20 @@ LUMICE_AnalyzeAxisLaw AxisLawFromScene(const LUMICE_CrystalParam& ensemble) {
   return law;
 }
 
+bool FullTurn(const LUMICE_AnalyzeDistribution& distribution) {
+  return distribution.type == LUMICE_DIST_UNIFORM && distribution.spread == 360;
+}
+
+bool FullLatitude(const LUMICE_AnalyzeDistribution& distribution) {
+  return FullTurn(distribution) || (distribution.type == LUMICE_DIST_UNIFORM && distribution.spread == 180);
+}
+
 SkeletonChoice RecommendSkeleton(const LUMICE_AnalyzeAxisLaw& law) {
   // Deliberately conservative, threshold-free preset hint, NOT a concentration
   // classifier: canonical latitude centers select a reference; custom centers
   // retain the full random reference unless a roll anchor suggests Lowitz.
   // This does not assert that a broad/noncanonical law lies on the reference.
-  const bool full_latitude =
-      FullTurn(law.latitude) || (law.latitude.type == LUMICE_DIST_UNIFORM && law.latitude.spread == 180);
+  const bool full_latitude = FullLatitude(law.latitude);
   const bool roll_anchored = !FullTurn(law.roll);
   const double roll = static_cast<double>(law.roll.center) / kDegrees;
   if (full_latitude && !roll_anchored) {

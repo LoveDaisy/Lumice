@@ -1439,8 +1439,8 @@ LUMICE_ErrorCode InspectorLampManifold(const InspectorInput& input, const Analyz
   // also supports a fixed-tilt spinning axis: pin zenith to its mean, keep both
   // periodic azimuth/roll axes. Orientation broadening remains explicitly ignored.
   const auto& latitude = input.law.latitude;
-  const bool full_latitude = latitude.type == LUMICE_DIST_UNIFORM && latitude.spread == 180;
-  const bool full_roll = input.law.roll.type == LUMICE_DIST_UNIFORM && input.law.roll.spread == 360;
+  const bool full_latitude = FullLatitude(latitude);
+  const bool full_roll = FullTurn(input.law.roll);
   if (model.EffectiveSkeleton().family == Skeleton::kRandom && !full_latitude && full_roll) {
     const auto error = LUMICE_AnalyzeManifoldFamily(2, 0, &manifold);
     if (error == LUMICE_OK) {
@@ -1462,7 +1462,8 @@ const char* InspectorLampUnavailable(const InspectorInput& input, const AnalyzeV
   int dimension = 0;
   if (InspectorLampManifold(input, model, manifold) != LUMICE_OK ||
       LUMICE_AnalyzeManifoldValidate(&manifold, &dimension) != LUMICE_OK || dimension < 1 || dimension > 2) {
-    return "Lamp Outline requires one or two free axes (Plate, Column, Parry or Lowitz).";
+    return "Lamp Outline requires one or two free axes (including fixed-tilt spin); Random has three. "
+           "MC Path Preview and Distance Profile remain available for a captured row.";
   }
   if (std::hypot(input.sun[0], input.sun[1]) < 0.001) {
     return "Lamp Outline is unavailable within 0.06 degrees of zenith or nadir.";
@@ -1571,6 +1572,25 @@ void AppendClippedLampLine(const LUMICE_AnalyzeLampLine& line, int member, const
     }
   }
   lift();
+}
+
+LUMICE_ErrorCode PrepareInspectorLampPaths(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold,
+                                           CurveSet& out) {
+  CurveSet next;
+  auto error = LUMICE_AnalyzeManifoldValidate(&manifold, &next.dimension);
+  std::vector<std::vector<int>> members;
+  if (error == LUMICE_OK) {
+    error = ExpandPhysicalMembers(input.ensemble, input.faces, input.symmetry, members);
+  }
+  if (error != LUMICE_OK) {
+    return error;
+  }
+  for (auto& faces : members) {
+    next.members.push_back({ std::move(faces), {}, {}, {}, 1 });
+  }
+  next.point_query_required = next.dimension == 3;
+  out = std::move(next);
+  return LUMICE_OK;
 }
 
 LampOverlay QueryInspectorLamp(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold,

@@ -1811,6 +1811,51 @@ TEST(CausticContinuation, CollapsedGrazingEnvelopeConvergesBeforeDeadline) {
             2);
 }
 
+TEST(CausticContinuation, PoleSpinSideRefractionHasBoundedWorkAndExplicitCoverage) {
+  const PrismFixture f;
+  const int faces[] = { 3, 5 };
+  int slots[2];
+  f.Resolve(faces, 2, slots);
+  double sun[3];
+  AltAzDegToSky(12, 0, sun);
+  Corridor corridor(f.normals, f.polygons, slots, 2);
+  // Legal two-axis Euler-pole input, independently of any Presenter recommendation.
+  const auto result = TraceCausticLocus(f.normals, slots, 2, 1.31, sun, PoseManifold::TiltedSpin(0), &corridor);
+  EXPECT_EQ(result.generic_rank, 1);
+  EXPECT_FALSE(result.stop_requested);
+  if (result.coverage.budget_truncated) {
+    EXPECT_GT(result.coverage.unresolved_singularities, 0);
+  } else {
+    ASSERT_FALSE(result.curves.empty());
+    for (const auto& curve : result.curves) {
+      for (const auto& node : curve.nodes) {
+        EXPECT_LE(node.fiber.evaluations, kCollapsedMaxCacheEntries);
+        EXPECT_TRUE(std::isfinite(node.fiber.integral));
+      }
+    }
+  }
+}
+
+TEST(CausticContinuation, CollapsedTinyStepsBoundTheBaseCacheWithoutACallerStop) {
+  const PrismFixture f;
+  const int faces[]{ 3, 5 };
+  int slots[2];
+  f.Resolve(faces, 2, slots);
+  double sun[3];
+  AltAzDegToSky(12, 0, sun);
+  CausticContinuationParams params;
+  params.min_step = params.initial_step = params.max_step = 1e-6;
+  params.max_steps_per_branch = 100000;
+  params.refine_chords = false;
+  ASSERT_TRUE(ValidateParams(params));
+  // No corridor/integration: this isolates the outer base-coordinate cache.
+  const auto result = TraceCausticLocus(f.normals, slots, 2, 1.31, sun, PoseManifold::TiltedSpin(0), nullptr, params);
+  EXPECT_EQ(result.generic_rank, 1);
+  EXPECT_FALSE(result.stop_requested);
+  EXPECT_TRUE(result.coverage.budget_truncated);
+  EXPECT_GT(result.coverage.unresolved_singularities, 0);
+}
+
 TEST(CausticContinuation, CollapsedFullRollCircleKeepsCanonicalReference) {
   const PrismFixture f;
   const int faces[] = { 2 };

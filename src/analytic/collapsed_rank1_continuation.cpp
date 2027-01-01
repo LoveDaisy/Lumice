@@ -39,6 +39,10 @@ using caustic_detail::Trace1DWithEvaluator;
 using caustic_detail::TraceHalfBranch2D;
 using caustic_detail::WrapAxis;
 
+struct FiberBudgetExceeded : std::runtime_error {
+  FiberBudgetExceeded() : std::runtime_error("collapsed-fiber evaluation budget exhausted") {}
+};
+
 // Axis-aligned maps and Euler-pole spin admit affine transverse/fiber charts.
 // Other rank-one maps correct F(q)=F(base) with the Jacobian, never pinned-slice sky-distance suppression.
 struct FiberChart {
@@ -55,6 +59,7 @@ struct FiberChart {
   double reference[3]{};
   PoseAxis domain;
   const DiscoveryStop* stop = nullptr;
+  mutable int evaluations = 0;
 
   FiberChart(const Context2D& c, const double seed[3], const DiscoveryStop* token = nullptr)
       : ctx(c), base_axis(c.ax0), fiber_axis(c.ax1), stop(token) {
@@ -336,6 +341,14 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
     }
   };
   auto at = [&](double f, bool need_margin = false) -> const FiberValue& {
+    // Check before insertion: the monotonic arena cannot reclaim individual
+    // nodes. A depth limit alone permits millions of large Eval1D records.
+    if (cache.find(f) == cache.end()) {
+      if (cache.size() >= kCollapsedMaxCacheEntries || chart.evaluations >= kCollapsedTraceMaxEvaluations) {
+        throw FiberBudgetExceeded{};
+      }
+      ++chart.evaluations;
+    }
     auto [found, inserted] = cache.try_emplace(f);
     if (!inserted) {
       if (need_margin) {
@@ -922,11 +935,24 @@ bool SharedFiberTir(const FiberChart& chart, double t, int step, double toleranc
 }
 
 CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3], Corridor* corridor,
-                                       const DiscoveryStop* stop, const AxisPoseDensity* density) {
+                                       const DiscoveryStop* stop, const AxisPoseDensity* density) try {
   FiberChart chart(ctx, seed, stop);
   double previous = 0, optical_previous = 0;
   bool unresolved = !chart.regular;
   std::map<double, Eval1D> evaluated;
+  const auto remember = [&](double t, const Eval1D& value) {
+    const auto position = evaluated.lower_bound(t);
+    if (position != evaluated.end() && position->first == t) {
+      position->second = value;
+      return;
+    }
+    // Tiny legal continuation steps can otherwise grow the base cache even
+    // when every individual fiber scan is cheap and bounded.
+    if (evaluated.size() >= kCollapsedMaxCacheEntries) {
+      throw FiberBudgetExceeded{};
+    }
+    evaluated.emplace_hint(position, t, value);
+  };
   auto evaluator = [&](double t, bool need_corridor) {
     const auto found = evaluated.find(t);
     if (found != evaluated.end() && (!need_corridor || !corridor || found->second.fiber.available)) {
@@ -946,7 +972,7 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
       previous = scan.witness.param[chart.fiber_axis];
     }
     if (!CheckStop(stop)) {
-      evaluated[t] = scan.witness;
+      remember(t, scan.witness);
     }
     return scan.witness;
   };
@@ -959,7 +985,7 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
     unresolved = unresolved || chart.unresolved || (need_witness && scan.summary.budget_truncated);
     scan.witness.valid = scan.witness.valid && scan.witness.margin.valid;
     if (need_witness && !CheckStop(stop)) {
-      evaluated[t] = scan.witness;
+      remember(t, scan.witness);
     }
     return scan.witness;
   };
@@ -1039,13 +1065,19 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
   out.stop_requested = out.stop_requested || CheckStop(stop);
   out.coverage.budget_truncated = out.coverage.budget_truncated || out.stop_requested || unresolved;
   return out;
+} catch (const FiberBudgetExceeded&) {
+  CausticTraceResult out;
+  out.generic_rank = 1;
+  out.coverage.budget_truncated = true;
+  out.coverage.unresolved_singularities = 1;
+  return out;
 }
 }  // namespace
 
 CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseDensity& density,
                                       const PoseManifold& manifold, const double sun[3], const PoseCurveNode& base,
                                       const std::vector<const PathIntrinsic*>& wavelengths, const DiscoveryStop* stop,
-                                      bool evaluate_profiles) {
+                                      bool evaluate_profiles) try {
   CollapsedFiber out;
   if (!manifold.IsValid() || manifold.Dimension() != 2 || !ValidateUnitVector(sun) || !ValidateRotation(base.pose)) {
     return out;
@@ -1104,6 +1136,12 @@ CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseD
     out.samples.push_back(std::move(sample));
   }
   out.summary.budget_truncated = out.summary.budget_truncated || CheckStop(stop);
+  return out;
+} catch (const FiberBudgetExceeded&) {
+  CollapsedFiber out;
+  out.summary.budget_truncated = true;
+  out.summary.integral = out.summary.average = out.summary.area_integral = out.summary.area_average =
+      std::numeric_limits<double>::quiet_NaN();
   return out;
 }
 
