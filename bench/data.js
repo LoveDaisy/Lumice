@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798770851447,
+  "lastUpdate": 1798770853731,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14647,6 +14647,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 9030268.8,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "378bf5734431c918df54533f43edf9e2186c8fc6",
+          "message": "Merge pull request #963 from LoveDaisy/goal/enable-direct-distance-sweeping-with-comparable\n\nEnable direct distance sweeping with comparable Lamp heatmaps",
+          "timestamp": "2027-01-01T10:31:08+08:00",
+          "tree_id": "c9a207e15ed15d6cb22ecea6fe121a4d4d323ef9",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/378bf5734431c918df54533f43edf9e2186c8fc6"
+        },
+        "date": 1798770853262,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 7989195.5,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
