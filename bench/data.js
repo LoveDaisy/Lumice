@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798797349715,
+  "lastUpdate": 1798797351691,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "d0577141180fb940ad7b6c4d26be6fabf5b86105",
-          "message": "Merge pull request #858 from LoveDaisy/goal/reduce-lines-only-ray-budget-in-export-parity-gu\n\nReduce lines-only ray budget in export_parity GUI tests",
-          "timestamp": "2026-12-23T12:06:05+08:00",
-          "tree_id": "047c287ba3e4cb6e1746b4712ba828c712bce24c",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/d0577141180fb940ad7b6c4d26be6fabf5b86105"
-        },
-        "date": 1797998933879,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 93.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 92.7,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "1244df05fef6d9380d491d112aac0fd9908edf03",
           "message": "Merge pull request #859 from LoveDaisy/goal/deliver-lamp-path-fixes-and-gpu-sampling-in-sing\n\nDeliver lamp path fixes and GPU sampling in single-entry adaptive renders",
           "timestamp": "2026-12-23T12:27:00+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.9,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "20f0fbff551a67b7dce4ee6721234ded7bca0928",
+          "message": "Merge pull request #967 from LoveDaisy/goal/keep-lamp-sky-visible-and-clarify-analysis-statu\n\nKeep Lamp sky visible and clarify analysis status",
+          "timestamp": "2027-01-01T17:52:44+08:00",
+          "tree_id": "ff3b7c2f0ce704cc1a1aa360d604c894c03ad32c",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/20f0fbff551a67b7dce4ee6721234ded7bca0928"
+        },
+        "date": 1798797351324,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 82.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.5,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.1,
             "unit": "%"
           }
         ]
