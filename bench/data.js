@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798788634101,
+  "lastUpdate": 1798788636636,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "aba866e4aba46e0dd98dd3265f6f4be7e2626cd1",
-          "message": "Merge pull request #855 from LoveDaisy/goal/recover-two-face-lamp-transmission-outside-the-d\n\nRecover two-face lamp transmission outside the directed prism height window",
-          "timestamp": "2026-12-23T09:03:02+08:00",
-          "tree_id": "5532aefda8b15b412a84e6a6473246d77c6dc9c6",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/aba866e4aba46e0dd98dd3265f6f4be7e2626cd1"
-        },
-        "date": 1797987949751,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 92.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.6,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 92.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "fe381501bb6dcf0e032b6dcabae707aeaa3a91c6",
           "message": "Merge pull request #856 from LoveDaisy/goal/shard-gui-parallel-py-by-case-duration-with-lpt\n\nShard gui_parallel.py by case duration with LPT balancing",
           "timestamp": "2026-12-23T11:23:36+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.4,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "eee4bce77dd6f34758e7bc6b5176999ce933e793",
+          "message": "Merge pull request #965 from LoveDaisy/goal/preserve-lamp-inspection-and-uninterrupted-roi-g\n\nPreserve Lamp inspection and ROI gesture ownership across changes",
+          "timestamp": "2027-01-01T15:27:29+08:00",
+          "tree_id": "ccc04a04ba809f70a8e0d1ccdba54da1789bb8a5",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/eee4bce77dd6f34758e7bc6b5176999ce933e793"
+        },
+        "date": 1798788635972,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 90.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 95.1,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.1,
             "unit": "%"
           }
         ]
