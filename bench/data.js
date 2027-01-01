@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798830741344,
+  "lastUpdate": 1798830743631,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "1244df05fef6d9380d491d112aac0fd9908edf03",
-          "message": "Merge pull request #859 from LoveDaisy/goal/deliver-lamp-path-fixes-and-gpu-sampling-in-sing\n\nDeliver lamp path fixes and GPU sampling in single-entry adaptive renders",
-          "timestamp": "2026-12-23T12:27:00+08:00",
-          "tree_id": "4ac0f3a896111a5f9ef5b6cd340b66055379f15b",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/1244df05fef6d9380d491d112aac0fd9908edf03"
-        },
-        "date": 1798000201772,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 86.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.9,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "8263832d8d64903a0ddb7ab14049b90692211bea",
           "message": "Merge pull request #860 from LoveDaisy/goal/ship-time-efficient-cpu-single-exit-sampling-for\n\nShip time-efficient CPU single-exit sampling for ordinary horizontal-column lamps",
           "timestamp": "2026-12-23T14:37:25+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d54e894e5476ffac6de21868eb195ebeab6695df",
+          "message": "Merge pull request #969 from LoveDaisy/goal/add-render-rays-clean-examples-and-bundle-into-r\n\nAdd render --rays, clean examples, and bundle into releases",
+          "timestamp": "2027-01-02T03:09:10+08:00",
+          "tree_id": "f10b055eae11a3ac01d35296810268ec4052a913",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/d54e894e5476ffac6de21868eb195ebeab6695df"
+        },
+        "date": 1798830743107,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 89.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.2,
             "unit": "%"
           }
         ]
