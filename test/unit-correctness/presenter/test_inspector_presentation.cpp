@@ -28,7 +28,6 @@ TEST(InspectorPresentation, CapabilitiesAndEditsFollowSupportedProducers) {
     const auto action = static_cast<InspectorAction>(i);
     const bool distance_only = action == InspectorAction::kDistanceBrush || action == InspectorAction::kDistanceReset ||
                                action == InspectorAction::kDistanceComplement ||
-                               action == InspectorAction::kDistanceUncertainty ||
                                action == InspectorAction::kLampPreviewAuto ||
                                action == InspectorAction::kDistanceScale || action == InspectorAction::kLampPreview;
     EXPECT_EQ(sun.Allows(action), !distance_only) << i;

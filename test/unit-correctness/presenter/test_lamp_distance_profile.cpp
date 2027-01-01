@@ -26,7 +26,7 @@ TEST(LampDistanceProfile, RetainsTailsAndNativeMetricWidthsWithoutRenormalizatio
   bins[1].mass.fraction.standard_error = 0.03;
   bins[2].mass.y = 30;
   summary.selected.y = 100;
-  const auto profile = vm::MakeLampDistanceProfile(bins, 4, summary);
+  auto profile = vm::MakeLampDistanceProfile(bins, 4, summary);
   ASSERT_TRUE(profile.available);
   ASSERT_EQ(profile.interior.size(), 2u);
   EXPECT_EQ(profile.interior[0].lower_m, 2);
@@ -42,9 +42,12 @@ TEST(LampDistanceProfile, RetainsTailsAndNativeMetricWidthsWithoutRenormalizatio
     recovered += point.y_per_m * (point.upper_m - point.lower_m);
   }
   EXPECT_DOUBLE_EQ(recovered, summary.selected.y);
-  EXPECT_DOUBLE_EQ(vm::LampDistancePlotMaximum(profile, vm::LampDistanceMetric::kContributionPerMeter), 0.6 * 1.1);
+  EXPECT_DOUBLE_EQ(vm::LampDistancePlotMaximum(profile, vm::LampDistanceMetric::kContributionPerMeter), 0.5 * 1.1);
   EXPECT_DOUBLE_EQ(vm::LampDistancePlotMaximum(profile, vm::LampDistanceMetric::kEnergy), 30 * 1.1);
   EXPECT_EQ(vm::LampDistancePlotMaximum({}, vm::LampDistanceMetric::kFraction), 1);
+  // Numeric uncertainty is retained, but cannot squeeze the visible contribution curve.
+  profile.interior[1].standard_error_per_m = 1000;
+  EXPECT_DOUBLE_EQ(vm::LampDistancePlotMaximum(profile, vm::LampDistanceMetric::kContributionPerMeter), 0.5 * 1.1);
   const auto& point = profile.interior[0];
   auto value = vm::DistanceValue(point, vm::LampDistanceMetric::kContributionPerMeter);
   EXPECT_DOUBLE_EQ(value.value, 0.5);

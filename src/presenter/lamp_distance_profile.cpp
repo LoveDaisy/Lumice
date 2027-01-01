@@ -120,8 +120,7 @@ double LampDistancePlotMaximum(const LampDistanceProfile& profile, LampDistanceM
   for (const auto& bin : profile.interior) {
     const auto value = DistanceValue(bin, metric);
     if (std::isfinite(value.value)) {
-      const double error = std::isfinite(value.standard_error) ? std::max(0.0, value.standard_error) : 0;
-      maximum = std::max(maximum, value.value + error);
+      maximum = std::max(maximum, value.value);
     }
   }
   return maximum > 0 ? maximum * 1.1 : 1;

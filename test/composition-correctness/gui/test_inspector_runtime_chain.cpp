@@ -281,7 +281,6 @@ TEST(InspectorRuntimeChain, LampInspectorSamplesAutomaticallyAndDistanceSlicesRe
   }
   EXPECT_LE(selected->summary.selected.y, whole->summary.selected.y);
   EXPECT_DOUBLE_EQ(runtime.PathRaster().normalization_max, runtime.LampReferenceResult()->sky_max_per_sr);
-  runtime.Apply({ Kind::kDistanceUncertainty, 0, 0, false });
   runtime.Apply({ Kind::kLampPreviewAuto, 0, 0, true });
   EXPECT_LT(runtime.PathRaster().normalization_max, 0);
   runtime.Apply({ Kind::kLampPreviewAuto, 0, 0, false });

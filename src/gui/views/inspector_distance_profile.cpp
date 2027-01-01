@@ -48,15 +48,6 @@ void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::Pre
     press = {};
   }
   ImGui::SameLine();
-  const components::Command layers[]{
-    { "se", "SE band", nullptr, true, nullptr, components::Command::Role::kToggle,
-      runtime.Display().distance_uncertainty,
-      "One standard error from independent replications, not confidence bounds. Missing estimates leave gaps." },
-  };
-  if (components::DrawOverlayMenu("distance_layers", { layers, 1 }, "Layers###distance_layers")) {
-    edits.push_back(Edit(Kind::kDistanceUncertainty, !runtime.Display().distance_uncertainty));
-  }
-  ImGui::SameLine();
   ImGui::TextDisabled("(i)");
   components::ItemTooltip(
       "Whole Sky. Left-drag empty space to create, inside the interval to move, edges to resize. "
@@ -116,6 +107,7 @@ void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::Pre
     }
     ImPlot::SetupFinish();
     const auto color = AccentColor();
+    const ImVec4 selection_color{ 1.0f, 0.72f, 0.24f, 1.0f };
     const auto position = ImPlot::GetPlotPos(), size = ImPlot::GetPlotSize();
     const components::CanvasRect rect{ position, { position.x + size.x, position.y + size.y } };
     const auto& slice = runtime.LampSlice();
@@ -182,40 +174,44 @@ void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::Pre
       hi = std::clamp(hi, first, last);
       if (hi > lo) {
         const double bounds[]{ lo, hi }, y[]{ maximum, maximum };
-        ImPlot::SetNextFillStyle(color, 0.07f);
+        ImPlot::SetNextFillStyle(selection_color, 0.16f);
         ImPlot::PlotShaded(id, bounds, y, 2, 0);
       }
     };
     if (slice.complement) {
       shade(first, lower_m, "##lower_selection");
       shade(upper_m, last, "##upper_selection");
-    } else if (!full_range) {
+    } else {
       shade(lower_m, upper_m, "##selection");
     }
     std::vector<double> x, y;
     for (const auto& bin : profile->interior) {
       x.insert(x.end(), { bin.lower_m, bin.upper_m });
       y.insert(y.end(), { bin.contribution_per_m, bin.contribution_per_m });
-      if (runtime.Display().distance_uncertainty && std::isfinite(bin.standard_error_per_m) &&
-          std::isfinite(bin.contribution_per_m)) {
-        const double bx[]{ bin.lower_m, bin.upper_m };
-        const double low = std::max(0.0, bin.contribution_per_m - bin.standard_error_per_m);
-        const double high = bin.contribution_per_m + bin.standard_error_per_m;
-        const double lows[]{ low, low }, highs[]{ high, high };
-        ImPlot::SetNextFillStyle(color, 0.10f);
-        ImPlot::PlotShaded("##se", bx, lows, highs, 2);
-      }
     }
-    ImPlot::SetNextFillStyle(color, 0.12f);
+    ImPlot::SetNextFillStyle(color, 0.035f);
     ImPlot::PlotShaded("##density_fill", x.data(), y.data(), static_cast<int>(x.size()), 0);
     ImPlot::SetNextLineStyle(color, UiPx(2));
     ImPlot::PlotLine("##density", x.data(), y.data(), static_cast<int>(x.size()));
     auto* draw = ImPlot::GetPlotDrawList();
     ImPlot::PushPlotClipRect();
+    const bool crowded_handles =
+        lower_m >= first && upper_m <= last &&
+        std::abs(ImPlot::PlotToPixels(lower_m, 0).x - ImPlot::PlotToPixels(upper_m, 0).x) < UiPx(8);
     for (double bound : { lower_m, upper_m }) {
       if (bound >= first && bound <= last) {
         const auto px = ImPlot::PlotToPixels(bound, 0).x;
-        draw->AddLine({ px, rect.min.y }, { px, rect.max.y }, ImGui::GetColorU32(ImGuiCol_PlotHistogram), UiPx(1.5f));
+        const auto border = ImGui::GetColorU32(selection_color);
+        draw->AddLine({ px, rect.min.y }, { px, rect.max.y }, IM_COL32(20, 22, 26, 230), UiPx(4));
+        draw->AddLine({ px, rect.min.y }, { px, rect.max.y }, border, UiPx(2));
+        // Keep endpoint handles visible even when a bound sits at the plot edge.
+        const float handle_x = std::clamp(px, rect.min.x + UiPx(3), rect.max.x - UiPx(3));
+        // Stagger crowded handles without changing their distance or the nearest-edge routing.
+        const float handle_top = rect.min.y + UiPx(crowded_handles && bound == upper_m ? 22 : 6);
+        const ImVec2 handle_min{ handle_x - UiPx(3), handle_top };
+        const ImVec2 handle_max{ handle_x + UiPx(3), handle_top + UiPx(12) };
+        draw->AddRectFilled(handle_min, handle_max, border, UiPx(2));
+        draw->AddRect(handle_min, handle_max, IM_COL32(20, 22, 26, 230), UiPx(2));
       }
     }
     ImPlot::PopPlotClipRect();

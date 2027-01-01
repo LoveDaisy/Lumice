@@ -148,7 +148,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const auto reference = runtime.LampReferenceResult();
       std::ofstream data(GuiTestTempPath("distance_sweep.tsv"));
       data.precision(17);
-      data << "phase\tlower\tupper\tinvert\tY\tpercent\tcontribution\tatlas_peak\tfixed_reference\ttexture_peak\n";
+      data << "phase\tlower\tupper\tinvert\tY\tpercent\tcontribution\tatlas_peak\tfixed_reference\ttexture_peak\tcurve_"
+              "max\tselected_SE\tinspector_width\tinspector_height\n";
       const auto record = [&](const char* name) {
         if (!settle() || runtime.SelectedLampResult() != capture || runtime.LampReferenceResult() != reference) {
           ctx->LogInfo("%s: capture/reference identity or settlement mismatch", name);
@@ -160,7 +161,10 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
           return false;
         }
         const auto exact = pres::ReduceSelectedLamp(*capture, runtime.LampSlice(), nullptr);
-        if (exact.summary.selected.y != q->summary.selected.y || exact.atlas.count != q->atlas.count) {
+        if (exact.summary.selected.y != q->summary.selected.y ||
+            exact.summary.selected.fraction.value != q->summary.selected.fraction.value ||
+            exact.summary.selected.contribution.value != q->summary.selected.contribution.value ||
+            exact.atlas.count != q->atlas.count) {
           ctx->LogInfo("%s: reduction mismatch exact=%.17g adopted=%.17g", name, exact.summary.selected.y,
                        q->summary.selected.y);
           return false;
@@ -191,10 +195,18 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
                        runtime.LampSlice().lower_m, runtime.LampSlice().upper_m);
           return false;
         }
+        const auto* inspector = ActiveWindow("Path Inspector");
+        if (!inspector) {
+          return false;
+        }
         data << name << '\t' << runtime.LampSlice().lower_m << '\t' << runtime.LampSlice().upper_m << '\t'
              << runtime.LampSlice().complement << '\t' << q->summary.selected.y << '\t'
              << 100 * q->summary.selected.fraction.value << '\t' << q->summary.selected.contribution.value << '\t'
-             << peak << '\t' << reference->sky_max_per_sr << '\t' << texture_peak << '\n';
+             << peak << '\t' << reference->sky_max_per_sr << '\t' << texture_peak << '\t'
+             << pres::LampDistancePlotMaximum(*runtime.DistanceProfile(),
+                                              pres::LampDistanceMetric::kContributionPerMeter)
+             << '\t' << q->summary.selected.contribution.standard_error << '\t' << inspector->Size.x << '\t'
+             << inspector->Size.y << '\n';
         data.flush();
         return CaptureWorkspace(ctx, (std::string(name) + ".png").c_str(), true);
       };
@@ -247,6 +259,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->MouseDoubleClick(ImGuiMouseButton_Left);
       IM_CHECK(settle());
       IM_CHECK(std::isinf(runtime.LampSlice().upper_m) && !runtime.LampSlice().complement);
+      IM_CHECK(record("sweep_08b_reset"));
       IM_CHECK(drag(0.2f, 0.6f, ImGuiMouseButton_Right));
       ctx->ItemClick("**/Log distance");
       IM_CHECK(settle());
@@ -280,6 +293,36 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       };
       IM_CHECK(bounds(strong->lower_m, strong->upper_m));
       IM_CHECK(record("sweep_10_strong_fixed"));
+      const auto hover_bin = [&](const pres::LampDistancePoint& bin, const char* filename) {
+        const auto axis = *pres::LampDistanceAxisRange(*runtime.DistanceProfile(), pres::LampDistanceScale::kLinear);
+        const auto middle = (bin.lower_m + bin.upper_m) / 2;
+        ctx->MouseMoveToPos(point(static_cast<float>((middle - axis[0]) / (axis[1] - axis[0]))));
+        const auto text = RenderedText(ctx);
+        std::ofstream(GuiTestTempPath((std::string(filename) + ".txt").c_str())) << text;
+        return text.find("SE / m " + pres::LampDistanceNumber(bin.standard_error_per_m) + " (estimate)") !=
+                   std::string::npos &&
+               CaptureWorkspace(ctx, filename, true);
+      };
+      const auto estimated = std::find_if(bins.begin(), bins.end(),
+                                          [](const auto& bin) { return std::isfinite(bin.standard_error_per_m); });
+      IM_CHECK(estimated != bins.end());
+      IM_CHECK(hover_bin(*estimated, "sweep_10_se_hover.png"));
+      const auto missing = std::find_if(bins.begin(), bins.end(),
+                                        [](const auto& bin) { return !std::isfinite(bin.standard_error_per_m); });
+      IM_CHECK(missing != bins.end());
+      IM_CHECK(hover_bin(*missing, "sweep_10_se_unavailable.png"));
+      ctx->ItemClick("**/Sampling details");
+      const auto sampling = RenderedText(ctx);
+      IM_CHECK(sampling.find("independent replications") != std::string::npos);
+      IM_CHECK(sampling.find("Selected contribution:") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "sweep_10_sampling_details.png"));
+      ctx->ItemClick("**/Sampling details");
+      ctx->ItemClick("**/Invert");
+      IM_CHECK(record("sweep_10b_narrow_inverted"));
+      ctx->ItemClick("**/Log distance");
+      IM_CHECK(record("sweep_10c_narrow_inverted_log"));
+      ctx->ItemClick("**/Log distance");
+      ctx->ItemClick("**/Invert");
       const auto weak = std::min_element(bins.begin(), bins.end(), [](const auto& a, const auto& b) {
         return (a.mass.y > 0 ? a.mass.y : std::numeric_limits<double>::infinity()) <
                (b.mass.y > 0 ? b.mass.y : std::numeric_limits<double>::infinity());
@@ -322,17 +365,13 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->SetRef("//Path Inspector");
       ctx->ItemClick("**/Reset");
       IM_CHECK(settle());
-      ctx->ItemClick("**/###distance_layers");
-      ctx->SetRef("//$FOCUSED");
-      ctx->ItemClick("###se");
-      ClosePopup(ctx);
-      IM_CHECK(!runtime.Display().distance_uncertainty);
       ctx->SetRef("//Path Inspector");
       ctx->WindowResize("//Path Inspector", ImVec2(660, 360));
       ctx->WindowMove("//Path Inspector", ImVec2(8, 580));
       ctx->Yield(3);
       const auto* host = ActiveWindow("Path Inspector");
-      IM_CHECK(host && host->Rect().Contains(ctx->ItemInfo("**/Reset").RectFull));
+      IM_CHECK(host && host->Size.x == 660 && host->Size.y == 360);
+      IM_CHECK(host->Rect().Contains(ctx->ItemInfo("**/Reset").RectFull));
       IM_CHECK(host->Rect().Contains(ctx->ItemInfo("**/Invert").RectFull));
       IM_CHECK(record("sweep_14_small"));
       // Both edge hit zones overlap in this narrow interval; the closest edge must win.
@@ -341,6 +380,22 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(drag(0.37f, 0.45f));
       IM_CHECK(runtime.LampSlice().lower_m == narrow.lower_m && runtime.LampSlice().upper_m > narrow.upper_m);
       IM_CHECK(record("sweep_14b_small_upper_edge"));
+      IM_CHECK(bounds(strong->lower_m, strong->upper_m));
+      IM_CHECK(record("sweep_14c_small_narrow"));
+      ctx->ItemClick("**/Invert");
+      IM_CHECK(record("sweep_14d_small_inverted"));
+      ctx->ItemClick("**/Log distance");
+      IM_CHECK(record("sweep_14e_small_log"));
+      ctx->MouseMoveToPos(point(0.25f));
+      ctx->MouseDown(ImGuiMouseButton_Right);
+      ctx->MouseMoveToPos(point(0.6f));
+      IM_CHECK(record("sweep_14f_small_held"));
+      ctx->MouseUp(ImGuiMouseButton_Right);
+      ctx->ItemClick("**/Reset");
+      IM_CHECK(settle());
+      IM_CHECK(std::isinf(runtime.LampSlice().upper_m) && !runtime.LampSlice().complement);
+      IM_CHECK(record("sweep_14g_small_reset"));
+      ctx->ItemClick("**/Log distance");
       ctx->SetRef(kList);
       const auto other = std::find_if(entries.begin(), entries.end(), [&](const auto& e) {
         return e.chain_len == 1 && e.chain[0].segment_len == 3 && e.chain[0].segment[0] == 3 &&

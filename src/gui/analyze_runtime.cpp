@@ -1410,9 +1410,6 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
     case Kind::kDistanceComplement:
       SetLampQuerySlice(presenter::ComplementLampDistance(lamp_slice_, edit.enabled));
       break;
-    case Kind::kDistanceUncertainty:
-      display_.distance_uncertainty = edit.enabled;
-      break;
     case Kind::kDistanceScale:
       display_.distance_scale =
           edit.enabled ? presenter::LampDistanceScale::kLog : presenter::LampDistanceScale::kLinear;
