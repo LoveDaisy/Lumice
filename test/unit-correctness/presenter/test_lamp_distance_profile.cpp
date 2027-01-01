@@ -320,7 +320,8 @@ TEST(LampSpatialDensity, EyeUsesExactSkyProjectionAndFitRetainsFarTail) {
   int valid = 0;
   ASSERT_EQ(LUMICE_ProjectDirection(&eye, direction, &x, &y, &valid), LUMICE_OK);
   ASSERT_TRUE(valid);
-  const spatial::Vec3 sky{ direction[0], direction[1], direction[2] };
+  // UnprojectPixel returns travel toward O; world positions lie in the opposite direction.
+  const spatial::Vec3 sky{ -direction[0], -direction[1], -direction[2] };
   const auto near_point = vm::ProjectLampDensity(camera, viewport, sky * 2, eye);
   const auto far_point = vm::ProjectLampDensity(camera, viewport, sky * 200, eye);
   ASSERT_TRUE(near_point && far_point);
@@ -329,6 +330,48 @@ TEST(LampSpatialDensity, EyeUsesExactSkyProjectionAndFitRetainsFarTail) {
   EXPECT_NEAR(near_point->x, 200 + x * 0.75, 1e-6);
   EXPECT_NEAR(near_point->y, y * 0.75, 1e-6);
   EXPECT_FALSE(vm::ProjectLampDensity(camera, viewport, {}, eye));
+}
+TEST(LampSpatialDensity, EyeProjectsForwardWorldPointsAndPicksAtSkyPixel) {
+  vm::LampDensityCamera camera;
+  vm::SetLampDensityView(camera, vm::LampDensityView::kEye);
+  const spatial::Viewport viewport{ 600, 300 };
+  LUMICE_AnnotationView eye{};
+  eye.width = 400;
+  eye.height = 400;
+  eye.lens_type = LUMICE_LENS_TYPE_LINEAR;
+  eye.lens_fov = 90;
+  eye.visible = LUMICE_VISIBLE_FULL;
+  // The default camera looks along world +X: light from these points travels toward O.
+  const spatial::Vec3 crystal{ 10, 2, 1 }, lamp{ 20, 0, 0 };
+  const auto direction = spatial::Unit(crystal) * -1;
+  const float incoming[]{ static_cast<float>(direction.x), static_cast<float>(direction.y),
+                          static_cast<float>(direction.z) };
+  float x = 0, y = 0;
+  int valid = 0;
+  ASSERT_EQ(LUMICE_ProjectDirection(&eye, incoming, &x, &y, &valid), LUMICE_OK);
+  ASSERT_TRUE(valid);
+  const spatial::Vec2 expected{ 150 + x * .75, y * .75 };
+  const auto point = vm::ProjectLampDensity(camera, viewport, crystal, eye);
+  ASSERT_TRUE(point);
+  EXPECT_NEAR(point->x, expected.x, 1e-6);
+  EXPECT_NEAR(point->y, expected.y, 1e-6);
+  const auto marker = vm::ProjectLampDensity(camera, viewport, lamp, eye);
+  ASSERT_TRUE(marker);
+  const float lamp_incoming[]{ -1, 0, 0 };
+  ASSERT_EQ(LUMICE_ProjectDirection(&eye, lamp_incoming, &x, &y, &valid), LUMICE_OK);
+  ASSERT_TRUE(valid);
+  EXPECT_NEAR(marker->x, 150 + x * .75, 1e-6);
+  EXPECT_NEAR(marker->y, y * .75, 1e-6);
+  EXPECT_FALSE(vm::ProjectLampDensity(camera, viewport, crystal * -1, eye));
+  vm::LampSpatialDensity data;
+  data.status = LUMICE_LAMP_POINT_COMPLETE;
+  data.points = { { crystal * -1, spatial::Length(crystal), 100 },
+                  { crystal, spatial::Length(crystal), 2 },
+                  { crystal * 2, spatial::Length(crystal) * 2, 3 } };
+  vm::LampQuerySlice slice;
+  EXPECT_EQ(vm::PickLampDensity(data, slice, camera, viewport, eye, expected, 1), 2u);
+  EXPECT_EQ(vm::PickLampDensity(data, slice, camera, viewport, eye, expected, 1, 2), 1u);
+  EXPECT_FALSE(vm::PickLampDensity(data, slice, camera, viewport, eye, spatial::Vec2{ 0, 0 }, 1));
 }
 TEST(LampSpatialDensity, PickingRanksActiveNearbyEventsAndCyclesStableStreamOrder) {
   vm::LampSpatialDensity data;
