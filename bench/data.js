@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798837793653,
+  "lastUpdate": 1798837796738,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14917,6 +14917,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 10476352.5,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "42fd55bf8781e13ceb84277a9ab55aa006fc5e47",
+          "message": "Merge pull request #972 from LoveDaisy/goal/add-lamp-sample-picking-and-3d-crystal-inspectio\n\nAdd Lamp sample picking and 3D crystal inspection",
+          "timestamp": "2027-01-02T05:05:17+08:00",
+          "tree_id": "7d81146c2b783a48e76dd6bc273978cd4c92536e",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/42fd55bf8781e13ceb84277a9ab55aa006fc5e47"
+        },
+        "date": 1798837795826,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 10104259.4,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
