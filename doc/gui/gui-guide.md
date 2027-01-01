@@ -21,9 +21,9 @@ The GUI requires a display server and a GPU with OpenGL 3.3 Core Profile support
 
 ## UI Layout
 
-The main window is split into six regions. The same numbering is used in the labels below and in the rest of this document.
+The main window is split into six regions; use the table below to locate them.
 
-![Current LumiceGUI layout with quickstart.json, 1M rays](../figs/gui_screenshot_example_06.jpg)
+![Current LumiceGUI layout with config_example.json, 30M rays](../figs/gui_screenshot_example_06.jpg)
 
 | # | Region | Purpose |
 |---|--------|---------|
@@ -174,7 +174,7 @@ Each crystal card reflects one entry in the scattering layer:
 
 The Popup Editor's **Axes** checkbox shows or hides its coordinate axes. The thumbnail can be drawn in four render styles. The style selector lives in the Popup Editor's preview pane, which both of that editor's shapes keep on screen the whole time — see the [Popup Editor](#popup-editor) section.
 
-![Current Hidden Line crystal preview in expanded Edit Entry](../figs/gui_crystal_styles_combined.jpg)
+![Current Shaded crystal preview in expanded Edit Entry](../figs/gui_crystal_styles_combined.jpg)
 
 The bottom of each layer carries a `+ Crystal` button (add another entry) and the layer header carries a right-aligned `x` (delete the layer; disabled when only one layer remains). A bottom-of-panel `+ Layer` button adds a new scattering layer.
 
@@ -228,6 +228,8 @@ The right panel groups every parameter that influences how the simulated rays ar
 
   **Try a street-lamp halo:** Open [`examples/street_lamp_halo.json`](../../examples/street_lamp_halo.json), then Run. It contains near-horizontal plates and a short 0.5-million-ray unfiltered preview. You can add a 3–5 raypath filter to isolate refracted light, at the cost of fewer accepted rays. Alternatively choose Lamp in a new scene and edit the crystal as usual. Change altitude or distance, then Run again after a finite run (edits during an active run follow the ordinary live-edit cadence). Save as `.lmc` to retain both source buffers; Open restores them. Export Config JSON writes only the active physical source.
 
+  ![street_lamp_halo.json after 500K rays, with the shared Lamp Scene (3D) editor](../figs/gui_screenshot_example_07.jpg)
+
   **Lamp position** — Choose **Lamp** under Light Source, then use **Position** beside Sun / Lamp (on the next line in narrow panels). **Ground** edits horizontal distance and lamp height above ground. **Eye** edits slant distance from the observer and altitude. In **Lamp Scene (3D)**, use **Position** under **Lamp & observer**. Both editors change the same lamp. Both editors share the current coordinate choice: switching in either updates both forms without changing the project, results or sampling.
 
   The shared choice lasts until you quit, including across tool close and reopen, source changes, New, Open and Revert. To set the next launch, choose **Lamp startup coordinates** in **Settings**. **Save as my defaults** keeps the current choice in place. Close or Escape discards unsaved changes. Missing or invalid defaults use **Ground**.
@@ -261,7 +263,7 @@ The right panel groups every parameter that influences how the simulated rays ar
 
 The lens choice changes the geometry of the projected image dramatically:
 
-![Current equidistant preview and lens controls](../figs/gui_lens_projections_combined.jpg)
+![quickstart.json at 5M rays: 180° equal-area fisheye and lens controls](../figs/gui_lens_projections_combined.jpg)
 
 ### Display
 

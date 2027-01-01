@@ -11,7 +11,7 @@ C++17 编写的冰晕光线追踪模拟器：通过追踪光线在冰晶中的�
 
 [项目主页](https://lovedaisy.github.io/Lumice/) · [下载 Lumice](https://github.com/LoveDaisy/Lumice/releases/latest) · [系统要求与 GPU 加速](doc/system-requirements.md#中文速览) · [CI 性能基准](https://lovedaisy.github.io/Lumice/bench/) · [代码规模历史](https://lovedaisy.github.io/Lumice/loc/)
 
-<img src="doc/figs/example_img_01.jpg" width="600">
+<img src="doc/figs/sim05E_50M.jpg" width="600">
 
 *`examples/config_example.json` 的 CLI 直接输出，第 1 视图，4.5 亿条光线，CPU seed 7。*
 
@@ -92,9 +92,9 @@ GUI 前端（`./scripts/build.sh -gj release` 构建，Linux/Windows 用 `./buil
 让你在带实时 3D 预览的界面里编辑晶体 / 场景 / 渲染参数，切换镜头投影，并查看模拟产物，
 不必手工编辑 JSON。
 
-<img src="doc/figs/gui_screenshot_example_07.jpg" width="700">
+<img src="doc/figs/gui_screenshot_example_06.jpg" width="700">
 
-*当前 GUI：`examples/quickstart.json`，100 万条光线。*
+*当前 GUI：`examples/config_example.json`，3000 万条光线（GUI 预览；CLI 首图使用完整的 4.5 亿条预算）。*
 
 GUI 面板涵盖晶体几何与姿态分布、镜头与视角、光路过滤器、多重散射层、`.lmc` 项目保存
 与加载等功能。每个面板（含所有镜头投影、晶体预览模式、编辑弹窗）的逐项说明位于

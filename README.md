@@ -11,7 +11,7 @@ Inspired by [HaloPoint 2.0](https://www.ursa.fi/blogi/ice-crystal-halos/author/m
 
 [Project site](https://lovedaisy.github.io/Lumice/) · [Download Lumice](https://github.com/LoveDaisy/Lumice/releases/latest) · [User Manual](doc/user-manual/00-overview.md) / [用户手册](doc/user-manual/00-overview_zh.md) · [System requirements and GPU options](doc/system-requirements.md) · [CI Benchmarks](https://lovedaisy.github.io/Lumice/bench/) · [LOC History](https://lovedaisy.github.io/Lumice/loc/)
 
-<img src="doc/figs/example_img_01.jpg" width="600">
+<img src="doc/figs/sim05E_50M.jpg" width="600">
 
 *Direct CLI output of `examples/config_example.json`, view 1, 450M rays, CPU seed 7.*
 
@@ -109,7 +109,7 @@ hand-editing JSON.
 
 <img src="doc/figs/gui_screenshot_example_06.jpg" width="700">
 
-*Current GUI with `examples/quickstart.json`, 1M rays.*
+*Current GUI with `examples/config_example.json`, 30M rays (GUI preview; the CLI hero uses the full 450M-ray budget).*
 
 The GUI panels cover crystal geometry & axis distributions, lens & view, filters,
 multi-scattering layers, and project save/load (`.lmc`). Detailed walkthroughs of each

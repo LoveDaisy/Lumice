@@ -20,13 +20,13 @@ The command above is for macOS. On Linux use `./LumiceGUI`; on Windows PowerShel
 
 A new document opens with factory or saved personal defaults. **Press Run now to render it immediately**; opening a file is optional.
 
-![Current main window with quickstart.json (1M rays)](../figs/gui_screenshot_example_06.jpg)
+![quickstart.json loaded before its first Run](../figs/gui_screenshot_example_01.jpg)
 
 ## 2. Tour of the main window
 
-The screenshot below shows the main window; use the table to locate its five regions.
+The screenshot below shows a completed 30M-ray preview of `config_example.json`; use the table to locate the five regions. For your first run, use the smaller `quickstart.json` in step 3.
 
-![Current GUI layout: quickstart.json, 1M rays](../figs/gui_screenshot_example_06.jpg)
+![Current GUI layout: config_example.json, 30M rays](../figs/gui_screenshot_example_06.jpg)
 
 | # | Region | Purpose |
 |---|--------|---------|
@@ -44,13 +44,13 @@ Press **Open**, navigate to the release folder's `examples/`, and choose **`quic
 
 `config_example.json` is a larger catalogue of crystal and render settings, with four CLI output views. The GUI has one preview; it may report import differences such as ignored grid settings. See [GUI vs JSON](05-faq.md#3-gui-vs-json-capabilities) before using it as a round-trip format.
 
-![sun-dogs.json in the current GUI, 1M rays](../figs/gui_screenshot_example_01.jpg)
+![sun-dogs.json in the current GUI, 1M rays](../figs/gui_screenshot_example_04.jpg)
 
 ## 4. Run a simulation and read the preview
 
 The central picture is a projection of sky directions, not a view of individual crystals. In `quickstart.json`, look for a ring with a sharp inner edge about **22° from the Sun**, redder inside and bluer outside. Random grain is sampling noise; smooth arcs and spots that persist as more rays arrive are candidate halo structures. The Sun marker locates the source even when its disk is not drawn as a photograph-like Sun.
 
-![Current preview and lens controls for quickstart.json](../figs/gui_screenshot_example_06.jpg)
+![quickstart.json at 5M rays, switched to a 180° equal-area fisheye](../figs/gui_lens_projections_combined.jpg)
 
 - **Status Bar**: the ray count increases while tracing. More rays normally smooth speckles; increasing exposure alone does not reduce noise.
 - **View → Lens Type / FOV**: change the framing while reusing the traced data. Distances in pixels are not generally angles. A 22° circle centred on the Sun helps distinguish a physical feature from projection distortion.

@@ -21,9 +21,9 @@ GUI 需要 display server 和支持 OpenGL 3.3 Core Profile 的 GPU。
 
 ## 界面布局
 
-主窗口分为 6 个区域。下方截图与本文档其余部分使用同一套编号。
+主窗口分为 6 个区域，可用下表定位。
 
-![当前 LumiceGUI 布局：quickstart.json，100 万条光线](../figs/gui_screenshot_example_06.jpg)
+![当前 LumiceGUI 布局：config_example.json，3000 万条光线](../figs/gui_screenshot_example_06.jpg)
 
 | # | 区域 | 用途 |
 |---|------|------|
@@ -150,7 +150,7 @@ Lamp 晶体窗格初始为空。单击密度点而不拖动，或选择 **Sample
 
 Popup Editor 预览中的 **Axes** 复选框控制坐标轴显隐。缩略图支持 4 种渲染风格。风格选择器位于 Popup Editor 的预览面板里，两种形态下它都常驻可见 —— 详见下文 [Popup Editor](#popup-editor编辑弹窗) 节。
 
-![当前展开式 Edit Entry 中的 Hidden Line 晶体预览](../figs/gui_crystal_styles_combined.jpg)
+![当前展开式 Edit Entry 中的 Shaded 晶体预览](../figs/gui_crystal_styles_combined.jpg)
 
 每个 Layer 底部有 `+ Crystal` 按钮（添加同层条目），Layer 头部右对齐 `x` 用于删除整个 Layer（仅有一层时禁用）。整个面板底部有 `+ Layer` 按钮新增散射层。
 
@@ -199,6 +199,9 @@ Popup Editor 预览中的 **Axes** 复选框控制坐标轴显隐。缩略图支
 
 - **Light Source — Sun / Lamp**：现有光源区直接切换。Sun 保留 `Altitude`（-90° ~ 90°）、`Diameter`（视角直径 0° ~ 5°，0 为点源）和光谱；Lamp 默认仰角 12°、眼距 20 m、球半径 0.15 m、全向。两种光源各自保留切换前的数值及光谱。
   - 按出厂设置新建场景时，太阳直径为 0.5°。导入 Sun JSON 时与 CLI 一致，省略 `diameter` 得到点光源（0°）。需要日盘时显式写 `"diameter": 0.5`。
+
+  ![street_lamp_halo.json，50 万条光线，打开共享的 Lamp Scene (3D) 编辑器](../figs/gui_screenshot_example_07.jpg)
+
   - 上手：Open [`examples/street_lamp_halo.json`](../../examples/street_lamp_halo.json) 后 Run；也可在新场景选择 Lamp，再编辑片晶。在 Light Source 的 Sun / Lamp 右侧用 **Position** 切换坐标，空间不足时整组移到下一行。**Ground** 编辑水平距离和离地灯高，**Eye** 编辑从眼位到灯的斜距和仰角。**Lamp Scene (3D)** 窗口的 **Lamp & observer** 下也有 **Position**。两窗编辑同一盏灯，共享当前坐标选择；在任一处切换都会更新两处输入项，工程、已有结果和采样都不受影响。
   - 两窗共享并记住本次运行的选择。关闭再打开工具窗、切换光源、New、Open 和 Revert 都会保留选择。在 **Settings** 里设置统一的 **Lamp startup coordinates**，点 **Save as my defaults** 后下次启动生效，当前选择保持不变。Close 或 Esc 放弃未保存的修改。缺失或无效的默认值按 **Ground** 处理。
   - **Lamp Scene (3D)...** 非模态工具窗提供眼高（默认 1.6 m）、定向光束、晶层上下界、范围和消光。长度按米，灯高和晶层界面均显示离地高度，消光界面为 /km、JSON 为 /m。无个人覆盖的新建 GUI 场景默认 **1 km⁻¹**，导出为 **0.001 m⁻¹**；已有用户默认值优先。旧工程缺项、显式 0 和物理 JSON 缺省消光仍为无衰减，切换光源不会重置。半径 0 仍是点灯，范围 0 为无限。单改水平距离保持灯高，单改灯高保持水平距；移动眼睛保持世界灯位及晶层离地高度，停用的备选边界也不移动。眼距/仰角模式单改一量固定另一量。天顶、天底和负高度可直接输入，不受滑杆可见域限制。灯的眼距必须大于半径，逆序高度界需要手动纠正，不会自动改场景。
@@ -222,7 +225,7 @@ Popup Editor 预览中的 **Axes** 复选框控制坐标轴显隐。缩略图支
 
 不同 lens 的成像几何差异显著：
 
-![当前等距预览与镜头控件](../figs/gui_lens_projections_combined.jpg)
+![quickstart.json，500 万条光线：180° 等积鱼眼与镜头控件](../figs/gui_lens_projections_combined.jpg)
 
 ### Display（显示）
 

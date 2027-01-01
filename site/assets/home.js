@@ -13,15 +13,15 @@ initShell("home");
 const GUI_VIEWS = {
   annotated: {
     srcEn: "figs/gui_screenshot_example_06.jpg",
-    srcZh: "figs/gui_screenshot_example_07.jpg",
+    srcZh: "figs/gui_screenshot_example_06.jpg",
     w: 3200,
     h: 1960,
     capKey: "home.gui.cap.annotated",
     tabKey: "home.gui.tab.annotated",
   },
   live: {
-    srcEn: "figs/gui_screenshot_example_01.jpg",
-    srcZh: "figs/gui_screenshot_example_01.jpg",
+    srcEn: "figs/gui_screenshot_example_04.jpg",
+    srcZh: "figs/gui_screenshot_example_04.jpg",
     w: 3200,
     h: 1960,
     capKey: "home.gui.cap.live",

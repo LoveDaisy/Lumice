@@ -77,9 +77,9 @@ export const STRINGS = {
     "home.plates.subtitle":
       "Unretouched outputs rendered directly by Lumice. Select any plate to inspect it at full scale.",
     "home.plate.1.id": "Fig. 2",
-    "home.plate.1.title": "22° halo from random prisms.",
+    "home.plate.1.title": "Column-crystal halo showcase.",
     "home.plate.1.desc":
-      "examples/22-halo.json, unchanged: 1M rays, equidistant 100° view, CPU seed 7.",
+      "examples/config_example.json, view 1: 450M rays, linear projection, CPU seed 7.",
     "home.plate.2.id": "Fig. 3",
     "home.plate.2.title": "Dual equal-area fisheye views.",
     "home.plate.2.desc":
@@ -91,7 +91,7 @@ export const STRINGS = {
     "home.plate.4.id": "Fig. 6",
     "home.plate.4.title": "Lens controls in the current GUI.",
     "home.plate.4.desc":
-      "quickstart.json at 1M rays: equidistant preview with lens, FOV and exposure controls. The manual compares five direct CLI projections of one scene.",
+      "quickstart.json at 5M rays, switched to a 180° equal-area fisheye using the live lens controls. The manual compares five direct CLI projections of one scene.",
     "home.plate.5.id": "Fig. 5",
     "home.plate.5.title": "Authoring a two-layer scene.",
     "home.plate.5.desc":
@@ -106,13 +106,13 @@ export const STRINGS = {
     "home.gui.tab.editor": "Crystal, Axis & Filter Editor",
     "home.gui.tab.styles": "3D Crystal Inspection",
     "home.gui.cap.annotated":
-      "Current main window with examples/quickstart.json at 1M rays: Top Bar, crystal layers, Render Preview, Scene/View/Display/Overlay controls and Status Bar.",
+      "Current main window with examples/config_example.json at 30M rays: Top Bar, crystal layers, Render Preview, Scene/View/Display/Overlay controls and Status Bar.",
     "home.gui.cap.live":
       "Current GUI with examples/sun-dogs.json, 1M rays: thin horizontal plates and a low 5° Sun produce the refracted sun-dog pair.",
     "home.gui.cap.editor":
       "Expanded Edit Entry for quickstart.json: the real 3D crystal preview, shape, axis distributions and filter editor are visible together.",
     "home.gui.cap.styles":
-      "Current Hidden Line preview in Edit Entry; Wireframe, X-Ray and Shaded are also available from its style selector.",
+      "Current Shaded preview in Edit Entry; Wireframe, Hidden Line and X-Ray are also available from its style selector.",
     "home.gui.note1.title": "Non-destructive live workflow",
     "home.gui.note1.desc":
       "Switch lens projections, exposure (EV), Channel B−R diagnostics, and angular-distance overlays without restarting tracing. Press Continue to add rays to an existing accumulation, or save reusable .lmc project files.",
@@ -486,9 +486,9 @@ export const STRINGS = {
     "home.plates.subtitle":
       "以下均为 Lumice 引擎直接输出的未修饰渲染结果。点击任意图版可全尺寸检视。",
     "home.plate.1.id": "图 2",
-    "home.plate.1.title": "随机棱柱的 22° 晕。",
+    "home.plate.1.title": "柱晶冰晕展示。",
     "home.plate.1.desc":
-      "examples/22-halo.json 原样输出：100 万条光线，100° 等距视图，CPU seed 7。",
+      "examples/config_example.json，第 1 视图：4.5 亿条光线，直线投影，CPU seed 7。",
     "home.plate.2.id": "图 3",
     "home.plate.2.title": "等面积双鱼眼视图。",
     "home.plate.2.desc":
@@ -500,7 +500,7 @@ export const STRINGS = {
     "home.plate.4.id": "图 6",
     "home.plate.4.title": "当前 GUI 的镜头控件。",
     "home.plate.4.desc":
-      "quickstart.json，100 万条光线：等距预览及镜头、FOV、曝光控件。手册另以同一场景的五张 CLI 直接输出比较投影。",
+      "quickstart.json，500 万条光线：用实时镜头控件切换至 180° 等积鱼眼。手册另以同一场景的五张 CLI 直接输出比较投影。",
     "home.plate.5.id": "图 5",
     "home.plate.5.title": "编辑两层散射场景。",
     "home.plate.5.desc":
@@ -515,13 +515,13 @@ export const STRINGS = {
     "home.gui.tab.editor": "晶体 / 姿态 / 过滤器编辑",
     "home.gui.tab.styles": "三维晶体检视模式",
     "home.gui.cap.annotated":
-      "当前主窗口：examples/quickstart.json，100 万条光线；包含顶栏、晶体层、Render Preview、Scene/View/Display/Overlay 控件和状态栏。",
+      "当前主窗口：examples/config_example.json，3000 万条光线；包含顶栏、晶体层、Render Preview、Scene/View/Display/Overlay 控件和状态栏。",
     "home.gui.cap.live":
       "当前 GUI：examples/sun-dogs.json，100 万条光线；水平薄片晶与 5° 低太阳形成折射幻日对。",
     "home.gui.cap.editor":
       "quickstart.json 的展开式 Edit Entry：同时显示真实 3D 晶体预览、形状、取向分布与过滤器编辑器。",
     "home.gui.cap.styles":
-      "当前 Edit Entry 中的 Hidden Line 预览；样式选择器还提供 Wireframe、X-Ray 和 Shaded。",
+      "当前 Edit Entry 中的 Shaded 预览；样式选择器还提供 Wireframe、Hidden Line 和 X-Ray。",
     "home.gui.note1.title": "无损实时工作流",
     "home.gui.note1.desc":
       "可随时切换镜头投影、曝光 EV、Channel B−R 色彩诊断与角距辅助线而不中断追踪；点击 Continue 在既有结果上继续追加光线，并可保存为 .lmc 项目文件。",

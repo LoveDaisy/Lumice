@@ -20,13 +20,13 @@ open ./LumiceGUI.app
 
 新文档采用出厂或个人默认值。**现在直接按 Run 即可渲染**，不必先打开文件。
 
-![当前主窗口：quickstart.json，100 万条光线](../figs/gui_screenshot_example_06.jpg)
+![quickstart.json 已载入，尚未第一次 Run](../figs/gui_screenshot_example_01.jpg)
 
 ## 2. 主窗口结构
 
-下图展示主窗口；可对照表格找到五个区域。
+下图是 `config_example.json` 完成 3000 万条光线后的预览；第一次运行请使用第 3 步较小的 `quickstart.json`。
 
-![当前 GUI 布局：quickstart.json，100 万条光线](../figs/gui_screenshot_example_07.jpg)
+![当前 GUI 布局：config_example.json，3000 万条光线](../figs/gui_screenshot_example_06.jpg)
 
 | 编号 | 区域 | 用途 |
 |------|------|------|
@@ -44,13 +44,13 @@ open ./LumiceGUI.app
 
 `config_example.json` 是更大的晶体与渲染设置目录，含四个 CLI 输出视图。GUI 只有一个预览，可能报告忽略网格等导入差异。将它用于往返格式前，先看 [GUI 与 JSON](05-faq_zh.md#3-gui-与-json-能力差异)。
 
-![当前 GUI 中的 sun-dogs.json，100 万条光线](../figs/gui_screenshot_example_01.jpg)
+![当前 GUI 中的 sun-dogs.json，100 万条光线](../figs/gui_screenshot_example_04.jpg)
 
 ## 4. 跑模拟、读预览
 
 中央画面是天空方向的投影，不是逐颗晶体的照片。在 `quickstart.json` 中，寻找距**太阳约 22°**、内缘清晰、内侧偏红外侧偏蓝的环。随机颗粒是采样噪声；随着光线增加仍保留的平滑弧或斑点，才可能是晕结构。太阳标记可定位光源，即使画面没有绘制照片般的太阳圆盘。
 
-![quickstart.json 的当前预览与镜头控件](../figs/gui_screenshot_example_06.jpg)
+![quickstart.json，500 万条光线，切换为 180° 等积鱼眼](../figs/gui_lens_projections_combined.jpg)
 
 - **Status Bar**：追踪时光线数增长。更多光线通常会平滑颗粒；仅提高曝光不能降噪。
 - **View → Lens Type / FOV**：复用已有光线数据改变构图。像素距离通常不是角度；以太阳为圆心的 22° 圆可帮助区分物理结构与投影畸变。
