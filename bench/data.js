@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798790690023,
+  "lastUpdate": 1798790692537,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "fe381501bb6dcf0e032b6dcabae707aeaa3a91c6",
-          "message": "Merge pull request #856 from LoveDaisy/goal/shard-gui-parallel-py-by-case-duration-with-lpt\n\nShard gui_parallel.py by case duration with LPT balancing",
-          "timestamp": "2026-12-23T11:23:36+08:00",
-          "tree_id": "b2cbff24a9791d1b64d98d45f74ba5e9d49fec68",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/fe381501bb6dcf0e032b6dcabae707aeaa3a91c6"
-        },
-        "date": 1797996438339,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 88.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.8,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "4ff2ac61d5b2da56d80ace3b0f422816d255e3a9",
           "message": "Merge pull request #857 from LoveDaisy/goal/add-test-sh-slow-scope-and-tiered-local-verifica\n\nAdd test.sh slow scope and tiered local verification policy",
           "timestamp": "2026-12-23T11:42:44+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "204afe6360efcfbef60ae8676918d0dbd145d893",
+          "message": "Merge pull request #966 from LoveDaisy/goal/distinguish-lamp-distance-selections-and-simplif\n\nClarify Lamp distance selections and simplify uncertainty display",
+          "timestamp": "2027-01-01T16:01:50+08:00",
+          "tree_id": "22c11e0c70933c5d1df320062f9cdff70cee352a",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/204afe6360efcfbef60ae8676918d0dbd145d893"
+        },
+        "date": 1798790691898,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 74.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.2,
             "unit": "%"
           }
         ]
