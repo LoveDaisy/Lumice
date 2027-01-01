@@ -182,6 +182,7 @@ fails the check.
   reference-regeneration workflow. Which groups tolerate a software rasterizer is measured — before
   widening the CI filter or dispositioning a visual-regression failure, follow the checklist in
   `doc/testing/testing-architecture.md` §4.6.
+- For missed automation clicks or ineffective drags, see [GUI automation input troubleshooting](doc/developer-guide.md#gui-automation-input-troubleshooting) / [GUI 自动化输入排查](doc/developer-guide_zh.md#gui-自动化输入排查) in developer-guide §8.
 - Four more diff-scoped checkers beside `check_new_refs.py` (same "checker is the rule" discipline;
   pre-commit hook on the staged diff, CI `new-refs` job vs merge-base): `scripts/check_new_gui_tests.py`
   rejects a newly registered gui_test case that does not use its `ImGuiTestContext`;
