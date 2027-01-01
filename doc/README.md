@@ -9,7 +9,9 @@ Lumice documentation is organized by audience and topic. Start with the user man
 ### Users
 
 - [System requirements and GPU options](system-requirements.md): downloads, supported platforms, and runtimes
-- [User manual](user-manual/00-overview.md): installation, GUI and CLI quickstarts, recipes, FAQ, raypath analysis, and configuration summaries
+- [User manual](user-manual/00-overview.md): download and installation, GUI and CLI quickstarts, concepts, recipes, FAQ and raypath analysis
+
+Start here: [Get & Install](user-manual/01-install.md) → [GUI Quickstart](user-manual/02-gui-quickstart.md) → [Understanding Parameters](user-manual/03-understanding-parameters.md) → [Recipes](user-manual/04-recipes.md) → [FAQ](user-manual/05-faq.md). The manual uses prebuilt packages and bundled examples; source builds are optional.
 - [Configuration reference](configuration.md): JSON configuration fields, defaults, and validation
 - [GUI guide](gui/gui-guide.md): application workflow, previews, and `.lmc` project files
 - [C API reference](interfaces/c_api.md): engine API usage, errors, ownership, and integration

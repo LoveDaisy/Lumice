@@ -1,23 +1,26 @@
 [English version](02-gui-quickstart.md)
 
+<a id="macos"></a>
+<a id="linux--windows"></a>
+<a id="这里偏蓝还是偏红channel-b-r-显示"></a>
+
 # GUI 快速上手
 
-本章带你在 Lumice GUI 中完成首次交互式模拟：启动应用、加载内置示例、跑一次模拟、读懂预览。看完你会知道点哪些面板、预览上的辅助线是什么含义。
-
-> **前置**：构建产物含 GUI（`./scripts/build.sh -gj release` 会产出 `build/cmake_install/static/LumiceGUI.app`（macOS）或 `build/cmake_install/static/LumiceGUI`（Linux/Windows））。
+先完成[获取与安装 Lumice](01-install_zh.md)。本章使用解压后的发布包与内置 `examples/`，无需源码构建。截图展示早期布局；当前应用以以下控件名称为准。
 
 ## 1. 启动
 
-```bash
-# macOS
-open ./build/cmake_install/static/LumiceGUI.app
-# Linux / Windows
-./build/cmake_install/static/LumiceGUI
+macOS 打开 `LumiceGUI.app`，Windows 打开 `LumiceGUI.exe`，Linux x64 打开 `LumiceGUI`。在解压目录的终端中：
+
+```sh
+open ./LumiceGUI.app
 ```
 
-首次启动后主窗口打开一份使用默认配置、尚未保存的新文档：
+以上命令用于 macOS。Linux 用 `./LumiceGUI`，Windows PowerShell 用 `.\LumiceGUI.exe`。Linux ARM64 仅有 CLI。平台启动与安全提示见[安装](01-install_zh.md)。
 
-![LumiceGUI 默认文档](../figs/gui_screenshot_default.jpg)
+新文档采用出厂或个人默认值。**现在直接按 Run 即可渲染**，不必先打开文件。
+
+![早期默认文档布局](../figs/gui_screenshot_default.jpg)
 
 ## 2. 主窗口结构
 
@@ -37,78 +40,47 @@ open ./build/cmake_install/static/LumiceGUI.app
 
 ## 3. 加载内置示例
 
-点击顶部栏的 **Open**，选择 `examples/config_example.json`。左侧面板显示示例的散射层和晶体卡片；右侧面板包含光源、模拟、视图、显示和叠加层控件：
+按 **Open**，进入发布包的 `examples/`，选择 **`quickstart.json`**。将 **Rays(M)** 设为 `1`，进行一次适量采样，再按 **Run**。该示例使用随机取向晶体，应逐渐形成绕太阳的环。接着打开 `sun-dogs.json`，比较水平片晶形成的亮斑。
 
-![加载示例](../figs/gui_screenshot_example_01.jpg)
+`config_example.json` 是更大的晶体与渲染设置目录，含四个 CLI 输出视图。GUI 只有一个预览，可能报告忽略网格等导入差异。将它用于往返格式前，先看 [GUI 与 JSON](05-faq_zh.md#3-gui-与-json-能力差异)。
 
-每张晶体卡片都有 3D 缩略图。点击卡片可在 **Edit Entry** 中查看和编辑该条目，窗口中的预览与控件同时可见。
+![早期示例文档布局](../figs/gui_screenshot_example_01.jpg)
 
 ## 4. 跑模拟、读预览
 
-点击顶部栏的 **Run**。渲染预览开始实时累积光线：
+中央画面是天空方向的投影，不是逐颗晶体的照片。在 `quickstart.json` 中，寻找距**太阳约 22°**、内缘清晰、内侧偏红外侧偏蓝的环。随机颗粒是采样噪声；随着光线增加仍保留的平滑弧或斑点，才可能是晕结构。太阳标记可定位光源，即使画面没有绘制照片般的太阳圆盘。
 
-![带网格 overlay 的渲染预览](../figs/gui_screenshot_example_02.jpg)
+![早期预览与辅助线布局](../figs/gui_screenshot_example_02.jpg)
 
-模拟运行中：
+- **Status Bar**：追踪时光线数增长。更多光线通常会平滑颗粒；仅提高曝光不能降噪。
+- **View → Lens Type / FOV**：复用已有光线数据改变构图。像素距离通常不是角度；以太阳为圆心的 22° 圆可帮助区分物理结构与投影畸变。
+- **Overlay**：打开地平线、网格与参考点，定位高度 0°、太阳和观察方向。地平线分开上下半球；**Visibility** 可主动遮住一半天空，留下黑区。
+- **Display → EV**：谨慎调亮微弱画面。白斑可能是颜色过曝，判断颜色与边缘前先降低 EV。
 
-- 状态栏显示模拟状态、累计光线数（非零时），以及采样密度和当前分辨率 / 镜头 / FOV；
-- 在右侧面板的 **View → Lens Type** 中可以**不停机**切换投影——同一份光线数据被实时重投影；
-- 网格 overlay 帮你在预览里读角度，间距随 FOV 自动调整。叠加层开关、颜色和五族角距圆的角度列表会存进 `.lmc`；导出的 JSON 以 `render[].grid` 携带网格与圆，CLI 同样会画出它们。GUI 打开 JSON 时不导入 `render[].grid`，会给出提示并保留当前辅助线设置。
-- 先展开默认折叠的 **Overlay ▶ Angular Distance from...** 分区，再展开五族中的任一组：**Sun**、**Lens Center**、**Antisolar**、**Anthelion** 或 **Subsun**。输入或粘贴角度后点 **Add** 或按回车。点已有角度可直接修改，旁边的红色 **×** 删除该项。也可点 **Pick** 在预览中拾取。**左键**添加光标所指的角距，读数最多显示三位小数，存储保留原精度。**Esc** 或**右键**取消。镜头圆外和被 **Visibility** 或 **Front** 裁掉的区域无法拾取。拾取期间拖动和滚轮不会转动视角。**Pick** 会打开本组的 **Line**，取消后仍保持开启。
+按 **Stop** 保留部分结果。**Continue** 在当前画面上追加 Rays(M) 的预算，**Run** 从零开始。续跑之间可改 Rays(M)、视图、曝光与辅助线；晶体、光源或过滤器变化会禁用 Continue，直到重新 Run 或 Revert。悬停按钮可看原因。
 
-提前停止？点顶部栏的 **Stop**，部分结果会保留在屏幕上。
-
-跑完了（或者中途停了）还嫌噪声大？点 **Run** 旁边的 **Continue**。它会再追踪 Rays(M) 栏里那么多的光线
-（勾选了无限光线时则一直跑到你点 Stop），并叠加到屏幕上已有的画面里——已经追踪的光线一条都不浪费：光线计数
-从原来的数接着往上涨，亮度也不会跳变。**Run** 则总是从零开始重跑。两次之间可以改 Rays(M)——它决定下一次
-Continue 追加多少——曝光、叠加线、视角也都可以随便调。其它改动（晶体、太阳、滤镜……）意味着画面已经不对应
-当前配置，Continue 会变灰，直到你重新 Run 或 Revert 这些改动；鼠标悬停在按钮上可以看到变灰的原因。
-
-### 这里偏蓝还是偏红？——Channel B-R 显示
-
-预览区右上角的 **Normal | Channel B-R** 开关（平时半透明，鼠标悬停时变实；Print 模式下变灰——那里没有独立的红、蓝通道可减）把预览变成一张颜色诊断图：每个像素显示同一曝光和视角下、**未叠加天空底色的晕图**的蓝通道减红通道（显示用的 sRGB 值，gamma 之后——与在图像编辑软件的通道计算里做减法相同），以灰度表示。中灰表示没有差别；比中灰亮偏蓝，比中灰暗偏红。纯蓝晕光读作白、纯红晕光读作黑，任何中性像素——包括空天空和镜头圆之外——都读作中灰。切回 **Normal** 即恢复正常画面；两个方向都不会重跑模拟。
-
-读数前要知道三件事：
-
-- **值随 EV 变化。** B、R 是曝光后的显示通道，调高曝光会让同一个晕离中灰更远。
-- **触顶后差值被压平。** 红或蓝到达满亮度后就不再增长，所以画面最亮处的差值会被压缩。
-- **所以比较不同位置时要在同一 EV 下看**——不同曝光下的两个读数不可比。
-
-叠加层（网格、圆、标记、标签、镜头边框）以各自原色画在诊断图之上。诊断图开启时，背景照片与光路染色的 Colored 合成图会被隐藏（它们的设置保留不变）；在 **Mode ▶ Print** 下该选项变灰：print 没有独立的红、蓝通道可减。截图默认导出的就是屏幕上的画面，也可以在截图的选项窗口里只为这一张图切换到另一种显示模式（见 [§6](#6-保存与重载)）；导出的 config 带 `"display_mode": "channel_br"`，CLI 渲染出同样的灰度图。
+物理含义见[理解参数](03-understanding-parameters_zh.md)。进阶 [Channel B-R 诊断](../gui/gui-guide_zh.md#channel-b-r)、[角距拾取](../gui/gui-guide_zh.md#overlay叠加)与辅助线持久化见 GUI 指南。
 
 ## 5. 从零搭一个新 entry
 
-不想直接打开示例，想自己搭一个光晕 recipe？最短路径：
+1. 按 **New**，点击晶体卡片打开 **Edit Entry**。
 
-1. 点击顶部栏的 **New**，从默认配置开始一份新文档。
-2. 点击左侧面板的晶体卡片，打开 **Edit Entry**：
+   ![早期 Edit Entry 布局](../figs/gui_edit_crystal.jpg)
 
-   ![Edit Entry 窗口](../figs/gui_edit_crystal.jpg)
-
-   在这个非模态窗口中选 **Prism** 或 **Pyramid** 并调整形状；合法修改立即应用，完成后点标题栏关闭按钮，已应用的修改会保留。
-3. 在右侧面板 **Scene → Light Source** 选择 **Sun**（设置 `Altitude`）或 **Lamp**；灯光控件见 [GUI 指南的 Scene 节](../gui/gui-guide_zh.md#scene场景)。
-4. 在右侧面板 **View** 中选择 **Lens Type** 和 **FOV**，在 **Display** 中选择 **Resolution**。镜头与 FOV 之后还能调整，无须重新模拟。
-5. 点 **Run**。
+2. 在 **Crystal** 选择 Prism 或 Pyramid、调整 Height。在 **Axis** 选 **Random** 尝试环、**Plate** 尝试幻日，或 **Column** 尝试切弧。取向与形状独立：片晶还可将 Height 设为 `0.1`。合法编辑立即应用，关窗保留。
+3. 用层内 **+ Crystal** 为本次相遇增加另一种群体，**Weight** 控制相对晶体比例。确认修改的卡片确实被该层使用；单独定义而未引用的晶体不影响输出。
+4. 在 Sun 场景用 **+ Layer** 模拟后续遇到另一颗晶体。将前一层 **Prob.** 设为所需续散射概率，末层设为 0。Lamp 当前仅使用第 1 层，后续层与 Prob. 控件为只读。
+5. 在 **Scene → Light Source** 设置太阳高度或选择 Lamp。在 **View** 选镜头/FOV，**Display** 选分辨率。如果 Simulation 显示 **Use GPU**，可在 Run 前开启，请求 Metal/CUDA。只有后端可用才显示；不支持的场景可能回退 CPU。在日志或[诊断报告](../gui/gui-guide_zh.md#诊断报告)确认实际后端。
+6. 按 **Run**。每次只改一个物理参数后比较；[概念章](03-understanding-parameters_zh.md)解释每项选择的含义。
 
 ## 6. 保存与重载
 
-在顶部栏使用 **Save ▶ Save** 写出 `.lmc` 文件（内含配置和可选预览缓存的二进制项目；CLI 使用 **Save ▶ Config JSON...** 导出）。用 **Save ▶ Save Copy** 可选择新文件名。在 GUI 里重新打开它会还原**晶体 / 光源 / 渲染**数据、镜头投影与 overlay 设置，但**不**还原纯观察态（例如晶体预览样式）。差异完整列表见 [`05-faq_zh.md`](05-faq_zh.md) "GUI 与 JSON 能力差异"。
+**Save ▶ Save** 写入 `.lmc` 工程，包含配置与可选预览缓存。**Save Copy** 选择另一名称。重开会还原文档设置，包括可编辑辅助线。**Save ▶ Config JSON...** 导出 CLI 输入；CLI 不打开 `.lmc` 工程。
 
+图像使用 **Save ▶ Screenshot...**。选项从当前预览开始，允许为本次导出去掉辅助线；要包含某辅助线，先在主面板开启。导出选择不改变文档。
 
-**缓存预览的能力边界：** v4 以前的已合成 PNG 烘焙了天空底色和曝光，仍可查看，但 Channel B-R
-无法准确去除天空；v4 的纯晕 PNG 支持无天空底色的 B−R，但曝光仍已烘焙，缺少完整 EV/Print
-操作所需的原始 XYZ。XYZ 缓存（通常为 v5+）支持这些显示操作。加载提示按实际解码能力判断，
-而非只看文件版本；不带纹理的文件不提示这类限制。两种旧 PNG 都须 **Run 后再 Save**，才能
-重新生成并写入当前数据；仅 Save 或 Save Copy 无法恢复丢失的数据。配置损失有各自的补救办法，
-Run 不能恢复被丢弃的 filter 或不支持的分布。
-
-要保存画面本身，用 `Save ▶ Screenshot...`。它在询问文件名之前会先弹出一个选项窗口，按预览当前显示的内容预填：地平线、网格、五族角距圆和天空参考点各有 **Line** 与 **Label** 框；**Lens Border** 只有 **Line** 框，另有显示模式（Normal / Channel B-R）。取消勾选这一张图不想要的内容——比如只去掉网格的数字、保留网格线。预览上没有显示的叠加层会置灰：选项窗口只能做减法，想让某个叠加层出现在图里，请先在 Overlay 面板打开它。选择只对这一次导出生效；面板与预览保持原样，下一次 Screenshot 仍从屏幕所示开始。
+旧工程预览及无法只靠 Save 恢复的数据见[工程缓存能力](../gui/gui-guide_zh.md#项目文件格式lmc)。要分享易读的参数页，打开 [Summary](../gui/gui-guide_zh.md#configuration-summary)，截图或选 **Copy as text**。需要复现时还应分享 JSON 或 `.lmc`。
 
 ## 延伸阅读
 
-- 先用 **Save ▶ Config JSON...** 导出，再用 CLI 运行该 JSON → [`03-cli-quickstart_zh.md`](03-cli-quickstart_zh.md)
-- 用现成 recipe 复现经典光晕 → [`04-recipes_zh.md`](04-recipes_zh.md)
-- 查一道晕是哪些光路做出来的，并排除某一条 → [`06-raypath-analysis_zh.md`](06-raypath-analysis_zh.md)
-- 把自己的配置截成一张图分享给别人 → [`07-config-summary_zh.md`](07-config-summary_zh.md)
-- 完整 GUI 面板参考 → [`../gui/gui-guide_zh.md`](../gui/gui-guide_zh.md)
-- 全部字段名与类型 → [`../configuration_zh.md`](../configuration_zh.md)
+[理解参数](03-understanding-parameters_zh.md) → [配方](04-recipes_zh.md) → [FAQ](05-faq_zh.md)。无桌面渲染见 [CLI 快速上手](03-cli-quickstart_zh.md)，光路调查见[光路分析](06-raypath-analysis_zh.md)。

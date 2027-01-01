@@ -9,7 +9,7 @@ arbitrary multi-scattering scenes. CLI and GUI front-ends share the same simulat
 Inspired by [HaloPoint 2.0](https://www.ursa.fi/blogi/ice-crystal-halos/author/moriikon/) and
 [HaloSim 3.0](https://www.atoptics.co.uk/halo/halfeat.htm).
 
-[Project site](https://lovedaisy.github.io/Lumice/) · [Download Lumice](https://github.com/LoveDaisy/Lumice/releases/latest) · [System requirements and GPU options](doc/system-requirements.md) · [CI Benchmarks](https://lovedaisy.github.io/Lumice/bench/) · [LOC History](https://lovedaisy.github.io/Lumice/loc/)
+[Project site](https://lovedaisy.github.io/Lumice/) · [Download Lumice](https://github.com/LoveDaisy/Lumice/releases/latest) · [User Manual](doc/user-manual/00-overview.md) / [用户手册](doc/user-manual/00-overview_zh.md) · [System requirements and GPU options](doc/system-requirements.md) · [CI Benchmarks](https://lovedaisy.github.io/Lumice/bench/) · [LOC History](https://lovedaisy.github.io/Lumice/loc/)
 
 <img src="doc/figs/sim05E_50M.jpg" width="600">
 
@@ -32,9 +32,21 @@ Inspired by [HaloPoint 2.0](https://www.ursa.fi/blogi/ice-crystal-halos/author/m
   inspect their sky curves, crystal poses and optical contributions in linked views —
   see [Raypath Analysis and Path Inspector](doc/user-manual/06-raypath-analysis.md).
 
-## Quick start
+## Use a prebuilt release
 
-Build the CLI and run the bundled example. Most readers should be up in five minutes.
+[Get & Install Lumice](doc/user-manual/01-install.md) covers downloading, extracting and first launch on macOS, Windows and Linux, including runtime and security prompts. Packages include `examples/` and `QUICKSTART.md`. From a terminal in the extracted folder:
+
+```sh
+./Lumice -f examples/quickstart.json --rays 50K -o output --backend cpu
+```
+
+Windows PowerShell uses `.\Lumice.exe`. Open `output/img_01.jpg`, or launch `LumiceGUI.app` (macOS), `LumiceGUI.exe` (Windows), or `LumiceGUI` (Linux x64) and press **Run** for the default scene. Linux ARM64 is CLI-only.
+
+Continue with the [GUI Quickstart](doc/user-manual/02-gui-quickstart.md), [Understanding Parameters](doc/user-manual/03-understanding-parameters.md), [Recipes](doc/user-manual/04-recipes.md) and [FAQ](doc/user-manual/05-faq.md). Check [system requirements](doc/system-requirements.md) before downloading. The commands below are for source builders.
+
+## Build from source
+
+For source development, build the CLI and run the bundled example. See [source prerequisites](doc/user-manual/01-install.md#build-from-source) first.
 
 ~~~bash
 # 1. Build (release, parallel) — installs into build/cmake_install/static/
@@ -49,9 +61,7 @@ The CLI prints progress and writes four JPEG renders in the current working dire
 <img src="doc/figs/cli_screenshot_01.jpg" width="600">
 <img src="doc/figs/example_img_01.jpg" width="500">
 
-> **Runtime.** The example traces 9-wavelength × 50 M rays. On a modern multi-core
-> machine this takes **about 2 minutes**; older laptops may take longer. To smoke-test
-> much faster, set `"ray_num": 100000` in the config.
+> **Ray budget.** The catalogue requests 450M total rays. For a short check, add `--rays 50K` to the command; no file edit is needed.
 
 For an interactive workflow with live preview, see the GUI section below.
 
@@ -60,7 +70,7 @@ For an interactive workflow with live preview, see the GUI section below.
 Lumice reads a single JSON file describing the **crystal**, **filter**, **scene** (light
 source + ray budget + scattering layers), and **render** (lens, view, resolution, grid)
 sections. The example at [`examples/config_example.json`](examples/config_example.json) is
-the canonical reference and is what the Quick start runs.
+the canonical reference and is used by the source-build example.
 
 A minimal skeleton looks like:
 
@@ -86,7 +96,7 @@ For the full field reference (every section, every option, every lens type) see
 ## GUI overview
 
 A graphical front-end (built with `./scripts/build.sh -gj release` and launched as
-`./build/cmake_install/static/LumiceGUI` on Linux/Windows, or
+`./build/cmake_install/static/LumiceGUI` on Linux, `.\build\cmake_install\static\LumiceGUI.exe` on Windows, or
 `open ./build/cmake_install/static/LumiceGUI.app` on macOS) lets you edit crystal/scene/render parameters with a
 real-time 3D preview, cycle lens projections, and inspect simulation output without
 hand-editing JSON.
@@ -106,6 +116,8 @@ The [GUI guide](doc/gui/gui-guide.md#scene) explains meters, beam/layer controls
 
 | Document | Audience | What it covers |
 |----------|----------|----------------|
+| [User Manual](doc/user-manual/00-overview.md) ([中文](doc/user-manual/00-overview_zh.md)) | Users | Download, first run, concepts, recipes and troubleshooting |
+| [System requirements](doc/system-requirements.md) | Users | Release packages, platform support, GPU options and runtimes |
 | [Documentation index](doc/README.md) | All | Top-level navigation across docs |
 | [Configuration guide](doc/configuration.md) | Users | Every JSON field, every lens type, every scattering option |
 | [Adaptive Brightness](doc/rendering/adaptive-brightness.md) | Users | Relative and absolute EV anchors, convergence behavior, and XYZ additivity |
