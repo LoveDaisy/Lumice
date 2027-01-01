@@ -125,9 +125,6 @@ const char* AnalysisList::RunStatusText() const {
   return "";
 }
 void AnalysisList::SetRegion(AnalysisRegion region) {
-  if (lamp_capture_ && region != parameters_.region) {
-    selected_.reset();
-  }
   parameters_.region = region;
 }
 void AnalysisList::SetReadSymmetry(std::uint8_t symmetry) {
@@ -137,16 +134,10 @@ void AnalysisList::SetReadSymmetry(std::uint8_t symmetry) {
   parameters_.symmetry = symmetry;
 }
 void AnalysisList::SetConeCenter(const std::array<float, 3>& direction, bool valid) {
-  if (lamp_capture_ && (parameters_.cone_center != direction || parameters_.cone_center_valid != valid)) {
-    selected_.reset();
-  }
   parameters_.cone_center = direction;
   parameters_.cone_center_valid = valid;
 }
 void AnalysisList::SetDisplayRadius(float radius_deg) {
-  if (lamp_capture_ && parameters_.display_radius_deg != radius_deg) {
-    selected_.reset();
-  }
   parameters_.display_radius_deg = radius_deg;
   RecomputeDisplay();
 }

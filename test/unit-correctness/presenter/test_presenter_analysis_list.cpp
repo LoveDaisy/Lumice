@@ -529,7 +529,7 @@ TEST(PresenterAnalysisList, ExpansionFailureFallsBackToLiteralAndDanglingSlotsAr
   EXPECT_EQ(document.layers[1][0].filter_slot, 99);
 }
 
-TEST(PresenterAnalysisList, LampIdentityChangesWithdrawSelectionAndRejectRetiredCompletions) {
+TEST(PresenterAnalysisList, LampRoiPreservesSelectionWhileIdentityChangesRejectRetiredCompletions) {
   AnalysisList list;
   list.BeginCapture(true, 20);
   EXPECT_FALSE(list.Adopt(Payload(20, { 4 })));
@@ -537,14 +537,14 @@ TEST(PresenterAnalysisList, LampIdentityChangesWithdrawSelectionAndRejectRetired
   ASSERT_TRUE(list.ApplyRead(list.Payload()));
   EXPECT_FALSE(list.Selection());
   list.Select("1-2");
+  const auto frozen = list.Payload();
   list.SetRegion(AnalysisRegion::kWholeSky);
-  EXPECT_FALSE(list.Selection());
-  list.Select("1-2");
+  EXPECT_EQ(list.Selection(), "1-2");
   list.SetConeCenter({ 0, 0, 1 }, true);
-  EXPECT_FALSE(list.Selection());
-  list.Select("1-2");
+  EXPECT_EQ(list.Selection(), "1-2");
   list.SetDisplayRadius(3);
-  EXPECT_FALSE(list.Selection());
+  EXPECT_EQ(list.Selection(), "1-2");
+  EXPECT_EQ(list.Payload(), frozen);
   list.Select("1-2");
   list.SetReadSymmetry(0);
   EXPECT_FALSE(list.Selection());
