@@ -186,7 +186,8 @@ void AcknowledgeScalarEdit(const char* id, float model_value, FieldLayout layout
 // Optional committed reports deactivation after editing; staging until that event is host-owned.
 // Double-valued session input, committed on Enter with round-trip-safe precision.
 // Width is in design units; physical validation belongs to the caller.
-std::optional<double> DrawDomainDouble(const char* id, const char* label, double value, float width = 95);
+std::optional<double> DrawDomainDouble(const char* id, const char* label, double value, float width = 95,
+                                       bool compact = false);
 std::optional<int> DrawDomainInt(const char* id, const char* label, int value, int minimum, int maximum,
                                  bool* committed = nullptr);
 
@@ -235,8 +236,9 @@ struct InputRoute {
   bool eligible = true;
   RouteKind kind = RouteKind::kOther;
   const FieldBinding* field = nullptr;
-  // Semantic hit test, evaluated only for an otherwise admitted press.
+  // Semantic hit test for an admitted press and, when declared, its hover cursor.
   std::function<bool(ImVec2)> press_hit{};
+  ImGuiMouseCursor cursor = ImGuiMouseCursor_Arrow;  // Hover and held-press affordance, in the same route priority.
 };
 struct InputRoutes {
   Rows<InputRoute> ordered;

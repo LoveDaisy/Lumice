@@ -28,7 +28,8 @@ TEST(InspectorPresentation, CapabilitiesAndEditsFollowSupportedProducers) {
     const auto action = static_cast<InspectorAction>(i);
     const bool distance_only = action == InspectorAction::kDistanceBrush || action == InspectorAction::kDistanceReset ||
                                action == InspectorAction::kDistanceComplement ||
-                               action == InspectorAction::kDistanceMetric ||
+                               action == InspectorAction::kDistanceUncertainty ||
+                               action == InspectorAction::kLampPreviewAuto ||
                                action == InspectorAction::kDistanceScale || action == InspectorAction::kLampPreview;
     EXPECT_EQ(sun.Allows(action), !distance_only) << i;
   }
@@ -97,6 +98,10 @@ TEST(InspectorPresentation, RasterMetadataValidityAndIdentity) {
   EXPECT_NE(layer, original);
   EXPECT_TRUE(layer.Valid());
   const auto atlas = layer;
+  layer.normalization_max = 42;
+  EXPECT_NE(layer, atlas);
+  EXPECT_TRUE(layer.Valid());
+  layer = atlas;
   layer.rotation = { 0, -1, 0, 1, 0, 0, 0, 0, 1 };
   EXPECT_TRUE(layer.Valid());
   EXPECT_NE(layer, atlas);

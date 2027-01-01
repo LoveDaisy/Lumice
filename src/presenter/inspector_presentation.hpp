@@ -9,9 +9,10 @@ enum class InspectorAction {
   kDistanceBrush,
   kDistanceReset,
   kDistanceComplement,
-  kDistanceMetric,
+  kDistanceUncertainty,
   kDistanceScale,
   kLampPreview,
+  kLampPreviewAuto,
   kArcNode,
   kRadialCursor,
   kOpticalBounds,
@@ -80,8 +81,9 @@ struct InspectorCapabilities {
       case InspectorAction::kDistanceBrush:
       case InspectorAction::kDistanceReset:
       case InspectorAction::kDistanceComplement:
-      case InspectorAction::kDistanceMetric:
+      case InspectorAction::kDistanceUncertainty:
       case InspectorAction::kDistanceScale:
+      case InspectorAction::kLampPreviewAuto:
       case InspectorAction::kLampPreview:
         return has_distance_profile;
       case InspectorAction::kInfo:

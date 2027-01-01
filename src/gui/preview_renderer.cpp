@@ -1018,7 +1018,7 @@ vec3 overlayLensBorder(vec3 color, vec2 pos, float half_fov) {
 R"glsl(
 out vec4 frag_color;
 
-vec3 pathRasterColor(vec3 sky, vec2 pos) {
+vec4 pathRasterColor(vec3 sky, vec2 pos) {
   float value = -1.0;
   if (u_path_valid != 0) {
     if (u_path_layout == 1) {
@@ -1067,16 +1067,17 @@ vec3 pathRasterColor(vec3 sky, vec2 pos) {
   }
   if (value < 0.0) {
     float stripe = step(5.0, mod(pos.x + pos.y, 10.0));
-    return vec3(mix(0.08, 0.27, stripe));
+    return vec4(vec3(mix(0.08, 0.27, stripe)), 1.0);
   }
   // Relative-log magnitude, not MC exposure. Warm sequential scientific ink stays
   // distinct from blue/cyan overlays; each segment increases perceived luminance.
   float level = clamp(log(1.0 + 100.0 * value) / log(101.0), 0.0, 1.0);
   vec3 plum = vec3(0.09, 0.025, 0.12), crimson = vec3(0.55, 0.08, 0.22);
   vec3 amber = vec3(0.95, 0.40, 0.08), gold = vec3(1.0, 0.91, 0.55);
-  return level < 0.333333 ? mix(plum, crimson, level * 3.0) :
+  vec3 color = level < 0.333333 ? mix(plum, crimson, level * 3.0) :
          level < 0.666667 ? mix(crimson, amber, level * 3.0 - 1.0) :
                             mix(amber, gold, level * 3.0 - 2.0);
+  return vec4(color, u_path_layout == 1 ? level : 1.0);
 }
 )glsl"
 R"glsl(
@@ -1324,8 +1325,9 @@ void main() {
   // any exposure or physical brightness. Missing maps still draw unknown ink when enabled.
   if (u_show_path_density != 0 && result.w >= 0.5 && pixel_visible) {
     // BandSum cells use analytic sky positions; this fragment carries propagation.
-    vec3 path_color = pathRasterColor(-world_dir, pos);
-    final_color = u_show_mc != 0 ? final_color * 0.25 + path_color * 0.75 : path_color;
+    vec4 path_color = pathRasterColor(-world_dir, pos);
+    final_color = u_show_mc != 0 ? mix(final_color, path_color.rgb, 0.75 * path_color.a) :
+                                  path_color.rgb;
   }
 
   // Auxiliary line overlay (on top of everything, only where some direction of this pixel passes
@@ -1584,6 +1586,9 @@ bool PreviewRenderer::SetPathRaster(const presenter::SkyRasterLayer& layer) {
     if (std::isfinite(value)) {
       maximum = std::max(maximum, value);
     }
+  }
+  if (std::isfinite(layer.normalization_max) && layer.normalization_max >= 0) {
+    maximum = layer.normalization_max;
   }
   for (size_t i = 0; i < count; ++i) {
     const double value = values[i];

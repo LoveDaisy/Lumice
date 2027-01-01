@@ -4,6 +4,263 @@
 namespace lumice::test::analyze {
 void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
   {
+    auto* test =
+        IM_REGISTER_TEST(engine, "lamp_sweep", "direct_distance_gestures_keep_reference_and_update_held_frames");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      g_probe.park_inspector = false;
+      g_probe.upload_picture = true;
+      auto& state = gui::g_state;
+      state.use_lamp = true;
+      state.layers.front().entries.resize(1);
+      state.lamp.distance = 20;
+      state.lamp.altitude = 12;
+      state.lamp.radius = 0.15f;
+      state.lamp.has_z_min = true;
+      state.lamp.z_min = -1.6f;
+      state.sim.infinite = false;
+      state.sim.ray_num_millions = 0.25f;
+      state.renderer.elevation = 12;
+      state.renderer.azimuth = 0;
+      IM_CHECK(StartServer(ctx));
+      ctx->SetRef("//##TopBar");
+      ctx->ItemClick(ICON_FA_PLAY " Run");
+      IM_CHECK(WaitFor(ctx, [] { return gui::g_state.sim_state == gui::GuiState::SimState::kDone; }, 45));
+      ctx->ItemClick(kWhole);
+      state.analysis.list.SetBudget(0.25f, false);
+      ctx->ItemClick(kRun);
+      IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
+      const auto& entries = state.analysis.list.Payload()->entries;
+      const auto row = std::find_if(entries.begin(), entries.end(), [](const auto& e) {
+        return e.chain_len == 1 && e.chain[0].segment_len == 2 && e.chain[0].segment[0] == 3 &&
+               e.chain[0].segment[1] == 5;
+      });
+      IM_CHECK(row != entries.end());
+      ctx->SetRef(kList);
+      ctx->ItemDoubleClick(RowRef(row->display).c_str());
+      auto& runtime = gui::WorkspaceInspector();
+      const auto settle = [&] { return WaitForWorker(ctx, [&] { return !runtime.Busy(); }); };
+      IM_CHECK(settle());
+      IM_CHECK(state.analysis.inspector_open && runtime.LampReferenceResult());
+      ctx->WindowMove("//Path Inspector", ImVec2(20, 480));
+      ctx->WindowResize("//Path Inspector", ImVec2(940, 480));
+      ctx->SetRef("//Path Inspector");
+      const auto capture = runtime.SelectedLampResult();
+      const auto reference = runtime.LampReferenceResult();
+      std::ofstream data(GuiTestTempPath("distance_sweep.tsv"));
+      data.precision(17);
+      data << "phase\tlower\tupper\tinvert\tY\tpercent\tcontribution\tatlas_peak\tfixed_reference\ttexture_peak\n";
+      const auto record = [&](const char* name) {
+        if (!settle() || runtime.SelectedLampResult() != capture || runtime.LampReferenceResult() != reference) {
+          ctx->LogInfo("%s: capture/reference identity or settlement mismatch", name);
+          return false;
+        }
+        const auto q = runtime.LampQueryResult();
+        if (!q || !q->Layer().Valid()) {
+          ctx->LogInfo("%s: query not valid: %s", name, runtime.LampPreviewStatus().c_str());
+          return false;
+        }
+        const auto exact = pres::ReduceSelectedLamp(*capture, runtime.LampSlice(), nullptr);
+        if (exact.summary.selected.y != q->summary.selected.y || exact.atlas.count != q->atlas.count) {
+          ctx->LogInfo("%s: reduction mismatch exact=%.17g adopted=%.17g", name, exact.summary.selected.y,
+                       q->summary.selected.y);
+          return false;
+        }
+        for (std::size_t i = 0; i < q->atlas.count; ++i) {
+          if (q->atlas.sky_per_sr[i] != exact.atlas.sky_per_sr[i])
+            return false;
+        }
+        const double peak = *std::max_element(q->atlas.sky_per_sr, q->atlas.sky_per_sr + q->atlas.count);
+        // Inspector polling follows the main-canvas submission; observe a fully drawn frame.
+        ctx->Yield(2);
+        float texture_peak = -1;
+        g_frame_observer.before_swap = [&] {
+          GLint previous = 0;
+          glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+          glBindTexture(GL_TEXTURE_2D, gui::g_preview.PathRasterTextureForTest());
+          std::vector<float> pixels(q->atlas.count);
+          glGetTexImage(GL_TEXTURE_2D, 0, GL_RED, GL_FLOAT, pixels.data());
+          texture_peak = *std::max_element(pixels.begin(), pixels.end());
+          glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous));
+        };
+        ctx->Yield(2);
+        g_frame_observer = {};
+        const double anchor = runtime.Display().lamp_preview_auto ? peak : reference->sky_max_per_sr;
+        if (std::abs(texture_peak - (anchor > 0 ? peak / anchor : 0)) > 1e-6) {
+          ctx->LogInfo("%s: texture peak %.17g expected %.17g, query changed=%d, bounds %.17g %.17g", name,
+                       texture_peak, anchor > 0 ? peak / anchor : 0, runtime.LampQueryResult() != q,
+                       runtime.LampSlice().lower_m, runtime.LampSlice().upper_m);
+          return false;
+        }
+        data << name << '\t' << runtime.LampSlice().lower_m << '\t' << runtime.LampSlice().upper_m << '\t'
+             << runtime.LampSlice().complement << '\t' << q->summary.selected.y << '\t'
+             << 100 * q->summary.selected.fraction.value << '\t' << q->summary.selected.contribution.value << '\t'
+             << peak << '\t' << reference->sky_max_per_sr << '\t' << texture_peak << '\n';
+        data.flush();
+        return CaptureWorkspace(ctx, (std::string(name) + ".png").c_str(), true);
+      };
+      const auto point = [&](float x) {
+        const auto r = ctx->ItemInfo("**/distance_brush").RectFull;
+        return ImVec2(r.Min.x + x * r.GetWidth(), r.GetCenter().y);
+      };
+      const auto drag = [&](float from, float to, int button = ImGuiMouseButton_Left) {
+        ctx->MouseMoveToPos(point(from));
+        ctx->MouseDown(button);
+        ctx->MouseMoveToPos(point(to));
+        ctx->MouseUp(button);
+        return settle();
+      };
+      IM_CHECK(record("sweep_01_initial"));
+      ctx->MouseMoveToPos(point(0.18f));
+      ctx->MouseDown(ImGuiMouseButton_Left);
+      ctx->MouseMoveToPos(point(0.35f));
+      IM_CHECK(record("sweep_02_create_held"));
+      IM_CHECK(std::isfinite(runtime.LampSlice().upper_m));
+      ctx->MouseMoveToPos(point(0.48f));
+      ctx->MouseUp(ImGuiMouseButton_Left);
+      IM_CHECK(record("sweep_03_create_end"));
+      const auto created = runtime.LampSlice();
+      IM_CHECK(drag(0.3f, 0.4f));
+      IM_CHECK(std::abs((runtime.LampSlice().upper_m - runtime.LampSlice().lower_m) -
+                        (created.upper_m - created.lower_m)) < 1e-10);
+      IM_CHECK(record("sweep_04_move"));
+      const auto before_edge = runtime.LampSlice();
+      IM_CHECK(drag(0.28f, 0.23f));
+      IM_CHECK(runtime.LampSlice().lower_m < before_edge.lower_m && runtime.LampSlice().upper_m == before_edge.upper_m);
+      IM_CHECK(record("sweep_05_edge"));
+      ctx->ItemClick("**/Invert");
+      IM_CHECK(settle());
+      IM_CHECK(runtime.LampSlice().complement);
+      IM_CHECK(drag(0.35f, 0.4f));
+      IM_CHECK(runtime.LampSlice().complement);
+      IM_CHECK(record("sweep_06_inverted_move"));
+      const auto undo = runtime.LampSlice();
+      ctx->MouseMoveToPos(point(0.4f));
+      ctx->MouseDown(ImGuiMouseButton_Left);
+      ctx->MouseMoveToPos(point(0.5f));
+      IM_CHECK(record("sweep_07_move_held"));
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->MouseUp(ImGuiMouseButton_Left);
+      IM_CHECK(settle());
+      IM_CHECK(runtime.LampSlice() == undo);
+      IM_CHECK(record("sweep_08_escape"));
+      ctx->MouseMoveToPos(point(0.9f));
+      ctx->MouseDoubleClick(ImGuiMouseButton_Left);
+      IM_CHECK(settle());
+      IM_CHECK(std::isinf(runtime.LampSlice().upper_m) && !runtime.LampSlice().complement);
+      IM_CHECK(drag(0.2f, 0.6f, ImGuiMouseButton_Right));
+      ctx->ItemClick("**/Log distance");
+      IM_CHECK(settle());
+      const auto log_start = runtime.LampSlice();
+      const auto axis = *pres::LampDistanceAxisRange(*runtime.DistanceProfile(), pres::LampDistanceScale::kLog);
+      const float middle =
+          static_cast<float>((std::log(std::sqrt(log_start.lower_m * log_start.upper_m)) - std::log(axis[0])) /
+                             std::log(axis[1] / axis[0]));
+      IM_CHECK(drag(middle, middle + 0.05f));
+      IM_CHECK(std::abs(runtime.LampSlice().upper_m / runtime.LampSlice().lower_m -
+                        log_start.upper_m / log_start.lower_m) < 1e-10);
+      IM_CHECK(record("sweep_09_log_move"));
+      ctx->ItemClick("**/Log distance");
+      ctx->ItemClick("**/Reset");
+      IM_CHECK(settle());
+      const auto bins = runtime.DistanceProfile()->interior;
+      const auto strong =
+          std::max_element(bins.begin(), bins.end(), [](const auto& a, const auto& b) { return a.mass.y < b.mass.y; });
+      IM_CHECK(strong != bins.end() && strong->mass.y > 0);
+      const auto bounds = [&](double lower, double upper) {
+        ctx->SetRef("//Path Inspector");
+        const auto text = [](double value) {
+          char out[64];
+          std::snprintf(out, sizeof(out), "%.17g", value);
+          return std::string(out);
+        };
+        ctx->ItemInputValue("**/distance_lower/Lower (m)", "0");
+        ctx->ItemInputValue("**/distance_upper/Upper (m)", text(upper).c_str());
+        ctx->ItemInputValue("**/distance_lower/Lower (m)", text(lower).c_str());
+        return settle();
+      };
+      IM_CHECK(bounds(strong->lower_m, strong->upper_m));
+      IM_CHECK(record("sweep_10_strong_fixed"));
+      const auto weak = std::min_element(bins.begin(), bins.end(), [](const auto& a, const auto& b) {
+        return (a.mass.y > 0 ? a.mass.y : std::numeric_limits<double>::infinity()) <
+               (b.mass.y > 0 ? b.mass.y : std::numeric_limits<double>::infinity());
+      });
+      IM_CHECK(weak != bins.end() && weak->mass.y > 0);
+      IM_CHECK(bounds(weak->lower_m, weak->upper_m));
+      IM_CHECK(record("sweep_11_weak_fixed"));
+      ctx->ItemClick("//##AnalyzePanorama/lamp_brightness/###selector");
+      ctx->SetRef("//$FOCUSED");
+      ctx->ItemClick("**/auto/###choice");
+      IM_CHECK(runtime.Display().lamp_preview_auto);
+      ctx->SetRef("//Path Inspector");
+      IM_CHECK(record("sweep_12_weak_auto"));
+      ctx->ItemClick("//##AnalyzePanorama/path_display/mc/###command");
+      IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_mc);
+      ctx->SetRef("//Path Inspector");
+      IM_CHECK(record("sweep_12b_preview_only"));
+      ctx->ItemClick("//##AnalyzePanorama/path_display/mc/###command");
+      ctx->SetRef("//Path Inspector");
+      IM_CHECK(bounds(12345.678901234567, 23456.789012345678));
+      IM_CHECK(runtime.LampSlice().lower_m == 12345.678901234567);
+      ctx->ItemClick("**/distance_lower/Lower (m)");
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->KeyPress(ImGuiKey_Tab);
+      ctx->KeyPress(ImGuiKey_Enter);
+      IM_CHECK(runtime.LampSlice().lower_m == 12345.678901234567);
+      IM_CHECK(runtime.LampSlice().upper_m == 23456.789012345678);
+      IM_CHECK(runtime.LampQueryResult()->summary.selected.y == 0);
+      IM_CHECK(record("sweep_13_zero_auto"));
+      ctx->ItemClick("//##AnalyzePanorama/lamp_brightness/###selector");
+      ctx->SetRef("//$FOCUSED");
+      ctx->ItemClick("**/fixed/###choice");
+      ctx->SetRef("//Path Inspector");
+      IM_CHECK(!runtime.Display().lamp_preview_auto);
+      IM_CHECK(record("sweep_13b_zero_fixed"));
+      ctx->ItemClick("//##AnalyzePanorama/path_display/path/###command");
+      IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_path_density);
+      IM_CHECK(CaptureWorkspace(ctx, "sweep_13c_original_only.png"));
+      ctx->ItemClick("//##AnalyzePanorama/path_display/path/###command");
+      ctx->SetRef("//Path Inspector");
+      ctx->ItemClick("**/Reset");
+      IM_CHECK(settle());
+      ctx->ItemClick("**/###distance_layers");
+      ctx->SetRef("//$FOCUSED");
+      ctx->ItemClick("###se");
+      ClosePopup(ctx);
+      IM_CHECK(!runtime.Display().distance_uncertainty);
+      ctx->SetRef("//Path Inspector");
+      ctx->WindowResize("//Path Inspector", ImVec2(660, 360));
+      ctx->WindowMove("//Path Inspector", ImVec2(8, 580));
+      ctx->Yield(3);
+      const auto* host = ActiveWindow("Path Inspector");
+      IM_CHECK(host && host->Rect().Contains(ctx->ItemInfo("**/Reset").RectFull));
+      IM_CHECK(host->Rect().Contains(ctx->ItemInfo("**/Invert").RectFull));
+      IM_CHECK(record("sweep_14_small"));
+      // Both edge hit zones overlap in this narrow interval; the closest edge must win.
+      IM_CHECK(drag(0.35f, 0.37f, ImGuiMouseButton_Right));
+      const auto narrow = runtime.LampSlice();
+      IM_CHECK(drag(0.37f, 0.45f));
+      IM_CHECK(runtime.LampSlice().lower_m == narrow.lower_m && runtime.LampSlice().upper_m > narrow.upper_m);
+      IM_CHECK(record("sweep_14b_small_upper_edge"));
+      ctx->SetRef(kList);
+      const auto other = std::find_if(entries.begin(), entries.end(), [&](const auto& e) {
+        return e.chain_len == 1 && e.chain[0].segment_len == 3 && e.chain[0].segment[0] == 3 &&
+               e.chain[0].segment[1] == 1 && e.chain[0].segment[2] == 5;
+      });
+      IM_CHECK(other != entries.end());
+      ctx->ItemClick(RowRef(other->display).c_str());
+      IM_CHECK(settle());
+      IM_CHECK(runtime.LampReferenceResult() && runtime.LampReferenceResult() != reference);
+      IM_CHECK(runtime.SelectedLampResult() != capture);
+      IM_CHECK(runtime.PathRaster().normalization_max == runtime.LampReferenceResult()->sky_max_per_sr);
+      IM_CHECK(CaptureWorkspace(ctx, "sweep_15_other_path.png"));
+    };
+  }
+
+  {
     auto* test = IM_REGISTER_TEST(engine, "sun_grazing", "unresolvable_selection_closes_live_and_captured_inspectors");
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
@@ -2946,8 +3203,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
         if (uploaded) {
           std::vector<float> pixels(query->atlas.count);
           glGetTexImage(GL_TEXTURE_2D, 0, GL_RED, GL_FLOAT, pixels.data());
-          const double maximum =
-              *std::max_element(query->atlas.sky_per_sr, query->atlas.sky_per_sr + query->atlas.count);
+          const double maximum = runtime.LampReferenceResult()->sky_max_per_sr;
           const auto error = glGetError();
           upload_diagnostic = "texture=" + std::to_string(texture) + " dimensions=" + std::to_string(width) + "x" +
                               std::to_string(height) + " maximum=" + std::to_string(maximum) +

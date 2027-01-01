@@ -310,13 +310,17 @@ void DrawPathControls(bool quick_toggles) {
     };
     if (quick_toggles) {
       const components::Command toggles[]{
-        { "mc", "MC", nullptr, true, nullptr, components::Command::Role::kToggle, g_canvas_layers.show_mc },
-        lamp[0],
+        { "mc", "MC Image", nullptr, true, nullptr, components::Command::Role::kToggle, g_canvas_layers.show_mc },
+        { "path", "MC Path Preview", nullptr, g_path_active && g_inspector.Capabilities().has_sky_raster, reason,
+          components::Command::Role::kToggle, g_canvas_layers.show_path_density },
       };
-      if (const auto changed = components::DrawCommands("path_display", { toggles, std::size(toggles) },
-                                                        { true, ToolbarGroupButtonWidth({ "MC", "Lamp Outline" }) })) {
+      if (const auto changed =
+              components::DrawCommands("path_display", { toggles, std::size(toggles) },
+                                       { true, ToolbarGroupButtonWidth({ "MC Image", "MC Path Preview" }) })) {
         if (*changed == "mc") {
           g_canvas_layers.show_mc = !g_canvas_layers.show_mc;
+        } else if (*changed == "path") {
+          SetDensityVisible(!g_canvas_layers.show_path_density);
         } else if (const auto edit = inspector_overlays::Edit(*changed, { toggles, std::size(toggles) })) {
           g_inspector.Apply(*edit);
         }
@@ -333,9 +337,30 @@ void DrawPathControls(bool quick_toggles) {
         g_inspector.Apply(*edit);
       }
     }
+    if (g_canvas_layers.show_path_density) {
+      ImGui::SameLine();
+      const components::Command modes[]{
+        { "fixed", "Fixed", nullptr, true, nullptr, components::Command::Role::kChoice,
+          !g_inspector.Display().lamp_preview_auto,
+          "Common full-distance peak for this path. Compare distance slices at the same brightness scale." },
+        { "auto", "Auto", nullptr, true, nullptr, components::Command::Role::kChoice,
+          g_inspector.Display().lamp_preview_auto,
+          "Stretch the current distance slice to its own peak. Relative heatmap, not Render absolute brightness." },
+      };
+      if (const auto mode = components::DrawSelector(
+              "lamp_brightness", g_inspector.Display().lamp_preview_auto ? "Auto" : "Fixed", { modes, 2 }, UiPx(65))) {
+        InspectorEdit edit;
+        edit.kind = InspectorEdit::Kind::kLampPreviewAuto;
+        edit.enabled = *mode == 1;
+        g_inspector.Apply(edit);
+      }
+    }
     InfoIcon("analyze_picture_gestures", "%s",
              "Read-only Lamp Outline: hover for observer distance in meters. Drag to orbit; wheel to zoom. "
-             "Drag the Point marker or Alt/Option+click to move it. No Lamp sky path picking.");
+             "Drag the Point marker or Alt/Option+click to move it. No Lamp sky path picking. "
+             "MC Image is the original Render; MC Path Preview is an independent CPU path sample. "
+             "Fixed compares all slices against this path's full-distance sky peak; Auto stretches each slice. "
+             "Both are relative heatmaps, not Render absolute brightness.");
     return;
   }
 
@@ -513,10 +538,12 @@ void DrawAnalyzeToolbar(GuiState& state, float width) {
   const float separator = UiPx(TopBarGroupGapPt(width / CurrentUiScale()));
   const float region_full = ToolbarGroupButtonWidth({ "Whole sky", "Point" });
   const float run_full = ToolbarGroupButtonWidth({ "Run Analyze", "Stop" });
-  const float tail = separator + components::PopupMenuButtonWidth("Layers") + InfoIconAdvance();
+  const bool lamp_controls = AnalysisCapabilities(state).has_lamp_outline;
+  const float tail = separator + components::PopupMenuButtonWidth("Layers") + InfoIconAdvance() +
+                     (lamp_controls ? UiPx(65) + spacing : 0);
   const float discovery_full = region_full * 2 + components::PopupMenuButtonWidth("Options") + run_full + spacing * 2;
-  const float slot_width =
-      ToolbarGroupButtonWidth({ "MC", AnalysisCapabilities(state).has_lamp_outline ? "Lamp Outline" : "Density" });
+  const float slot_width = lamp_controls ? ToolbarGroupButtonWidth({ "MC Image", "MC Path Preview" }) :
+                                           ToolbarGroupButtonWidth({ "MC", "Density" });
   const float quick = 2 * slot_width + spacing * 2;
   const bool show_quick = width >= discovery_full + tail + quick;
   const bool full = width >= discovery_full + tail;

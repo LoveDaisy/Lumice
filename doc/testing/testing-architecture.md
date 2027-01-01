@@ -1750,7 +1750,10 @@ The unchanged `--fixed-dt --filter ... --no-user-config` invocation owns pool se
 Native `gui_test --list-tests <file>` applies the engine's actual registration/filter
 semantics; the coordinator assigns cases to the least populated shard and preserves
 registration order inside each shard. Only `harness_contract` stays together: its
-clock-reset leg intentionally follows the warning leg in one process. Whole-category
+clock-reset leg intentionally follows the warning leg in one process. The first clock
+leg starts with `ResetTestState`: its 10,900-frame clock check must not redraw a
+predecessor's retained simulation or analysis scene. This isolates drawing cost without
+changing the injected UI clock, asserted frame count or real watchdog thresholds. Whole-category
 balancing is insufficient: one measured category alone took 436s. Workers receive
 exact `category/name` manifests (`--run-tests`), narrowing the same original filter,
 rather than generated substring filters (the engine's anchored matcher is not exact).

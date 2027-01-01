@@ -55,22 +55,37 @@ interpolation, wrapping longitude and clamping polar rows. Lamp Outline remains 
 Status reports pending, cancellation, memory limits and unsupported scenes; Cancel/Retry
 is explicit. Row/source replacement fences stale completions. Live scene edits keep the
 frozen Inspector available while suppressing main-canvas overlays until fresh Analyze.
-Right-drag the Distance Profile or drag its interval edges to select a **Distance Range**
-`[lower_m, upper_m)`; numeric inputs also reach the tails. **Invert** selects the other
-side over Whole Sky; **Reset** restores `[0, infinity)` and clears Invert. Range changes
-reduce the retained capture without tracing again. The main sky atlas and current Text
-Information update after each reduction; the reference profile stays visible while dragging.
-A compact two-row control bar leaves the plot primary. Gesture help and SE qualifications
-live in the `(i)` tooltip and collapsible Text Information pane. Tails have a single-line
-summary, emphasized only with nonzero energy; full mass/fraction readouts remain in Text
-Information without invented widths.
-Distance bins adapt to the captured distance extent with 64 finite interior bins: linearly
-spaced on linear axes and logarithmically spaced on log axes, with a positive fallback for
-empty/nonpositive samples. Switching scale re-bins via LampQuery only, preserving the active
-range and inversion. Metric selection is display-only. Interior densities use actual meter
-widths. SE cues use independent replications and report missing precision honestly; they do
-not certify convergence or physical zero. Closing both sky and Inspector, or disabling the
-canvas preview with Inspector closed, releases the capture.
+Left-drag empty Distance Profile space to create `[lower_m, upper_m)`, including from
+the default full range. Edge hit zones take priority over interior translation, then
+creation. Right-drag also creates. Translation preserves metres on linear axes and
+endpoint ratio on log axes, stopping the whole interval at plot bounds. Invert selects
+outside the outlined interval; that interval remains the manipulation target. Esc
+restores the pre-drag interval. Empty-space double-click and Reset restore `[0,infinity)`
+and clear Invert. Exact inputs can include tails, with round-trip editing precision
+and compact idle values. The two-row controls keep Invert/Reset reachable in narrow hosts.
+Each held-frame edit requests a revision-fenced reduction of the same capture; current
+readouts and main-sky pixels update during the drag. No earlier completion may overwrite
+newer selection. Pending readouts are explicitly updating, never relabeled old results.
+
+The single main curve is full-distance contribution per metre normalized by emitted
+exposure, with a faint fill. The linked right axis is full-path percent per metre:
+its limits are the left limits multiplied by `100 / full_path_contribution`.
+An unavailable/zero denominator omits that axis. Both axes use actual metre widths,
+including nonuniform/log bins; selection never changes their denominator. Hover shows
+distance, density, whole-bin percentage, raw Y and contextual gestures. The default-on
+SE band is optional in Layers; missing estimates leave gaps. Range, selected percentage
+and sample counts remain visible by the plot; tails and statistical details are collapsible.
+The 64-bin adaptive linear/log references and the 256×128 sky atlas belong to the same
+Whole Sky capture and survive brushes, inversion and axis switching without retracing.
+
+Existing canvas controls expose MC Image, MC Path Preview and Lamp Outline separately.
+Lamp preview defaults to Fixed, sharing the selected path's full-distance atlas peak
+across slices. Auto explicitly uses the current slice peak. Switching modes only changes
+the display transfer, never requests a query. Path/capture replacement replaces the anchor.
+Lamp zero-contribution cells are transparent over MC Image; valid-only interpolation and
+unavailable hatching remain. Sun transfer and interactions are unchanged. These relative
+heatmaps are not Render absolute brightness. Sampling remains independent of the canvas
+preview switch while Inspector is open. Closing both consumers releases the capture.
 An unselected valid row admits a stationary double-click in Whole sky and Point:
 first press selects/previews, second press opens that same path without re-aiming.
 Selection, path replacement and preview status changes must preserve table origin,

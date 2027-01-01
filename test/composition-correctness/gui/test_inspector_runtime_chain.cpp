@@ -154,6 +154,14 @@ TEST(InspectorRuntimeChain, LampReferenceSurvivesAxisBrushResetEmptyAndRapidSele
   ExpectFullLampProfile(*runtime.DistanceProfile(), full);
   EXPECT_GT(runtime.DistanceProfile()->lower_tail.mass.events, 0u);
   EXPECT_GT(runtime.DistanceProfile()->upper_tail.mass.events, 0u);
+  // Both displayed axes must agree for unequal metre widths and a free selected interval.
+  for (const auto& bin : runtime.DistanceProfile()->interior) {
+    const double right_axis = 100 * bin.fraction_per_m;
+    const double linked_left = 100 * bin.contribution_per_m / full.summary.selected.contribution.value;
+    EXPECT_NEAR(right_axis, linked_left, 1e-12 * std::max(1.0, right_axis));
+  }
+  EXPECT_DOUBLE_EQ(runtime.LampQueryResult()->summary.selected.fraction.value,
+                   runtime.LampQueryResult()->summary.selected.y / full.summary.selected.y);
   // A resample with identical external IDs must not reuse reference data from the old run.
   runtime.CancelLampPreview();
   EXPECT_FALSE(runtime.LampReferenceResult());
@@ -272,7 +280,12 @@ TEST(InspectorRuntimeChain, LampInspectorSamplesAutomaticallyAndDistanceSlicesRe
     EXPECT_DOUBLE_EQ(runtime.PathRaster().pixels[pixel], oracle.atlas.sky_per_sr[pixel]);
   }
   EXPECT_LE(selected->summary.selected.y, whole->summary.selected.y);
-  runtime.Apply({ Kind::kDistanceMetric, 2 });
+  EXPECT_DOUBLE_EQ(runtime.PathRaster().normalization_max, runtime.LampReferenceResult()->sky_max_per_sr);
+  runtime.Apply({ Kind::kDistanceUncertainty, 0, 0, false });
+  runtime.Apply({ Kind::kLampPreviewAuto, 0, 0, true });
+  EXPECT_LT(runtime.PathRaster().normalization_max, 0);
+  runtime.Apply({ Kind::kLampPreviewAuto, 0, 0, false });
+  EXPECT_DOUBLE_EQ(runtime.PathRaster().normalization_max, runtime.LampReferenceResult()->sky_max_per_sr);
   EXPECT_FALSE(runtime.Busy());
   EXPECT_EQ(runtime.LampQueryResult(), selected);
   runtime.Apply({ Kind::kDistanceScale, 0, 0, true });

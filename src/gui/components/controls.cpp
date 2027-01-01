@@ -425,7 +425,7 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
   return publish ? std::optional<float>(shown) : std::nullopt;
 }
 
-std::optional<double> DrawDomainDouble(const char* id, const char* label, double value, float width) {
+std::optional<double> DrawDomainDouble(const char* id, const char* label, double value, float width, bool compact) {
   ImGui::PushID(id);
   auto* storage = ImGui::GetStateStorage();
   const auto seen_id = ImGui::GetID("seen_value");
@@ -438,7 +438,15 @@ std::optional<double> DrawDomainDouble(const char* id, const char* label, double
   }
   double shown = value;
   ImGui::SetNextItemWidth(UiPx(width));
-  const bool edited = ImGui::InputDouble(label, &shown, 0, 0, "%.17g", ImGuiInputTextFlags_EnterReturnsTrue);
+  const auto input_id = ImGui::GetID(label);
+  const auto position = ImGui::GetCursorScreenPos();
+  const bool activating =
+      (ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+       ImGui::IsMouseHoveringRect(position, ImVec2(position.x + UiPx(width), position.y + ImGui::GetFrameHeight()))) ||
+      ImGui::GetCurrentContext()->NavActivateId == input_id;
+  const bool editing = ImGui::GetActiveID() == input_id || activating;
+  const bool edited = ImGui::InputDouble(label, &shown, 0, 0, compact && !editing ? "%.6g" : "%.17g",
+                                         ImGuiInputTextFlags_EnterReturnsTrue);
   const double feedback = edited ? shown : value;
   std::memcpy(bits.data(), &feedback, sizeof(feedback));
   storage->SetBool(seen_id, true);
@@ -756,6 +764,20 @@ CanvasEvent RouteCanvasInput(const char* id, CanvasRect rect, const InputRoutes&
   const bool cancel = routes.cancel || !routes.host_available || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
                       (routes.cancel_on_focus_loss && !capture.action.empty() &&
                        !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows));
+  if (!cancel) {
+    for (const InputRoute& route : routes.ordered) {
+      if (route.cursor == ImGuiMouseCursor_Arrow || !Admitted(route)) {
+        continue;
+      }
+      const bool captured = !capture.action.empty() && capture.canvas == canvas && capture.action == route.key;
+      const bool candidate = capture.action.empty() && hovered && (io.KeyMods & route.modifiers) == route.modifiers &&
+                             Contains(route.hit, position) && (!route.press_hit || route.press_hit(position));
+      if (captured || candidate) {
+        ImGui::SetMouseCursor(route.cursor);
+        break;
+      }
+    }
+  }
   const bool wheel_standing = AnalyzeRegionWheelStanding();
   if (routes.wheel_owner) {
     AnalyzeRegionWheelClaim(hovered && routes.host_available && !cancel, routes.wheel_owner);

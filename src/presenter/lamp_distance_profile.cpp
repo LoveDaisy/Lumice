@@ -56,8 +56,7 @@ LampPathReference MakeLampPathReference(const SelectedLampCapture& capture, cons
   return out;
 }
 
-namespace {
-std::string Number(double value) {
+std::string LampDistanceNumber(double value) {
   if (!std::isfinite(value)) {
     return "unavailable";
   }
@@ -65,9 +64,10 @@ std::string Number(double value) {
   out << std::setprecision(5) << value;
   return out.str();
 }
+namespace {
 std::string Ratio(const LUMICE_LampRatio& ratio) {
-  return Number(ratio.value) + "; SE " + Number(ratio.standard_error) + "; " + LampPrecisionLabel(ratio.precision) +
-         "; replications " + std::to_string(ratio.replications) + ", useful " +
+  return LampDistanceNumber(ratio.value) + "; SE " + LampDistanceNumber(ratio.standard_error) + "; " +
+         LampPrecisionLabel(ratio.precision) + "; replications " + std::to_string(ratio.replications) + ", useful " +
          std::to_string(ratio.useful_replications) + ", other-side useful " +
          std::to_string(ratio.complement_useful_replications);
 }
@@ -156,6 +156,24 @@ LampQuerySlice BrushLampDistance(LampQuerySlice slice, double lower_m, double up
   }
   return slice;
 }
+LampQuerySlice TranslateLampDistance(const LampQuerySlice& slice, double origin_m, double current_m,
+                                     std::array<double, 2> bounds, LampDistanceScale scale) {
+  const bool log = scale == LampDistanceScale::kLog;
+  if (!std::isfinite(slice.upper_m) || slice.lower_m < bounds[0] || slice.upper_m > bounds[1] ||
+      (log && (slice.lower_m <= 0 || origin_m <= 0 || current_m <= 0))) {
+    return slice;
+  }
+  const auto axis = [log](double x) { return log ? std::log(x) : x; };
+  const auto meters = [log](double x) { return log ? std::exp(x) : x; };
+  const double lower = axis(slice.lower_m), upper = axis(slice.upper_m);
+  const double minimum = axis(bounds[0]) - lower, maximum = axis(bounds[1]) - upper;
+  const double delta = std::clamp(axis(current_m) - axis(origin_m), minimum, maximum);
+  auto out = slice;
+  // Exact endpoint snaps keep an exp/log roundoff from putting the next press outside the plot.
+  out.lower_m = delta == minimum ? bounds[0] : meters(lower + delta);
+  out.upper_m = delta == maximum ? bounds[1] : meters(upper + delta);
+  return out;
+}
 LampQuerySlice ResetLampDistanceBrush(LampQuerySlice slice) {
   slice.lower_m = 0;
   slice.upper_m = std::numeric_limits<double>::infinity();
@@ -180,14 +198,15 @@ const char* LampPrecisionLabel(LUMICE_LampPrecision precision) {
   return "unknown precision";
 }
 std::string LampDistanceMassText(const LUMICE_LampMass& mass) {
-  return "Y " + Number(mass.y) + "; events " + std::to_string(mass.events) + "; fraction " + Ratio(mass.fraction);
+  return "Y " + LampDistanceNumber(mass.y) + "; events " + std::to_string(mass.events) + "; fraction " +
+         Ratio(mass.fraction);
 }
 std::vector<std::string> LampDistanceReadouts(const LUMICE_LampQuerySummary& summary) {
   std::vector<std::string> out{
     "Single-layer CPU sampling; not a full Render decomposition.",
     "Coverage: Whole Sky in the frozen scene; finite sampling does not certify convergence or physical zero.",
     "SE uses independent replications, including failed roots; asymptotic, not a confidence bound.",
-    "Exposure " + Number(summary.exposure) + "; roots " + std::to_string(summary.initialized_roots) + "/" +
+    "Exposure " + LampDistanceNumber(summary.exposure) + "; roots " + std::to_string(summary.initialized_roots) + "/" +
         std::to_string(summary.attempted_roots) + " initialized/attempted"
   };
   if (summary.status != LUMICE_LAMP_QUERY_COMPLETE || !summary.has_estimate) {

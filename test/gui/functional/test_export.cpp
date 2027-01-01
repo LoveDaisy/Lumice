@@ -591,6 +591,8 @@ void RunPathRasterProbe() {
   layer.pixel_count = atlas.size();
   layer.width = 8;
   layer.height = 4;
+  // Lamp zero-contribution background must preserve the original MC image.
+  probe.atlas_ok &= renderer.SetPathRaster(layer) && render({ true, true }) && pixels == before;
   const auto at = [&](double longitude, double z, double value) {
     params.view_proj.azimuth = static_cast<float>(longitude);
     params.view_proj.elevation = static_cast<float>(std::asin(z) * 180 / 3.14159265358979323846);

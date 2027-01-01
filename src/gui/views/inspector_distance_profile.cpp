@@ -19,6 +19,9 @@ void Brush(InspectorEdits& edits, double lower_m, double upper_m) {
   edit.vector = { lower_m, upper_m, 0 };
   edits.push_back(edit);
 }
+std::string Number(double value) {
+  return presenter::LampDistanceNumber(value);
+}
 }  // namespace
 void CreateInspectorPlotContext() {
   ImPlot::CreateContext();
@@ -27,7 +30,7 @@ void DestroyInspectorPlotContext() {
   ImPlot::DestroyContext();
 }
 void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::PressCapture& press,
-                                  InspectorEdits& edits) {
+                                  presenter::LampQuerySlice& drag_start, InspectorEdits& edits) {
   using Kind = InspectorEdit::Kind;
   const auto* profile = runtime.DistanceProfile();
   if (!profile) {
@@ -38,49 +41,37 @@ void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::Pre
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted("Distance Profile");
   ImGui::SameLine();
-  std::array<components::Command, 4> metrics{};
-  const char* keys[]{ "contribution", "y_per_m", "fraction", "energy" };
-  for (int metric = 0; metric < static_cast<int>(metrics.size()); ++metric) {
-    const auto value = static_cast<presenter::LampDistanceMetric>(metric);
-    metrics[metric] = { keys[metric],
-                        presenter::DistanceMetricLabel(value),
-                        nullptr,
-                        true,
-                        nullptr,
-                        components::Command::Role::kChoice,
-                        value == runtime.Display().distance_metric };
-  }
-  if (const auto metric =
-          components::DrawSelector("distance_metric", presenter::DistanceMetricLabel(runtime.Display().distance_metric),
-                                   { metrics.data(), metrics.size() }, UiPx(190))) {
-    auto edit = Edit(Kind::kDistanceMetric);
-    edit.index = *metric;
-    edits.push_back(edit);
-  }
-  bool log_x = runtime.Display().distance_scale == presenter::LampDistanceScale::kLog;
-  ImGui::SameLine();
+  const bool log_axis = runtime.Display().distance_scale == presenter::LampDistanceScale::kLog;
+  bool log_x = log_axis;
   if (Checkbox("Log distance", &log_x)) {
     edits.push_back(Edit(Kind::kDistanceScale, log_x));
+    press = {};
+  }
+  ImGui::SameLine();
+  const components::Command layers[]{
+    { "se", "SE band", nullptr, true, nullptr, components::Command::Role::kToggle,
+      runtime.Display().distance_uncertainty,
+      "One standard error from independent replications, not confidence bounds. Missing estimates leave gaps." },
+  };
+  if (components::DrawOverlayMenu("distance_layers", { layers, 1 }, "Layers###distance_layers")) {
+    edits.push_back(Edit(Kind::kDistanceUncertainty, !runtime.Display().distance_uncertainty));
   }
   ImGui::SameLine();
   ImGui::TextDisabled("(i)");
   components::ItemTooltip(
-      "Whole Sky, independent of discovery region. Right-drag to select a distance range; "
-      "left-drag its edges. Invert selects distances outside the range. Reset restores all distances. "
-      "Linear/log changes re-bin the retained sample, preserving the filter. "
-      "SE bars are estimates, not confidence bounds; missing SE is unavailable. "
-      "Details and sampling status are in Text Information.");
-  ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted("Distance Range");
-  ImGui::SameLine();
-  if (const auto lower_m =
-          components::DrawDomainDouble("distance_lower", "Lower (m)", runtime.LampSlice().lower_m, 75)) {
-    Brush(edits, *lower_m, runtime.LampSlice().upper_m);
+      "Whole Sky. Left-drag empty space to create, inside the interval to move, edges to resize. "
+      "Right-drag also creates. Double-click empty space to reset; Esc cancels a drag. "
+      "Invert selects outside the outlined interval. Numeric bounds also reach the tails. "
+      "Contribution is normalized by emitted exposure, not Render brightness.");
+  // A separate row keeps the exact bounds and both actions reachable in a narrow host.
+  if (const auto lower =
+          components::DrawDomainDouble("distance_lower", "Lower (m)", runtime.LampSlice().lower_m, 65, true)) {
+    Brush(edits, *lower, runtime.LampSlice().upper_m);
   }
   ImGui::SameLine();
-  if (const auto upper_m =
-          components::DrawDomainDouble("distance_upper", "Upper (m)", runtime.LampSlice().upper_m, 75)) {
-    Brush(edits, runtime.LampSlice().lower_m, *upper_m);
+  if (const auto upper =
+          components::DrawDomainDouble("distance_upper", "Upper (m)", runtime.LampSlice().upper_m, 65, true)) {
+    Brush(edits, runtime.LampSlice().lower_m, *upper);
   }
   ImGui::SameLine();
   bool complement = runtime.LampSlice().complement;
@@ -90,91 +81,158 @@ void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::Pre
   ImGui::SameLine();
   if (components::DrawAction("Reset")) {
     edits.push_back(Edit(Kind::kDistanceReset));
+    press = {};
   }
-  const auto tails = "Outside plot: lower Y " + std::to_string(profile->lower_tail.mass.y) + "; upper Y " +
-                     std::to_string(profile->upper_tail.mass.y);
-  if (profile->lower_tail.mass.y > 0 || profile->upper_tail.mass.y > 0) {
-    ImGui::TextUnformatted(tails.c_str());
-  } else {
-    ImGui::TextDisabled("Outside plot: no sampled energy");
-  }
-  if (profile->interior.empty()) {
-    ImGui::TextUnformatted("No finite interior bins.");
-    return;
-  }
+  const auto query = runtime.LampQueryResult();
+  const std::string selected = !query ? "updating" :
+                               query->summary.has_estimate && std::isfinite(query->summary.selected.fraction.value) ?
+                                        Number(100 * query->summary.selected.fraction.value) + "% of path" :
+                                        "percentage unavailable";
+  ImGui::TextWrapped("%s[%s, %s) m | %s%s", runtime.LampSlice().complement ? "Outside " : "",
+                     Number(runtime.LampSlice().lower_m).c_str(),
+                     std::isinf(runtime.LampSlice().upper_m) ? "infinity" : Number(runtime.LampSlice().upper_m).c_str(),
+                     selected.c_str(), runtime.LampQueryBusy() ? " (updating)" : "");
+  ImGui::TextDisabled("Whole Sky | %llu events / %llu roots",
+                      static_cast<unsigned long long>(profile->summary.selected.events),
+                      static_cast<unsigned long long>(profile->summary.attempted_roots));
   const auto range = presenter::LampDistanceAxisRange(*profile, runtime.Display().distance_scale);
   if (!range) {
-    ImGui::TextWrapped(
-        "Log distance requires positive interior edges. Use linear distance for a bin starting at zero.");
+    ImGui::TextWrapped("No finite interior bins on this axis. Log distance requires positive edges.");
     return;
   }
   const double first = (*range)[0], last = (*range)[1];
-  if (ImPlot::BeginPlot("##lamp_distance", ImVec2(-1, std::max(UiPx(120), ImGui::GetContentRegionAvail().y)),
-                        ImPlotFlags_NoLegend | ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect)) {
-    ImPlot::SetupAxes("b (m)", presenter::DistanceMetricLabel(runtime.Display().distance_metric));
-    ImPlot::SetupAxisScale(ImAxis_X1, log_x ? ImPlotScale_Log10 : ImPlotScale_Linear);
+  if (ImPlot::BeginPlot("##lamp_distance", ImVec2(-1, std::max(UiPx(80), ImGui::GetContentRegionAvail().y)),
+                        ImPlotFlags_NoLegend | ImPlotFlags_NoMenus | ImPlotFlags_NoInputs)) {
+    const double maximum =
+        presenter::LampDistancePlotMaximum(*profile, presenter::LampDistanceMetric::kContributionPerMeter);
+    ImPlot::SetupAxes("Distance (m)", "Contribution / m", ImPlotAxisFlags_Lock, ImPlotAxisFlags_Lock);
+    ImPlot::SetupAxisScale(ImAxis_X1, log_axis ? ImPlotScale_Log10 : ImPlotScale_Linear);
     ImPlot::SetupAxisLimits(ImAxis_X1, first, last, ImGuiCond_Always);
-    ImPlot::SetupAxisLimits(ImAxis_Y1, 0,
-                            presenter::LampDistancePlotMaximum(*profile, runtime.Display().distance_metric),
-                            ImGuiCond_Always);
-    std::vector<double> x, y, centers, values, errors;
-    for (const auto& bin : profile->interior) {
-      const auto value = presenter::DistanceValue(bin, runtime.Display().distance_metric);
-      x.insert(x.end(), { bin.lower_m, bin.upper_m });
-      y.insert(y.end(), { value.value, value.value });
-      if (std::isfinite(value.standard_error)) {
-        centers.push_back((bin.lower_m + bin.upper_m) / 2);
-        values.push_back(value.value);
-        errors.push_back(value.standard_error);
-      }
+    ImPlot::SetupAxisLimits(ImAxis_Y1, 0, maximum, ImGuiCond_Always);
+    const double full = profile->summary.selected.contribution.value;
+    if (std::isfinite(full) && full > 0) {
+      ImPlot::SetupAxis(ImAxis_Y2, "Path % / m", ImPlotAxisFlags_AuxDefault | ImPlotAxisFlags_Lock);
+      ImPlot::SetupAxisLimits(ImAxis_Y2, 0, maximum * 100 / full, ImGuiCond_Always);
     }
-    ImPlot::PlotLine("Reference bins", x.data(), y.data(), static_cast<int>(x.size()));
-    if (!errors.empty()) {
-      ImPlot::PlotErrorBars("SE", centers.data(), values.data(), errors.data(), static_cast<int>(errors.size()));
-    }
-    double lower_m = runtime.LampSlice().lower_m, upper_m = runtime.LampSlice().upper_m;
-    const ImVec4 color = ImGui::GetStyle().Colors[ImGuiCol_PlotHistogram];
-    bool changed = false;
-    if (lower_m >= first && lower_m <= last) {
-      changed |= ImPlot::DragLineX(1, &lower_m, color);
-    }
-    if (upper_m >= first && upper_m <= last) {
-      changed |= ImPlot::DragLineX(2, &upper_m, color);
-    }
-    if (changed) {
-      Brush(edits, lower_m, upper_m);
-    }
+    ImPlot::SetupFinish();
+    const auto color = AccentColor();
     const auto position = ImPlot::GetPlotPos(), size = ImPlot::GetPlotSize();
     const components::CanvasRect rect{ position, { position.x + size.x, position.y + size.y } };
-    const components::InputRoute route{ "brush", rect, ImGuiMouseButton_Right };
-    const auto event = components::RouteCanvasInput("distance_brush", rect, { { &route, 1 } }, press);
-    if (event.phase == components::CanvasPhase::kHeld || event.phase == components::CanvasPhase::kRelease) {
-      const double start_m = std::clamp(ImPlot::PixelsToPlot(press.origin).x, first, last);
-      const double end_m = std::clamp(ImPlot::PixelsToPlot(event.position).x, first, last);
-      Brush(edits, start_m, end_m);
+    const auto& slice = runtime.LampSlice();
+    const double lower_m = slice.lower_m, upper_m = slice.upper_m;
+    const bool full_range = lower_m <= first && upper_m >= last;
+    const auto edge_hit = [&](double bound, ImVec2 p) {
+      return bound >= first && bound <= last && std::abs(ImPlot::PlotToPixels(bound, 0).x - p.x) <= UiPx(6);
+    };
+    const auto inside = [&](ImVec2 p) {
+      const double m = ImPlot::PixelsToPlot(p).x;
+      return !full_range && std::isfinite(upper_m) && lower_m >= first && upper_m <= last && m > lower_m && m < upper_m;
+    };
+    const components::InputRoute routes[]{
+      { "lower", rect, ImGuiMouseButton_Left, 0, true, components::RouteKind::kOther, nullptr,
+        [&](ImVec2 p) {
+          return edge_hit(lower_m, p) &&
+                 (!edge_hit(upper_m, p) || std::abs(ImPlot::PlotToPixels(lower_m, 0).x - p.x) <=
+                                               std::abs(ImPlot::PlotToPixels(upper_m, 0).x - p.x));
+        },
+        ImGuiMouseCursor_ResizeEW },
+      { "upper", rect, ImGuiMouseButton_Left, 0, true, components::RouteKind::kOther, nullptr,
+        [&](ImVec2 p) { return edge_hit(upper_m, p); }, ImGuiMouseCursor_ResizeEW },
+      { "move", rect, ImGuiMouseButton_Left, 0, true, components::RouteKind::kOther, nullptr, inside,
+        ImGuiMouseCursor_ResizeAll },
+      { "create",
+        rect,
+        ImGuiMouseButton_Left,
+        0,
+        true,
+        components::RouteKind::kOther,
+        nullptr,
+        {},
+        ImGuiMouseCursor_Hand },
+      { "brush", rect, ImGuiMouseButton_Right },
+    };
+    const auto event = components::RouteCanvasInput("distance_brush", rect, { { routes, std::size(routes) } }, press);
+    if (event.phase == components::CanvasPhase::kPress) {
+      drag_start = slice;
+      if (event.double_click && event.action == "create") {
+        edits.push_back(Edit(Kind::kDistanceReset));
+        press.action.clear();
+        press.suppressed = true;
+      }
+    } else if (event.phase == components::CanvasPhase::kCancel) {
+      Brush(edits, drag_start.lower_m, drag_start.upper_m);
+    } else if ((event.phase == components::CanvasPhase::kHeld || event.phase == components::CanvasPhase::kRelease) &&
+               press.moved) {
+      const double origin = std::clamp(ImPlot::PixelsToPlot(press.origin).x, first, last);
+      const double current = std::clamp(ImPlot::PixelsToPlot(event.position).x, first, last);
+      if (event.action == "move") {
+        const auto moved =
+            presenter::TranslateLampDistance(drag_start, origin, current, *range, runtime.Display().distance_scale);
+        Brush(edits, moved.lower_m, moved.upper_m);
+      } else if (event.action == "lower") {
+        Brush(edits, std::min(current, std::nextafter(drag_start.upper_m, 0.0)), drag_start.upper_m);
+      } else if (event.action == "upper") {
+        Brush(edits, drag_start.lower_m, std::max(current, std::nextafter(drag_start.lower_m, last)));
+      } else {
+        Brush(edits, origin, current);
+      }
     }
-    const double mouse_m = std::clamp(ImPlot::GetPlotMousePos().x, first, last);
-    const auto limits = ImPlot::GetPlotLimits();
     const auto shade = [&](double lo, double hi, const char* id) {
       lo = std::clamp(lo, first, last);
       hi = std::clamp(hi, first, last);
       if (hi > lo) {
-        const double bounds[]{ lo, hi }, shade_y[]{ limits.Y.Max, limits.Y.Max };
-        ImPlot::SetNextFillStyle(color, 0.12f);
-        ImPlot::PlotShaded(id, bounds, shade_y, 2, 0);
+        const double bounds[]{ lo, hi }, y[]{ maximum, maximum };
+        ImPlot::SetNextFillStyle(color, 0.07f);
+        ImPlot::PlotShaded(id, bounds, y, 2, 0);
       }
     };
-    if (complement) {
-      shade(first, lower_m, "Lower complement");
-      shade(upper_m, last, "Upper complement");
-    } else {
-      shade(lower_m, upper_m, "Selected shell");
+    if (slice.complement) {
+      shade(first, lower_m, "##lower_selection");
+      shade(upper_m, last, "##upper_selection");
+    } else if (!full_range) {
+      shade(lower_m, upper_m, "##selection");
     }
-    if (components::CanvasHover() && press.action.empty()) {
+    std::vector<double> x, y;
+    for (const auto& bin : profile->interior) {
+      x.insert(x.end(), { bin.lower_m, bin.upper_m });
+      y.insert(y.end(), { bin.contribution_per_m, bin.contribution_per_m });
+      if (runtime.Display().distance_uncertainty && std::isfinite(bin.standard_error_per_m) &&
+          std::isfinite(bin.contribution_per_m)) {
+        const double bx[]{ bin.lower_m, bin.upper_m };
+        const double low = std::max(0.0, bin.contribution_per_m - bin.standard_error_per_m);
+        const double high = bin.contribution_per_m + bin.standard_error_per_m;
+        const double lows[]{ low, low }, highs[]{ high, high };
+        ImPlot::SetNextFillStyle(color, 0.10f);
+        ImPlot::PlotShaded("##se", bx, lows, highs, 2);
+      }
+    }
+    ImPlot::SetNextFillStyle(color, 0.12f);
+    ImPlot::PlotShaded("##density_fill", x.data(), y.data(), static_cast<int>(x.size()), 0);
+    ImPlot::SetNextLineStyle(color, UiPx(2));
+    ImPlot::PlotLine("##density", x.data(), y.data(), static_cast<int>(x.size()));
+    auto* draw = ImPlot::GetPlotDrawList();
+    ImPlot::PushPlotClipRect();
+    for (double bound : { lower_m, upper_m }) {
+      if (bound >= first && bound <= last) {
+        const auto px = ImPlot::PlotToPixels(bound, 0).x;
+        draw->AddLine({ px, rect.min.y }, { px, rect.max.y }, ImGui::GetColorU32(ImGuiCol_PlotHistogram), UiPx(1.5f));
+      }
+    }
+    ImPlot::PopPlotClipRect();
+    if (const auto mouse = components::CanvasHover()) {
+      const bool edge = edge_hit(lower_m, *mouse) || edge_hit(upper_m, *mouse);
+      const double mouse_m = std::clamp(ImPlot::PixelsToPlot(*mouse).x, first, last);
       for (const auto& bin : profile->interior) {
         if (mouse_m >= bin.lower_m && mouse_m < bin.upper_m) {
-          components::DrawValueTooltip("[" + std::to_string(bin.lower_m) + ", " + std::to_string(bin.upper_m) +
-                                       ") m\n" + presenter::LampDistanceMassText(bin.mass));
+          components::DrawValueTooltip(
+              Number(mouse_m) + " m | bin [" + Number(bin.lower_m) + ", " + Number(bin.upper_m) + ") m\n" +
+              "Contribution / m " + Number(bin.contribution_per_m) + " | Path % / m " +
+              Number(100 * bin.fraction_per_m) + "\nBin " + Number(100 * bin.mass.fraction.value) + "% | Raw Y " +
+              Number(bin.mass.y) + "\nSE / m " + Number(bin.standard_error_per_m) + " (estimate)\n" +
+              (edge           ? "Drag to resize" :
+               inside(*mouse) ? "Drag to move outlined interval" :
+                                "Drag to create; double-click to reset") +
+              "; Esc cancels");
           break;
         }
       }
@@ -183,28 +241,31 @@ void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::Pre
   }
 }
 void DrawInspectorDistanceReadouts(const AnalyzeRuntime& runtime) {
-  ImGui::TextWrapped("%s", runtime.LampPreviewStatus().c_str());
-  ImGui::TextWrapped("Distance Range: %s[%.5g, %.5g) m (Whole Sky)", runtime.LampSlice().complement ? "outside " : "",
-                     runtime.LampSlice().lower_m, runtime.LampSlice().upper_m);
-  ImGui::TextWrapped(
-      "Right-drag to select; left-drag interval edges. Tails retain mass without a per-meter width. "
-      "Raw Y metrics have no supplied SE; missing SE is unavailable, never zero.");
-  if (const auto* profile = runtime.DistanceProfile()) {
-    ImGui::TextWrapped("Reference profile: %s[%.5g, %.5g) m", profile->reference_slice.complement ? "outside " : "",
-                       profile->reference_slice.lower_m, profile->reference_slice.upper_m);
-    ImGui::TextWrapped("Lower tail [0, %.5g) m: %s", profile->lower_tail.upper_m,
-                       presenter::LampDistanceMassText(profile->lower_tail.mass).c_str());
-    ImGui::TextWrapped("Upper tail [%.5g, infinity) m: %s", profile->upper_tail.lower_m,
-                       presenter::LampDistanceMassText(profile->upper_tail.mass).c_str());
+  const auto result = runtime.LampQueryResult();
+  if (!result || !result->Layer().Valid()) {
+    ImGui::TextWrapped("%s", runtime.LampPreviewStatus().c_str());
   }
-  if (const auto result = runtime.LampQueryResult()) {
-    for (const auto& line : presenter::LampDistanceReadouts(result->summary)) {
-      ImGui::TextWrapped("%s", line.c_str());
+  if (result) {
+    const auto& summary = result->summary;
+    ImGui::TextWrapped("Contribution %s | Raw Y %s", Number(summary.selected.contribution.value).c_str(),
+                       Number(summary.selected.y).c_str());
+    ImGui::TextWrapped("%llu selected events", static_cast<unsigned long long>(summary.selected.events));
+    if (components::DrawDisclosure("Sampling details")) {
+      for (const auto& line : presenter::LampDistanceReadouts(summary)) {
+        ImGui::TextWrapped("%s", line.c_str());
+      }
     }
   } else {
-    ImGui::TextWrapped(
-        "Current distance range readouts pending. The reference profile is retained while reducing the pinned "
-        "capture.");
+    ImGui::TextWrapped("Current range updating from the retained Whole Sky capture.");
+  }
+  if (const auto* profile = runtime.DistanceProfile()) {
+    if (components::DrawDisclosure("Tails")) {
+      ImGui::TextWrapped("[0, %s) m: %s", Number(profile->lower_tail.upper_m).c_str(),
+                         presenter::LampDistanceMassText(profile->lower_tail.mass).c_str());
+      ImGui::TextWrapped("[%s, infinity) m: %s", Number(profile->upper_tail.lower_m).c_str(),
+                         presenter::LampDistanceMassText(profile->upper_tail.mass).c_str());
+      ImGui::TextWrapped("Tails retain mass without a per-meter width. Exact bounds can include them.");
+    }
   }
 }
 }  // namespace lumice::gui::views

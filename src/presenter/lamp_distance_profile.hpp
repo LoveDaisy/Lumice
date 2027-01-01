@@ -51,6 +51,10 @@ std::optional<std::array<double, 2>> LampDistanceAxisRange(const LampDistancePro
 // Physical domain is [0,+infinity); reset restores it, independently of display edges.
 // Reverse drags are sorted, negative bounds clamped, NaN edits leave the slice unchanged.
 LampQuerySlice BrushLampDistance(LampQuerySlice slice, double lower_m, double upper_m);
+// Translate the original interval in axis space, clamping the whole interval at plot edges.
+LampQuerySlice TranslateLampDistance(const LampQuerySlice& slice, double origin_m, double current_m,
+                                     std::array<double, 2> bounds, LampDistanceScale scale);
+std::string LampDistanceNumber(double value);
 LampQuerySlice ResetLampDistanceBrush(LampQuerySlice slice);
 LampQuerySlice ComplementLampDistance(LampQuerySlice slice, bool complement);
 const char* LampPrecisionLabel(LUMICE_LampPrecision precision);

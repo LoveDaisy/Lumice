@@ -21,6 +21,8 @@ struct SkyRasterLayer {
   std::array<float, 9> rotation{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
   const void* identity = nullptr;
   std::uint64_t revision = 0;  // Owner increments when storage contents change in place.
+  // Negative selects Auto; nonnegative fixes the transfer to a shared reference peak.
+  double normalization_max = -1;
   bool valid = false;
 
   bool Valid() const {
@@ -54,7 +56,7 @@ struct SkyRasterLayer {
   bool operator==(const SkyRasterLayer& other) const {
     return layout == other.layout && pixels == other.pixels && pixel_count == other.pixel_count &&
            width == other.width && height == other.height && rotation == other.rotation && identity == other.identity &&
-           revision == other.revision && valid == other.valid;
+           revision == other.revision && normalization_max == other.normalization_max && valid == other.valid;
   }
   bool operator!=(const SkyRasterLayer& other) const { return !(*this == other); }
 };

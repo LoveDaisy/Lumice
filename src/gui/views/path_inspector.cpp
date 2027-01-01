@@ -150,7 +150,7 @@ void Layout(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits
   }
   if (capabilities.has_distance_profile) {
     Pane("distance_profile", origin, ImVec2(left, height),
-         [&] { DrawInspectorDistanceProfile(runtime, runtime.distance_brush, edits); });
+         [&] { DrawInspectorDistanceProfile(runtime, runtime.distance_brush, runtime.distance_drag_start, edits); });
   }
   float top = profile ? height : 0;
   if (profile && bottom_panes) {
