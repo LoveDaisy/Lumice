@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798769577029,
+  "lastUpdate": 1798769579353,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "cfc840fe383a37bc9a43925df18573d8e6da986a",
-          "message": "Merge pull request #852 from LoveDaisy/goal/switch-lamp-coordinates-inline-in-both-editors\n\nSwitch lamp coordinates inline in both editors",
-          "timestamp": "2026-12-23T00:25:50+08:00",
-          "tree_id": "66e4edb1170e44060f313334cc83ade5687f5346",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/cfc840fe383a37bc9a43925df18573d8e6da986a"
-        },
-        "date": 1797956915587,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 96.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.9,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 92.2,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "63a23ad38c160455e579416ae67995b9698483ae",
           "message": "Merge pull request #853 from LoveDaisy/goal/restore-exact-two-face-lamp-transmission-across\n\nRestore exact two-face lamp transmission across CPU CUDA and Metal",
           "timestamp": "2026-12-23T02:25:59+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 96,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "00dd2eeb6d3e21392b07644816e18a90d253a6da",
+          "message": "Merge pull request #962 from LoveDaisy/goal/prevent-gui-startup-from-clobbering-user-logs\n\nPrevent GUI startup from clobbering user logs",
+          "timestamp": "2027-01-01T10:09:52+08:00",
+          "tree_id": "8215446370a0ba2b99fb94cd50612869478c113d",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/00dd2eeb6d3e21392b07644816e18a90d253a6da"
+        },
+        "date": 1798769578812,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 81.5,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.5,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.1,
             "unit": "%"
           }
         ]
