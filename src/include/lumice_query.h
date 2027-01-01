@@ -2,6 +2,7 @@
 #define LUMICE_QUERY_H_
 
 #include "lumice_base.h"
+#include "lumice_editor.h"
 #include "lumice_scene.h"
 
 #ifdef __cplusplus
@@ -230,6 +231,11 @@ typedef struct LUMICE_SelectedLampReplay_ {
   double outgoing[3], crystal_position[3], source[3];
   double optical_weight, wavelength;
   int literal[LUMICE_QUERY_MAX_HITS];
+  // Saved event geometry: normalized body units, row-major body-to-world pose.
+  // Valid only for READY; no RNG draws or shape resampling.
+  LUMICE_CrystalMesh mesh;
+  double pose[9], body_points[LUMICE_QUERY_MAX_HITS][3];
+  double body_incoming[LUMICE_QUERY_MAX_HITS][3], body_outgoing[LUMICE_QUERY_MAX_HITS][3];
 } LUMICE_SelectedLampReplay;
 
 // Recovers the saved event, never resamples. run/event is process-local identity.

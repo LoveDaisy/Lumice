@@ -33,11 +33,40 @@ LampSpatialDensity ReadLampSpatialDensity(const SelectedLampCapture& capture, co
     }
     for (std::size_t i = 0; i < result.count; ++i) {
       const auto& p = page[i];
-      out.points.push_back({ { p.position[0], p.position[1], p.position[2] }, p.b, p.y });
+      out.points.push_back({ { p.position[0], p.position[1], p.position[2] }, p.b, p.y, p.run, p.event });
       out.maximum_y = std::max(out.maximum_y, p.y);
     }
   } while (out.status == LUMICE_LAMP_POINT_MORE);
   return out;
+}
+std::optional<std::size_t> PickLampDensity(const LampSpatialDensity& data, const LampQuerySlice& slice,
+                                           const LampDensityCamera& camera, lamp_scene::Viewport viewport,
+                                           const LUMICE_AnnotationView& eye, std::optional<lamp_scene::Vec2> pixel,
+                                           double radius, std::optional<std::size_t> after) {
+  if (data.error != LUMICE_OK || data.status != LUMICE_LAMP_POINT_COMPLETE) {
+    return std::nullopt;
+  }
+  std::optional<std::size_t> best;
+  for (std::size_t step = 0; step < data.points.size(); ++step) {
+    const auto i = after ? (*after + 1 + step) % data.points.size() : step;
+    const auto& p = data.points[i];
+    if (!(p.y > 0) || !std::isfinite(p.y) || !LampPointSelected(p, slice)) {
+      continue;
+    }
+    if (pixel) {
+      const auto q = ProjectLampDensity(camera, viewport, p.position, eye);
+      if (!q || std::hypot(q->x - pixel->x, q->y - pixel->y) > radius) {
+        continue;
+      }
+    }
+    if (after) {
+      return i;
+    }
+    if (!best || p.y > data.points[*best].y) {
+      best = i;
+    }
+  }
+  return best;
 }
 bool SameLampPlanes(const std::vector<LUMICE_LampSelectionPlane>& a, const std::vector<LUMICE_LampSelectionPlane>& b) {
   return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const auto& x, const auto& y) {

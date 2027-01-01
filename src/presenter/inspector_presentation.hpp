@@ -6,6 +6,10 @@ namespace lumice::presenter {
 
 enum class InspectorAction {
   kNone,
+  kLampPick,
+  kLampPickEvent,
+  kLampNext,
+  kLampClear,
   kSpatialBox,
   kSpatialClear,
   kDistanceBrush,
@@ -79,6 +83,10 @@ struct InspectorCapabilities {
       case InspectorAction::kLampOutline:
       case InspectorAction::kEyeAdjacent:
         return true;
+      case InspectorAction::kLampPick:
+      case InspectorAction::kLampPickEvent:
+      case InspectorAction::kLampNext:
+      case InspectorAction::kLampClear:
       case InspectorAction::kSpatialBox:
       case InspectorAction::kSpatialClear:
         return has_spatial_density;
@@ -147,6 +155,7 @@ inline InspectorCapabilities DeriveInspectorCapabilities(const InspectorInput& i
   result.has_analytic_profile = result.has_u_sphere = result.has_crystal_ray = !input.lamp;
   result.has_sky_raster = result.has_grazing = result.can_select_sky = result.can_choose_skeleton = !input.lamp;
   result.has_spatial_density = result.has_distance_profile = input.lamp && frozen_lamp_row;
+  result.has_crystal_ray = !input.lamp || frozen_lamp_row;
   result.has_text_readouts = !input.lamp || frozen_lamp_row;
   result.has_sky_raster |= input.lamp && frozen_lamp_row;
   result.has_lamp_outline = input.lamp.has_value();

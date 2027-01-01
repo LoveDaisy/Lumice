@@ -175,6 +175,53 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       ctx->SetRef("//Inspector test");
       const auto capture = runtime.SelectedLampResult();
       IM_CHECK(capture && runtime.DistanceProfile());
+      IM_CHECK(!runtime.LampSample());
+      IM_CHECK(InspectorText(ctx).find("Click a bright spot") != std::string::npos);
+      ctx->ItemClick("**/Pick Strongest Sample");
+      IM_CHECK(WaitInspector(ctx));
+      const auto inspected = runtime.LampSample();
+      IM_CHECK(inspected && inspected->valid && inspected->status == LUMICE_LAMP_REPLAY_READY);
+      IM_CHECK(inspected->mesh.vertex_count > 0);
+      IM_CHECK(InspectorText(ctx).find("Single real sample") != std::string::npos);
+      const auto first_sample = runtime.LampSampleIndex();
+      ctx->ItemClick("**/Next Sample##crystal_next");
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(runtime.LampSample() && runtime.LampSampleIndex() != first_sample);
+      ctx->ItemClick("**/Clear Sample##crystal_clear");
+      ctx->Yield(2);
+      IM_CHECK(!runtime.LampSample());
+      ctx->ItemClick("**/Pick Strongest Sample");
+      IM_CHECK(WaitInspector(ctx));
+      auto excluded = runtime.LampSlice();
+      excluded.upper_m = 0;
+      runtime.SetLampQuerySlice(excluded);
+      IM_CHECK(!runtime.LampSample());
+      runtime.SetLampQuerySlice({});
+      IM_CHECK(WaitInspector(ctx));
+      const auto density_rect = ctx->ItemInfo("**/spatial_density_canvas").RectFull;
+      const lamp_scene::Viewport pick_view{ density_rect.GetWidth(), density_rect.GetHeight() };
+      const auto cloud_for_pick = runtime.SpatialDensity();
+      IM_CHECK(cloud_for_pick && !cloud_for_pick->points.empty());
+      std::optional<lamp_scene::Vec2> pick_pixel;
+      for (const auto& point : cloud_for_pick->points) {
+        const auto pixel =
+            pres::ProjectLampDensity(runtime.density_camera, pick_view, point.position, runtime.density_eye);
+        if (point.y > 0 && pixel && pixel->x > 15 && pixel->x < pick_view.width - 15 && pixel->y > 30 &&
+            pixel->y < pick_view.height - 30) {
+          pick_pixel = pixel;
+          break;
+        }
+      }
+      IM_CHECK(pick_pixel.has_value());
+      const auto expected_pick = pres::PickLampDensity(*cloud_for_pick, runtime.LampSlice(), runtime.density_camera,
+                                                       pick_view, runtime.density_eye, pick_pixel, gui::UiPx(10));
+      ctx->MouseMoveToPos({ density_rect.Min.x + static_cast<float>(pick_pixel->x),
+                            density_rect.Min.y + static_cast<float>(pick_pixel->y) });
+      ctx->MouseClick(ImGuiMouseButton_Left);
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(runtime.LampSample() && runtime.LampSampleIndex() == expected_pick);
+      IM_CHECK(CaptureInspector(ctx, "lamp_real_sample.png"));
+
       runtime.SetLampPreviewEnabled(true);
       const auto revision = runtime.PathRaster().revision;
       const auto plot = ctx->ItemInfo("**/distance_brush").RectFull;
@@ -307,6 +354,16 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK(compact.Window && compact.RectFull.GetHeight() > gui::UiPx(60));
       IM_CHECK(compact.RectFull.Max.y <= compact.Window->InnerRect.Max.y + 1);
       IM_CHECK(CaptureInspector(ctx, "lamp_density_compact.png"));
+      runtime.Apply({ gui::InspectorEdit::Kind::kLampPick });
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(runtime.LampSample() && runtime.LampSample()->valid);
+      const auto crystal_canvas = ctx->ItemInfo("**/crystal_orbit");
+      IM_CHECK(crystal_canvas.Window && crystal_canvas.RectFull.GetHeight() >= gui::UiPx(40));
+      IM_CHECK(crystal_canvas.RectFull.Max.y <= crystal_canvas.Window->InnerRect.Max.y + 1);
+      IM_CHECK(CaptureInspector(ctx, "lamp_real_sample_compact.png"));
+      runtime.Open(input, 2, fixture::InspectorLampScene());
+      IM_CHECK(!runtime.LampSample());
+      IM_CHECK(WaitInspector(ctx));
     };
   }
 

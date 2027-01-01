@@ -664,6 +664,7 @@
 // BREAKING (v5.10): LUMICE_SelectedLampSummary appends observer-distance support
 // and positive-Y 1%/99% empirical quantiles; recompile query clients. Lamp sky
 // grids now accept up to 32768 cells. Standalone analytic ABI unchanged.
-#define LUMICE_API_VERSION 510
+// BREAKING (v5.11): Lamp replay appends saved mesh, pose and body contacts/directions. Recompile callers.
+#define LUMICE_API_VERSION 511
 
 #endif  // LUMICE_API_VERSION_H_

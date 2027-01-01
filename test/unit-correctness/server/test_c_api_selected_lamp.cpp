@@ -328,6 +328,24 @@ TEST_F(CApiSelectedLamp, RetainedResultsStaleViewAndReplayGeometry) {
   const auto detail = lumice::RecoverSelectedLampDetail(*reference_, { reference_->RunId(), 0 }, { 71, 19 });
   ASSERT_EQ(detail.status, lumice::SelectedLampDetailStatus::kReady);
   ASSERT_EQ(replay.count, detail.count);
+  ASSERT_GT(replay.mesh.vertex_count, 0);
+  EXPECT_GT(replay.mesh.edge_count, 0);
+  for (int i = 0; i < 9; ++i) {
+    EXPECT_DOUBLE_EQ(replay.pose[i], detail.event.placement.pose.m[i]);
+  }
+  for (int f = 0; f < replay.mesh.face_count; ++f) {
+    bool found = false;
+    for (int slot = 0; slot < detail.geometry.body.face_cnt; ++slot) {
+      if (detail.geometry.body.face_present[slot] &&
+          detail.geometry.body.face_number[slot] == replay.mesh.face_numbers_by_face[f]) {
+        found = true;
+        for (int j = 0; j < 3; ++j) {
+          EXPECT_FLOAT_EQ(replay.mesh.face_normals[f * 3 + j], detail.geometry.body.face_normal[slot * 3 + j]);
+        }
+      }
+    }
+    EXPECT_TRUE(found);
+  }
   EXPECT_DOUBLE_EQ(replay.wavelength, 550.2f);
   EXPECT_DOUBLE_EQ(replay.optical_weight, detail.crossings[detail.count - 1].outgoing_weight);
   for (size_t i = 0; i < replay.count; ++i) {
@@ -338,6 +356,7 @@ TEST_F(CApiSelectedLamp, RetainedResultsStaleViewAndReplayGeometry) {
       for (size_t k = 0; k < 3; ++k) {
         offset += double(detail.event.placement.pose.m[j * 3 + k]) * components[k];
       }
+      EXPECT_DOUBLE_EQ(replay.body_points[i][j], components[j]);
       EXPECT_DOUBLE_EQ(replay.points[i][j], detail.position[j] + .25 * offset);
       EXPECT_DOUBLE_EQ(replay.crystal_position[j], detail.position[j]);
       EXPECT_DOUBLE_EQ(replay.source[j], detail.source[j]);

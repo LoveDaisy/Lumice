@@ -226,7 +226,9 @@ void DrawPathInspector(AnalyzeRuntime& runtime, const InspectorSkyDraw& sky) {
                               runtime.Busy(),
                               &steps,
                               runtime.Capabilities().has_distance_profile,
-                              runtime.ActivityLabel() };
+                              runtime.ActivityLabel(),
+                              runtime.LampSample(),
+                              runtime.LampSampleBusy() };
   Header(frame, edits);
   Layout(frame, runtime, edits, sky);
   steps.Finish();

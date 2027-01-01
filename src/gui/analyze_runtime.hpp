@@ -118,10 +118,15 @@ class AnalyzeRuntime {
   void SetLampPreviewEnabled(bool enabled);
   void CancelLampPreview();
   void RetryLampSample();
+  void PickLampSample(std::optional<std::size_t> index);
+  std::shared_ptr<const LUMICE_SelectedLampReplay> LampSample() const { return lamp_sample_.Value(); }
+  bool LampSampleBusy() const { return lamp_sample_.Busy(); }
+  std::optional<std::size_t> LampSampleIndex() const { return lamp_sample_index_; }
   bool LampPreviewCancelled() const { return lamp_cancelled_; }
   bool SelectedLampBusy() const { return selected_lamp_.Busy(); }
   bool LampQueryBusy() const {
-    return lamp_reference_.Busy() || lamp_query_.Busy() || lamp_density_.Busy() || lamp_spatial_profile_.Busy();
+    return lamp_sample_.Busy() || lamp_reference_.Busy() || lamp_query_.Busy() || lamp_density_.Busy() ||
+           lamp_spatial_profile_.Busy();
   }
   void SetLampQuerySlice(presenter::LampQuerySlice slice);
   const presenter::LampQuerySlice& LampSlice() const { return lamp_slice_; }
@@ -226,6 +231,16 @@ class AnalyzeRuntime {
     std::shared_ptr<const presenter::SelectedLampCapture> source;
     presenter::LampQuerySlice slice;
     bool operator==(const LampQueryKey& other) const { return source == other.source && slice == other.slice; }
+  };
+  struct LampSampleKey {
+    std::shared_ptr<const presenter::SelectedLampCapture> source;
+    LUMICE_RayCount run;
+    std::size_t event;
+    bool operator==(const LampSampleKey& b) const { return source == b.source && run == b.run && event == b.event; }
+  };
+  std::optional<std::size_t> lamp_sample_index_;
+  presenter::DerivedQueryNode<LampSampleKey, LUMICE_SelectedLampReplay> lamp_sample_{
+    presenter::CachePolicy::PinLatest()
   };
   struct CacheEntry {
     presenter::AnalyzeViewModel model;

@@ -2163,3 +2163,14 @@ extern "C" {
 - [System Architecture](../architecture.md) - System architecture design
 - [Developer Guide](../developer-guide.md) - Development guide
 - [Documentation Index](../README.md) - Navigation for all documentation
+
+### Saved Lamp event geometry (C ABI 5.11)
+
+`LUMICE_SelectedLampReplay` now includes `mesh`, row-major body-to-world `pose`,
+`body_points`, `body_incoming` and `body_outgoing` for the same saved event.
+Callers must recompile for the enlarged POD. All geometry is valid only when
+`status == LUMICE_LAMP_REPLAY_READY && valid`. The mesh and body contacts use
+normalized simulator shape units. `points` retains its world-space contract:
+`X + drawing_scale * pose * body_points`. The mesh comes directly from saved
+geometry via the shared closed-form mesh exporter; inspection draws no RNG values
+and never samples a replacement shape. Failure publishes no geometry.

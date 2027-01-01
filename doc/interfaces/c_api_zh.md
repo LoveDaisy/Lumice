@@ -1496,3 +1496,12 @@ extern "C" {
 - [系统架构文档](../architecture_zh.md) - 系统架构设计
 - [开发指南](../developer-guide_zh.md) - 开发指南
 - [文档索引](../README_zh.md) - 所有文档的导航
+
+### Lamp 保存事件的几何数据（C ABI 5.11）
+
+`LUMICE_SelectedLampReplay` 新增 `mesh`、行主序晶体系到世界系旋转 `pose`，
+以及同一保存事件的 `body_points`、`body_incoming`、`body_outgoing`。
+POD 大小发生变化，调用方须重新编译。仅当 `status == LUMICE_LAMP_REPLAY_READY && valid`
+时几何数据才有效。网格和晶体系交点使用模拟器归一化形状单位；`points` 仍遵循世界坐标约定：
+`X + drawing_scale * pose * body_points`。网格直接从保存的几何数据经共享转换导出，
+检查过程不消耗随机数，也不重新采样形状。失败时不发布几何数据。

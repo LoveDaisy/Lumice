@@ -626,6 +626,7 @@ AnalyzeRuntime::AnalyzeRuntime() {
   lamp_reference_.DependsOn(selected_lamp_);
   lamp_query_.DependsOn(lamp_reference_);
   lamp_density_.DependsOn(selected_lamp_);
+  lamp_sample_.DependsOn(selected_lamp_);
   lamp_spatial_profile_.DependsOn(lamp_reference_);
   std::size_t index = 0;
   const auto add = [&](Work work, Completion (QueryContext::*compute)(), bool independent, bool main_view,
@@ -834,6 +835,7 @@ void AnalyzeRuntime::Reset(bool preserve_display) {
   input_ = {};
   frozen_lamp_ = {};
   lamp_slice_ = {};
+  lamp_sample_index_.reset();
   density_camera = {};
   density_press = {};
   lamp_slice_.distance_scale = display_.distance_scale;
@@ -896,6 +898,7 @@ void AnalyzeRuntime::Open(presenter::InspectorInput input, std::uint64_t generat
   if (opened_ && !cancelled_ && generation == generation_ && SameInput(input_, input) && frozen_lamp_ == frozen_lamp) {
     return;
   }
+  PickLampSample(std::nullopt);
   SaveCache();
   if (generation != generation_) {
     path_.ClearCache();
@@ -984,6 +987,10 @@ void AnalyzeRuntime::CancelLampPreview() {
 }
 void AnalyzeRuntime::SetLampQuerySlice(presenter::LampQuerySlice slice) {
   if (!(lamp_slice_ == slice)) {
+    if (lamp_slice_.lower_m != slice.lower_m || lamp_slice_.upper_m != slice.upper_m ||
+        lamp_slice_.complement != slice.complement || !presenter::SameLampPlanes(lamp_slice_.planes, slice.planes)) {
+      PickLampSample(std::nullopt);
+    }
     lamp_slice_ = std::move(slice);
     lamp_query_.Invalidate();
     StartLampPreview();
@@ -1040,7 +1047,43 @@ void AnalyzeRuntime::StartLampPreview() {
     });
   }
 }
+void AnalyzeRuntime::PickLampSample(std::optional<std::size_t> index) {
+  lamp_sample_.Invalidate();
+  lamp_sample_index_.reset();
+  const auto data = SpatialDensity();
+  const auto source = selected_lamp_.Value();
+  if (!index || !data || data->error != LUMICE_OK || data->status != LUMICE_LAMP_POINT_COMPLETE || !source ||
+      !source->owner || *index >= data->points.size()) {
+    return;
+  }
+  const auto& p = data->points[*index];
+  if (!(p.y > 0) || !presenter::LampPointSelected(p, lamp_slice_)) {
+    return;
+  }
+  lamp_sample_index_ = index;
+}
 void AnalyzeRuntime::PollLampPreview() {
+  lamp_sample_.Poll();
+  if (lamp_sample_index_) {
+    const auto data = SpatialDensity();
+    const auto source = selected_lamp_.Value();
+    if (!data || !source || *lamp_sample_index_ >= data->points.size()) {
+      PickLampSample(std::nullopt);
+    } else {
+      const auto& p = data->points[*lamp_sample_index_];
+      lamp_sample_.Start({ source, p.run, p.event }, [](const auto& key, const auto& ticket) {
+        LUMICE_SelectedLampReplay out{};
+        out.status = LUMICE_LAMP_REPLAY_UNAVAILABLE;
+        if (LUMICE_SelectedLampInspectEvent(key.source->owner.get(), key.run, key.event, 1, ticket->SpatialControl(),
+                                            &out) != LUMICE_OK) {
+          out = {};
+          out.status = LUMICE_LAMP_REPLAY_UNAVAILABLE;
+        }
+        return out;
+      });
+    }
+  }
+
   if (const auto capture = selected_lamp_.Poll();
       capture && capture->key_current && !capture->stopped && capture->error) {
     auto failed = std::make_shared<presenter::SelectedLampCapture>();
@@ -1886,7 +1929,23 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
       Cancel();
       break;
     case Kind::kRetry:
+      PickLampSample(std::nullopt);
       Request(Work::kTrace);
+      break;
+    case Kind::kLampPick:
+    case Kind::kLampNext: {
+      const auto data = SpatialDensity();
+      PickLampSample(data ?
+                         presenter::PickLampDensity(*data, lamp_slice_, density_camera, { 1, 1 }, density_eye, {}, 10,
+                                                    edit.kind == Kind::kLampNext ? lamp_sample_index_ : std::nullopt) :
+                         std::nullopt);
+      break;
+    }
+    case Kind::kLampPickEvent:
+      PickLampSample(static_cast<std::size_t>(edit.index));
+      break;
+    case Kind::kLampClear:
+      PickLampSample(std::nullopt);
       break;
     case Kind::kNone:
       break;

@@ -28,6 +28,8 @@ struct InspectorFrame {
   InspectorStepInteraction* steps = nullptr;
   bool frozen_lamp_row = false;
   const char* activity = "Path query...";
+  std::shared_ptr<const LUMICE_SelectedLampReplay> lamp_sample = nullptr;
+  bool lamp_sample_busy = false;
   presenter::InspectorCapabilities Capabilities() const {
     return presenter::DeriveInspectorCapabilities(input, frozen_lamp_row);
   }
