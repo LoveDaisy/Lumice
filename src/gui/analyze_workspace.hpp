@@ -43,6 +43,8 @@ bool OpenAnalysisInspector(GuiState& state);
 AnalyzeRuntime& WorkspaceInspector();
 AnalyzeCanvasLayers AnalyzeMainCanvasLayers();
 bool AnalysisPathPreviewActive();
+// Synchronize selection, frozen Inspector ownership and canvas validity without drawing.
+void SyncPathPreview(GuiState& state);
 void ResetAnalyzeWorkspace(bool revert);
 void RenderAnalyzeInspectorWindow(GuiState& state);
 void RenderAnalyzeWorkspace(GLFWwindow* window, float window_width, float window_height);

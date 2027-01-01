@@ -1378,3 +1378,119 @@ TEST_F(AnalyzeWorkspaceChain, LampCaptureRetainsSubmittedValuesAndNeverSuppliesA
   EXPECT_FALSE(gui::OpenAnalysisInspector(state));
   EXPECT_NE(state.analysis.list.Csv("t").find("not Render-equivalent"), std::string::npos);
 }
+
+TEST_F(AnalyzeWorkspaceChain, LampInspectorFollowsOnlySettledRunsAndExplicitSelectionOverridesPendingFollow) {
+  auto state = Scene();
+  state.use_lamp = true;
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  ASSERT_TRUE(gui::OpenAnalysisInspector(state));
+  auto& runtime = gui::WorkspaceInspector();
+  const auto input = runtime.Input();
+  const auto revision = runtime.Revision();
+  state.lamp.distance += 5;
+  gui::SyncPathPreview(state);
+  EXPECT_TRUE(state.analysis.inspector_open);
+  EXPECT_FALSE(gui::AnalysisPathPreviewActive());
+  EXPECT_FALSE(runtime.Display().lamp_preview);
+  EXPECT_EQ(runtime.Input().lamp->distance, input.lamp->distance);
+
+  gui::CaptureAnalysisScene(state, state.analysis.list.BuildRequest(), {}, 2, 12);
+  gui::SyncPathPreview(state);
+  EXPECT_TRUE(state.analysis.inspector_open);
+  EXPECT_EQ(runtime.Revision(), revision);
+  auto partial = Result({}, 13);
+  ASSERT_TRUE(gui::AdoptAnalysisSnapshot(state, partial));
+  ASSERT_TRUE(state.analysis.list.ApplyRead(partial));
+  gui::SyncPathPreview(state);
+  EXPECT_EQ(runtime.Input().lamp->distance, input.lamp->distance);
+  EXPECT_FALSE(state.analysis.list.Selection());
+  auto completed = Result({ PathRow() }, 14);
+  gui::FinishAnalysisRun(state, completed, false);
+  gui::SyncPathPreview(state);
+  ASSERT_TRUE(state.analysis.list.SelectedChain());
+  EXPECT_TRUE(state.analysis.inspector_open);
+  EXPECT_EQ(runtime.Input().lamp->distance, state.lamp.distance);
+  EXPECT_GT(runtime.Revision(), revision);
+
+  gui::CaptureAnalysisScene(state, state.analysis.list.BuildRequest(), {}, 3, 14);
+  auto other = Result({ PathRow("other", 0, { 1, 2 }) }, 15);
+  ASSERT_TRUE(gui::AdoptAnalysisSnapshot(state, other));
+  ASSERT_TRUE(state.analysis.list.ApplyRead(other));
+  state.analysis.list.Select("other");
+  gui::SyncPathPreview(state);
+  EXPECT_EQ(runtime.Input().faces, std::vector<int>({ 1, 2 }));
+  gui::FinishAnalysisRun(state, Result({ PathRow() }, 16), false);
+  gui::SyncPathPreview(state);
+  EXPECT_FALSE(state.analysis.list.Selection());
+  EXPECT_TRUE(state.analysis.inspector_open);
+  EXPECT_TRUE(runtime.Input().faces.empty());
+}
+
+TEST_F(AnalyzeWorkspaceChain, LampInspectorStopFailureAndCloseCannotMasqueradeAsMissingOrReopen) {
+  for (int terminal = 0; terminal < 4; ++terminal) {
+    SCOPED_TRACE(terminal);
+    [&] {
+      gui::ResetAnalyzeWorkspace(false);
+      auto state = Scene();
+      state.use_lamp = true;
+      ASSERT_TRUE(Capture(state));
+      state.analysis.list.Select("C0:3-5");
+      ASSERT_TRUE(gui::OpenAnalysisInspector(state));
+      const auto faces = gui::WorkspaceInspector().Input().faces;
+      gui::CaptureAnalysisScene(state, state.analysis.list.BuildRequest(), {}, 2, 12);
+      if (terminal == 0) {
+        gui::FinishAnalysisRun(state, Result({}, 13), true);
+      } else if (terminal == 1) {
+        gui::FinishAnalysisRun(state, {}, false);
+      } else if (terminal == 2) {
+        gui::InterruptAnalysisRun(state);
+      } else {
+        state.analysis.inspector_open = false;  // Close immediately before the final read.
+        gui::FinishAnalysisRun(state, Result({ PathRow() }, 13), false);
+      }
+      gui::SyncPathPreview(state);
+      EXPECT_EQ(state.analysis.inspector_open, terminal != 3);
+      EXPECT_FALSE(state.analysis.list.Selection());
+      EXPECT_FALSE(gui::AnalysisPathPreviewActive());
+      if (terminal != 3) {
+        EXPECT_EQ(gui::WorkspaceInspector().Input().faces, faces);
+      }
+    }();
+  }
+}
+
+TEST_F(AnalyzeWorkspaceChain, LampEmptyHostsKeepPreferencesAndWithdrawOnDomainChangesWithoutReopening) {
+  auto state = Scene();
+  state.use_lamp = true;
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  ASSERT_TRUE(gui::OpenAnalysisInspector(state));
+  auto& runtime = gui::WorkspaceInspector();
+  runtime.Apply({ gui::InspectorEdit::Kind::kLampOutline, 0, 0, false });
+  const auto display = runtime.Display();
+  gui::CaptureAnalysisScene(state, state.analysis.list.BuildRequest(), {}, 2, 12);
+  state.analysis.list.SetReadSymmetry(0);  // Withdraw while no partial frame exists.
+  gui::SyncPathPreview(state);
+  EXPECT_TRUE(state.analysis.inspector_open);
+  EXPECT_TRUE(runtime.Input().faces.empty());
+  auto final = Result({ PathRow() }, 13);
+  final->entries_symmetry = 0;
+  gui::FinishAnalysisRun(state, final, false);
+  gui::SyncPathPreview(state);
+  EXPECT_FALSE(state.analysis.list.Selection());
+  EXPECT_TRUE(state.analysis.inspector_open);
+  EXPECT_EQ(runtime.Display().lamp_outline, display.lamp_outline);
+  state.analysis.list.Select("C0:3-5");
+  gui::SyncPathPreview(state);
+  EXPECT_FALSE(runtime.Input().faces.empty());
+  state.analysis.list.Select(std::nullopt);
+  gui::SyncPathPreview(state);
+  EXPECT_TRUE(state.analysis.inspector_open);
+  EXPECT_TRUE(runtime.Input().faces.empty());
+  EXPECT_FALSE(runtime.SelectedLampResult());
+  EXPECT_FALSE(runtime.LampQueryResult());
+  state.use_lamp = false;
+  gui::SyncPathPreview(state);
+  EXPECT_FALSE(state.analysis.inspector_open);
+}

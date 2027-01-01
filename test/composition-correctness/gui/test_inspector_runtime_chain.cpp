@@ -336,9 +336,14 @@ TEST(InspectorRuntimeChain, LampWorkersCancelIndependentlyAndFenceSupersededRows
   runtime.CancelLampPreview();
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   EXPECT_TRUE(runtime.LampPreviewCancelled());
+  runtime.SetLampPreviewEnabled(false);  // Automatic canvas withdrawal is not retry authority.
+  runtime.SetInspectorOpen(true);
+  EXPECT_TRUE(runtime.LampPreviewCancelled());
+  EXPECT_FALSE(runtime.SelectedLampBusy());
   EXPECT_FALSE(runtime.SelectedLampResult());
   EXPECT_FALSE(runtime.LampQueryResult());
   ASSERT_TRUE(runtime.Snapshot().lamp);  // Analytic work survived MC cancellation.
+  runtime.SetInspectorOpen(false);
   const auto outline = runtime.Snapshot().lamp;
   runtime.SetLampPreviewEnabled(true);
   EXPECT_TRUE(runtime.SelectedLampBusy());

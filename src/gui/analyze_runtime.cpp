@@ -821,7 +821,7 @@ std::vector<LUMICE_AnalyzeSkyPixel> InspectorSkyPixels(std::vector<int>* raster_
 AnalyzeRuntime::~AnalyzeRuntime() {
   Reset();
 }
-void AnalyzeRuntime::Reset() {
+void AnalyzeRuntime::Reset(bool preserve_display) {
   path_.Reset();  // Dependency teardown cancels and joins every execution node.
   active_ = nullptr;
   pending_.reset();
@@ -833,8 +833,10 @@ void AnalyzeRuntime::Reset() {
   lamp_slice_ = {};
   lamp_slice_.distance_scale = display_.distance_scale;
   display_.lamp_preview = lamp_cancelled_ = false;
-  display_.eye_adjacent = false;
-  display_.lamp_outline = true;
+  if (!preserve_display) {
+    display_.eye_adjacent = false;
+    display_.lamp_outline = true;
+  }
   snapshot_ = std::make_shared<InspectorSnapshot>();
   display_.active_event = display_.hovered_event = -1;
   display_.pinned_step = display_.preview_step = -1;
@@ -896,7 +898,7 @@ void AnalyzeRuntime::Open(presenter::InspectorInput input, std::uint64_t generat
   const bool source_changed = input_.lamp.has_value() != input.lamp.has_value();
   input_ = std::move(input);
   frozen_lamp_ = std::move(frozen_lamp);
-  if (source_changed || generation != generation_) {
+  if (source_changed) {
     display_.eye_adjacent = false;
   }
   if (!presenter::InspectorEyeAdjacentAvailable(input_)) {
@@ -952,7 +954,9 @@ bool AnalyzeRuntime::LampPreviewWanted() const {
 }
 void AnalyzeRuntime::SetLampPreviewEnabled(bool enabled) {
   display_.lamp_preview = enabled;
-  lamp_cancelled_ = false;
+  if (enabled) {
+    lamp_cancelled_ = false;
+  }
   if (!enabled && !inspector_open_) {
     selected_lamp_.Invalidate();
   }
