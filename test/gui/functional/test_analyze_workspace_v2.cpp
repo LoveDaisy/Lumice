@@ -3563,6 +3563,128 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!state.analysis.inspector_open);
     };
   }
+  for (const char* name : { "open_inspector", "closed_inspector", "no_selection" }) {
+    auto* test = IM_REGISTER_TEST(engine, "lamp_roi_hold", name);
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      auto& state = gui::g_state;
+      auto& list = state.analysis.list;
+      auto& runtime = gui::WorkspaceInspector();
+      state.use_lamp = true;
+      state.lamp.distance = 20;
+      state.lamp.altitude = 12;
+      g_probe.upload_picture = true;
+      ctx->ItemClick(kPoint);
+      ctx->SetRef("//##AnalyzePanorama");
+      const auto picture = ctx->ItemInfo("mc_picture").RectFull;
+      const auto center = picture.GetCenter();
+      ctx->MouseMoveToPos(center);
+      ctx->KeyDown(ImGuiMod_Alt);
+      ctx->MouseClick(0);
+      ctx->KeyUp(ImGuiMod_Alt);
+      ctx->Yield(2);
+      const auto original = list.Parameters().cone_center;
+      auto row = Entry("C0:3-5", 60);
+      row.ring_count = 30;
+      row.ring_energy[0] = 20;
+      row.ring_energy[10] = 40;
+      auto payload = std::make_shared<pres::AnalysisListPayload>(*Payload({ row }));
+      payload->info.roi_mode = LUMICE_RAYPATH_ROI_CONE;
+      payload->info.cone_ring_count = 30;
+      payload->info.cone_radius_rad = static_cast<float>(15 * 3.141592653589793 / 180);
+      IM_CHECK(InstallPayload(ctx, payload));
+      const std::string name = ctx->Test->Name;
+      const bool selected = name != "no_selection", open = name == "open_inspector";
+      if (selected) {
+        ctx->SetRef(kList);
+        ctx->ItemDoubleClick(RowRef("C0:3-5").c_str());
+        IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+        runtime.Apply({ gui::InspectorEdit::Kind::kDistanceBrush, 0, 0, false, { 4, 8, 0 } });
+        if (open) {
+          ctx->WindowMove("//Path Inspector", ImVec2(10, 620));
+          ctx->WindowResize("//Path Inspector", ImVec2(650, 350));
+        } else {
+          ctx->WindowClose("//Path Inspector");
+        }
+        ctx->Yield(3);
+      }
+      const auto revision = runtime.Revision();
+      const auto sample = runtime.SelectedLampResult();
+      const auto slice = runtime.LampSlice();
+      const auto camera = std::make_pair(state.renderer.azimuth, state.renderer.elevation);
+      std::ofstream record(GuiTestTempPath(("lamp_roi_hold_" + name + ".tsv").c_str()));
+      record << "press\tstep\tx\ty\tcenter_x\tcenter_y\tcenter_z\tazimuth\televation\tselected\topen\trevision\n";
+      ImVec2 cursor = center;
+      auto previous = original;
+      for (int press = 0; press < 2; ++press) {
+        ctx->MouseMoveToPos(cursor);
+        ctx->MouseDown(0);
+        ctx->Yield(2);
+        for (int step = 0; step < 3; ++step) {
+          cursor.x += 17;
+          cursor.y += 6;
+          ctx->MouseMoveToPos(cursor);
+          ctx->Yield(3);
+          const auto current = list.Parameters().cone_center;
+          const auto& vp = gui::g_panorama_vp;
+          const auto view = gui::PreviewAnnotationView(state, vp.vp_w, vp.vp_h);
+          const auto pixel = gui::PreviewPointToCanvasPixel(cursor.x - picture.Min.x, cursor.y - picture.Min.y,
+                                                            vp.dpi_scale_x, vp.dpi_scale_y, vp.vp_w, vp.vp_h);
+          std::array<float, 3> expected{};
+          int valid = 0;
+          const bool follows =
+              pixel && LUMICE_UnprojectPixel(&view, pixel->px, pixel->py, expected.data(), &valid) == LUMICE_OK &&
+              valid && current == expected;
+          record << press << '\t' << step << '\t' << cursor.x << '\t' << cursor.y << '\t' << current[0] << '\t'
+                 << current[1] << '\t' << current[2] << '\t' << state.renderer.azimuth << '\t'
+                 << state.renderer.elevation << '\t' << list.Selection().has_value() << '\t'
+                 << state.analysis.inspector_open << '\t' << runtime.Revision() << '\n';
+          if (!follows || current == previous ||
+              camera != std::make_pair(state.renderer.azimuth, state.renderer.elevation) ||
+              list.Selection().has_value() != selected || state.analysis.inspector_open != open ||
+              runtime.Revision() != revision) {
+            ctx->MouseUp(0);
+            IM_ERRORF("ROI hold lost ownership or frozen inspection: press=%d step=%d", press, step);
+            return;
+          }
+          previous = current;
+        }
+        ctx->MouseUp(0);
+        ctx->Yield(2);
+      }
+      IM_CHECK(list.Payload()->info.snapshot_generation == payload->info.snapshot_generation);
+      IM_CHECK(runtime.SelectedLampResult() == sample && runtime.LampSlice() == slice);
+      IM_CHECK(CaptureWorkspace(ctx, ("lamp_roi_hold_" + name + ".png").c_str()));
+      ctx->SetRef(kList);
+      ctx->ItemClick(kWhole);
+      ctx->ItemClick(kPoint);
+      OpenOptions(ctx);
+      ctx->ItemInputValue("**/##Radius_input", 15.0f);
+      ClosePopup(ctx);
+      IM_CHECK_EQ(list.Display().display_total, 60);
+      IM_CHECK(runtime.SelectedLampResult() == sample && runtime.LampSlice() == slice);
+      IM_CHECK_EQ(runtime.Revision(), revision);
+      // Restore the captured location through the same public Alt placement route.
+      ctx->MouseMoveToPos(center);
+      ctx->KeyDown(ImGuiMod_Alt);
+      ctx->MouseClick(0);
+      ctx->KeyUp(ImGuiMod_Alt);
+      ctx->Yield(3);
+      IM_CHECK(list.Parameters().cone_center == original);
+      IM_CHECK(RenderedText(ctx).find("Scene or ROI changed") == std::string::npos);
+      if (selected) {
+        ctx->SetRef(kList);
+        IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+        ctx->ItemClick(kClear);
+        ctx->Yield(3);
+        IM_CHECK(!list.Selection() && runtime.Input().faces.empty());
+        IM_CHECK(RenderedText(ctx).find("frozen result") == std::string::npos);
+      }
+    };
+  }
   {
     auto* test =
         IM_REGISTER_TEST(engine, "lamp_continuity", "real_reruns_keep_geometry_follow_identity_and_respect_close");
@@ -3609,6 +3731,28 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       runtime.Apply({ gui::InspectorEdit::Kind::kLampOutline, 0, 0, false });
       const auto profile = runtime.DistanceProfile();
       IM_CHECK(profile);
+      ctx->ItemClick("//##AnalyzePanorama/path_display/mc/###command");
+      runtime.Apply({ gui::InspectorEdit::Kind::kDistanceBrush, 0, 0, false, { 4, 8, 0 } });
+      const auto retained_slice = runtime.LampSlice();
+      std::ofstream continuity(GuiTestTempPath("lamp_continuity.tsv"));
+      continuity.precision(17);
+      continuity << "phase\tepoch\tgeneration\tselection\trevision\tfrozen_distance\tlower\tupper\tMC\tpreview\tcanvas_"
+                    "preview\topen\tx\ty\tw\th\tsample\n";
+      const auto record = [&](const char* phase) {
+        const auto layers = gui::AnalyzeMainCanvasLayers();
+        const auto* window = ActiveWindow("Path Inspector");
+        continuity << phase << '\t' << state.analysis.capture->epoch << '\t'
+                   << (list.Payload() ? list.Payload()->info.snapshot_generation : 0) << '\t'
+                   << list.Selection().value_or("-") << '\t' << runtime.Revision() << '\t'
+                   << runtime.Input().lamp->distance << '\t' << runtime.LampSlice().lower_m << '\t'
+                   << runtime.LampSlice().upper_m << '\t' << layers.show_mc << '\t' << runtime.Display().lamp_preview
+                   << '\t' << layers.show_path_density << '\t' << state.analysis.inspector_open << '\t'
+                   << (window ? window->Pos.x : 0) << '\t' << (window ? window->Pos.y : 0) << '\t'
+                   << (window ? window->Size.x : 0) << '\t' << (window ? window->Size.y : 0) << '\t'
+                   << runtime.SelectedLampResult().get() << '\n';
+        continuity.flush();
+      };
+      record("before");
       IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_01_before.png"));
       // Infinite discovery provides an observable pending state without a timing race.
       list.SetBudget(0.05f, true);
@@ -3618,11 +3762,13 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(runtime.DistanceProfile() == profile);
       IM_CHECK(!gui::AnalysisPathPreviewActive() && !runtime.Display().lamp_preview);
       IM_CHECK(RenderedText(ctx).find("waiting for a complete final read") != std::string::npos);
+      record("analyzing");
       IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_02_analyzing.png"));
       ctx->ItemClick(kStop);
       IM_CHECK(WaitFor(ctx, [&] { return list.RunStatus() == pres::AnalysisRunStatus::kStopped; }, 20));
       IM_CHECK(runtime.DistanceProfile() == profile && !list.Selection());
       IM_CHECK(RenderedText(ctx).find("path presence is unresolved") != std::string::npos);
+      record("stopped");
       IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_03_stopped.png"));
       list.SetBudget(0.05f, false);
       ctx->ItemClick(kRun);
@@ -3630,11 +3776,37 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(list.SelectedEntry() && state.analysis.inspector_open);
       IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(!runtime.Display().lamp_outline);
+      IM_CHECK(runtime.Display().lamp_preview && gui::AnalyzeMainCanvasLayers().show_path_density);
+      IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_mc);
+      IM_CHECK(runtime.LampSlice() == retained_slice && runtime.PathRaster().Valid());
+      ctx->Yield(2);
+      IM_CHECK(gui::g_preview.PathRasterTextureForTest() != 0);
       IM_CHECK(ActiveWindow("Path Inspector")->Pos.x == position.x &&
                ActiveWindow("Path Inspector")->Pos.y == position.y);
       IM_CHECK(ActiveWindow("Path Inspector")->Size.x == size.x && ActiveWindow("Path Inspector")->Size.y == size.y);
       IM_CHECK(ImGui::GetCurrentContext()->NavWindow->RootWindow != ActiveWindow("Path Inspector"));
+      record("followed");
       IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_04_followed.png"));
+      // A real distance drag continues to publish new preview data after following.
+      const auto previous_query = runtime.LampQueryResult();
+      ctx->SetRef("//Path Inspector");
+      const auto plot = ctx->ItemInfo("**/distance_brush").RectFull;
+      ctx->MouseMoveToPos(ImVec2(plot.Min.x + plot.GetWidth() * 0.65f, plot.GetCenter().y));
+      ctx->MouseDown(ImGuiMouseButton_Right);
+      ctx->MouseMoveToPos(ImVec2(plot.Min.x + plot.GetWidth() * 0.85f, plot.GetCenter().y));
+      ctx->MouseUp(ImGuiMouseButton_Right);
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(!(runtime.LampSlice() == retained_slice));
+      IM_CHECK(runtime.LampQueryResult() && runtime.LampQueryResult() != previous_query);
+      IM_CHECK(runtime.PathRaster().Valid() && gui::AnalyzeMainCanvasLayers().show_path_density);
+      ctx->Yield(2);
+      IM_CHECK(gui::g_preview.PathRasterTextureForTest() != 0);
+      record("distance_drag");
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_04b_distance_drag.png"));
+      ctx->ItemClick("//##AnalyzePanorama/path_display/path/###command");
+      IM_CHECK(!runtime.Display().lamp_preview);
+      record("preview_off");
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_04c_preview_off.png"));
       const auto frozen_distance = runtime.Input().lamp->distance;
       state.lamp.distance += 5;
       state.MarkStructHardDirty();
@@ -3646,6 +3818,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick(ICON_FA_PLAY " Run");
       IM_CHECK(WaitFor(ctx, [] { return gui::g_state.sim_state == gui::GuiState::SimState::kDone; }, 45));
       IM_CHECK(state.analysis.inspector_open && runtime.Input().lamp->distance == frozen_distance);
+      record("scene_edit_then_render");
       IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_05_run_keeps_frozen.png"));
       ctx->ItemClick(kRun);
       IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
@@ -3653,6 +3826,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(runtime.Input().lamp->distance == state.lamp.distance);
       IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(ActiveWindow("Path Inspector")->Pos.x == position.x && ActiveWindow("Path Inspector")->Size.x == size.x);
+      IM_CHECK(!runtime.Display().lamp_preview && !gui::AnalyzeMainCanvasLayers().show_path_density);
+      record("new_scene_followed");
       IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_06_new_lamp.png"));
       // Remove that physical class through the product filter command, then let
       // the real engine's natural completion establish absence from this run.

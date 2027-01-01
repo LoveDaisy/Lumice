@@ -59,7 +59,7 @@ bool g_captured_inspector_requested = false;
 struct LampInspectorBinding {
   std::optional<presenter::LampPathIdentity> identity;
   std::string origin, notice;
-  bool bound = false, following = false;
+  bool bound = false, following = false, host_open = false;
   presenter::AnalysisListParameters parameters;
 };
 LampInspectorBinding g_lamp_inspector;
@@ -67,15 +67,26 @@ LampInspectorBinding g_lamp_inspector;
 bool SceneMatches(const GuiState& state);
 presenter::AnalysisDocumentValue DocumentValue(const SceneDocument& state);
 
-bool SameSelectionDomain(const presenter::AnalysisListParameters& a, const presenter::AnalysisListParameters& b) {
-  return a.region == b.region && a.symmetry == b.symmetry && a.cone_center == b.cone_center &&
-         a.cone_center_valid == b.cone_center_valid && a.display_radius_deg == b.display_radius_deg;
+void RevokeClosedLampFollow(const GuiState& state) {
+  if (!state.analysis.inspector_open && g_lamp_inspector.host_open && g_lamp_inspector.following) {
+    // Observe the close both at frame sync and immediately before a terminal read.
+    g_lamp_inspector = {};
+    g_captured_inspector_requested = false;
+    g_inspector.Reset(true);
+  }
 }
 
-void ClearCanvasPath() {
+bool SamePathReduction(const presenter::AnalysisListParameters& a, const presenter::AnalysisListParameters& b) {
+  // Discovery ROI does not scope the Whole Sky frozen path sample or its distance query.
+  return a.symmetry == b.symmetry;
+}
+
+void ClearCanvasPath(bool preserve_display_intent = false) {
   const bool was_active = g_path_active;
   g_path_active = false;
-  g_canvas_layers.show_path_density = false;
+  if (!preserve_display_intent) {
+    g_canvas_layers.show_path_density = false;
+  }
   g_inspector.SetBandSumEnabled(false);
   if (g_inspector.Display().lamp_preview) {
     g_inspector.SetLampPreviewEnabled(false);
@@ -84,15 +95,15 @@ void ClearCanvasPath() {
   g_preview.ClearPathRaster();
   g_uploaded_raster = {};
   g_raster_dirty = true;
-  if (was_active) {
-    // Withdraw a path gesture once; stale/pending frames still admit camera and ROI drags.
-    g_picture_press.suppressed |= !g_picture_press.action.empty();
+  if (was_active && g_picture_press.action == "path") {
+    // A path replacement withdraws only its own press; ROI and camera keep ownership.
+    g_picture_press.suppressed = true;
     g_picture_press.action.clear();
   }
 }
 
 void RememberLampSelection(const GuiState& state) {
-  if (!state.analysis.inspector_open || !state.use_lamp || !state.analysis.capture) {
+  if (!state.use_lamp || !state.analysis.capture) {
     return;
   }
   g_lamp_inspector.identity = state.analysis.list.SelectedLampIdentity(DocumentValue(state.analysis.capture->document));
@@ -102,6 +113,7 @@ void RememberLampSelection(const GuiState& state) {
     g_lamp_inspector.origin += " | frozen result " + std::to_string(payload->info.snapshot_generation);
   }
   g_lamp_inspector.bound = true;
+  g_lamp_inspector.host_open = state.analysis.inspector_open;
   g_lamp_inspector.following = false;
   g_lamp_inspector.notice.clear();
 }
@@ -172,16 +184,10 @@ void SyncPathPreview(GuiState& state) {
     ClearCanvasPath();
     return;
   }
-  if (!state.analysis.inspector_open && (g_lamp_inspector.bound || g_lamp_inspector.following)) {
-    // User close revokes follow intent, including completions not yet read.
-    g_lamp_inspector = {};
-    g_captured_inspector_requested = false;
-    if (!g_path_active) {
-      g_inspector.Reset(true);
-    }
-  }
+  RevokeClosedLampFollow(state);
+  g_lamp_inspector.host_open = state.analysis.inspector_open;
   if (g_lamp_inspector.following &&
-      (!SameSelectionDomain(g_lamp_inspector.parameters, state.analysis.list.Parameters()) ||
+      (!SamePathReduction(g_lamp_inspector.parameters, state.analysis.list.Parameters()) ||
        state.analysis.list.Selection())) {
     g_lamp_inspector.following = false;
     g_lamp_inspector.notice.clear();
@@ -200,20 +206,20 @@ void SyncPathPreview(GuiState& state) {
     g_path_scene_invalidated = true;
   }
   g_inspector.SetInspectorOpen(lamp_host ? g_lamp_inspector.bound : state.analysis.inspector_open);
-  if (lamp_host && g_lamp_inspector.following) {
-    ClearCanvasPath();
+  if (lamp && g_lamp_inspector.following) {
+    ClearCanvasPath(true);
     return;
   }
   const auto key = state.analysis.list.Selection().value_or("");
   const int symmetry = state.analysis.list.Parameters().symmetry;
   const bool changed = key != g_path_key || symmetry != g_path_symmetry ||
                        discovery_generation != g_path_discovery_generation ||
-                       (lamp_host && g_lamp_inspector.bound && !state.analysis.list.Selection());
+                       (lamp && g_lamp_inspector.bound && !state.analysis.list.Selection());
   if (g_path_scene_invalidated) {
     if (g_path_active && (!state.analysis.inspector_open || !g_inspector.Input().lamp)) {
       g_inspector.Cancel();
     }
-    ClearCanvasPath();
+    ClearCanvasPath(lamp);
     // Frozen inspection follows explicit row changes but never reinstates stale canvas ink.
     if (!changed) {
       return;
@@ -225,8 +231,10 @@ void SyncPathPreview(GuiState& state) {
   g_path_symmetry = symmetry;
   g_path_discovery_generation = discovery_generation;
   g_raster_dirty = true;
-  g_picture_press.suppressed |= !g_picture_press.action.empty();
-  g_picture_press.action.clear();
+  if (g_picture_press.action == "path") {
+    g_picture_press.suppressed = true;
+    g_picture_press.action.clear();
+  }
   std::string reason;
   const auto input = AnalysisInspectorInput(state, reason);
   if (input) {
@@ -238,10 +246,11 @@ void SyncPathPreview(GuiState& state) {
     g_inspector.SetLampPreviewEnabled(g_path_active && g_canvas_layers.show_path_density && input->lamp.has_value());
   } else {
     ClearCanvasPath();
-    if (lamp_host) {
+    if (lamp) {
       // An empty host keeps geometry/preferences, but no obsolete path or query owners.
       g_lamp_inspector.bound = false;
       g_lamp_inspector.identity.reset();
+      g_lamp_inspector.origin.clear();
       if (g_lamp_inspector.notice.empty()) {
         g_lamp_inspector.notice = "No path selected. Select another AnalysisList row to inspect it.";
       }
@@ -802,6 +811,13 @@ void DrawAnalysisList(GuiState& state) {
   const bool captured_point = payload->info.roi_mode == LUMICE_RAYPATH_ROI_CONE;
   ImGui::Text("Captured: %s | %s", captured_point ? "Point" : "Whole sky",
               SymmetryBitsLabel(payload->entries_symmetry).c_str());
+  ImGui::SameLine();
+  InfoIcon("capture_provenance",
+           "Frozen result %llu. Captured outgoing center (%.5f, %.5f, %.5f), radius %.3f deg. "
+           "Display radius sums recorded rings about that captured center, not a moved marker. "
+           "The selected Lamp Inspector and path preview cover Whole Sky.",
+           payload->info.snapshot_generation, payload->analyzed_cone_center[0], payload->analyzed_cone_center[1],
+           payload->analyzed_cone_center[2], payload->info.cone_radius_rad * kDegreesPerRadian);
 
   const std::string query = session.search.data();
   const bool filtering = !query.empty();
@@ -1162,13 +1178,16 @@ void ResetAnalyzeWorkspace(bool revert) {
 
 void CaptureAnalysisScene(GuiState& state, const LUMICE_RaypathAnalysisRequest& request, ScenePtr submitted_scene,
                           unsigned long long epoch, unsigned long long generation_floor) {
-  const bool keep_lamp = state.analysis.inspector_open && state.use_lamp && LampAnalysis(state);
-  if (keep_lamp) {
+  if (state.use_lamp && LampAnalysis(state)) {
     SyncPathPreview(state);
+  }
+  const bool keep_lamp =
+      state.use_lamp && LampAnalysis(state) && (state.analysis.inspector_open || g_lamp_inspector.bound);
+  if (keep_lamp) {
     if (!g_lamp_inspector.bound && state.analysis.list.SelectedEntry()) {
       RememberLampSelection(state);
     }
-    ClearCanvasPath();
+    ClearCanvasPath(true);
     g_path_key.clear();
     g_path_discovery_generation = 0;
     g_path_scene_invalidated = false;
@@ -1229,6 +1248,7 @@ bool AdoptAnalysisSnapshot(GuiState& state, const std::shared_ptr<const presente
 void FinishAnalysisRun(GuiState& state, const std::shared_ptr<const presenter::AnalysisListPayload>& payload,
                        bool stopped) {
   auto& list = state.analysis.list;
+  RevokeClosedLampFollow(state);
   if (list.Selection()) {
     g_lamp_inspector.following = false;
   }
@@ -1247,9 +1267,9 @@ void FinishAnalysisRun(GuiState& state, const std::shared_ptr<const presenter::A
   state.analysis.started = false;
   state.analysis_run_in_progress = false;
   if (g_lamp_inspector.following) {
-    if (!state.analysis.inspector_open || !state.use_lamp || !LampAnalysis(state)) {
+    if (!state.use_lamp || !LampAnalysis(state)) {
       g_lamp_inspector = {};
-    } else if (!SameSelectionDomain(g_lamp_inspector.parameters, list.Parameters()) || list.Selection()) {
+    } else if (!SamePathReduction(g_lamp_inspector.parameters, list.Parameters()) || list.Selection()) {
       g_lamp_inspector.following = false;
     } else if (!read || stopped) {
       g_lamp_inspector.notice = stopped ? "Analyze stopped with partial results." : "Analyze final read failed.";
@@ -1266,6 +1286,8 @@ void FinishAnalysisRun(GuiState& state, const std::shared_ptr<const presenter::A
         list.Select(match.selection);
       } else {
         g_lamp_inspector.bound = false;
+        g_lamp_inspector.origin.clear();
+        g_lamp_inspector.identity.reset();
         g_inspector.Reset(true);
         g_inspector.SetInspectorOpen(false);
         switch (match.status) {

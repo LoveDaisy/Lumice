@@ -16,8 +16,17 @@ selected sky region?
 Lamp admits independent CPU discovery over the first scattering layer. Results
 retain the submitted scene and request identity; live edits never reinterpret them.
 Selection exposes nominal crystal readouts, search, CSV and applicable Exclude.
-ROI/symmetry changes withdraw that selection. Live scene edits retain the frozen selection and open
-Inspector, warn that the scene changed, and clear main-canvas overlays. Source switches and
+Moving the Point center (including Alt/Option placement) or switching Whole sky/Point
+only marks the discovery table as needing refresh. Its captured region, center and
+result identity remain available; it never represents a newly moved ROI. Display
+radius sums the existing recorded rings about the captured center. These controls
+retain the selected physical path, Whole Sky Inspector/sample/reduction, distance
+interval and main-canvas overlays, with or without an open Inspector. A held ROI
+press owns every move until release or explicit cancellation; path result changes
+may cancel only a path-owned press. Symmetry changes still withdraw selection.
+Live scene edits retain frozen inspection, warn that the scene changed, and clear
+main-canvas overlays. Returning the ROI to its captured location removes only the
+ROI warning; returning a scene edit does not silently reinstate withdrawn ink. Source switches and
 document replacement close/reset the Inspector. Repeated same-source Lamp Analyze
 keeps an already-open Inspector, its window geometry, layout and display preferences;
 a closed Inspector never opens automatically. While discovery is running, draining,
@@ -30,8 +39,12 @@ Split/merged classes, duplicates and unavailable identity refuse automatic match
 A completed run with no match leaves the window open with “not found in this run”
 (no claim of physical zero); an ambiguous/unavailable match has its own empty-state
 notice. Clicking another valid row immediately fills that host without a focus request.
-Clear, missing selection, ROI and symmetry changes withdraw selection and path results
-while keeping the open Lamp host empty; they also revoke pending follow intent.
+A uniquely matched final result restores the user's MC Path Preview preference,
+including when MC Image is off; a preview the user switched off stays off. ROI
+changes during the run do not revoke this follow. A selected path can follow with
+the Inspector already closed, without opening it. Clear, missing selection and
+symmetry changes withdraw selection and path results, clear the old path title,
+and keep any open Lamp host empty; they also revoke pending follow intent.
 User close revokes follow before late completions and releases frozen sampling when
 there is no valid canvas consumer. Source/document isolation and Sun behavior remain
 unchanged. Selecting a supported 1/2-DOF

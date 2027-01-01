@@ -91,8 +91,17 @@ and physical path class if uniquely identifiable. Otherwise the window stays ope
 “not found in this run” or an identity warning; click another row to continue. Stopped,
 failed, interrupted or pending reads keep the previous result with unresolved presence.
 A closed window never opens from a later result. Source switches and document replacement
-reset the Inspector. Clear, missing selection, ROI or symmetry changes keep the Lamp
-window open in an empty state and withdraw selection and pending follow;
+reset the Inspector. Moving the Point marker, Alt/Option placement or switching
+Whole sky/Point only makes the discovery table need refresh; the table keeps its
+captured region and center (shown in its information tooltip). Display radius
+recalculates the recorded rings about that captured center. These actions preserve
+the selected path, Whole Sky inspection and distance interval, and current overlays,
+even with the Inspector closed. Dragging the marker follows every held move until
+release or explicit cancellation. Returning it to the captured location clears the
+ROI warning. ROI edits during Analyze also preserve follow intent. A successful
+unique match restores MC Path Preview when it was enabled, even with MC Image off;
+a preview you disabled stays off. Clear, missing selection or symmetry changes
+leave an open Lamp window empty, remove the old title and revoke pending follow;
 a failed symmetry read retains the previous table and labels its actual reduction.
 The selected summary gives **nominal crystal** wedge/slab/orientation-family readouts at
 **n = 1.31**, not a Lamp sky position, broadband measurement or unique physical ray.

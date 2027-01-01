@@ -1427,6 +1427,55 @@ TEST_F(AnalyzeWorkspaceChain, LampInspectorFollowsOnlySettledRunsAndExplicitSele
   EXPECT_TRUE(runtime.Input().faces.empty());
 }
 
+TEST_F(AnalyzeWorkspaceChain, LampRoiKeepsWholeSkyInspectionAndRerunPreservesClosedHostIntent) {
+  for (const bool open : { false, true }) {
+    SCOPED_TRACE(open);
+    [&] {
+      gui::ResetAnalyzeWorkspace(false);
+      auto state = Scene();
+      state.use_lamp = true;
+      ASSERT_TRUE(Capture(state));
+      state.analysis.list.Select("C0:3-5");
+      ASSERT_TRUE(gui::OpenAnalysisInspector(state));
+      auto& runtime = gui::WorkspaceInspector();
+      auto slice = runtime.LampSlice();
+      slice.lower_m = 3.75;
+      slice.upper_m = 7.25;
+      runtime.SetLampQuerySlice(slice);
+      state.analysis.inspector_open = open;
+      gui::SyncPathPreview(state);
+      const auto revision = runtime.Revision();
+      const auto payload = state.analysis.list.Payload();
+      // These changes are discovery controls, not new physical path identities.
+      state.analysis.list.SetRegion(pres::AnalysisRegion::kPoint);
+      state.analysis.list.SetConeCenter({ 0, 0, 1 }, true);
+      state.analysis.list.SetDisplayRadius(4);
+      gui::SyncPathPreview(state);
+      EXPECT_EQ(state.analysis.list.Selection(), "C0:3-5");
+      EXPECT_EQ(state.analysis.list.Payload(), payload);
+      EXPECT_EQ(runtime.Revision(), revision);
+      EXPECT_EQ(runtime.LampSlice(), slice);
+      EXPECT_TRUE(gui::AnalysisPathPreviewActive());
+      EXPECT_EQ(state.analysis.inspector_open, open);
+      gui::CaptureAnalysisScene(state, state.analysis.list.BuildRequest(), {}, 2, 12);
+      gui::SyncPathPreview(state);
+      EXPECT_FALSE(gui::AnalysisPathPreviewActive());
+      EXPECT_FALSE(runtime.Display().lamp_preview);
+      // Even changing ROI while the new run is pending must not revoke follow.
+      state.analysis.list.SetRegion(pres::AnalysisRegion::kWholeSky);
+      state.analysis.list.SetConeCenter({ 1, 0, 0 }, true);
+      gui::SyncPathPreview(state);
+      gui::FinishAnalysisRun(state, Result({ PathRow() }, 13), false);
+      gui::SyncPathPreview(state);
+      EXPECT_EQ(state.analysis.list.Selection(), "C0:3-5");
+      EXPECT_EQ(state.analysis.inspector_open, open);
+      EXPECT_TRUE(gui::AnalysisPathPreviewActive());
+      EXPECT_TRUE(runtime.Display().lamp_preview);
+      EXPECT_EQ(runtime.LampSlice(), slice);
+    }();
+  }
+}
+
 TEST_F(AnalyzeWorkspaceChain, LampInspectorStopFailureAndCloseCannotMasqueradeAsMissingOrReopen) {
   for (int terminal = 0; terminal < 4; ++terminal) {
     SCOPED_TRACE(terminal);
