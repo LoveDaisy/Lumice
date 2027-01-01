@@ -649,10 +649,10 @@ inline bool CheckStoppedAnalysis(ImGuiTestContext* ctx) {
                  static_cast<long long>(count(*list.Payload())));
   }
   const auto csv = list.Csv("stopped-evidence");
-  return csv.find("# run_status: Analyze stopped: partial results.") != std::string::npos &&
+  return csv.find("# run_status: Discovery stopped: partial results.") != std::string::npos &&
          csv.find("# snapshot_generation: " + std::to_string(generation)) != std::string::npos &&
          csv.find("# total_rays: " + std::to_string(total) + "\n") != std::string::npos &&
-         RenderedText(ctx).find("Analyze stopped: partial results.") != std::string::npos;
+         RenderedText(ctx).find("Discovery stopped: partial results.") != std::string::npos;
 }
 inline void CheckStopWithoutPayload(ImGuiTestContext* ctx, bool read_error) {
   StartWorkspace(ctx);
@@ -678,7 +678,7 @@ inline void CheckStopWithoutPayload(ImGuiTestContext* ctx, bool read_error) {
   gui::FinishAnalysisRun(state, read_error ? nullptr : absent, true);
   ctx->Yield(3);
   const char* status =
-      read_error ? "Analyze final read failed: no result available." : "Analyze stopped: no result available.";
+      read_error ? "Discovery final read failed: no result available." : "Discovery stopped: no result available.";
   IM_CHECK(state.analysis.list.RunStatus() ==
            (read_error ? pres::AnalysisRunStatus::kFailed : pres::AnalysisRunStatus::kStopped));
   IM_CHECK(!state.analysis.started);
