@@ -611,6 +611,13 @@ jobs:
           security delete-keychain $RUNNER_TEMP/build.keychain-db 2>/dev/null || true
           rm -f $RUNNER_TEMP/certificate.p12
 
+      - name: Bundle examples and quickstart (all platforms)
+        shell: python
+        run: |
+          import shutil
+          shutil.copytree("examples", "install/examples")
+          shutil.copy2("doc/release-quickstart.md", "install/QUICKSTART.md")
+
       - name: Package
         if: runner.os != 'Windows'
         run: |

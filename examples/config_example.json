@@ -167,49 +167,7 @@
       }
     }
   ],
-  "filter": [
-    {
-      "id": 1,
-      "type": "none"
-    },
-    {
-      "id": 2,
-      "type": "raypath",
-      "raypath": [3, 1, 5, 7, 4],
-      "symmetry": "PBD"
-    },
-    {
-      "id": 3,
-      "type": "raypath",
-      "raypath": [3, 5],
-      "symmetry": "P"
-    },
-    {
-      "id": 4,
-      "type": "entry_exit",
-      "entry": 3,
-      "exit": 5,
-      "action": "filter_in"
-    },
-    {
-      "id": 5,
-      "type": "direction",
-      "az": 180,
-      "el": 25,
-      "radii": 0.5,
-      "action": "filter_out"
-    },
-    {
-      "id": 6,
-      "type": "crystal",
-      "crystal_id": 3
-    },
-    {
-      "id": 7,
-      "type": "complex",
-      "composition": [1, [2, 6], 5]
-    }
-  ],
+  "filter": [],
   "scene": {
     "light_source": {
       "type": "sun",
