@@ -682,6 +682,7 @@ if(BUILD_GUI)
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_run_lifecycle_chain.cpp"
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_run_warning_chain.cpp"
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_user_defaults_chain.cpp"
+    "${PROJ_TEST_DIR}/composition-correctness/gui/test_file_logging_chain.cpp"
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_field_editor_chain.cpp"
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_edit_modal_chain.cpp"
     # Document reset / persistence / effect reconciliation -> named camera follow intent: every
@@ -727,6 +728,10 @@ if(BUILD_GUI)
   set_target_properties(composition_correctness_test PROPERTIES
     BUILD_RPATH "$<TARGET_FILE_DIR:GTest::gtest>")
 
+  # Exercise the product's actual argv -> process config -> file logging startup wiring.
+  add_test(NAME "LumiceGuiFileLogStartup" COMMAND ${Python3_EXECUTABLE}
+    "${PROJ_TEST_DIR}/gui/test_file_log_startup.py" "$<TARGET_FILE:LumiceGUI>")
+  set_tests_properties("LumiceGuiFileLogStartup" PROPERTIES LABELS "composition-correctness")
   add_test(NAME "LumiceCompositionCorrectnessTest" COMMAND composition_correctness_test)
   set_tests_properties("LumiceCompositionCorrectnessTest" PROPERTIES
     LABELS "composition-correctness;gtest-duration")

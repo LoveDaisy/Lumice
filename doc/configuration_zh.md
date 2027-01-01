@@ -1781,7 +1781,9 @@ be negative. Keeping 28.00 degrees.
 | macOS | `~/Library/Application Support/Lumice/user_defaults.json` |
 | Linux | `$XDG_CONFIG_HOME/lumice/user_defaults.json`，未设置时回退 `~/.config/lumice/user_defaults.json` |
 
-GUI 的日志文件原先无条件写在 `$HOME` 下，现改为与此目录同处。
+GUI 的文件日志由 Log 面板的 **File** 开关控制，默认关闭。关闭时启动、使用和退出均不会创建或清空日志。开启后追加写入：普通启动使用上述配置目录下的 `lumice.log`；`--user-config <dir>` 使用 `<dir>/lumice.log`；`--no-user-config` 使用本次进程独占的系统临时目录中的 `lumice.log`，不访问个人目录或当前目录中的共用日志。没有可用的默认配置目录时也使用独占临时目录。面板显示实际写入的完整路径。关闭会刷新并停止文件写入，再开启继续追加到同一路径，已有内容保留。临时日志在退出后保留，便于收集诊断。
+
+如果日志目录或文件不可写，File 保持关闭，面板显示原因；控制台和面板日志仍然可用，不会回退到个人日志或其他共用位置。
 
 #### 格式：一份残缺的 GuiState 文档 + 预设子树
 

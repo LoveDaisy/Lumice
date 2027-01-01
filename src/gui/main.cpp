@@ -100,10 +100,9 @@ int main(int argc, char** argv) {
   timeBeginPeriod(1);
 #endif
 
-  // Stage 1 of the GUI's log-sink assembly (independent from Core's spdlog; Core logs arrive via
-  // the C API callback registered further down next to ConstructServerForState). It runs HERE, before
-  // GLFW / GL / ImGui init and after the FreeConsole block above — see gui_logger.hpp, which owns
-  // both stages and the reason the ordering is what it is.
+  // Install every sink before starting the periodic flusher or initializing GLFW / GL / ImGui.
+  // Core logs arrive independently via the C API callback registered beside ConstructServerForState.
+  // On Windows the console sink must see the final console state from the FreeConsole block above.
   gui::InstallEarlyGuiSinks();
 
   // The first line of every GUI log: which build wrote everything below it. The same string the
@@ -141,6 +140,10 @@ int main(int argc, char** argv) {
         break;
     }
   }
+
+  // File logging follows the process configuration source installed above. Configuration is inert;
+  // only enabling File in the Log panel opens a file, always in append mode.
+  gui::ConfigureGuiFileLogging();
 
   // Parse --skip-calibration flag early.
   bool skip_calibration = false;
@@ -295,10 +298,6 @@ int main(int argc, char** argv) {
   // (user_defaults.cpp, kUseGpuBackendKey) always finishes and returns before this call — it is
   // synchronous, called on the line directly above, not deferred to a later frame.
   gui::ConstructServerForState(gui::g_state);
-
-  // Stage 2 of the log-sink assembly: the file sink, which cannot be hoisted into stage 1
-  // because constructing it truncates the log file. See gui_logger.hpp.
-  gui::AttachGuiFileSink();
 
   // Bridge Core logs into the GUI ring buffer. Kept here rather than in the sink
   // block at the top of main(): the callback only carries meaning once a server

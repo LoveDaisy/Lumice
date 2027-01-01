@@ -20,12 +20,15 @@
 // What a user sees when these break: a Log button that does nothing, or a level they set that the
 // next message ignores.
 
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <vector>
 
 #include "IconsFontAwesome6.h"
 #include "gui/gui_logger.hpp"
 #include "gui/log_sink.hpp"
+#include "support/user_defaults_test_env.hpp"
 #include "test_gui_shared.hpp"
 
 namespace {
@@ -61,6 +64,58 @@ struct ScopedLogPanel {
   }
 };
 
+struct ScopedFileLogging {
+  std::filesystem::path dir = GuiTestTempPath("file-logging");
+  bool previous = gui::g_state.log_to_file;
+  lumice::test_user_defaults::ScopedUserConfigSource source{ gui::UserConfigSource::kExplicitDir, dir };
+
+  ScopedFileLogging() {
+    std::filesystem::remove_all(dir);
+    gui::InstallEarlyGuiSinks();
+    gui::ConfigureGuiFileLogging();
+  }
+  ~ScopedFileLogging() {
+    gui::SetGuiFileLogging(false);
+    // Restore the harness baseline, including the controller's failed-open diagnostic.
+    gui::SetUserConfigSourceForProcess(gui::kTestHarnessUserConfigDefault);
+    gui::ConfigureGuiFileLogging();
+    spdlog::flush_every(std::chrono::seconds(0));
+    gui::g_state.log_to_file = previous;
+    g_frame_observer = {};
+    std::filesystem::remove_all(dir);
+  }
+};
+
+std::string FileContents(const std::filesystem::path& file) {
+  std::ifstream in(file);
+  return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+}
+
+void BeginLogCapture(ImGuiTestContext*) {
+  if (!g_frame_observer.before_swap)
+    return;
+  ImGui::SetNextWindowPos({ -10000, -10000 });
+  ImGui::Begin("##LogCapture", nullptr,
+               ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+  ImGui::LogToBuffer();
+  ImGui::GetCurrentContext()->LogWindow = nullptr;
+  ImGui::End();
+}
+
+std::string ReadLogPanel(ImGuiTestContext* ctx) {
+  std::string text;
+  g_frame_observer.before_swap = [&] {
+    auto& context = *ImGui::GetCurrentContext();
+    if (context.LogEnabled) {
+      text = context.LogBuffer.c_str();
+      ImGui::LogFinish();
+    }
+  };
+  ctx->Yield(2);
+  g_frame_observer = {};
+  return text;
+}
+
 bool PanelIsUp(ImGuiTestContext* ctx) {
   ImGuiWindow* w = ctx->GetWindowByRef("##LogPanel");
   return w != nullptr && w->WasActive;
@@ -69,6 +124,69 @@ bool PanelIsUp(ImGuiTestContext* ctx) {
 }  // namespace
 
 void RegisterLogPanelTests(ImGuiTestEngine* engine) {
+  {
+    auto* test = IM_REGISTER_TEST(engine, "log_panel", "file_toggle_opens_the_displayed_path_and_reopening_appends");
+    test->GuiFunc = BeginLogCapture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      ScopedLogPanel panel;
+      ScopedFileLogging file;
+      gui::g_state.log_panel_open = true;
+      ctx->Yield(3);
+      IM_CHECK(!std::filesystem::exists(file.dir));
+      std::filesystem::create_directories(file.dir);
+      std::ofstream(file.dir / "lumice.log") << "previous session sentinel\n";
+      ctx->SetRef("##LogPanel");
+      ctx->ItemCheck("File");
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.log_to_file);
+      const auto status = gui::GetGuiFileLogStatus();
+      IM_CHECK(status.enabled);
+      IM_CHECK(ReadLogPanel(ctx).find(status.path) != std::string::npos);
+      GUI_LOG_WARNING("first panel record");
+      ctx->ItemUncheck("File");
+      ctx->Yield(2);
+      IM_CHECK(!gui::g_state.log_to_file);
+      const auto first = FileContents(file.dir / "lumice.log");
+      IM_CHECK(first.find("previous session sentinel") != std::string::npos);
+      IM_CHECK(first.find("first panel record") != std::string::npos);
+      GUI_LOG_WARNING("panel disabled record");
+      gui::GetGuiLogger().flush();
+      IM_CHECK(FileContents(file.dir / "lumice.log") == first);
+      ctx->ItemCheck("File");
+      GUI_LOG_WARNING("second panel record");
+      ctx->ItemUncheck("File");
+      const auto second = FileContents(file.dir / "lumice.log");
+      IM_CHECK(second.substr(0, first.size()) == first);
+      IM_CHECK(second.find("second panel record") != std::string::npos);
+      IM_CHECK(second.find("panel disabled record") == std::string::npos);
+    };
+  }
+  {
+    auto* test = IM_REGISTER_TEST(engine, "log_panel", "file_open_failure_keeps_checkbox_off_and_displays_reason");
+    test->GuiFunc = BeginLogCapture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      ScopedLogPanel panel;
+      ScopedFileLogging file;
+      std::ofstream(file.dir) << "unwritable directory sentinel";
+      gui::g_state.log_panel_open = true;
+      ctx->Yield(3);
+      ctx->SetRef("##LogPanel");
+      ctx->ItemClick("File");
+      ctx->Yield(2);
+      IM_CHECK(!gui::g_state.log_to_file);
+      IM_CHECK(!gui::GetGuiFileLogStatus().enabled);
+      const auto text = ReadLogPanel(ctx);
+      IM_CHECK(text.find("File logging unavailable:") != std::string::npos);
+      IM_CHECK(text.find(gui::GetGuiFileLogStatus().path) != std::string::npos);
+      IM_CHECK(FileContents(file.dir) == "unwritable directory sentinel");
+      const auto before = gui::g_imgui_log_sink->Size();
+      GUI_LOG_WARNING("non-file diagnostic after failed open");
+      IM_CHECK_GT(gui::g_imgui_log_sink->Size(), before);
+    };
+  }
+
   // P53. Two independent gates, and the panel needs both. Each is driven on its own so that a
   // regression collapsing them into one — an `||` where there should be an `&&` — fails here rather
   // than shipping a panel that renders against a null sink.

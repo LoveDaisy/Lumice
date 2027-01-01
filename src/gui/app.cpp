@@ -278,8 +278,6 @@ std::string g_pending_export_json_content;
 
 
 std::shared_ptr<ImGuiLogSink> g_imgui_log_sink;
-std::shared_ptr<spdlog::sinks::basic_file_sink_mt> g_file_log_sink;
-std::string g_log_file_path;
 
 void GlfwErrorCallback(int error, const char* description) {
   GUI_LOG_ERROR("GLFW Error {}: {}", error, description);
