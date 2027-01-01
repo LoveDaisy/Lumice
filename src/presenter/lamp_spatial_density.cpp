@@ -96,7 +96,8 @@ std::optional<lamp_scene::Vec2> ProjectLampDensity(const LampDensityCamera& c, l
     }
     return lamp_scene::Project(c.spatial, v, p);
   }
-  const auto direction = lamp_scene::Unit(p);
+  // Projection consumes light travel toward the observer, opposite the world offset.
+  const auto direction = lamp_scene::Unit(p) * -1;
   if (lamp_scene::Length(p) == 0 || eye.width <= 0 || eye.height <= 0) {
     return std::nullopt;
   }

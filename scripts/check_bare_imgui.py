@@ -339,7 +339,13 @@ def changes(root, diff_args):
             raise CheckError(f"unsupported diff status {status}")
         if status != "D":
             changed[dest] = (status[0], old)
-    patch = git(root, "diff", *opts, "-U0", "--src-prefix=a/", "--dst-prefix=b/", *diff_args).decode("utf-8")
+    # Discover renames across the whole tree before restricting forced-text patches.
+    # Keep both sides of checked renames; unrelated binary payloads must never be decoded.
+    checked_paths = {p for dest, (_, src) in changed.items() if in_scope(dest) for p in (src, dest)}
+    if not checked_paths:
+        return changed, {}
+    patch = git(root, "diff", *opts, "-U0", "--src-prefix=a/", "--dst-prefix=b/", *diff_args,
+                "--", *(f":(literal){p}" for p in sorted(checked_paths))).decode("utf-8")
     added, path, in_hunk, line = {}, None, False, 0
     for row in patch.split("\n"):
         if row.startswith("diff --git "):

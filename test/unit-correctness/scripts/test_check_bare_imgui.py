@@ -475,6 +475,33 @@ def test_all_product_suffixes_and_binary_attributes(repo, suffix):
     repo.run(1)
 
 
+@pytest.mark.parametrize("mode", ["staged", "range"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_binary_images_do_not_mask_cpp_checks(repo, mode, existing):
+    repo.reg()
+    repo.write(VIEW, "ImGui::Text(old_value);\n")
+    images = ["doc/figs/figure.jpg", "src/gui/figure.png"]
+    for path in images:
+        repo.write(path, "old image" if existing else "")
+        if not existing:
+            (repo.root / path).unlink()
+    base = repo.commit()
+    renamed = "src/gui/renamed popup.cpp"
+    repo.git("mv", LEGACY, renamed)
+    repo.reg((renamed,))
+    for path in images:
+        (repo.root / path).write_bytes(b"\xff\xd8\x00\x80\nImGui::Button(image_bytes);\n")
+    for source, expected in [("ImGui::Text(new_value);\n", 0), ("ImGui::Button(new_value);\n", 1)]:
+        repo.write(VIEW, source)
+        if mode == "staged":
+            repo.git("add", ".")
+            errors = repo.run(expected)
+        else:
+            errors = repo.run(expected, "--range", f"{base}..{repo.commit()}")
+        if expected:
+            assert VIEW + ":1: ImGui::Button [strict]" in errors
+
+
 def test_duplicate_json_keys_and_unreadable_index_blob(repo):
     repo.write(gate.REGISTRY, '{"legacy": [], "components": [], "legacy": []}')
     repo.git("add", ".")
