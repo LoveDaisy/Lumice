@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798762997267,
+  "lastUpdate": 1798763003094,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "ffdc2c9056b8eace6cc70156ddaff5de009b2922",
-          "message": "Merge pull request #851 from LoveDaisy/docs/clarify-ray-color-and-project-notices\n\ndocs(gui): clarify fixed tint and reopen notices",
-          "timestamp": "2026-12-22T21:44:31+08:00",
-          "tree_id": "2a70c84b3e35be0c44e155b37a717539d8ab428e",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/ffdc2c9056b8eace6cc70156ddaff5de009b2922"
-        },
-        "date": 1797947551416,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 816765.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 996465.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1045095.5,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 568246.4,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "4264d31204656d9bcf1789d90154231db3540017",
           "message": "Merge pull request #849 from LoveDaisy/goal/ship-single-exit-sampling-for-ordinary-gpu-lamps\n\nShip single-exit sampling for ordinary GPU lamps",
           "timestamp": "2026-12-22T22:49:07+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 1169058.4,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "27f32b19014497a68db03d74aefd45fc613e23e7",
+          "message": "Merge pull request #960 from LoveDaisy/goal/keep-lamp-inspector-open-across-repeated-analysi\n\nKeep Lamp Inspector open across repeated analysis runs",
+          "timestamp": "2027-01-01T08:20:30+08:00",
+          "tree_id": "1e0674adf83f2ad1d969efcb6b221f5ae75947b8",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/27f32b19014497a68db03d74aefd45fc613e23e7"
+        },
+        "date": 1798763002602,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1930628.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1474890.2,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1367558.1,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 932613.1,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6973P-C\\nCores: 4"
           }
         ]
       }
