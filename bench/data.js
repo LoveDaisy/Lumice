@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798786085803,
+  "lastUpdate": 1798786088280,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14677,6 +14677,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 7989195.5,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "51b488a7c870a402a2a116f7b2cce88f42312d2b",
+          "message": "Merge pull request #964 from LoveDaisy/goal/bound-lamp-path-analysis-and-correct-random-orie\n\nBound Lamp path analysis and correct Random orientation handling",
+          "timestamp": "2027-01-01T14:43:57+08:00",
+          "tree_id": "f9f342576620d9aced16da13a52fe7b8e857e847",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/51b488a7c870a402a2a116f7b2cce88f42312d2b"
+        },
+        "date": 1798786087583,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 8325039,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
