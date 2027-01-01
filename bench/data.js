@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798769579353,
+  "lastUpdate": 1798769581613,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14617,6 +14617,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 9125347,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "00dd2eeb6d3e21392b07644816e18a90d253a6da",
+          "message": "Merge pull request #962 from LoveDaisy/goal/prevent-gui-startup-from-clobbering-user-logs\n\nPrevent GUI startup from clobbering user logs",
+          "timestamp": "2027-01-01T10:09:52+08:00",
+          "tree_id": "8215446370a0ba2b99fb94cd50612869478c113d",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/00dd2eeb6d3e21392b07644816e18a90d253a6da"
+        },
+        "date": 1798769581290,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 9030268.8,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
