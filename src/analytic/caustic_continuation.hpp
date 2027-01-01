@@ -65,6 +65,9 @@ struct CausticContinuationParams {
   double closure_tol = 0.05;            // parameter-space closure threshold (radians)
   int bisection_iters = 52;             // exact event bisection iterations
   bool refine_chords = true;            // post-continuation smoothing; resolved events are always inserted
+  // Internal callers may lower, but never exceed, the product resource ceilings.
+  int collapsed_cache_entries = kCollapsedMaxCacheEntries;
+  int collapsed_evaluations = kCollapsedTraceMaxEvaluations;
 };
 
 // Validates that every field of Family1DParams / CausticContinuationParams is finite, positive

@@ -1894,6 +1894,8 @@ LUMICE_ErrorCode QueryCollapsedLineDensity(const InspectorInput& input, const Cu
                                fiber.main.line_density :
                                std::numeric_limits<double>::quiet_NaN();
     summary.density_flags = fiber.main.density_flags;
+    summary.budget_truncated = summary.budget_truncated || fiber.main.budget_truncated;
+    out.coverage.budget_truncated = out.coverage.budget_truncated || fiber.main.budget_truncated;
   }
   out.collapsed_density_complete = true;
   out.collapsed_spectral_complete = spectral;
@@ -2012,6 +2014,7 @@ LUMICE_ErrorCode QueryCollapsedSection(const InspectorInput& input, const CurveS
   out.wavelength_integrals = Copy(fiber.wavelengths, fiber.wavelength_count);
   out.witness = fiber.witness_index;
   out.curve = curves.curves[curve];
+  out.curve.coverage.budget_truncated |= fiber.main.budget_truncated;
   out.curve.collapsed_fiber = true;
   out.curve.layer = CurveLayer::kFiber;
   out.curve.nodes.clear();
@@ -2052,6 +2055,10 @@ LUMICE_ErrorCode QueryCollapsedSection(const InspectorInput& input, const CurveS
     }
   }
   FrameCollapsedSection(out);
+  if (out.summary.budget_truncated) {
+    out.curve.coverage.closed = 0;
+  }
+  out.profile.coverage = out.curve.coverage;
   return LUMICE_OK;
 }
 

@@ -361,6 +361,8 @@ TEST(InspectorPlot, NativeFactorsCollapsedMeansAndSpectralZeroLimits) {
   data.spectral_integrals[0][1].effective_transmission = 0;
   EXPECT_DOUBLE_EQ(vm::InspectorSample(curve, data, 0, false).log_ratio, -std::log10(50.0));
   c.budget_truncated = 1;
+  c.available = 0;
+  c.integral = c.average = c.area_integral = c.area_average = std::numeric_limits<double>::quiet_NaN();
   const auto incomplete = vm::InspectorSample(curve, data, 0, false);
   EXPECT_TRUE(std::isnan(incomplete.log_values[1]));
   EXPECT_TRUE(std::isnan(incomplete.log_values[2]));

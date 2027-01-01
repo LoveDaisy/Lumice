@@ -122,9 +122,12 @@ quadrature, wall refinement and representative recovery. These are work/storage
 ceilings, independent of a caller's cancellation token and the quadrature depth
 limit. At exact pole/grazing inputs, throughput can be roundoff-sized while a
 relative quadrature target keeps subdividing; a depth cap alone still permits
-millions of retained records. Budget exhaustion refuses the collapsed trace
-with `budget_truncated` and an unresolved singularity. On-demand fiber evaluation
-returns unavailable, truncated data with NaN integrals. Neither outcome certifies
+millions of retained records. Budget exhaustion retains traced curves and nodes with `budget_truncated`
+and an unresolved singularity. If the pre-scan exhausts the budget before a
+fragment is assembled, the actual optical seed remains as an incomplete curve.
+On-demand fiber evaluation preserves completed channels, the requested wavelength
+layout and a diagnostic seed sample; uncomputed channels are unavailable,
+truncated data with NaN integrals. Neither outcome certifies
 zero light. The C ABI is unchanged; callers must inspect availability and coverage.
 
 A finite scan with wall/peak refinement and adaptive quadrature is numerical
@@ -145,3 +148,9 @@ substitute for any of them.
 Related: the Analyze v2 object chain, image-dimension taxonomy, and numerical contracts around
 this document are consolidated in
 [Analyze v2: mathematical theory and architecture](analyze-v2-theory-and-architecture.md).
+
+For external reflection the projected entry area is evaluated as
+`|area_vector dot incident|` from the original finite polygon, with the same
+area threshold. This avoids projection-plane shoelace cancellation at grazing
+incidence: a roll-invariant basal face must not alternate between zero and
+positive area merely as its projection basis rotates.
