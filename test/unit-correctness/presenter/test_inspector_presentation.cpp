@@ -26,7 +26,9 @@ TEST(InspectorPresentation, CapabilitiesAndEditsFollowSupportedProducers) {
   EXPECT_FALSE(sun.has_spatial_density);
   for (int i = 0; i <= static_cast<int>(InspectorAction::kRetry); ++i) {
     const auto action = static_cast<InspectorAction>(i);
-    const bool distance_only = action == InspectorAction::kSpatialBox || action == InspectorAction::kSpatialClear ||
+    const bool distance_only = action == InspectorAction::kLampPick || action == InspectorAction::kLampPickEvent ||
+                               action == InspectorAction::kLampNext || action == InspectorAction::kLampClear ||
+                               action == InspectorAction::kSpatialBox || action == InspectorAction::kSpatialClear ||
                                action == InspectorAction::kDistanceBrush || action == InspectorAction::kDistanceReset ||
                                action == InspectorAction::kDistanceComplement ||
                                action == InspectorAction::kLampPreviewAuto ||
@@ -55,6 +57,8 @@ TEST(InspectorPresentation, CapabilitiesAndEditsFollowSupportedProducers) {
                          action == InspectorAction::kRetry;
     EXPECT_EQ(lamp.Allows(action), allowed) << i;
   }
+  EXPECT_TRUE(DeriveInspectorCapabilities(input, true).has_crystal_ray);
+  EXPECT_TRUE(DeriveInspectorCapabilities(input, true).Allows(InspectorAction::kLampPick));
   input.lamp->low = 1;
   EXPECT_FALSE(DeriveInspectorCapabilities(input).has_eye_adjacent);
   input.lamp->low = 0;

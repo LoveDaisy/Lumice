@@ -15,6 +15,7 @@
 #include "core/crystal.hpp"
 #include "core/trace_ops.hpp"  // ns::MakeCrystal (core single-source crystal sampler)
 #include "include/lumice_editor.h"
+#include "server/c_api_crystal_mesh_internal.hpp"
 #include "server/c_api_scene_internal.hpp"  // CrystalShapeToJson
 
 namespace ns = lumice;
@@ -83,6 +84,11 @@ LUMICE_ErrorCode LUMICE_GetCrystalMesh(const LUMICE_CrystalParam* crystal, unsig
   // Crystal with face_cnt==0; BuildMeshFromCfGeom and the export loops below are all
   // safe (zero-iteration) on that, producing an empty-but-valid mesh and LUMICE_OK.
   const ns::CrystalGeom& g = crystal_obj.CfGeom();
+  return lumice::ExportCrystalMesh(g, out);
+}
+
+LUMICE_ErrorCode lumice::ExportCrystalMesh(const CrystalGeom& g, LUMICE_CrystalMesh* out) {
+  *out = {};
   const ns::detail::BuiltMesh built = ns::detail::BuildMeshFromCfGeom(g);
   const ns::Mesh& mesh = built.mesh;
 

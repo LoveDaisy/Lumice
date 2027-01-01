@@ -80,9 +80,22 @@ void Context(const AnalyzeRuntime& runtime, comp::CanvasRect rect, spatial::View
       }
     }
   }
+  const auto sample = runtime.LampSample();
+  if (sample && sample->valid && sample->status == LUMICE_LAMP_REPLAY_READY) {
+    const spatial::Vec3 source{ sample->source[0], sample->source[1], sample->source[2] };
+    const spatial::Vec3 crystal{ sample->crystal_position[0], sample->crystal_position[1],
+                                 sample->crystal_position[2] };
+    const auto color = IM_COL32(255, 185, 65, 255);
+    line(source, crystal, color);
+    line(crystal, {}, color);
+    label(source, "S", color);
+    label(crystal, "X (sample)", color);
+  }
   line({}, runtime.DensityLamp(), muted);
   label({}, "O", IM_COL32(105, 181, 246, 255));
-  label(runtime.DensityLamp(), "L", IM_COL32(255, 221, 135, 255));
+  if (!sample || !sample->valid || sample->status != LUMICE_LAMP_REPLAY_READY) {
+    label(runtime.DensityLamp(), "L", IM_COL32(255, 221, 135, 255));
+  }
   if (camera.view == pres::LampDensityView::kTop) {
     const auto& bounds = *runtime.Input().lamp;
     const auto heights = "z_min " + Number(bounds.low, " m") + " | z_max " + Number(bounds.high, " m");
@@ -98,7 +111,19 @@ void DestroyInspectorDensityRenderer() {
 }
 void DrawInspectorSpatialDensity(AnalyzeRuntime& runtime, InspectorEdits& edits) {
   using View = pres::LampDensityView;
-  ImGui::TextUnformatted("3D Spatial Density");
+  ImGui::TextUnformatted("3D Density");
+  ImGui::SameLine();
+  comp::DrawPopupMenu("density_samples", "Sample", [&] {
+    if (comp::DrawMenuAction("Pick Strongest")) {
+      edits.push_back(ModeEdit(InspectorEdit::Kind::kLampPick, 0));
+    }
+    if (comp::DrawMenuAction("Next Sample")) {
+      edits.push_back(ModeEdit(InspectorEdit::Kind::kLampNext, 0));
+    }
+    if (comp::DrawMenuAction("Clear Sample")) {
+      edits.push_back(ModeEdit(InspectorEdit::Kind::kLampClear, 0));
+    }
+  });
   auto& camera = runtime.density_camera;
   const auto data = runtime.SpatialDensity();
   const auto lamp = runtime.DensityLamp();
@@ -111,10 +136,18 @@ void DrawInspectorSpatialDensity(AnalyzeRuntime& runtime, InspectorEdits& edits)
       keys[i], labels[i], nullptr, true, nullptr, comp::Command::Role::kChoice, static_cast<int>(camera.view) == i
     };
   }
-  if (const auto chosen = comp::DrawCommands("density_camera", { choices.data(), choices.size() },
-                                             { true, ToolbarGroupButtonWidth({ "Side", "Top", "3D", "Eye" }) })) {
+  const auto chosen = ImGui::GetContentRegionAvail().x < UiPx(300) ?
+                          comp::DrawSelector("density_camera_select", labels[static_cast<int>(camera.view)],
+                                             { choices.data(), choices.size() }, UiPx(60)) :
+                          std::optional<int>{};
+  std::optional<std::string> command;
+  if (ImGui::GetContentRegionAvail().x >= UiPx(300)) {
+    command = comp::DrawCommands("density_camera", { choices.data(), choices.size() },
+                                 { true, ToolbarGroupButtonWidth({ "Side", "Top", "3D", "Eye" }) });
+  }
+  if (chosen || command) {
     for (int i = 0; i < 4; ++i) {
-      if (*chosen == keys[i]) {
+      if ((chosen && *chosen == i) || (command && *command == keys[i])) {
         pres::SetLampDensityView(camera, static_cast<View>(i));
         break;
       }
@@ -163,6 +196,7 @@ void DrawInspectorSpatialDensity(AnalyzeRuntime& runtime, InspectorEdits& edits)
   const bool ortho = camera.view == View::kSide || camera.view == View::kTop;
   const comp::InputRoute routes[]{ { "box", rect, ImGuiMouseButton_Left, 0, ortho },
                                    { "orbit", rect, ImGuiMouseButton_Left, 0, camera.view == View::kOrbit },
+                                   { "pick", rect, ImGuiMouseButton_Left, 0, camera.view == View::kEye },
                                    { "pan", rect, ImGuiMouseButton_Middle, 0, camera.view != View::kEye },
                                    { "pan", rect, ImGuiMouseButton_Right, 0, camera.view != View::kEye } };
   const auto event = comp::RouteCanvasInput(
@@ -189,6 +223,13 @@ void DrawInspectorSpatialDensity(AnalyzeRuntime& runtime, InspectorEdits& edits)
         pres::LampDensityBoxPlanes(camera, viewport, local(runtime.density_press.origin), local(event.position));
     if (!edit.planes.empty()) {
       edits.push_back(std::move(edit));
+    }
+  }
+  if (event.phase == comp::CanvasPhase::kRelease && event.stationary_release &&
+      (event.action == "box" || event.action == "orbit" || event.action == "pick")) {
+    if (const auto picked = pres::PickLampDensity(*data, runtime.LampSlice(), camera, viewport, runtime.density_eye,
+                                                  local(event.position), UiPx(10))) {
+      edits.push_back(ModeEdit(InspectorEdit::Kind::kLampPickEvent, static_cast<int>(*picked)));
     }
   }
   if (event.phase == comp::CanvasPhase::kShortcut && event.action == "clear") {
@@ -236,8 +277,8 @@ void DrawInspectorSpatialDensity(AnalyzeRuntime& runtime, InspectorEdits& edits)
     }
   }
   const char* hint = runtime.LampSlice().planes.empty() ?
-                         (ortho                       ? "Drag: box | right/middle: pan | wheel: zoom" :
-                          camera.view == View::kOrbit ? "Drag: orbit | right/middle: pan | wheel: zoom" :
+                         (ortho                       ? "Click: pick | Drag: box | right/middle: pan | wheel: zoom" :
+                          camera.view == View::kOrbit ? "Click: pick | Drag: orbit | right/middle: pan | wheel: zoom" :
                                                         "Main sky lens / view / visibility") :
                          "Spatial box active | Clear / Esc resets";
   ink->AddText({ rect.min.x + UiPx(6), rect.max.y - ImGui::GetTextLineHeight() - UiPx(4) },

@@ -12,6 +12,7 @@
 #include "core/lamp_query.hpp"
 #include "core/selected_lamp_detail.hpp"
 #include "include/lumice_query.h"
+#include "server/c_api_crystal_mesh_internal.hpp"
 #include "server/c_api_scene_internal.hpp"
 
 static_assert(LUMICE_QUERY_MAX_HITS == lumice::kMaxHits);
@@ -491,7 +492,13 @@ LUMICE_ErrorCode LUMICE_SelectedLampInspectEvent(const LUMICE_SelectedLamp* sour
     replay.status = LUMICE_LAMP_REPLAY_READY;
     replay.valid = 1;
     replay.count = detail.count;
+    const auto mesh_error = lumice::ExportCrystalMesh(detail.geometry.body, &replay.mesh);
+    Require(mesh_error == LUMICE_OK);
+    std::copy(std::begin(detail.event.placement.pose.m), std::end(detail.event.placement.pose.m), replay.pose);
     for (size_t i = 0; i < detail.count; ++i) {
+      Copy(detail.crossings[i].point, replay.body_points[i]);
+      Copy(detail.crossings[i].incoming, replay.body_incoming[i]);
+      Copy(detail.crossings[i].outgoing, replay.body_outgoing[i]);
       const auto p = detail.crossings[i].point;
       const double body[]{ p.x, p.y, p.z };
       for (size_t row = 0; row < 3; ++row) {

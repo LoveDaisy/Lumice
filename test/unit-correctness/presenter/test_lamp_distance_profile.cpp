@@ -297,6 +297,7 @@ TEST(LampSpatialDensity, OrthogonalBoxIsDepthUnboundedAndCameraInvariant) {
 }
 TEST(LampSpatialDensity, EyeUsesExactSkyProjectionAndFitRetainsFarTail) {
   vm::LampSpatialDensity data;
+  data.status = LUMICE_LAMP_POINT_COMPLETE;
   data.points = { { { 2, 0, 1 }, std::sqrt(5.), 2 }, { { 10000, 1, 8 }, 10000, 1 } };
   vm::LampDensityCamera camera;
   const spatial::Viewport viewport{ 700, 300 };
@@ -329,6 +330,31 @@ TEST(LampSpatialDensity, EyeUsesExactSkyProjectionAndFitRetainsFarTail) {
   EXPECT_NEAR(near_point->y, y * 0.75, 1e-6);
   EXPECT_FALSE(vm::ProjectLampDensity(camera, viewport, {}, eye));
 }
+TEST(LampSpatialDensity, PickingRanksActiveNearbyEventsAndCyclesStableStreamOrder) {
+  vm::LampSpatialDensity data;
+  data.status = LUMICE_LAMP_POINT_COMPLETE;
+  data.points = { { { 0, 0, 0 }, 2, 1, 17, 8 },
+                  { { 0, 0, 0 }, 3, 9, 17, 9 },
+                  { { 100, 0, 0 }, 4, 100, 18, 1 },
+                  { { 0, 0, 0 }, 5, 0, 18, 2 } };
+  vm::LampQuerySlice slice;
+  vm::LampDensityCamera camera;
+  const lumice::lamp_scene::Viewport viewport{ 400, 300 };
+  LUMICE_AnnotationView eye{};
+  const auto center = vm::ProjectLampDensity(camera, viewport, {}, eye);
+  ASSERT_TRUE(center);
+  EXPECT_EQ(vm::PickLampDensity(data, slice, camera, viewport, eye, *center), 1u);
+  EXPECT_EQ(vm::PickLampDensity(data, slice, camera, viewport, eye), 2u);
+  EXPECT_EQ(vm::PickLampDensity(data, slice, camera, viewport, eye, {}, 10, 2), 0u);
+  slice.upper_m = 3;
+  EXPECT_EQ(vm::PickLampDensity(data, slice, camera, viewport, eye), 0u);
+  slice.complement = true;
+  EXPECT_EQ(vm::PickLampDensity(data, slice, camera, viewport, eye, *center), 1u);
+  EXPECT_FALSE(vm::PickLampDensity(data, slice, camera, viewport, eye, lumice::lamp_scene::Vec2{ -1000, -1000 }));
+  slice.planes = { { { 1, 0, 0 }, -1 } };
+  EXPECT_FALSE(vm::PickLampDensity(data, slice, camera, viewport, eye));
+}
+
 TEST(LampSpatialDensity, StreamAndSpatialReductionsAgreeOnLinearMassWithoutRecapture) {
   LUMICE_Scene* raw = nullptr;
   ASSERT_EQ(LUMICE_SceneFromJson(R"({"crystal":[{"id":7,"type":"prism","shape":{"height":1},

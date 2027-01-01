@@ -261,8 +261,9 @@ preview, rather than separate Raypath view and Pose & trace windows.
 
 ### Frozen Lamp spatial inspection
 
-- Lamp uses Distance Profile above 3D Spatial Density and a collapsible Text
-  Information sidebar. No u-Sphere or crystal pane is added to Lamp.
+- Lamp uses Distance Profile above 3D Spatial Density (left) and 3D Crystal &
+  Raypath (right), with a collapsible Text Information sidebar. The crystal pane
+  shows only one explicitly picked real event; u-Sphere remains Sun-only.
 - Side/Top boxes are depth-unbounded intersections of four world planes. A box
   replaces the previous box, persists through camera changes and restricts both
   the main MC preview and the full-distance profile. Clear or Esc removes it.
@@ -296,3 +297,25 @@ The old raypath engine module, C capability and `raypath` CLI are now retired
 without compatibility shells. MC `analyze`, filtering, coloring and the v2 analytic
 kernels remain. Archived contracts are historical evidence, not active requirements.
 Writing this contract does not certify aesthetic acceptance or a successful test run.
+
+## Lamp single-sample crystal inspection
+
+A frozen Lamp Inspector uses the shared splitters: Distance Profile above, 3D Density
+below left, 3D Crystal & Raypath below right, and collapsible Text Information at right.
+The crystal pane starts empty and offers Pick Strongest Sample. No mean pose is drawn.
+Click a density spot to select the highest original linear-Y active event within ten
+screen pixels; ties keep stream order. A click without a drag picks in Side, Top, 3D
+and Eye views; drags retain box/orbit behavior. Pick Strongest ranks the active selection,
+Next Sample cycles positive contributors in stable stream order, and Clear Sample withdraws it.
+The density toolbar exposes these actions in its Sample menu. Narrow panes use a
+camera selector and collapsible Sample Information to preserve viewport space.
+
+Inspection uses the saved `(run,event)` through `LUMICE_SelectedLampInspectEvent`.
+Only a valid READY result draws the saved mesh, pose and body contacts; the macro overlay
+marks the actual sampled source S, crystal X and observer O with S → X → O segments.
+Readouts show the actual literal sequence, wavelength, distances a and b and optical weight.
+The crystal is one real sample, not a mean pose. Its drawing scale is illustrative
+(1 world unit per normalized body unit), not a finite-size source-to-observer optical path.
+Selection edits withdraw the sample immediately; path, discovery generation, retry and
+capture invalidation also withdraw geometry. Failed replay shows an unavailable state.
+Camera/display edits do not change event identity or selection.

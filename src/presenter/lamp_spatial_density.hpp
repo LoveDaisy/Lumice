@@ -8,6 +8,8 @@ namespace lumice::presenter {
 struct LampDensityPoint {
   lamp_scene::Vec3 position;
   double b = 0, y = 0;
+  LUMICE_RayCount run = 0;
+  std::size_t event = 0;
 };
 // Immutable complete stream for one capture. Selection/camera edits never reopen it.
 struct LampSpatialDensity {
@@ -34,5 +36,10 @@ std::vector<LUMICE_LampSelectionPlane> LampDensityBoxPlanes(const LampDensityCam
                                                             lamp_scene::Viewport viewport, lamp_scene::Vec2 a,
                                                             lamp_scene::Vec2 b);
 bool LampPointSelected(const LampDensityPoint& point, const LampQuerySlice& slice);
+// Stable stream order for cycling; strongest Y wins, exact ties keep the first event.
+std::optional<std::size_t> PickLampDensity(const LampSpatialDensity& data, const LampQuerySlice& slice,
+                                           const LampDensityCamera& camera, lamp_scene::Viewport viewport,
+                                           const LUMICE_AnnotationView& eye, std::optional<lamp_scene::Vec2> pixel = {},
+                                           double radius = 10, std::optional<std::size_t> after = {});
 bool SameLampPlanes(const std::vector<LUMICE_LampSelectionPlane>& a, const std::vector<LUMICE_LampSelectionPlane>& b);
 }  // namespace lumice::presenter

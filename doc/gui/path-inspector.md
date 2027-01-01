@@ -604,13 +604,13 @@ the persistent status bar separately names Render MC and active background tasks
 ### Lamp spatial density and brushing
 
 Frozen Lamp paths use the same Inspector hierarchy as Sun: Distance Profile at
-upper left, 3D Spatial Density below it, and collapsible Text Information on the
-right. The existing main/text and curve/bottom splitters retain their proportions.
+upper left, 3D Spatial Density below left, 3D Crystal & Raypath below right, and
+collapsible Text Information on the right. All three shared splitters retain their proportions.
 Lamp's first-use companion is 780×500 points, capped to 55% of the work-area height;
 saved placement and manual resizing remain owned by ImGui. Sun panes are unchanged.
 
 Presenter caches one complete `LUMICE_LampPointStream` per capture as compact
-world-position, distance and linear-Y records. It does not resample, discard far
+world-position, distance, linear-Y and `(run,event)` identity records. It does not resample, discard far
 tails or cap the stream to the query's identity limit. Incomplete/cancelled streams
 are unavailable rather than successful empty clouds. This cache costs
 `sizeof(LampDensityPoint) × events` plus vector capacity, independently of the
@@ -652,3 +652,25 @@ the resulting Presenter value. Raw Y, event counts and normalized sky contributi
 remain additive. The API does not expose their covariance, so derived SE is explicitly
 unavailable, with a readout explaining the reason. Direct non-inverted reductions
 retain the engine's original uncertainty diagnostics.
+
+## Lamp single-sample crystal inspection
+
+A frozen Lamp Inspector uses the shared splitters: Distance Profile above, 3D Density
+below left, 3D Crystal & Raypath below right, and collapsible Text Information at right.
+The crystal pane starts empty and offers Pick Strongest Sample. No mean pose is drawn.
+Click a density spot to select the highest original linear-Y active event within ten
+screen pixels; ties keep stream order. A click without a drag picks in Side, Top, 3D
+and Eye views; drags retain box/orbit behavior. Pick Strongest ranks the active selection,
+Next Sample cycles positive contributors in stable stream order, and Clear Sample withdraws it.
+The density toolbar exposes these actions in its Sample menu. Narrow panes use a
+camera selector and collapsible Sample Information to preserve viewport space.
+
+Inspection uses the saved `(run,event)` through `LUMICE_SelectedLampInspectEvent`.
+Only a valid READY result draws the saved mesh, pose and body contacts; the macro overlay
+marks the actual sampled source S, crystal X and observer O with S → X → O segments.
+Readouts show the actual literal sequence, wavelength, distances a and b and optical weight.
+The crystal is one real sample, not a mean pose. Its drawing scale is illustrative
+(1 world unit per normalized body unit), not a finite-size source-to-observer optical path.
+Selection edits withdraw the sample immediately; path, discovery generation, retry and
+capture invalidation also withdraw geometry. Failed replay shows an unavailable state.
+Camera/display edits do not change event identity or selection.
