@@ -581,3 +581,21 @@ SE is numeric in hover and sampling details, with missing estimates explicitly u
 按边界、内部平移、空处创建的顺序裁决，Esc 恢复按下前的范围；平移在轴空间保持宽度并整段限位。
 琥珀色填充标记选中侧，亮色边界和小手柄留在原区间，反选时也不移动。蓝色曲线底色轻淡，
 纵轴按有限曲线值加 10% 留白。标准误在悬停和采样详情中以数值呈现，缺失时明确显示 unavailable。
+
+## Lamp host placement and status
+
+Lamp first-use geometry is seeded at the main viewport work area's lower left,
+up to 720×380 scaled design pixels, with width/height capped at 65%/42% of that work area.
+Position and size use ImGui's first-use condition; no per-frame clamping or focus
+request competes with a user drag. Existing saved geometry, row replacement,
+repeat discovery and owned tool viewport placement keep their existing owners.
+Sun retains its larger multi-pane default.
+
+`AnalyzeRuntime::LampGeometryStatus` reports the geometry worker independently
+from selected-Lamp capture/reference/reduction. It preserves partial/refused
+outline qualifications when the worker settles or is stopped. `LampPreviewStatus`
+reports both canvas visibility and the sampling lifecycle, including hidden
+sampling and reduction. The Inspector readouts and fixed list status area share
+that authority. The footer uses geometry status for Lamp, without a generic Ready
+claim or Sun BandSum pending label. Discovery completion qualifies only the list;
+the persistent status bar separately names Render MC and active background tasks.

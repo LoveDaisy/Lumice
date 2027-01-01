@@ -238,21 +238,22 @@ void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::Pre
 }
 void DrawInspectorDistanceReadouts(const AnalyzeRuntime& runtime) {
   const auto result = runtime.LampQueryResult();
-  if (!result || !result->Layer().Valid()) {
-    ImGui::TextWrapped("%s", runtime.LampPreviewStatus().c_str());
-  }
-  if (result) {
+  ImGui::TextWrapped("%s", runtime.LampPreviewStatus().c_str());
+  if (result && result->error == LUMICE_OK && result->summary.status == LUMICE_LAMP_QUERY_COMPLETE &&
+      result->summary.has_estimate) {
     const auto& summary = result->summary;
     ImGui::TextWrapped("Contribution %s | Raw Y %s", Number(summary.selected.contribution.value).c_str(),
                        Number(summary.selected.y).c_str());
     ImGui::TextWrapped("%llu selected events", static_cast<unsigned long long>(summary.selected.events));
-    if (components::DrawDisclosure("Sampling details")) {
-      for (const auto& line : presenter::LampDistanceReadouts(summary)) {
-        ImGui::TextWrapped("%s", line.c_str());
-      }
-    }
   } else {
-    ImGui::TextWrapped("Current range updating from the retained Whole Sky capture.");
+    ImGui::TextWrapped(runtime.SelectedLampBusy() || runtime.LampQueryBusy() ?
+                           "Current range updating from the Whole Sky sample." :
+                           "No current distance estimate.");
+  }
+  if (result && components::DrawDisclosure("Sampling details")) {
+    for (const auto& line : presenter::LampDistanceReadouts(result->summary)) {
+      ImGui::TextWrapped("%s", line.c_str());
+    }
   }
   if (const auto* profile = runtime.DistanceProfile()) {
     if (components::DrawDisclosure("Tails")) {

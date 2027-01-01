@@ -3269,7 +3269,7 @@ std::string FormatSamplingSegment(LUMICE_RayCount crystals, LUMICE_RayCount orie
 std::string FormatQueryActiveSegment(bool queries_outstanding) {
   // The separator convention is the stats segments' ("| Total rays: ..."); the word follows the
   // sim word's own ASCII-dots spelling ("Simulating..."), the activity idiom AC2 reuses.
-  return queries_outstanding ? "| Analyzing..." : std::string();
+  return queries_outstanding ? "| Background..." : std::string();
 }
 
 std::string FormatSamplingTooltip(LUMICE_RayCount crystals, LUMICE_RayCount orientations, LUMICE_RayCount rays) {

@@ -27,6 +27,7 @@ struct InspectorFrame {
   bool busy = false;
   InspectorStepInteraction* steps = nullptr;
   bool frozen_lamp_row = false;
+  const char* activity = "Path query...";
   presenter::InspectorCapabilities Capabilities() const {
     return presenter::DeriveInspectorCapabilities(input, frozen_lamp_row);
   }

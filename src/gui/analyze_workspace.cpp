@@ -272,7 +272,8 @@ views::InspectorFrame PathFrame() {
            g_inspector.Status(),
            g_inspector.MainViewBusy(),
            nullptr,
-           g_inspector.Capabilities().has_distance_profile };
+           g_inspector.Capabilities().has_distance_profile,
+           g_inspector.ActivityLabel() };
 }
 
 const char* BandSumNotice() {
@@ -696,11 +697,11 @@ void DrawAnalysisList(GuiState& state) {
     }
     if (LampAnalysis(state) && g_path_active) {
       ImGui::TextWrapped("%s", g_inspector.LampPreviewStatus().c_str());
-      const bool preview_busy =
-          g_inspector.Display().lamp_preview && (g_inspector.SelectedLampBusy() || g_inspector.LampQueryBusy());
+      ImGui::TextWrapped("%s", g_inspector.LampGeometryStatus().c_str());
+      const bool preview_busy = g_inspector.SelectedLampBusy() || g_inspector.LampQueryBusy();
       if (preview_busy || g_inspector.Cancelled() || g_inspector.LampPreviewCancelled()) {
         components::Command action{ preview_busy ? "cancel_lamp_preview" : "retry_lamp_preview",
-                                    preview_busy ? "Cancel preview" : "Retry preview" };
+                                    preview_busy ? "Stop MC sample" : "Retry MC sample" };
         action.tone = preview_busy ? components::CommandLayout::Tone::kStop : components::CommandLayout::Tone::kDefault;
         if (const auto command = components::DrawCommands("lamp_preview_actions", { &action, 1 })) {
           if (*command == "cancel_lamp_preview") {
@@ -709,7 +710,11 @@ void DrawAnalysisList(GuiState& state) {
             if (g_inspector.Cancelled()) {
               g_inspector.Apply({ InspectorEdit::Kind::kRetry });
             }
-            g_inspector.SetLampPreviewEnabled(true);
+            if (state.analysis.inspector_open) {
+              g_inspector.RetryLampSample();
+            } else {
+              g_inspector.SetLampPreviewEnabled(true);
+            }
           }
         }
       }
@@ -1194,9 +1199,10 @@ void CaptureAnalysisScene(GuiState& state, const LUMICE_RaypathAnalysisRequest& 
     g_inspector_focus = false;
     g_lamp_inspector.following = true;
     g_lamp_inspector.parameters = state.analysis.list.Parameters();
-    g_lamp_inspector.notice = g_lamp_inspector.bound ?
-                                  "Analyzing. Previous frozen result retained; waiting for a complete final read." :
-                                  "Analyzing. Select an AnalysisList row when results are available.";
+    g_lamp_inspector.notice =
+        g_lamp_inspector.bound ?
+            "Discovery running. Previous frozen result retained; waiting for a complete final read." :
+            "Discovery running. Select an AnalysisList row when results are available.";
   } else {
     state.analysis.inspector_open = false;
     ResetAnalyzeWorkspace(false);
@@ -1272,7 +1278,8 @@ void FinishAnalysisRun(GuiState& state, const std::shared_ptr<const presenter::A
     } else if (!SamePathReduction(g_lamp_inspector.parameters, list.Parameters()) || list.Selection()) {
       g_lamp_inspector.following = false;
     } else if (!read || stopped) {
-      g_lamp_inspector.notice = stopped ? "Analyze stopped with partial results." : "Analyze final read failed.";
+      g_lamp_inspector.notice =
+          stopped ? "Discovery stopped with partial list results." : "Discovery final read failed.";
       g_lamp_inspector.notice +=
           g_lamp_inspector.bound ? " Previous frozen result retained;" : " No frozen path selected;";
       g_lamp_inspector.notice += " path presence is unresolved.";
@@ -1309,9 +1316,10 @@ void FinishAnalysisRun(GuiState& state, const std::shared_ptr<const presenter::A
 void InterruptAnalysisRun(GuiState& state) {
   state.analysis.list.SetRunStatus(presenter::AnalysisRunStatus::kInterrupted);
   if (g_lamp_inspector.following) {
-    g_lamp_inspector.notice = g_lamp_inspector.bound ?
-                                  "Analyze interrupted. Previous frozen result retained; path presence is unresolved." :
-                                  "Analyze interrupted. No frozen path selected; path presence is unresolved.";
+    g_lamp_inspector.notice =
+        g_lamp_inspector.bound ?
+            "Discovery interrupted. Previous frozen result retained; path presence is unresolved." :
+            "Discovery interrupted. No frozen path selected; path presence is unresolved.";
   }
   state.analysis.started = false;
   state.analysis_run_in_progress = false;
@@ -1571,7 +1579,11 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
     g_inspector.Apply({ InspectorEdit::Kind::kHoveredEvent, -1 });
     return;
   }
-  components::PrepareFloatingWindow(ImVec2(UiPx(1100), UiPx(740)), g_inspector_scale);
+  if (LampAnalysis(state)) {
+    components::PreparePictureCompanionWindow(ImVec2(UiPx(720), UiPx(380)), g_inspector_scale);
+  } else {
+    components::PrepareFloatingWindow(ImVec2(UiPx(1100), UiPx(740)), g_inspector_scale);
+  }
   if (g_inspector_focus) {
     components::FocusPathInspector();
     g_inspector_focus = false;

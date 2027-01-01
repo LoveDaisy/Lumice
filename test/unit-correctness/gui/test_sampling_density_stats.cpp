@@ -162,8 +162,8 @@ TEST(SamplingDensity, segment_shows_both_counters) {
 // this constant IS the segment's true worst case for the width-budget leg.
 TEST(SamplingDensity, QueryActiveSegmentIsFixedTextOrAbsent) {
   const std::string live = FormatQueryActiveSegment(/*queries_outstanding=*/true);
-  EXPECT_TRUE(Contains(live, "| Analyzing..."));
-  EXPECT_EQ(live, "| Analyzing...");  // the exact bytes the width budget registers
+  EXPECT_TRUE(Contains(live, "| Background..."));
+  EXPECT_EQ(live, "| Background...");  // the exact bytes the width budget registers
 
   const std::string idle = FormatQueryActiveSegment(/*queries_outstanding=*/false);
   EXPECT_TRUE(idle.empty());  // empty = the render site draws nothing at all

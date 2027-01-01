@@ -96,7 +96,8 @@ void Header(const InspectorFrame& frame, InspectorEdits& edits) {
   }
   ImGui::SameLine();
   comp::Command query{ "retry", frame.busy ? "Stop" : "Retry" };
-  query.notice = frame.busy ? "Stop current path calculation." : "Retry path calculation.";
+  query.notice =
+      frame.busy ? "Stop path queries and MC sampling. Available geometry is retained." : "Retry path calculation.";
   query.tone = frame.busy ? comp::CommandLayout::Tone::kStop : comp::CommandLayout::Tone::kDefault;
   if (comp::DrawCommands("query", { &query, 1 }, { true, ToolbarGroupButtonWidth({ "Stop", "Retry" }) })) {
     edits.push_back(ModeEdit(frame.busy ? InspectorEdit::Kind::kCancel : InspectorEdit::Kind::kRetry, 0));
@@ -213,10 +214,11 @@ void DrawPathInspector(AnalyzeRuntime& runtime, const InspectorSkyDraw& sky) {
                               runtime.Input(),
                               runtime.Snapshot(),
                               runtime.Display(),
-                              runtime.Status(),
+                              runtime.Input().lamp ? runtime.LampGeometryStatus() : runtime.Status(),
                               runtime.Busy(),
                               &steps,
-                              runtime.Capabilities().has_distance_profile };
+                              runtime.Capabilities().has_distance_profile,
+                              runtime.ActivityLabel() };
   Header(frame, edits);
   Layout(frame, runtime, edits, sky);
   steps.Finish();
