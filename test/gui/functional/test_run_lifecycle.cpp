@@ -479,6 +479,79 @@ void CheckLampKeyboardEdits(ImGuiTestContext* ctx, bool scene) {
 
 void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
   {
+    auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "distance_geometry_readability_matrix");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      namespace ls = lumice::lamp_scene;
+      ResetTestState();
+      gui::g_state.use_lamp = true;
+      ctx->Yield(3);
+      ctx->ItemClick("**/Lamp Scene (3D)...");
+      ctx->Yield(3);
+      auto& tool = gui::views::LampSceneSession();
+      const auto verify = [&](float distance, bool compact, const char* view, const auto& physical, auto epoch) {
+        const std::string command = std::string("**/scene_view/") + view + "/###command";
+        ctx->ItemClick(command.c_str());
+        ctx->ItemClick("**/scene_view/fit/###command");
+        ctx->Yield(3);
+        const std::string capture = "geometry_" + std::to_string(static_cast<int>(distance)) +
+                                    (compact ? "_compact_" : "_default_") + view + ".png";
+        IM_CHECK(CaptureLampFrame(ctx, capture.c_str()));
+        const auto* window = ImGui::FindWindowByName("Lamp Scene (3D)###lamp_scene");
+        IM_CHECK(window);
+        const auto text = lumice::test::DrawnAscii(*window->DrawList, window->InnerClipRect);
+        IM_CHECK(text.find("GroundX") != std::string::npos);
+        IM_CHECK(text.find("EyeH1.60m") != std::string::npos);
+        IM_CHECK(text.find("Crystalz:0.00mto") != std::string::npos);
+        IM_CHECK(text.find("notreach/solid:inlayer&range/dashed:outside") != std::string::npos);
+        const auto labels = lumice::test::DrawnAscii(*window->DrawList, { tool.canvas.min, tool.canvas.max });
+        IM_CHECK(labels.find("Lampposition") != std::string::npos);
+        IM_CHECK(labels.find("Halfangle20.00deg") != std::string::npos);
+        // Glyph presence cannot prove that a passive overlay left the physical lamp visible.
+        const ls::Viewport viewport{ tool.canvas.max.x - tool.canvas.min.x, tool.canvas.max.y - tool.canvas.min.y };
+        const auto lamp =
+            ls::Project(tool.camera, viewport, ls::Lamp(gui::views::LampSceneSnapshot(gui::g_state.lamp)));
+        const auto origin = ImGui::GetMainViewport()->Pos, scale = ImGui::GetIO().DisplayFramebufferScale;
+        const int x = static_cast<int>((tool.canvas.min.x + lamp.x - origin.x) * scale.x);
+        const int y = static_cast<int>((tool.canvas.min.y + lamp.y - origin.y) * scale.y);
+        IM_CHECK(x >= 0 && y >= 0 && x < g_fullframe_capture.width && y < g_fullframe_capture.height);
+        const auto* pixel =
+            g_fullframe_capture.pixels.data() + (static_cast<size_t>(y) * g_fullframe_capture.width + x) * 4;
+        IM_CHECK(pixel[0] > pixel[1] && pixel[1] > pixel[2] + 30);
+        if (tool.camera.view != ls::View::kTop) {
+          IM_CHECK(labels.find("Eye1.60m") != std::string::npos);
+          IM_CHECK(labels.find("Lower0.00m") != std::string::npos);
+          IM_CHECK(labels.find("Beamdirection") != std::string::npos);
+        }
+        IM_CHECK_EQ(gui::SerializeGuiStateJson(gui::g_state), physical);
+        IM_CHECK_EQ(gui::g_state.committed_epoch, epoch);
+      };
+      for (float distance : { 20.0f, 410.0f, 1000.0f }) {
+        gui::g_state.lamp.distance = distance;
+        gui::g_state.lamp.altitude = 0.6f;
+        gui::g_state.lamp.eye_height = 1.6f;
+        gui::g_state.lamp.beam_enabled = true;
+        gui::g_state.lamp.aim_at_observer = false;
+        gui::g_state.lamp.beam_tilt = 0;
+        gui::g_state.lamp.beam_azimuth = 0;
+        gui::g_state.lamp.beam_half_angle = 20;
+        gui::EditLampCoordinate(gui::g_state.lamp, gui::LampCoordinate::kLowerHeight, 0);
+        gui::g_state.lamp.has_z_min = true;
+        const auto physical = gui::SerializeGuiStateJson(gui::g_state);
+        const auto epoch = gui::g_state.committed_epoch;
+        for (bool compact : { false, true }) {
+          ImGui::SetWindowPos("Lamp Scene (3D)###lamp_scene", { 10, 60 });
+          ImGui::SetWindowSize("Lamp Scene (3D)###lamp_scene", compact ? ImVec2{ 720, 400 } : ImVec2{ 1120, 700 });
+          ctx->Yield(3);
+          for (const char* view : { "3d", "side", "top" }) {
+            verify(distance, compact, view, physical, epoch);
+            if (ctx->IsError())
+              return;
+          }
+        }
+      }
+    };
+  }
+  {
     auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "kilometre_controls_shared_coordinates_and_explicit_reframe");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       namespace ls = lumice::lamp_scene;

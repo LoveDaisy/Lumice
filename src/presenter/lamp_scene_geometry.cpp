@@ -114,7 +114,9 @@ double DisplayExtent(const Scene& s) {
   return extent;
 }
 double BeamDisplayLength(const Scene& s) {
-  return DisplayExtent(s) * 0.65;
+  // A local angle illustration, not the distance travelled by light. A far
+  // observer, open layer or large range must not create a kilometre-long cone.
+  return std::max({ 10.0, 2 * std::abs(s.lamp_height), 2 * std::abs(s.eye_height), 4 * s.lamp_radius });
 }
 Vec3 LayerAnchor(const Scene& s, bool upper) {
   const double horizontal_extent = std::max({ 1.0, s.lamp_x + s.lamp_radius, s.range });
@@ -174,7 +176,7 @@ Geometry BuildGeometry(const Scene& s) {
       const Vec3 edge = axis * std::cos(a) + (u * std::cos(phi) + v * std::sin(phi)) * std::sin(a);
       ClipSegment(g, s, Lamp(s), edge, length, Object::kBeamWidth, i + 1);
     }
-    ClipSegment(g, s, Lamp(s), axis, e * 2, Object::kBeamAxis, 0);
+    ClipSegment(g, s, Lamp(s), axis, length, Object::kBeamAxis, 0);
     g.anchors.push_back({ Object::kBeamAxis, Lamp(s) + axis * length, "Beam direction", "deg" });
   }
   return g;

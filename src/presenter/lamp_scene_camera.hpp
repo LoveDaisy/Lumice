@@ -47,6 +47,7 @@ void SetView(Camera& camera, View view);
 void Orbit(Camera& camera, Vec2 delta_radians);
 void Pan(Camera& camera, Viewport viewport, Vec2 delta_pixels);
 void Zoom(Camera& camera, Viewport viewport, Vec2 cursor, double factor);
+// Fit finite geometry and anchors, excluding reference-plane perimeters.
 // The host supplies scaled affordance padding; no UI scale is retained here.
 void Fit(Camera& camera, Viewport viewport, const Geometry& geometry, double inset_pixels = 40);
 void Reset(Camera& camera, Viewport viewport, const Geometry& geometry, double inset_pixels = 40);
