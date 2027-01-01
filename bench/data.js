@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798841534919,
+  "lastUpdate": 1798841537911,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "281d440c0ca2a40dc709e0e2a767ed7d3121d038",
-          "message": "Merge pull request #863 from LoveDaisy/goal/separate-spectral-sampling-from-lamp-path-geomet\n\nSeparate spectral sampling from lamp path geometry",
-          "timestamp": "2026-12-23T18:03:37+08:00",
-          "tree_id": "b17e4ee8ae9131585d990db79468a133d2a5f5a9",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/281d440c0ca2a40dc709e0e2a767ed7d3121d038"
-        },
-        "date": 1798020540190,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 90.5,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.7,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "5ed405359c5cafba2844c310fb13e030db0ff9b2",
           "message": "Merge pull request #864 from LoveDaisy/goal/build-bilingual-lumice-homepage-and-interactive\n\nBuild bilingual Lumice homepage and interactive engineering dashboards",
           "timestamp": "2026-12-23T18:19:37+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.4,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "44610de65f5f019bb62dd4899e39a3a5e39ac272",
+          "message": "Merge pull request #973 from LoveDaisy/goal/fix-lamp-eye-view-projection-sign-and-bare-imgui\n\nFix Lamp Eye-view projection sign and bare-ImGui binary diff crash",
+          "timestamp": "2027-01-02T06:08:16+08:00",
+          "tree_id": "64dc1f75659aa80e06cf1a0aa82e5d3be8888e0a",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/44610de65f5f019bb62dd4899e39a3a5e39ac272"
+        },
+        "date": 1798841537175,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 77.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.7,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.5,
             "unit": "%"
           }
         ]
