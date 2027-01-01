@@ -124,6 +124,7 @@ bool LampAnalysis(const GuiState& state) {
 
 presenter::InspectorLamp AnalysisLampInput(const LampConfig& source) {
   presenter::InspectorLamp lamp;
+  lamp.ground = -source.eye_height;
   lamp.distance = source.distance;
   lamp.range = source.range > 0 ? source.range : std::numeric_limits<double>::infinity();
   lamp.low = source.has_z_min ? source.z_min : -std::numeric_limits<double>::infinity();
@@ -1580,7 +1581,7 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
     return;
   }
   if (LampAnalysis(state)) {
-    components::PreparePictureCompanionWindow(ImVec2(UiPx(720), UiPx(380)), g_inspector_scale);
+    components::PreparePictureCompanionWindow(ImVec2(UiPx(780), UiPx(500)), g_inspector_scale);
   } else {
     components::PrepareFloatingWindow(ImVec2(UiPx(1100), UiPx(740)), g_inspector_scale);
   }
@@ -1602,6 +1603,10 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
       ImGui::TextWrapped("Scene changed. Inspecting the captured scene. Run Analyze to refresh.");
     }
     if (!LampAnalysis(state) || g_lamp_inspector.bound) {
+      if (LampAnalysis(state)) {
+        g_inspector.density_eye =
+            PreviewAnnotationView(state, std::max(1, g_panorama_vp.vp_w), std::max(1, g_panorama_vp.vp_h));
+      }
       views::DrawPathInspector(g_inspector, DrawInspectorSky);
     } else if (g_lamp_inspector.notice.empty()) {
       ImGui::TextWrapped("No path selected. Select an AnalysisList row to inspect it.");

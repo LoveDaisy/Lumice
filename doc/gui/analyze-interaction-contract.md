@@ -259,6 +259,24 @@ preview, rather than separate Raypath view and Pose & trace windows.
   truncated and partial answers retain their reasons/coverage rather than an
   invented black raster, approximate ray or empty-success chart.
 
+### Frozen Lamp spatial inspection
+
+- Lamp uses Distance Profile above 3D Spatial Density and a collapsible Text
+  Information sidebar. No u-Sphere or crystal pane is added to Lamp.
+- Side/Top boxes are depth-unbounded intersections of four world planes. A box
+  replaces the previous box, persists through camera changes and restricts both
+  the main MC preview and the full-distance profile. Clear or Esc removes it.
+- Distance edits and Invert immediately highlight the shell in the cached cloud;
+  Invert affects distance within the spatial box. Distance Reset keeps the box.
+  Dim outside / Selected only changes display without changing physical selection.
+- Side/Top are orthographic; 3D provides orbit, zoom, pan and Fit. Eye uses the
+  main sky projection with its aspect ratio. All views retain the same captured
+  observer, contributions and selection. None reruns MC capture.
+- Points add linear Y before tone mapping. Fixed retains the full projected path
+  reference under brushing; Auto scales the selected projection. An unchanged
+  frame has no temporal exposure adaptation. Partial point streams remain named
+  unavailable states, never complete empty density.
+
 ## 3. Ownership and dependency boundary
 
 Scene edits and Exclude change the shared Render document. Path selection, Inspector

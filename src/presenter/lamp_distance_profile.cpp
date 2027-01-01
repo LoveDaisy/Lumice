@@ -19,7 +19,8 @@ SkyRasterLayer LampPathReference::Layer() const {
   return layer;
 }
 LampPathReference MakeLampPathReference(const SelectedLampCapture& capture, const std::vector<double>& edges,
-                                        const LUMICE_QueryControl* control) {
+                                        const LUMICE_QueryControl* control,
+                                        const std::vector<LUMICE_LampSelectionPlane>& planes) {
   // Two small projections and one scalar atlas survive; no query owner is retained.
   constexpr std::size_t kMaximumPoints = 1024;
   static_assert(2 * kMaximumPoints * sizeof(LampDistancePoint) + 256 * 128 * sizeof(double) +
@@ -28,6 +29,7 @@ LampPathReference MakeLampPathReference(const SelectedLampCapture& capture, cons
   LampPathReference out;
   for (std::size_t axis = 0; axis < out.profiles.size(); ++axis) {
     LampQuerySlice full;
+    full.planes = planes;
     full.distance_edges_m = edges;
     full.distance_scale = axis == 0 ? LampDistanceScale::kLinear : LampDistanceScale::kLog;
     // Explicit edges are identical on both axes: copy the projection, not another reduction.

@@ -785,6 +785,12 @@ CanvasEvent RouteCanvasInput(const char* id, CanvasRect rect, const InputRoutes&
   auto event = [&](CanvasPhase phase, const std::string& action, ImVec2 delta = ImVec2{}) {
     return CanvasEvent{ phase, action, position, delta, 0, false };
   };
+  if (routes.escape_action && routes.host_available && !routes.cancel && !io.WantTextInput &&
+      ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    capture.action.clear();
+    capture.suppressed = any_down;
+    return event(CanvasPhase::kShortcut, routes.escape_action);
+  }
   if (!capture.action.empty()) {
     const InputRoute* active = nullptr;
     for (const InputRoute& route : routes.ordered) {

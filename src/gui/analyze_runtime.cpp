@@ -625,6 +625,8 @@ AnalyzeRuntime::AnalyzeRuntime() {
   selected_lamp_.DependsOn(path_);
   lamp_reference_.DependsOn(selected_lamp_);
   lamp_query_.DependsOn(lamp_reference_);
+  lamp_density_.DependsOn(selected_lamp_);
+  lamp_spatial_profile_.DependsOn(lamp_reference_);
   std::size_t index = 0;
   const auto add = [&](Work work, Completion (QueryContext::*compute)(), bool independent, bool main_view,
                        bool before_pending, std::function<bool()> needed = {},
@@ -832,6 +834,8 @@ void AnalyzeRuntime::Reset(bool preserve_display) {
   input_ = {};
   frozen_lamp_ = {};
   lamp_slice_ = {};
+  density_camera = {};
+  density_press = {};
   lamp_slice_.distance_scale = display_.distance_scale;
   display_.lamp_preview = lamp_cancelled_ = false;
   if (!preserve_display) {
@@ -897,6 +901,11 @@ void AnalyzeRuntime::Open(presenter::InspectorInput input, std::uint64_t generat
     path_.ClearCache();
   }
   const bool source_changed = input_.lamp.has_value() != input.lamp.has_value();
+  if (!opened_ || generation != generation_ || !SameInput(input_, input) || !(frozen_lamp_ == frozen_lamp)) {
+    lamp_slice_.planes.clear();
+    density_camera = {};
+    density_press = {};
+  }
   input_ = std::move(input);
   frozen_lamp_ = std::move(frozen_lamp);
   if (source_changed) {
@@ -914,6 +923,7 @@ void AnalyzeRuntime::SetInspectorOpen(bool open) {
   inspector_open_ = inspector_sky_requested_ = open;
   if (!open) {
     distance_brush = {};
+    density_press = {};
     display_.preview_step = -1;
   }
   WithdrawGrazing();
@@ -983,7 +993,7 @@ void AnalyzeRuntime::StartLampPreview() {
   if (!LampPreviewWanted()) {
     return;
   }
-  if (!selected_lamp_.Value() && (lamp_query_.Busy() || lamp_reference_.Busy())) {
+  if (!selected_lamp_.Value() && LampQueryBusy()) {
     return;  // Drain the old reduction/source before allocating a replacement capture.
   }
   selected_lamp_.Start({ frozen_lamp_, input_.faces }, [](const auto& key, const auto& ticket) {
@@ -1001,6 +1011,27 @@ void AnalyzeRuntime::StartLampPreview() {
         });
       }
       return;
+    }
+    if (inspector_open_ && !lamp_density_.Value()) {
+      if (!lamp_query_.Busy() && !lamp_spatial_profile_.Busy()) {
+        lamp_density_.Start(source, [](const auto& capture, const auto& ticket) {
+          return presenter::ReadLampSpatialDensity(*capture, ticket->SpatialControl());
+        });
+      }
+      return;
+    }
+    if (!lamp_slice_.planes.empty()) {
+      LampSpatialProfileKey spatial{ key, lamp_slice_.planes };
+      lamp_spatial_profile_.SetKey(spatial);
+      if (!lamp_spatial_profile_.Value()) {
+        if (!lamp_query_.Busy()) {
+          lamp_spatial_profile_.Start(std::move(spatial), [](const auto& k, const auto& ticket) {
+            return presenter::MakeLampPathReference(*k.reference.source, k.reference.edges, ticket->SpatialControl(),
+                                                    k.planes);
+          });
+        }
+        return;
+      }
     }
     // Reference and selected reductions share one peak allocation budget.
     // An incomplete capture still gets an honest source-incomplete reduction status.
@@ -1029,6 +1060,17 @@ void AnalyzeRuntime::PollLampPreview() {
       failed->error = LUMICE_ERR_UNKNOWN;
       lamp_query_.Publish(std::move(failed));
     }
+  }
+  if (const auto result = lamp_density_.Poll(); result && result->key_current && !result->stopped && result->error) {
+    auto failed = std::make_shared<presenter::LampSpatialDensity>();
+    failed->error = LUMICE_ERR_UNKNOWN;
+    lamp_density_.Publish(std::move(failed));
+  }
+  if (const auto result = lamp_spatial_profile_.Poll();
+      result && result->key_current && !result->stopped && result->error) {
+    auto failed = std::make_shared<presenter::LampPathReference>();
+    failed->error = LUMICE_ERR_UNKNOWN;
+    lamp_spatial_profile_.Publish(std::move(failed));
   }
   // Release stale completion owners before a replacement capture can allocate.
   StartLampPreview();
@@ -1109,7 +1151,7 @@ std::string AnalyzeRuntime::LampPreviewStatus() const {
     }
     const auto& query = lamp_query_.Value();
     if (LampQueryBusy() || !query) {
-      return "MC sample: reducing sky and distance bins (16 MiB limit).";
+      return "MC sample: reducing sky and distance bins (16 MiB per query).";
     }
     if (query->error != LUMICE_OK) {
       return "MC sample reduction failed: C API error " + std::to_string(query->error);
@@ -1447,6 +1489,18 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
     crystal_press.suppressed = profile_press.suppressed = sphere_press.suppressed = true;
   }
   switch (edit.kind) {
+    case Kind::kSpatialBox: {
+      auto slice = lamp_slice_;
+      slice.planes = edit.planes;
+      SetLampQuerySlice(std::move(slice));
+      break;
+    }
+    case Kind::kSpatialClear: {
+      auto slice = lamp_slice_;
+      slice.planes.clear();
+      SetLampQuerySlice(std::move(slice));
+      break;
+    }
     case Kind::kDistanceBrush:
       SetLampQuerySlice(presenter::BrushLampDistance(lamp_slice_, edit.vector[0], edit.vector[1]));
       break;

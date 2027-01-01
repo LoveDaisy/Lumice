@@ -1,7 +1,93 @@
 #include "analyze_test_helpers.hpp"
+#include "gui/lamp_density_renderer.hpp"
 
 namespace lumice::test::analyze {
+namespace {
+struct DensityPixelProbe {
+  bool requested = false, done = false, ok = false;
+  float overlap = 0, reverse = 0, integral = 0, wide_integral = 0, edge_integral = 0;
+  int fixed = 0, automatic = 0;
+} density_pixels;
+void DrawDensityPixels(ImGuiTestContext*) {
+  if (!density_pixels.requested) {
+    return;
+  }
+  density_pixels.requested = false;
+  while (glGetError() != GL_NO_ERROR) {
+  }
+  gui::LampDensityRenderer renderer;
+  GLint saved_draw = 0, saved_read = 0;
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &saved_draw);
+  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &saved_read);
+  const auto linear = [&] {
+    std::vector<float> pixels(64 * 64 * 2);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, renderer.AccumulationFramebuffer());
+    glReadPixels(0, 0, 64, 64, GL_RG, GL_FLOAT, pixels.data());
+    return pixels;
+  };
+  const auto peak = [](const auto& pixels) {
+    float value = 0;
+    for (std::size_t i = 0; i < pixels.size(); i += 2) {
+      value = std::max(value, pixels[i]);
+    }
+    return value;
+  };
+  const auto integral = [](const auto& pixels) {
+    float value = 0;
+    for (std::size_t i = 0; i < pixels.size(); i += 2) {
+      value += pixels[i];
+    }
+    return value;
+  };
+  density_pixels.ok = renderer.Render(64, 64, { { 0, 0, 1000, 1 }, { 0, 0, 2000, 1 } }, 12, true, false);
+  auto pixels = linear();
+  density_pixels.overlap = peak(pixels);
+  density_pixels.integral = integral(pixels);
+  density_pixels.ok &= renderer.Render(64, 64, { { 0, 0, 2000, 1 }, { 0, 0, 1000, 1 } }, 12, true, false);
+  density_pixels.reverse = peak(linear());
+  density_pixels.ok &= renderer.Render(64, 64, { { 0, 0, 3000, 1 } }, 24, true, false);
+  density_pixels.wide_integral = integral(linear());
+  density_pixels.ok &= renderer.Render(64, 64, { { 1.05f, 0, 1, 1 } }, 12, true, false);
+  density_pixels.edge_integral = integral(linear());
+  const auto brightness = [&] {
+    GLint old_texture = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &old_texture);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(renderer.Texture()));
+    std::vector<unsigned char> rgba(64 * 64 * 4);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+    glBindTexture(GL_TEXTURE_2D, old_texture);
+    return static_cast<int>(rgba[(32 * 64 + 48) * 4]);
+  };
+  const std::vector<gui::LampDensityVertex> separated{ { -0.5f, 0, 1, 0 }, { 0.5f, 0, .01f, 1 } };
+  density_pixels.ok &= renderer.Render(64, 64, separated, 12, true, false);
+  density_pixels.fixed = brightness();
+  density_pixels.ok &= renderer.Render(64, 64, separated, 12, true, true);
+  density_pixels.automatic = brightness();
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, saved_draw);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, saved_read);
+  renderer.Destroy();
+  density_pixels.ok &= glGetError() == GL_NO_ERROR;
+  density_pixels.done = true;
+}
+}  // namespace
 void RegisterInspectorTests(ImGuiTestEngine* engine) {
+  {
+    auto* test = IM_REGISTER_TEST(engine, "lamp_distance", "density_float_addition_order_kernel_and_scaling");
+    test->GuiFunc = DrawDensityPixels;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      density_pixels = {};
+      density_pixels.requested = true;
+      ctx->Yield(2);
+      IM_CHECK(density_pixels.done && density_pixels.ok);
+      IM_CHECK(density_pixels.overlap > 1);  // Float accumulation must not clamp at one.
+      IM_CHECK(std::abs(density_pixels.overlap - density_pixels.reverse) < 1e-5);
+      IM_CHECK(std::abs(density_pixels.integral / 3000 - 1) < .02);
+      IM_CHECK(std::abs(density_pixels.wide_integral / density_pixels.integral - 1) < .02);
+      IM_CHECK(density_pixels.edge_integral > 0 && density_pixels.edge_integral < 1);
+      IM_CHECK(density_pixels.fixed > 6 && density_pixels.automatic > density_pixels.fixed + 50);
+    };
+  }
+
   {
     auto* test = IM_REGISTER_TEST(engine, "lamp_outline", "legend_tracks_drawn_boundaries_and_separates_warnings");
     test->GuiFunc = DrawInspectorProbe;
@@ -79,6 +165,11 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       input.lamp->distance = 20;
       auto& runtime = *g_inspector.runtime;
       runtime.Open(input, 1, fixture::InspectorLampScene());
+      runtime.density_eye.width = 1024;
+      runtime.density_eye.height = 512;
+      runtime.density_eye.lens_type = LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA;
+      runtime.density_eye.lens_fov = 360;
+      runtime.density_eye.visible = LUMICE_VISIBLE_FULL;
       ctx->Yield(2);
       IM_CHECK(WaitInspector(ctx));
       ctx->SetRef("//Inspector test");
@@ -130,6 +221,92 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(runtime.LampSlice().lower_m, 0.123456789012345);
       IM_CHECK(runtime.SelectedLampResult() == capture);
       IM_CHECK(CaptureInspector(ctx, "lamp_distance_brush.png"));
+      const auto cloud = runtime.SpatialDensity();
+      IM_CHECK(cloud && cloud->status == LUMICE_LAMP_POINT_COMPLETE && !cloud->points.empty());
+      IM_CHECK(runtime.density_camera.view == pres::LampDensityView::kSide);
+      auto canvas = ctx->ItemInfo("**/spatial_density_canvas").RectFull;
+      IM_CHECK(canvas.Min.y > plot.Max.y);
+      const auto box = [&] {
+        const auto item = ctx->ItemInfo("**/spatial_density_canvas").RectFull;
+        ctx->MouseMoveToPos({ item.Min.x + item.GetWidth() * .3f, item.Min.y + item.GetHeight() * .2f });
+        ctx->MouseDown(0);
+        ctx->MouseMoveToPos({ item.Min.x + item.GetWidth() * .65f, item.Min.y + item.GetHeight() * .8f });
+        ctx->Yield(2);
+        ctx->MouseUp(0);
+        return WaitInspector(ctx);
+      };
+      IM_CHECK(box());
+      IM_CHECK_EQ(runtime.LampSlice().planes.size(), 4u);
+      IM_CHECK(runtime.SelectedLampResult() == capture && runtime.SpatialDensity() == cloud);
+      IM_CHECK(runtime.DistanceProfile() && runtime.DistanceProfile()->reference_slice.planes.size() == 4u);
+      const auto verify_mass = [&] {
+        double y = 0;
+        for (const auto& p : cloud->points) {
+          if (pres::LampPointSelected(p, runtime.LampSlice())) {
+            y += p.y;
+          }
+        }
+        return runtime.LampQueryResult() &&
+               std::abs(runtime.LampQueryResult()->summary.selected.y - y) < 1e-9 * std::max(1., y);
+      };
+      IM_CHECK(verify_mass());
+      ctx->ItemClick("**/Invert");
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(verify_mass());
+      ctx->ItemClick("**/Selected only");
+      ctx->Yield(2);
+      IM_CHECK(runtime.density_selected_only);
+      const auto planes = runtime.LampSlice();
+      ctx->ItemClick("**/density_camera/top/###command");
+      ctx->Yield(2);
+      IM_CHECK(runtime.density_camera.view == pres::LampDensityView::kTop && runtime.LampSlice() == planes);
+      IM_CHECK(box());
+      IM_CHECK_EQ(runtime.LampSlice().planes.size(), 4u);
+      IM_CHECK(verify_mass());
+      ctx->KeyPress(ImGuiKey_Escape);
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(runtime.LampSlice().planes.empty());
+      IM_CHECK(runtime.SpatialDensity() == cloud && runtime.SelectedLampResult() == capture);
+      IM_CHECK(box());
+      ctx->ItemClick("**/Clear");
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(runtime.LampSlice().planes.empty());
+      ctx->ItemClick("**/density_camera/orbit/###command");
+      ctx->Yield(2);
+      const auto yaw = runtime.density_camera.spatial.yaw;
+      canvas = ctx->ItemInfo("**/spatial_density_canvas").RectFull;
+      ctx->MouseMoveToPos(canvas.GetCenter());
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos({ canvas.GetCenter().x + 30, canvas.GetCenter().y + 20 });
+      ctx->Yield(2);
+      ctx->MouseUp(0);
+      ctx->Yield(2);
+      IM_CHECK(runtime.density_camera.spatial.yaw != yaw);
+      const auto span = runtime.density_camera.spatial.vertical_span;
+      ctx->MouseWheelY(1);
+      ctx->Yield(2);
+      IM_CHECK(runtime.density_camera.spatial.vertical_span < span);
+      const auto target = runtime.density_camera.spatial.target;
+      ctx->MouseDown(ImGuiMouseButton_Right);
+      ctx->MouseMoveToPos({ canvas.GetCenter().x + 60, canvas.GetCenter().y + 35 });
+      ctx->Yield(2);
+      ctx->MouseUp(ImGuiMouseButton_Right);
+      ctx->Yield(2);
+      IM_CHECK(lamp_scene::Length(runtime.density_camera.spatial.target - target) > 0);
+      ctx->ItemClick("**/Fit");
+      ctx->Yield(2);
+      ctx->ItemClick("**/density_camera/eye/###command");
+      ctx->Yield(2);
+      IM_CHECK(runtime.density_camera.view == pres::LampDensityView::kEye);
+      IM_CHECK(runtime.SpatialDensity() == cloud);
+      IM_CHECK(CaptureInspector(ctx, "lamp_density_eye.png"));
+      ctx->ItemClick("**/density_camera/side/###command");
+      g_inspector.size = { gui::UiPx(780), gui::UiPx(500) };
+      ctx->Yield(3);
+      const auto compact = ctx->ItemInfo("**/spatial_density_canvas");
+      IM_CHECK(compact.Window && compact.RectFull.GetHeight() > gui::UiPx(60));
+      IM_CHECK(compact.RectFull.Max.y <= compact.Window->InnerRect.Max.y + 1);
+      IM_CHECK(CaptureInspector(ctx, "lamp_density_compact.png"));
     };
   }
 

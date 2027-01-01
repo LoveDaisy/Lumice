@@ -3792,10 +3792,15 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
                                                             viewport->WorkPos.y + viewport->WorkSize.y) };
           IM_CHECK(work_area.Contains(window->Rect()));
           const auto* sky = ActiveWindow("##AnalyzePanorama");
-          IM_CHECK(sky && !window->Rect().Contains(sky->Rect().GetCenter()));
+          IM_CHECK(sky);
+          // The stacked Lamp panes may cover the center; retain the upper sky.
+          const ImVec2 upper_sky{ sky->Rect().GetCenter().x, sky->Rect().Min.y + sky->Rect().GetHeight() * .2f };
+          IM_CHECK(!window->Rect().Contains(upper_sky));
           const auto* list_window = ActiveWindow("##AnalyzeShareList");
           IM_CHECK(list_window && window->Rect().Max.x <= list_window->Rect().Min.x);
           IM_CHECK(FullyVisible(ctx, "//Path Inspector/**/distance_brush"));
+          IM_CHECK(FullyVisible(ctx, "//Path Inspector/**/spatial_density_canvas"));
+          IM_CHECK(ctx->ItemInfo("//Path Inspector/**/spatial_density_canvas").RectFull.GetHeight() >= gui::UiPx(40));
           IM_CHECK(FullyVisible(ctx, "//Path Inspector/**/Invert"));
           IM_CHECK(FullyVisible(ctx, "//Path Inspector/**/Reset"));
           ctx->SetRef("//Path Inspector");

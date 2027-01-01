@@ -248,6 +248,8 @@ struct InputRoutes {
   bool cancel = false;               // document/lifetime cancellation, supplied even on the boundary frame
   const char* fit_action = nullptr;  // F while this canvas owns hover, never an active text edit
   bool cancel_on_focus_loss = false;
+  // Optional selection reset on Esc in this tool's focused window; text edits retain Esc.
+  const char* escape_action = nullptr;
 };
 struct PressCapture {
   std::string action;  // host-owned T-session latch, never a borrowed route/callback

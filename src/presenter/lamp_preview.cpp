@@ -4,6 +4,8 @@
 #include <cmath>
 #include <tuple>
 
+#include "presenter/lamp_spatial_density.hpp"
+
 namespace lumice::presenter {
 bool FrozenLampScene::operator==(const FrozenLampScene& other) const {
   return scene == other.scene && capture_id == other.capture_id && discovery_generation == other.discovery_generation &&
@@ -12,8 +14,9 @@ bool FrozenLampScene::operator==(const FrozenLampScene& other) const {
          std::equal(std::begin(roi.outgoing_center), std::end(roi.outgoing_center), other.roi.outgoing_center);
 }
 bool LampQuerySlice::operator==(const LampQuerySlice& other) const {
-  return std::tie(lower_m, upper_m, complement, distance_edges_m, distance_scale) ==
-         std::tie(other.lower_m, other.upper_m, other.complement, other.distance_edges_m, other.distance_scale);
+  return SameLampPlanes(planes, other.planes) &&
+         std::tie(lower_m, upper_m, complement, distance_edges_m, distance_scale) ==
+             std::tie(other.lower_m, other.upper_m, other.complement, other.distance_edges_m, other.distance_scale);
 }
 SkyRasterLayer LampPreview::Layer() const {
   SkyRasterLayer layer;
@@ -76,8 +79,101 @@ SelectedLampCapture CaptureSelectedLamp(const FrozenLampScene& frozen, const std
   }
   return result;
 }
+namespace {
+// Invert belongs to the distance interval. The C API complements its entire
+// intersection, so reduce the disjoint distance tails within the box.
+// Covariance is not exposed by the API; derived uncertainties stay unavailable.
+LUMICE_LampMass CombineMass(const LUMICE_LampMass& a, const LUMICE_LampMass& b, double exposure, double denominator,
+                            bool add = false) {
+  LUMICE_LampMass out{};
+  out.y = add ? a.y + b.y : std::max(0.0, a.y - b.y);
+  out.events = add ? a.events + b.events : a.events >= b.events ? a.events - b.events : 0;
+  const double unavailable = std::numeric_limits<double>::quiet_NaN();
+  out.contribution = { exposure > 0 ? out.y / exposure : unavailable,
+                       unavailable,
+                       a.contribution.replications,
+                       0,
+                       0,
+                       LUMICE_LAMP_PRECISION_UNAVAILABLE };
+  out.fraction = { denominator > 0 ? out.y / denominator : unavailable,
+                   unavailable,
+                   a.fraction.replications,
+                   0,
+                   0,
+                   LUMICE_LAMP_PRECISION_UNAVAILABLE };
+  return out;
+}
+LampPreview ReduceSpatialDistanceComplement(const SelectedLampCapture& capture, LampQuerySlice slice,
+                                            const LUMICE_QueryControl* control) {
+  slice.complement = false;
+  const double lower = slice.lower_m, upper = slice.upper_m;
+  if (lower == 0 && std::isfinite(upper)) {
+    slice.lower_m = upper;
+    slice.upper_m = std::numeric_limits<double>::infinity();
+    return ReduceSelectedLamp(capture, slice, control);
+  }
+  if (lower > 0 && std::isinf(upper)) {
+    slice.lower_m = 0;
+    slice.upper_m = lower;
+    return ReduceSelectedLamp(capture, slice, control);
+  }
+  // Sum disjoint positive tails to preserve faint contributions. Only the full
+  // [0,infinity) inversion uses identical-query subtraction to produce exact zero.
+  const bool add = lower > 0 && std::isfinite(upper);
+  if (add) {
+    slice.lower_m = 0;
+    slice.upper_m = lower;
+  }
+  auto first = ReduceSelectedLamp(capture, slice, control);
+  if (first.error != LUMICE_OK || first.summary.status != LUMICE_LAMP_QUERY_COMPLETE || !first.summary.has_estimate) {
+    return first;
+  }
+  slice.lower_m = add ? upper : 0;
+  slice.upper_m = std::numeric_limits<double>::infinity();
+  auto second = ReduceSelectedLamp(capture, slice, control);
+  if (second.error != LUMICE_OK || second.summary.status != LUMICE_LAMP_QUERY_COMPLETE ||
+      !second.summary.has_estimate) {
+    return second;
+  }
+  LampPreview out;
+  out.owner = second.owner;
+  out.summary = second.summary;
+  out.spatial_distance_complement = true;
+  out.summary.selected =
+      CombineMass(second.summary.selected, first.summary.selected, second.summary.exposure, second.summary.roi.y, add);
+  out.summary.complement =
+      CombineMass(second.summary.roi, out.summary.selected, second.summary.exposure, second.summary.roi.y);
+  out.summary.retained_identities = 0;
+  out.summary.identities_capped = 1;
+  auto storage = std::make_shared<LampPreviewStorage>();
+  for (std::size_t i = 0; i < second.bin_count; ++i) {
+    auto bin = second.bins[i];
+    bin.mass = CombineMass(bin.mass, first.bins[i].mass, second.summary.exposure, out.summary.selected.y, add);
+    const double width = bin.upper_m - bin.lower_m;
+    bin.y_per_m = std::isfinite(bin.y_per_m) ? bin.mass.y / width : bin.y_per_m;
+    bin.contribution_per_m =
+        std::isfinite(bin.contribution_per_m) ? bin.mass.contribution.value / width : bin.contribution_per_m;
+    bin.standard_error_per_m = std::numeric_limits<double>::quiet_NaN();
+    storage->bins.push_back(bin);
+  }
+  out.atlas = second.atlas;
+  out.atlas.sky = nullptr;
+  for (std::size_t i = 0; i < second.atlas.count; ++i) {
+    storage->sky_per_sr.push_back(add ? second.atlas.sky_per_sr[i] + first.atlas.sky_per_sr[i] :
+                                        std::max(0.0, second.atlas.sky_per_sr[i] - first.atlas.sky_per_sr[i]));
+  }
+  out.atlas.sky_per_sr = storage->sky_per_sr.data();
+  out.bins = storage->bins.data();
+  out.bin_count = storage->bins.size();
+  out.storage = std::move(storage);
+  return out;
+}
+}  // namespace
 LampPreview ReduceSelectedLamp(const SelectedLampCapture& capture, const LampQuerySlice& slice,
                                const LUMICE_QueryControl* control) {
+  if (slice.complement && !slice.planes.empty()) {
+    return ReduceSpatialDistanceComplement(capture, slice, control);
+  }
   LampPreview result;
   LUMICE_LampQueryRequest request{};
   result.error = LUMICE_LampQueryDefaults(&request);
@@ -88,6 +184,8 @@ LampPreview ReduceSelectedLamp(const SelectedLampCapture& capture, const LampQue
   request.lower_m = slice.lower_m;
   request.upper_m = slice.upper_m;
   request.complement = slice.complement;
+  request.planes = slice.planes.data();
+  request.plane_count = slice.planes.size();
   const auto adaptive_edges = slice.distance_edges_m.empty() ?
                                   AdaptiveLampDistanceEdges(capture.summary, slice.distance_scale) :
                                   std::vector<double>{};

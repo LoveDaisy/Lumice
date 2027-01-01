@@ -11,6 +11,7 @@
 #include "presenter/inspector_presentation.hpp"
 #include "presenter/lamp_distance_profile.hpp"
 #include "presenter/lamp_preview.hpp"
+#include "presenter/lamp_spatial_density.hpp"
 #include "presenter/sky_raster_layer.hpp"
 #include "util/dual_fisheye_grid.hpp"
 
@@ -98,6 +99,7 @@ struct InspectorEdit {
   int index = 0, node = 0;
   bool enabled = false;
   std::array<double, 3> vector{};
+  std::vector<LUMICE_LampSelectionPlane> planes{};
 };
 
 // The owner pumps before drawing and applies edits afterward. Every query uses
@@ -118,7 +120,9 @@ class AnalyzeRuntime {
   void RetryLampSample();
   bool LampPreviewCancelled() const { return lamp_cancelled_; }
   bool SelectedLampBusy() const { return selected_lamp_.Busy(); }
-  bool LampQueryBusy() const { return lamp_reference_.Busy() || lamp_query_.Busy(); }
+  bool LampQueryBusy() const {
+    return lamp_reference_.Busy() || lamp_query_.Busy() || lamp_density_.Busy() || lamp_spatial_profile_.Busy();
+  }
   void SetLampQuerySlice(presenter::LampQuerySlice slice);
   const presenter::LampQuerySlice& LampSlice() const { return lamp_slice_; }
   std::shared_ptr<const presenter::SelectedLampCapture> SelectedLampResult() const { return selected_lamp_.Value(); }
@@ -126,13 +130,23 @@ class AnalyzeRuntime {
   std::shared_ptr<const presenter::LampPathReference> LampReferenceResult() const { return lamp_reference_.Value(); }
   // Capture-owned reference data survives every downstream selection edit.
   const presenter::LampDistanceProfile* DistanceProfile() const {
-    const auto reference = lamp_reference_.Value();
+    const auto reference = lamp_slice_.planes.empty() ? lamp_reference_.Value() : lamp_spatial_profile_.Value();
     if (!reference || reference->error != LUMICE_OK) {
       return nullptr;
     }
     const auto& profile = reference->Profile(lamp_slice_.distance_scale);
     return profile.available ? &profile : nullptr;
   }
+  std::shared_ptr<const presenter::LampSpatialDensity> SpatialDensity() const { return lamp_density_.Value(); }
+  lamp_scene::Vec3 DensityLamp() const {
+    return { input_.sun[0] * input_.lamp->distance, input_.sun[1] * input_.lamp->distance,
+             input_.sun[2] * input_.lamp->distance };
+  }
+  std::optional<double> DensityGround() const { return input_.lamp ? input_.lamp->ground : std::nullopt; }
+  presenter::LampDensityCamera density_camera;
+  LUMICE_AnnotationView density_eye{};
+  bool density_selected_only = false;
+  components::PressCapture density_press;
   presenter::SkyRasterLayer PathRaster() const;
   std::string LampPreviewStatus() const;
   std::string LampGeometryStatus() const;
@@ -201,6 +215,13 @@ class AnalyzeRuntime {
     std::vector<double> edges;
     bool operator==(const LampReferenceKey& other) const { return source == other.source && edges == other.edges; }
   };
+  struct LampSpatialProfileKey {
+    LampReferenceKey reference;
+    std::vector<LUMICE_LampSelectionPlane> planes{};
+    bool operator==(const LampSpatialProfileKey& other) const {
+      return reference == other.reference && presenter::SameLampPlanes(planes, other.planes);
+    }
+  };
   struct LampQueryKey {
     std::shared_ptr<const presenter::SelectedLampCapture> source;
     presenter::LampQuerySlice slice;
@@ -251,6 +272,11 @@ class AnalyzeRuntime {
     presenter::CachePolicy::PinLatest()
   };
   presenter::DerivedQueryNode<LampReferenceKey, presenter::LampPathReference> lamp_reference_{
+    presenter::CachePolicy::PinLatest()
+  };
+  presenter::DerivedQueryNode<std::shared_ptr<const presenter::SelectedLampCapture>, presenter::LampSpatialDensity>
+      lamp_density_{ presenter::CachePolicy::PinLatest() };
+  presenter::DerivedQueryNode<LampSpatialProfileKey, presenter::LampPathReference> lamp_spatial_profile_{
     presenter::CachePolicy::PinLatest()
   };
   presenter::DerivedQueryNode<LampQueryKey, presenter::LampPreview> lamp_query_{ presenter::CachePolicy::PinLatest() };
