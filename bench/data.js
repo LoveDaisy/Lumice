@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798766394022,
+  "lastUpdate": 1798766396888,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "4264d31204656d9bcf1789d90154231db3540017",
-          "message": "Merge pull request #849 from LoveDaisy/goal/ship-single-exit-sampling-for-ordinary-gpu-lamps\n\nShip single-exit sampling for ordinary GPU lamps",
-          "timestamp": "2026-12-22T22:49:07+08:00",
-          "tree_id": "e6b8aa02642f7894b306bae72b68ca7b730152ab",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/4264d31204656d9bcf1789d90154231db3540017"
-        },
-        "date": 1797951523280,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 88.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.5,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 96.5,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "cfc840fe383a37bc9a43925df18573d8e6da986a",
           "message": "Merge pull request #852 from LoveDaisy/goal/switch-lamp-coordinates-inline-in-both-editors\n\nSwitch lamp coordinates inline in both editors",
           "timestamp": "2026-12-23T00:25:50+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 91.5,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3695c7bcc2b2d080f895c4f60ccd7dbb80632512",
+          "message": "Merge pull request #961 from LoveDaisy/goal/document-gui-automation-input-troubleshooting\n\nDocument GUI automation input troubleshooting",
+          "timestamp": "2027-01-01T09:17:19+08:00",
+          "tree_id": "5ff2150ceba55b9d0419e53449ed0b1c0e6a8f44",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/3695c7bcc2b2d080f895c4f60ccd7dbb80632512"
+        },
+        "date": 1798766395998,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 84,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.5,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 96.1,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 96,
             "unit": "%"
           }
         ]
