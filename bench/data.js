@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798794233262,
+  "lastUpdate": 1798794235960,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14767,6 +14767,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 10090548.5,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0d159632814bb33ffc052703a795da05884015e8",
+          "message": "Merge pull request #968 from LoveDaisy/goal/clarify-kilometre-scale-lamp-geometry-and-beam-i\n\nClarify kilometre-scale lamp geometry and beam illustrations",
+          "timestamp": "2027-01-01T16:58:55+08:00",
+          "tree_id": "be2a064b0cf2e6fcb829edd22f53de13f19c2052",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/0d159632814bb33ffc052703a795da05884015e8"
+        },
+        "date": 1798794235276,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 10044289.6,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
