@@ -162,9 +162,10 @@ struct AnalyzeRuntime::QueryContext {
       LUMICE_AnalyzeCausticOptions caustic_options{};
       LUMICE_AnalyzeTraceDefaults(&family_options, &caustic_options);
       family_options.density_law = caustic_options.density_law = &input.law;
-      out.error = presenter::TracePhysicalClass(input.ensemble, input.shape, input.faces, input.symmetry,
-                                                input.refractive_index, input.sun.data(), manifold, curves,
-                                                &family_options, &caustic_options, ticket->Control());
+      out.error = input.lamp ? presenter::PrepareInspectorLampPaths(input, manifold, curves) :
+                               presenter::TracePhysicalClass(input.ensemble, input.shape, input.faces, input.symmetry,
+                                                             input.refractive_index, input.sun.data(), manifold, curves,
+                                                             &family_options, &caustic_options, ticket->Control());
       if (out.error == LUMICE_OK) {
         if (standalone_after_trace) {
           presenter::QueryInspectorBoundaries(input, manifold, curves, ticket.get());

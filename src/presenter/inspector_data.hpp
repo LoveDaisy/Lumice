@@ -97,6 +97,10 @@ struct LampOverlay {
 };
 LampOverlay QueryInspectorLamp(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold,
                                const CurveSet& curves, QueryTicket* ticket = nullptr);
+// Lamp outlines consume literal physical members, not Sun caustic curves or
+// Sun-sky equivalence classes. MC capture/reduction is independent of both.
+LUMICE_ErrorCode PrepareInspectorLampPaths(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold,
+                                           CurveSet& out);
 
 // Clips sampled outline segments in metric position space; never adds cap curves.
 void AppendClippedLampLine(const LUMICE_AnalyzeLampLine& line, int member, const InspectorLamp& lamp,

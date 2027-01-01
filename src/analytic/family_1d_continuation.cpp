@@ -92,6 +92,11 @@ void Trace1DSingleFragment(FunctionRef<Eval1D(double, bool)> eval_fn, int slot_c
     double step = std::min(h, t_end - t_curr);
     double t_next = t_curr + step;
     Eval1D e_next = eval_fn(t_next, track_corridor);
+    if (CheckStop(stop)) {
+      *stop_requested = true;
+      curve->coverage.budget_truncated = true;
+      break;
+    }
 
     bool shrunk = false;
     while (step > params.min_step * 2.0) {
@@ -240,6 +245,11 @@ void Trace1DSingleFragment(FunctionRef<Eval1D(double, bool)> eval_fn, int slot_c
         if (e_bnd_c.valid) {
           e_bnd = e_bnd_c;
         }
+      }
+      if (CheckStop(stop)) {
+        *stop_requested = true;
+        curve->coverage.budget_truncated = true;
+        return;
       }
       if (commit_valid_step(t_bnd, e_bnd)) {
         CurveEvent ev;

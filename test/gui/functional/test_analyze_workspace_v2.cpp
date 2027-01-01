@@ -3,6 +3,102 @@
 
 namespace lumice::test::analyze {
 void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
+  for (const char* name : { "random_20m", "random_410m", "random_180deg" }) {
+    auto* test = IM_REGISTER_TEST(engine, "lamp_orientation", name);
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      auto& state = gui::g_state;
+      const std::string name = ctx->Test->Name;
+      const bool distant = name == "random_410m";
+      const bool half = name == "random_180deg";
+      IM_CHECK(state.crystals[0].zenith.type == gui::AxisDistType::kUniform);
+      IM_CHECK_EQ(state.crystals[0].zenith.std, 360.0f);
+      if (half) {
+        state.crystals[0].zenith.std = 180;
+      }
+      state.use_lamp = true;
+      state.layers.front().entries.resize(1);
+      state.lamp.distance = distant ? 409.69f : 20;
+      state.lamp.altitude = distant ? 0.58f : 12;
+      state.lamp.radius = 0.15f;
+      state.lamp.has_z_min = true;
+      state.lamp.z_min = -1.6f;
+      state.sim.infinite = false;
+      state.sim.ray_num_millions = 0.25f;
+      state.renderer.elevation = distant ? 0 : 12;
+      state.renderer.azimuth = 0;
+      g_probe.upload_picture = true;
+      IM_CHECK(StartServer(ctx));
+      ctx->ItemClick("//##TopBar/" ICON_FA_PLAY " Run");
+      IM_CHECK(WaitFor(ctx, [] { return gui::g_state.sim_state == gui::GuiState::SimState::kDone; }, 45));
+      ctx->ItemClick(kWhole);
+      state.analysis.list.SetBudget(0.25f, false);
+      ctx->ItemClick(kRun);
+      IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
+      const auto& entries = state.analysis.list.Payload()->entries;
+      const auto row = std::find_if(entries.begin(), entries.end(), [](const auto& e) {
+        return e.chain_len == 1 && e.chain[0].segment_len == 2 && e.chain[0].segment[0] == 3 &&
+               e.chain[0].segment[1] == 5;
+      });
+      IM_CHECK(row != entries.end());
+      ctx->SetRef(kList);
+      ctx->ItemClick(RowRef(row->display).c_str());
+      auto& runtime = gui::WorkspaceInspector();
+      const auto settled = [&] { return WaitFor(ctx, [&] { return !runtime.Busy(); }, 30, true); };
+      IM_CHECK(settled());
+      IM_CHECK(!state.analysis.inspector_open);
+      IM_CHECK_EQ(runtime.Model().Curves().dimension, 3);
+      IM_CHECK(runtime.Model().Curves().curves.empty());
+      IM_CHECK(!runtime.Snapshot().lamp);
+      IM_CHECK(gui::AnalysisSelectionSummary(state).find("Fixed-tilt") == std::string::npos);
+      IM_CHECK(gui::AnalysisSelectionSummary(state).find("Random") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, (name + "_single.png").c_str()));
+      ctx->ItemClick("//##AnalyzePanorama/path_display/path/###command");
+      IM_CHECK(settled());
+      IM_CHECK(runtime.SelectedLampResult() && runtime.LampQueryResult());
+      IM_CHECK(runtime.PathRaster().Valid());
+      IM_CHECK(runtime.DistanceProfile());
+      ctx->ItemDoubleClick(RowRef(row->display).c_str());
+      IM_CHECK(settled());
+      IM_CHECK(state.analysis.inspector_open);
+      IM_CHECK(runtime.Capabilities().has_distance_profile);
+      const auto reference = runtime.LampReferenceResult();
+      IM_CHECK(reference);
+      ctx->WindowMove("//Path Inspector", ImVec2(20, 480));
+      ctx->WindowResize("//Path Inspector", ImVec2(940, 480));
+      ctx->SetRef("//Path Inspector");
+      const auto plot = ctx->ItemInfo("**/distance_brush").RectFull;
+      ctx->MouseMoveToPos({ plot.Min.x + .2f * plot.GetWidth(), plot.GetCenter().y });
+      ctx->MouseDown(ImGuiMouseButton_Left);
+      ctx->MouseMoveToPos({ plot.Min.x + .6f * plot.GetWidth(), plot.GetCenter().y });
+      ctx->MouseUp(ImGuiMouseButton_Left);
+      IM_CHECK(settled());
+      IM_CHECK(runtime.LampReferenceResult() == reference);
+      IM_CHECK(std::isfinite(runtime.LampSlice().upper_m));
+      IM_CHECK(runtime.LampQueryResult()->Layer().Valid());
+      IM_CHECK(CaptureWorkspace(ctx, (name + "_distance.png").c_str(), true));
+      // Change rows while derived work is pending, then return to the selected path.
+      const auto other = std::find_if(entries.begin(), entries.end(),
+                                      [&](const auto& e) { return e.display != row->display && e.chain_len == 1; });
+      IM_CHECK(other != entries.end());
+      ctx->SetRef(kList);
+      for (int i = 0; i < 3; ++i) {
+        ctx->ItemClick(RowRef(other->display).c_str());
+        ctx->ItemClick(RowRef(row->display).c_str());
+      }
+      IM_CHECK(settled());
+      IM_CHECK(runtime.Input().faces == std::vector<int>({ 3, 5 }));
+      IM_CHECK_EQ(runtime.Model().Curves().dimension, 3);
+      IM_CHECK(runtime.PathRaster().Valid());
+      IM_CHECK(runtime.DistanceProfile());
+      std::ofstream evidence(GuiTestTempPath((name + "_orientation.txt").c_str()));
+      evidence << gui::AnalysisSelectionSummary(state) << '\n'
+               << "dimension=" << runtime.Model().Curves().dimension << " MC=" << runtime.LampPreviewStatus()
+               << " outline=" << pres::InspectorLampUnavailable(runtime.Input(), runtime.Model()) << '\n';
+    };
+  }
   {
     auto* test =
         IM_REGISTER_TEST(engine, "lamp_sweep", "direct_distance_gestures_keep_reference_and_update_held_frames");

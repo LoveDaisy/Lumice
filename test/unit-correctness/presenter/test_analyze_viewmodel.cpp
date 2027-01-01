@@ -9,6 +9,7 @@
 #include "include/lumice_engine.h"
 #include "presenter/analyze_viewmodel.hpp"
 #include "presenter/inspector_data.hpp"
+#include "presenter/inspector_presentation.hpp"
 
 namespace {
 namespace vm = lumice::presenter;
@@ -360,6 +361,8 @@ TEST(InspectorPlot, NativeFactorsCollapsedMeansAndSpectralZeroLimits) {
   data.spectral_integrals[0][1].effective_transmission = 0;
   EXPECT_DOUBLE_EQ(vm::InspectorSample(curve, data, 0, false).log_ratio, -std::log10(50.0));
   c.budget_truncated = 1;
+  c.available = 0;
+  c.integral = c.average = c.area_integral = c.area_average = std::numeric_limits<double>::quiet_NaN();
   const auto incomplete = vm::InspectorSample(curve, data, 0, false);
   EXPECT_TRUE(std::isnan(incomplete.log_values[1]));
   EXPECT_TRUE(std::isnan(incomplete.log_values[2]));
@@ -739,6 +742,62 @@ TEST(AnalyzeViewModel, SkeletonHintsAreOverridableAndNeverRewriteTheLaw) {
   model.FollowRecommendation();
   EXPECT_EQ(model.EffectiveSkeleton().family, vm::Skeleton::kRandom);
   EXPECT_FALSE(model.HasSkeletonOverride());
+}
+
+TEST(AnalyzeViewModel, LampFullDomainNeverBecomesFixedTiltAndKeepsMonteCarloCapabilities) {
+  vm::InspectorInput input;
+  input.lamp.emplace();
+  input.ensemble = Ensemble();
+  input.faces = { 3, 5 };
+  input.sun = { 1, 0, 0 };
+  const auto check = [&](float center, float spread) {
+    SCOPED_TRACE(::testing::Message() << "center=" << center << " spread=" << spread);
+    input.law = { { LUMICE_DIST_UNIFORM, 0, 360 },
+                  { LUMICE_DIST_UNIFORM, center, spread },
+                  { LUMICE_DIST_UNIFORM, 0, 360 } };
+    vm::AnalyzeViewModel model;
+    model.SetRecommendation(input.law);
+    LUMICE_AnalyzeManifold manifold{};
+    ASSERT_EQ(vm::InspectorLampManifold(input, model, manifold), LUMICE_OK);
+    int dimension = -1;
+    ASSERT_EQ(LUMICE_AnalyzeManifoldValidate(&manifold, &dimension), LUMICE_OK);
+    EXPECT_EQ(dimension, 3);
+    EXPECT_EQ(model.EffectiveSkeleton().family, vm::Skeleton::kRandom);
+    ASSERT_NE(vm::InspectorLampUnavailable(input, model), nullptr);
+    EXPECT_NE(std::string(vm::InspectorLampUnavailable(input, model)).find("MC Path Preview"), std::string::npos);
+    const auto capabilities = vm::DeriveInspectorCapabilities(input, true);
+    EXPECT_TRUE(capabilities.has_sky_raster);
+    EXPECT_TRUE(capabilities.has_distance_profile);
+    vm::CurveSet paths;
+    ASSERT_EQ(vm::PrepareInspectorLampPaths(input, manifold, paths), LUMICE_OK);
+    ASSERT_FALSE(paths.members.empty());
+    EXPECT_TRUE(paths.curves.empty());
+    EXPECT_EQ(paths.dimension, 3);
+    for (const auto& member : paths.members) {
+      EXPECT_FALSE(member.source);
+    }
+  };
+  for (float center : { 0.0f, 37.0f, 90.0f }) {
+    for (float spread : { 180.0f, 360.0f }) {
+      check(center, spread);
+    }
+  }
+  // A genuinely fixed noncanonical tilt still has two periodic axes.
+  input.law.latitude = { LUMICE_DIST_NO_RANDOM, 37, 0 };
+  vm::AnalyzeViewModel model;
+  model.SetRecommendation(input.law);
+  LUMICE_AnalyzeManifold manifold{};
+  ASSERT_EQ(vm::InspectorLampManifold(input, model, manifold), LUMICE_OK);
+  int dimension = -1;
+  ASSERT_EQ(LUMICE_AnalyzeManifoldValidate(&manifold, &dimension), LUMICE_OK);
+  EXPECT_EQ(dimension, 2);
+  EXPECT_NEAR(manifold.axes[1].value, 53 * kPi / 180, 1e-14);
+  EXPECT_EQ(vm::InspectorLampUnavailable(input, model), nullptr);
+  input.law.latitude = { LUMICE_DIST_NO_RANDOM, 90, 0 };
+  model.SetRecommendation(input.law);
+  ASSERT_EQ(vm::InspectorLampManifold(input, model, manifold), LUMICE_OK);
+  ASSERT_EQ(LUMICE_AnalyzeManifoldValidate(&manifold, &dimension), LUMICE_OK);
+  EXPECT_EQ(dimension, 1);
 }
 
 TEST(AnalyzeViewModel, AssemblyPreservesPointImagesEventsAndCoverageWithoutInventingBreaks) {

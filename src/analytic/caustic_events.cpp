@@ -450,7 +450,9 @@ bool ValidateParams(const Family1DParams& p) {
 bool ValidateParams(const CausticContinuationParams& p) {
   if (p.seed_grid_n < 4 || p.seed_grid_n > std::numeric_limits<int>::max() - 1 ||
       (p.seed_grid_n + 1) > std::numeric_limits<int>::max() / (p.seed_grid_n + 1) || p.max_newton_iters < 1 ||
-      p.max_steps_per_branch < 1 || p.max_curves < 1 || p.bisection_iters < 1) {
+      p.max_steps_per_branch < 1 || p.max_curves < 1 || p.bisection_iters < 1 || p.collapsed_cache_entries < 1 ||
+      p.collapsed_cache_entries > kCollapsedMaxCacheEntries || p.collapsed_evaluations < 1 ||
+      p.collapsed_evaluations > kCollapsedTraceMaxEvaluations) {
     return false;
   }
   if (!std::isfinite(p.rank_tol) || !std::isfinite(p.residual_tol) || !std::isfinite(p.grad_tol) ||

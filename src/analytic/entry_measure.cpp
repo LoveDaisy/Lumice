@@ -305,6 +305,21 @@ Corridor::Corridor(const FaceNormalTable& normals, const FacePolygonTable& polyg
   for (int i = 0; i < 3; i++) {
     entry_normal_[i] = normals.normal[slots[0]][i];
   }
+  // A single face projects to |area_vector . incident|. Computing its
+  // shoelace area after projection loses the last bits at grazing incidence,
+  // making roll-invariant fibers alternate across the corridor-area gate.
+  const double* anchor = points_.data();
+  for (int v = offsets_[0] + 1; v + 1 < offsets_[1]; ++v) {
+    double a[3], b[3], cross[3];
+    for (int k = 0; k < 3; ++k) {
+      a[k] = points_[3 * static_cast<size_t>(v) + k] - anchor[k];
+      b[k] = points_[3 * static_cast<size_t>(v + 1) + k] - anchor[k];
+    }
+    so3::Cross3(a, b, cross);
+    for (int k = 0; k < 3; ++k) {
+      entry_area_vector_[k] += 0.5 * cross[k];
+    }
+  }
   placement.Rotate(normals.normal[slots[last]], exit_normal_);
   // LI area_eps. A crystal edge is a polygon edge, so the shortest one is the table's.
   eps_ = kEntryMeasureEpsRel * polygons.min_edge_length * polygons.min_edge_length;
@@ -419,7 +434,7 @@ EntryMeasure Corridor::Evaluate(const double s_body[3], double refractive_index,
       poly_.swap(next_);
     }
   }
-  const double raw_area = PolygonArea(poly_, count);
+  const double raw_area = external ? std::fabs(so3::Dot3(entry_area_vector_, s_body)) : PolygonArea(poly_, count);
   if (!external) {
     m.area_perp_internal = raw_area;
   }

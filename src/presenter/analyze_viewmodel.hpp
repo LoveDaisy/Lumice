@@ -20,6 +20,10 @@ namespace presenter {
 // Return the canonical law without modifying the captured physical ensemble.
 LUMICE_AnalyzeAxisLaw AxisLawFromScene(const LUMICE_CrystalParam& ensemble);
 
+// Full-domain reference semantics, shared by Sun hints and Lamp manifolds.
+bool FullTurn(const LUMICE_AnalyzeDistribution& distribution);
+bool FullLatitude(const LUMICE_AnalyzeDistribution& distribution);
+
 // Presentation hints only: the chosen manifold never changes the actual density law.
 enum class Skeleton { kRandom, kPlate, kColumn, kParry, kLowitz };
 struct SkeletonChoice {

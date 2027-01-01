@@ -110,6 +110,13 @@ periodic), pinned azimuth, one-face paths and near-vertical lamps are refused.
 No Gaussian distribution is silently replaced by its mean: callers explicitly
 supply the ideal manifold they want analyzed.
 
+In the GUI, the uniform 180° and 360° latitude reference domains both retain
+Random's three free axes, as in the Sun skeleton recommendation. They cannot
+become a fixed-tilt spin by pinning the mean. Such rows retain MC Path Preview
+and Distance Profile; the unsupported analytic outline is identified explicitly.
+Lamp selection prepares literal physical members directly. It does not trace
+Sun caustic curves as a prerequisite to the independent Lamp outline query.
+
 `LampOutlineOptions` defaults: grid 160, max step 0.25° on the body sphere,
 max sky step 0.5°, budget 4,000,000. Angles in the API are radians; grid is
 8–512, each step strictly between 1e-5 and 0.1 rad, budget positive.

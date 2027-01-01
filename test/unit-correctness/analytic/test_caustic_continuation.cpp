@@ -1689,6 +1689,37 @@ TEST(CausticContinuation, CollapsedQuadratureMatchesRefinedMidpointReference) {
   }
 }
 
+TEST(CausticContinuation, CollapsedFiberBudgetExhaustionRetainsContextAndWavelengths) {
+  const PathIntrinsic path(FiberPrism(1.0), { 3, 5 }, 1.31);
+  const PathIntrinsic red(FiberPrism(1.0), { 3, 5 }, 1.307);
+  const PathIntrinsic blue(FiberPrism(1.0), { 3, 5 }, 1.317);
+  double sun[3];
+  AltAzDegToSky(12, 0, sun);
+  const auto base = OpticalFiberNode(path, sun, { 0, 0, 1.5 * kPi });
+  const auto fiber =
+      EvaluateCollapsedFiber(path, FiberDensity(), PoseManifold::TiltedSpin(0), sun, base, { &red, &blue });
+  EXPECT_TRUE(fiber.summary.budget_truncated);
+  EXPECT_FALSE(fiber.summary.available);
+  EXPECT_TRUE(std::isnan(fiber.summary.integral));
+  EXPECT_TRUE(std::isnan(fiber.summary.area_integral));
+  ASSERT_EQ(fiber.wavelengths.size(), 2u);
+  for (const auto& channel : fiber.wavelengths) {
+    EXPECT_TRUE(channel.budget_truncated);
+    EXPECT_FALSE(channel.available);
+    EXPECT_TRUE(std::isnan(channel.integral));
+  }
+  ASSERT_FALSE(fiber.samples.empty());
+  ASSERT_GE(fiber.witness_index, 0);
+  ASSERT_LT(static_cast<size_t>(fiber.witness_index), fiber.samples.size());
+  const auto& diagnostic = fiber.samples[fiber.witness_index];
+  EXPECT_TRUE(diagnostic.main_valid);
+  EXPECT_TRUE(diagnostic.profile.context_valid);
+  EXPECT_TRUE(std::isnan(diagnostic.weight));
+  for (int k = 0; k < 3; ++k) {
+    EXPECT_DOUBLE_EQ(diagnostic.node.sky[k], base.sky[k]);
+  }
+}
+
 TEST(CausticContinuation, CollapsedFiberIrregularChartIsIncomplete) {
   // A parallel slab has a rank-zero image everywhere: force chart construction
   // without any regular transverse direction, rather than relying on a rare narrow strip.
@@ -1809,6 +1840,123 @@ TEST(CausticContinuation, CollapsedGrazingEnvelopeConvergesBeforeDeadline) {
   EXPECT_EQ(std::count_if(curve.events.begin(), curve.events.end(),
                           [](const CurveEvent& event) { return event.kind == CurveEventKind::kCorridorCutoff; }),
             2);
+}
+
+TEST(CausticContinuation, PoleSpinSideRefractionHasBoundedWorkAndExplicitCoverage) {
+  const PrismFixture f;
+  const int faces[] = { 3, 5 };
+  int slots[2];
+  f.Resolve(faces, 2, slots);
+  double sun[3];
+  AltAzDegToSky(12, 0, sun);
+  Corridor corridor(f.normals, f.polygons, slots, 2);
+  // Legal two-axis Euler-pole input, independently of any Presenter recommendation.
+  const auto result = TraceCausticLocus(f.normals, slots, 2, 1.31, sun, PoseManifold::TiltedSpin(0), &corridor);
+  EXPECT_EQ(result.generic_rank, 1);
+  EXPECT_FALSE(result.stop_requested);
+  if (result.coverage.budget_truncated) {
+    EXPECT_GT(result.coverage.unresolved_singularities, 0);
+  } else {
+    ASSERT_FALSE(result.curves.empty());
+    for (const auto& curve : result.curves) {
+      for (const auto& node : curve.nodes) {
+        EXPECT_LE(node.fiber.evaluations, kCollapsedMaxCacheEntries);
+        EXPECT_TRUE(std::isfinite(node.fiber.integral));
+      }
+    }
+  }
+}
+
+TEST(CausticContinuation, CollapsedTinyStepsBoundTheBaseCacheWithoutACallerStop) {
+  const PrismFixture f;
+  const int faces[]{ 3, 5 };
+  int slots[2];
+  f.Resolve(faces, 2, slots);
+  double sun[3];
+  AltAzDegToSky(12, 0, sun);
+  CausticContinuationParams params;
+  params.min_step = params.initial_step = params.max_step = 1e-6;
+  params.max_steps_per_branch = 100000;
+  params.refine_chords = false;
+  ASSERT_TRUE(ValidateParams(params));
+  // No corridor/integration: this isolates the outer base-coordinate cache.
+  const auto result = TraceCausticLocus(f.normals, slots, 2, 1.31, sun, PoseManifold::TiltedSpin(0), nullptr, params);
+  EXPECT_EQ(result.generic_rank, 1);
+  EXPECT_FALSE(result.stop_requested);
+  EXPECT_TRUE(result.coverage.budget_truncated);
+  EXPECT_GT(result.coverage.unresolved_singularities, 0);
+  ASSERT_FALSE(result.curves.empty());
+  EXPECT_GT(result.curves.front().nodes.size(), 1u);
+  EXPECT_TRUE(result.curves.front().coverage.budget_truncated);
+}
+
+TEST(CausticContinuation, CollapsedBasalGrazingAreaGateCompletesWithinProductBudgets) {
+  const PrismFixture f(2);
+  const int face = 2;
+  int slot;
+  f.Resolve(&face, 1, &slot);
+  double sun[3];
+  AltAzDegToSky(30, 0, sun);
+  Corridor corridor(f.normals, f.polygons, &slot, 1);
+  const auto trace = TraceCausticLocus(f.normals, &slot, 1, 1.31, sun, PoseManifold::Column(), &corridor);
+  ASSERT_FALSE(trace.curves.empty());
+  EXPECT_FALSE(trace.coverage.budget_truncated);
+  EXPECT_FALSE(trace.stop_requested);
+  for (const auto& curve : trace.curves) {
+    EXPECT_FALSE(curve.coverage.budget_truncated);
+    for (const auto& node : curve.nodes) {
+      EXPECT_TRUE(std::isfinite(node.fiber.integral));
+    }
+  }
+}
+
+TEST(CausticContinuation, CollapsedBudgetExhaustionRetainsCurvesAndTracedNodes) {
+  const PrismFixture f;
+  const int faces[]{ 3, 5 };
+  int slots[2];
+  f.Resolve(faces, 2, slots);
+  double sun[3];
+  AltAzDegToSky(12, 0, sun);
+  const auto check = [&](int entries, int evaluations, bool expect_partial_arc) {
+    CausticContinuationParams params;
+    params.collapsed_cache_entries = entries;
+    params.collapsed_evaluations = evaluations;
+    params.min_step = params.initial_step = params.max_step = 1e-6;
+    params.refine_chords = false;
+    ASSERT_TRUE(ValidateParams(params));
+    const auto trace = TraceCausticLocus(f.normals, slots, 2, 1.31, sun, PoseManifold::TiltedSpin(0), nullptr, params);
+    EXPECT_EQ(trace.generic_rank, 1);
+    EXPECT_FALSE(trace.stop_requested);
+    EXPECT_TRUE(trace.coverage.budget_truncated);
+    EXPECT_GT(trace.coverage.unresolved_singularities, 0);
+    ASSERT_FALSE(trace.curves.empty());
+    const auto& curve = trace.curves.front();
+    EXPECT_EQ(curve.kind, PoseCurveKind::kCollapsed2D);
+    EXPECT_TRUE(curve.coverage.budget_truncated);
+    EXPECT_FALSE(curve.coverage.closed);
+    ASSERT_FALSE(curve.nodes.empty());
+    if (expect_partial_arc) {
+      EXPECT_GT(curve.nodes.size(), 1u);
+      EXPECT_TRUE(std::none_of(curve.events.begin(), curve.events.end(), [&](const CurveEvent& event) {
+        return event.kind == CurveEventKind::kOpticalBoundary && event.arclength == curve.nodes.back().arclength;
+      }));
+    } else {
+      EXPECT_TRUE(curve.nodes.front().fiber.budget_truncated);
+      EXPECT_TRUE(std::isnan(curve.nodes.front().fiber.integral));
+    }
+    for (const auto& node : curve.nodes) {
+      EXPECT_TRUE(ValidateRotation(node.pose));
+      const double incident[]{ -sun[0], -sun[1], -sun[2] };
+      double outgoing[3]{};
+      EXPECT_TRUE(TracePathChain(f.normals, slots, 2, 1.31, incident, node.pose, outgoing, nullptr, nullptr));
+      for (int k = 0; k < 3; ++k) {
+        EXPECT_NEAR(node.sky[k], -outgoing[k], 1e-10);
+      }
+    }
+  };
+  check(1, kCollapsedTraceMaxEvaluations, false);
+  check(kCollapsedMaxCacheEntries, 1, false);
+  check(4096, kCollapsedTraceMaxEvaluations, true);
 }
 
 TEST(CausticContinuation, CollapsedFullRollCircleKeepsCanonicalReference) {

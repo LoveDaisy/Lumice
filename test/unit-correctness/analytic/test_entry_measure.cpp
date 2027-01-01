@@ -189,6 +189,28 @@ Built ParallelSquares(double shift, double scale = 1) {
   return b;
 }
 
+TEST(EntryMeasure, GrazingBasalAreaGateIsInvariantUnderRoll) {
+  const auto built = Build(Prism(), { 2 });
+  Corridor corridor(built.table, built.polygons, built.slots.data(), 1);
+  const double face_area = PlanarArea(built.polygons, built.slots[0]);
+  const double threshold_cosine = corridor.Eps() / face_area;
+  const auto check = [&](double cosine) {
+    const double radial = std::sqrt(1 - cosine * cosine);
+    const double expected = face_area * cosine;
+    for (int i = 0; i < 129; ++i) {
+      const double roll = 6.283185307179586 * i / 128;
+      const double incident[]{ radial * std::cos(roll), radial * std::sin(roll), cosine };
+      CorridorDiagnostics diagnostic;
+      const auto value = corridor.Evaluate(incident, 1.31, &diagnostic);
+      EXPECT_NEAR(diagnostic.raw_area, expected, expected * 2e-15);
+      EXPECT_EQ(value.status, expected > corridor.Eps() ? EntryMeasureStatus::kOk : EntryMeasureStatus::kCorridorEmpty);
+      EXPECT_DOUBLE_EQ(value.value, expected > corridor.Eps() ? diagnostic.raw_area : 0);
+    }
+  };
+  check(threshold_cosine * (1 - 1e-10));
+  check(threshold_cosine * (1 + 1e-10));
+}
+
 TEST(EntryMeasureMargin, NormalIncidenceInradiusAndExternalGate) {
   const Built b = Build(Prism(), { 3, 6 });
   Corridor corridor(b.table, b.polygons, b.slots.data(), 2);

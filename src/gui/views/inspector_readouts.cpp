@@ -284,6 +284,7 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
       }
     }
     ImGui::TextWrapped("%s (%d open lobes on fiber)%s",
+                       summary.budget_truncated              ? "Incomplete fiber / diagnostic crystal" :
                        selected && selected->collapsed_fiber ? "Selected fiber crystal" :
                        summary.is_plateau                    ? "Full-circle plateau witness" :
                        summary.witness_open                  ? "Dominant witness" :

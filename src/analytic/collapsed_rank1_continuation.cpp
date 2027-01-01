@@ -39,6 +39,10 @@ using caustic_detail::Trace1DWithEvaluator;
 using caustic_detail::TraceHalfBranch2D;
 using caustic_detail::WrapAxis;
 
+struct FiberBudgetExceeded : std::runtime_error {
+  FiberBudgetExceeded() : std::runtime_error("collapsed-fiber evaluation budget exhausted") {}
+};
+
 // Axis-aligned maps and Euler-pole spin admit affine transverse/fiber charts.
 // Other rank-one maps correct F(q)=F(base) with the Jacobian, never pinned-slice sky-distance suppression.
 struct FiberChart {
@@ -55,6 +59,7 @@ struct FiberChart {
   double reference[3]{};
   PoseAxis domain;
   const DiscoveryStop* stop = nullptr;
+  mutable int evaluations = 0;
 
   FiberChart(const Context2D& c, const double seed[3], const DiscoveryStop* token = nullptr)
       : ctx(c), base_axis(c.ax0), fiber_axis(c.ax1), stop(token) {
@@ -336,6 +341,15 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
     }
   };
   auto at = [&](double f, bool need_margin = false) -> const FiberValue& {
+    // Check before insertion: the monotonic arena cannot reclaim individual
+    // nodes. A depth limit alone permits millions of large Eval1D records.
+    if (cache.find(f) == cache.end()) {
+      if (cache.size() >= static_cast<size_t>(ctx.params.collapsed_cache_entries) ||
+          chart.evaluations >= ctx.params.collapsed_evaluations) {
+        throw FiberBudgetExceeded{};
+      }
+      ++chart.evaluations;
+    }
     auto [found, inserted] = cache.try_emplace(f);
     if (!inserted) {
       if (need_margin) {
@@ -926,50 +940,95 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
   FiberChart chart(ctx, seed, stop);
   double previous = 0, optical_previous = 0;
   bool unresolved = !chart.regular;
+  // Translate resource exhaustion into the continuation's normal partial-return
+  // path, so its in-progress fragments survive. Keep caller cancellation separate.
+  volatile int exhausted = 0;
+  bool caller_stopped = false;
+  DiscoveryStop trace_stop = stop ? *stop : DiscoveryStop{};
+  trace_stop.interrupted = &exhausted;
+  const auto stopped = [&] {
+    if (CheckStop(stop)) {
+      caller_stopped = true;
+      exhausted = 1;
+    }
+    return CheckStop(&trace_stop);
+  };
+  const auto budgeted = [&](auto&& evaluate) -> Eval1D {
+    if (stopped()) {
+      return {};
+    }
+    try {
+      return evaluate();
+    } catch (const FiberBudgetExceeded&) {
+      exhausted = 1;
+      unresolved = true;
+      return {};
+    }
+  };
   std::map<double, Eval1D> evaluated;
+  const auto remember = [&](double t, const Eval1D& value) {
+    const auto position = evaluated.lower_bound(t);
+    if (position != evaluated.end() && position->first == t) {
+      position->second = value;
+      return;
+    }
+    // Tiny legal continuation steps can otherwise grow the base cache even
+    // when every individual fiber scan is cheap and bounded.
+    if (evaluated.size() >= static_cast<size_t>(ctx.params.collapsed_cache_entries)) {
+      exhausted = 1;
+      unresolved = true;
+      return;
+    }
+    evaluated.emplace_hint(position, t, value);
+  };
   auto evaluator = [&](double t, bool need_corridor) {
-    const auto found = evaluated.find(t);
-    if (found != evaluated.end() && (!need_corridor || !corridor || found->second.fiber.available)) {
-      if (need_corridor && found->second.valid) {
-        previous = found->second.param[chart.fiber_axis];
+    return budgeted([&]() -> Eval1D {
+      const auto found = evaluated.find(t);
+      if (found != evaluated.end() && (!need_corridor || !corridor || found->second.fiber.available)) {
+        if (need_corridor && found->second.valid) {
+          previous = found->second.param[chart.fiber_axis];
+        }
+        return found->second;
       }
-      return found->second;
-    }
-    auto scan = ScanFiber(chart, t, need_corridor ? previous : optical_previous, corridor, nullptr, stop,
-                          need_corridor && corridor);
-    if (scan.witness.valid) {
-      optical_previous = scan.witness.param[chart.fiber_axis];
-    }
-    unresolved = unresolved || scan.summary.budget_truncated || chart.unresolved;
-    scan.witness.valid = scan.witness.valid && scan.witness.margin.valid;
-    if (scan.witness.valid && (need_corridor || corridor == nullptr)) {
-      previous = scan.witness.param[chart.fiber_axis];
-    }
-    if (!CheckStop(stop)) {
-      evaluated[t] = scan.witness;
-    }
-    return scan.witness;
+      auto scan = ScanFiber(chart, t, need_corridor ? previous : optical_previous, corridor, nullptr, stop,
+                            need_corridor && corridor);
+      if (scan.witness.valid) {
+        optical_previous = scan.witness.param[chart.fiber_axis];
+      }
+      unresolved = unresolved || scan.summary.budget_truncated || chart.unresolved;
+      scan.witness.valid = scan.witness.valid && scan.witness.margin.valid;
+      if (scan.witness.valid && (need_corridor || corridor == nullptr)) {
+        previous = scan.witness.param[chart.fiber_axis];
+      }
+      if (!CheckStop(stop)) {
+        remember(t, scan.witness);
+      }
+      return scan.witness;
+    });
   };
   auto probe = [&](double t, bool need_witness) {
-    const auto found = evaluated.find(t);
-    if (found != evaluated.end() && found->second.fiber.available) {
-      return found->second;
-    }
-    auto scan = ScanFiber(chart, t, previous, corridor, nullptr, stop, true, false, nullptr, !need_witness);
-    unresolved = unresolved || chart.unresolved || (need_witness && scan.summary.budget_truncated);
-    scan.witness.valid = scan.witness.valid && scan.witness.margin.valid;
-    if (need_witness && !CheckStop(stop)) {
-      evaluated[t] = scan.witness;
-    }
-    return scan.witness;
+    return budgeted([&]() -> Eval1D {
+      const auto found = evaluated.find(t);
+      if (found != evaluated.end() && found->second.fiber.available) {
+        return found->second;
+      }
+      auto scan = ScanFiber(chart, t, previous, corridor, nullptr, stop, true, false, nullptr, !need_witness);
+      unresolved = unresolved || chart.unresolved || (need_witness && scan.summary.budget_truncated);
+      scan.witness.valid = scan.witness.valid && scan.witness.margin.valid;
+      if (need_witness && !CheckStop(stop)) {
+        remember(t, scan.witness);
+      }
+      return scan.witness;
+    });
   };
   const caustic_detail::FunctionRef<Eval1D(double, bool)> refinement(probe);
   auto trace_params = MakeFamily1DParams(ctx.params);
   // Two transverse samples per 2D seed cell set quotient resolution, not a separate 360-node prepass.
   // Optical/corridor events retain their own bisection.
   trace_params.scan_samples = std::max(16, 2 * ctx.params.seed_grid_n);
-  auto out = Trace1DWithEvaluator(chart.domain, chart.base_axis, ctx.slot_count, MarginLip(ctx.refractive_index),
-                                  evaluator, corridor != nullptr, trace_params, stop, corridor ? &refinement : nullptr);
+  auto out =
+      Trace1DWithEvaluator(chart.domain, chart.base_axis, ctx.slot_count, MarginLip(ctx.refractive_index), evaluator,
+                           corridor != nullptr, trace_params, &trace_stop, corridor ? &refinement : nullptr);
   out.generic_rank = 1;
   out.coverage.budget_truncated = out.coverage.budget_truncated || unresolved;
   out.coverage.unresolved_singularities += unresolved ? 1 : 0;
@@ -981,7 +1040,7 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
                                            std::sqrt(std::numeric_limits<double>::epsilon()));
     c.events.erase(std::remove_if(c.events.begin(), c.events.end(),
                                   [&](const CurveEvent& event) {
-                                    if (event.kind != CurveEventKind::kTirOnset || CheckStop(stop)) {
+                                    if (event.kind != CurveEventKind::kTirOnset || stopped()) {
                                       return event.kind == CurveEventKind::kTirOnset;
                                     }
                                     double tangent[3]{};
@@ -989,14 +1048,22 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
                                     const auto e = Evaluate1DAlongTangent(ctx.table, ctx.slots, ctx.slot_count,
                                                                           ctx.refractive_index, ctx.sun_dir,
                                                                           event.param, tangent, nullptr, false, false);
-                                    return !e.valid || std::fabs(e.internal_disc[event.detail_index]) > tir_tolerance ||
-                                           !SharedFiberTir(chart, chart.Base(event.param), event.detail_index,
-                                                           tir_tolerance, corridor, ctx);
+                                    if (!e.valid || std::fabs(e.internal_disc[event.detail_index]) > tir_tolerance) {
+                                      return true;
+                                    }
+                                    try {
+                                      return !SharedFiberTir(chart, chart.Base(event.param), event.detail_index,
+                                                             tir_tolerance, corridor, ctx);
+                                    } catch (const FiberBudgetExceeded&) {
+                                      exhausted = 1;
+                                      unresolved = true;
+                                      return true;
+                                    }
                                   }),
                    c.events.end());
-    if (!CheckStop(stop)) {
+    if (!stopped()) {
       auto node_at = [&](double t, double s) -> std::optional<PoseCurveNode> {
-        if (CheckStop(stop)) {
+        if (stopped()) {
           return std::nullopt;
         }
         const auto e = probe(t, true);
@@ -1036,7 +1103,31 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
     }
     out.coverage.budget_truncated = out.coverage.budget_truncated || c.coverage.budget_truncated;
   }
-  out.stop_requested = out.stop_requested || CheckStop(stop);
+  // Exhaustion during pre-scan can precede the first assembled fragment.
+  // Retain the actual optically valid seed, never an invented empty sky fiber.
+  if (exhausted && unresolved && out.curves.empty()) {
+    auto witness = chart.At(chart.Base(seed), seed[chart.fiber_axis], nullptr, false);
+    witness.fiber.budget_truncated = true;
+    witness.fiber.has_chart = true;
+    so3::Copy3(chart.reference, witness.fiber.chart_param);
+    witness.fiber.base_coordinate = chart.Base(seed);
+    witness.fiber.integral = witness.fiber.average = witness.fiber.area_integral = witness.fiber.area_average =
+        std::numeric_limits<double>::quiet_NaN();
+    PoseCurve curve;
+    curve.kind = PoseCurveKind::kCollapsed2D;
+    curve.nodes.push_back(NodeFromEval1D(witness, 0));
+    out.curves.push_back(std::move(curve));
+  }
+  if (unresolved) {
+    out.coverage.unresolved_singularities = std::max(1, out.coverage.unresolved_singularities);
+    for (auto& curve : out.curves) {
+      curve.coverage.budget_truncated = true;
+      curve.coverage.unresolved_singularities = std::max(1, curve.coverage.unresolved_singularities);
+      curve.coverage.closed = false;
+    }
+    out.coverage.closed = false;
+  }
+  out.stop_requested = caller_stopped || CheckStop(stop);
   out.coverage.budget_truncated = out.coverage.budget_truncated || out.stop_requested || unresolved;
   return out;
 }
@@ -1071,39 +1162,73 @@ CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseD
     return out;
   }
   FiberChart chart(ctx, chart_seed, stop);
-  auto scan = ScanFiber(chart, base.fiber.has_chart ? base.fiber.base_coordinate : chart.Base(base.param),
-                        base.param[chart.fiber_axis], &path.corridor(), &density, stop, true, true);
-  if (scan.witness.valid && so3::AngleBetween(scan.witness.sky, base.sky) > 1e-8) {
-    return out;
-  }
-  out.summary = scan.summary;
-  for (const auto* wavelength : wavelengths) {
-    out.wavelengths.push_back(ScanFiber(chart,
-                                        base.fiber.has_chart ? base.fiber.base_coordinate : chart.Base(base.param),
-                                        base.param[chart.fiber_axis], &wavelength->corridor(), &density, stop, true,
-                                        false, wavelength, /*probe_only=*/false, /*need_witness=*/false)
-                                  .summary);
-  }
-  out.open_intervals = std::move(scan.intervals);
-  for (size_t i = 0; i < scan.values.size() && !CheckStop(stop); ++i) {
-    const auto& v = scan.values[i];
-    CollapsedFiberSample sample;
-    // Keep scalar pose/u: Jet recomputation can move clipping-boundary samples across their last ULP.
-    sample.node = NodeFromEval1D(v.eval, 0);
-    sample.main_valid = v.eval.valid;
-    if (evaluate_profiles) {
-      sample.profile = EvaluateCollapsedSampleProfile(sample.node, sample.main_valid, base.sky, path, density, manifold,
-                                                      sun, wavelengths);
+  const auto incomplete = [&] {
+    CollapsedFiberSummary summary;
+    summary.has_chart = true;
+    so3::Copy3(chart.reference, summary.chart_param);
+    summary.base_coordinate = base.fiber.has_chart ? base.fiber.base_coordinate : chart.Base(base.param);
+    summary.evaluations = chart.evaluations;
+    summary.budget_truncated = true;
+    summary.integral = summary.average = summary.area_integral = summary.area_average =
+        std::numeric_limits<double>::quiet_NaN();
+    return summary;
+  };
+  out.summary = incomplete();
+  try {
+    auto scan = ScanFiber(chart, base.fiber.has_chart ? base.fiber.base_coordinate : chart.Base(base.param),
+                          base.param[chart.fiber_axis], &path.corridor(), &density, stop, true, true);
+    if (scan.witness.valid && so3::AngleBetween(scan.witness.sky, base.sky) > 1e-8) {
+      return out;
     }
-    sample.coordinate = v.f;
-    sample.weight = v.weight;
-    sample.corridor_open = v.eval.valid && v.area > 0;
-    if (v.eval.valid && std::equal(v.eval.param, v.eval.param + 3, scan.witness.param)) {
-      out.witness_index = static_cast<int>(i);
+    out.summary = scan.summary;
+    out.open_intervals = std::move(scan.intervals);
+    for (size_t i = 0; i < scan.values.size() && !CheckStop(stop); ++i) {
+      const auto& v = scan.values[i];
+      CollapsedFiberSample sample;
+      // Keep scalar pose/u: Jet recomputation can move clipping-boundary samples across their last ULP.
+      sample.node = NodeFromEval1D(v.eval, 0);
+      sample.main_valid = v.eval.valid;
+      if (evaluate_profiles) {
+        sample.profile = EvaluateCollapsedSampleProfile(sample.node, sample.main_valid, base.sky, path, density,
+                                                        manifold, sun, wavelengths);
+      }
+      sample.coordinate = v.f;
+      sample.weight = v.weight;
+      sample.corridor_open = v.eval.valid && v.area > 0;
+      if (v.eval.valid && std::equal(v.eval.param, v.eval.param + 3, scan.witness.param)) {
+        out.witness_index = static_cast<int>(i);
+      }
+      out.samples.push_back(std::move(sample));
     }
-    out.samples.push_back(std::move(sample));
+    for (const auto* wavelength : wavelengths) {
+      out.wavelengths.push_back(ScanFiber(chart,
+                                          base.fiber.has_chart ? base.fiber.base_coordinate : chart.Base(base.param),
+                                          base.param[chart.fiber_axis], &wavelength->corridor(), &density, stop, true,
+                                          false, wavelength, /*probe_only=*/false, /*need_witness=*/false)
+                                    .summary);
+    }
+    out.summary.budget_truncated = out.summary.budget_truncated || CheckStop(stop);
+  } catch (const FiberBudgetExceeded&) {
+    // Preserve completed channels and the requested channel layout. An
+    // uncomputed channel is incomplete, not missing and not a zero integral.
+    if (!out.summary.available) {
+      out.summary = incomplete();
+    }
+    out.wavelengths.resize(wavelengths.size(), incomplete());
+    if (out.samples.empty()) {
+      CollapsedFiberSample sample;
+      sample.node = base;
+      sample.coordinate = base.param[chart.fiber_axis];
+      sample.main_valid = true;  // The context and main optics were validated above.
+      sample.weight = std::numeric_limits<double>::quiet_NaN();
+      if (evaluate_profiles) {
+        sample.profile =
+            EvaluateCollapsedSampleProfile(sample.node, true, base.sky, path, density, manifold, sun, wavelengths);
+      }
+      out.samples.push_back(std::move(sample));
+      out.witness_index = 0;
+    }
   }
-  out.summary.budget_truncated = out.summary.budget_truncated || CheckStop(stop);
   return out;
 }
 

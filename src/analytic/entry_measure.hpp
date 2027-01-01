@@ -106,6 +106,7 @@ class Corridor {
   std::vector<double> points_;  // every polygon's corners, (x, y, z) packed
   std::vector<int> offsets_;    // polygon k is corners [offsets_[k], offsets_[k + 1])
   double entry_normal_[3];
+  double entry_area_vector_[3]{};  // body-frame oriented area of the finite entry polygon
   double exit_normal_[3];
   double eps_;
   // Clipping scratch, (x, y) packed.

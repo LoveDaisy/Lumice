@@ -19,6 +19,12 @@
 
 namespace lumice::analytic {
 
+// Work/storage ceilings for both collapsed caches, independent of recursion
+// depth and caller cancellation. Exhaustion is reported as budget_truncated,
+// never as an empty fiber or a completed zero integral. No C ABI tuning fields.
+inline constexpr int kCollapsedMaxCacheEntries = 16384;
+inline constexpr int kCollapsedTraceMaxEvaluations = 32 * 1024 * 1024;
+
 // Tuning parameters and budgets for 1D pose-manifold tracing.
 struct Family1DParams {
   int scan_samples = 360;           // initial uniform scan along the free axis
@@ -59,6 +65,9 @@ struct CausticContinuationParams {
   double closure_tol = 0.05;            // parameter-space closure threshold (radians)
   int bisection_iters = 52;             // exact event bisection iterations
   bool refine_chords = true;            // post-continuation smoothing; resolved events are always inserted
+  // Internal callers may lower, but never exceed, the product resource ceilings.
+  int collapsed_cache_entries = kCollapsedMaxCacheEntries;
+  int collapsed_evaluations = kCollapsedTraceMaxEvaluations;
 };
 
 // Validates that every field of Family1DParams / CausticContinuationParams is finite, positive
