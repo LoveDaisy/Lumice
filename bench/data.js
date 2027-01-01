@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798770844052,
+  "lastUpdate": 1798770849106,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "63a23ad38c160455e579416ae67995b9698483ae",
-          "message": "Merge pull request #853 from LoveDaisy/goal/restore-exact-two-face-lamp-transmission-across\n\nRestore exact two-face lamp transmission across CPU CUDA and Metal",
-          "timestamp": "2026-12-23T02:25:59+08:00",
-          "tree_id": "b06bdbe1793b0eca34acaf82492186987e8bac31",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/63a23ad38c160455e579416ae67995b9698483ae"
-        },
-        "date": 1797964125352,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 1041403,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1009032,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 711016.4,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 698230.1,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "7f1d90c737e0926db779562f75e79393df5aa85b",
           "message": "Merge pull request #854 from LoveDaisy/goal/restore-equal-height-point-lamp-paths-through-ho\n\nRestore equal-height point lamp paths through horizontal columns on all backends",
           "timestamp": "2026-12-23T04:48:32+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 894639.5,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "378bf5734431c918df54533f43edf9e2186c8fc6",
+          "message": "Merge pull request #963 from LoveDaisy/goal/enable-direct-distance-sweeping-with-comparable\n\nEnable direct distance sweeping with comparable Lamp heatmaps",
+          "timestamp": "2027-01-01T10:31:08+08:00",
+          "tree_id": "c9a207e15ed15d6cb22ecea6fe121a4d4d323ef9",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/378bf5734431c918df54533f43edf9e2186c8fc6"
+        },
+        "date": 1798770848674,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1947257.9,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1361886.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1397111.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6973P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 743667.5,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
         ]
       }
