@@ -228,6 +228,19 @@ Useful first steps:
 
 Performance claims require a rebuilt binary, a correctness sanity gate, an idle reference machine, and the baseline specified by `testing/performance-testing.md`.
 
+### GUI automation input troubleshooting
+
+When a button misses or a drag has no effect, choose evidence for the question: automation against the real application checks the native input route and resulting state; human operation checks continuous gesture feel; ImGui Test Engine can drive deterministic press/move/release frames and check widget behavior, but bypasses OS input delivery. A successful synthetic test does not establish native delivery or human usability.
+
+1. **Normalize coordinates.** Locate the target in a fresh screenshot. Undo display resizing/cropping and click in the automation API's coordinate units. For log comparisons, convert screenshot pixels to logical points with the actual scale and account for the title bar/content origin. With multi-viewports, ImGui positions are desktop coordinates: subtract the target viewport's `Pos` to compare with content-local GLFW positions. Recheck the target window/viewport after it moves.
+2. **Find the first divergence.** On a reversible selection, record the application's OS events, GLFW cursor/button callbacks and polled cursor position plus `GLFW_FOCUSED`, then ImGui `MousePos`, `MouseDown[0]`, clicked/released frames and the widget rectangle/hover/active state. If OS or GLFW events are missing, check the target instance and delivery route. If events arrive at the right point while ImGui uses another point, check position replacement before changing hit testing.
+3. **Check held movement.** For a slider, require a press frame, movement frames with the button still down (including at the endpoint), then a separate release frame. A longer press alone does not provide held movement. If the endpoint first appears on the release frame, try clicking the target position and read the resulting value; use frame-driven Test Engine input to verify widget semantics, and a human drag to assess continuous feel.
+4. **Verify the effect.** Read the actual selection/dependent fields or numeric value after each action, not just the automation pointer. For example, switch Lamp → Sun → Lamp and check the selection and Dist./Altitude fields. Remove observation code and repeat before treating the workaround as usable.
+
+**Source-proven mechanism (current pins).** [`CMakeLists.txt`](../CMakeLists.txt) pins GLFW 3.4 and Dear ImGui 1.91.8-docking. [`src/gui/main.cpp`](../src/gui/main.cpp) runs `glfwPollEvents` → `ImGui_ImplGlfw_NewFrame` → `ImGui::NewFrame`. In dependency `backends/imgui_impl_glfw.cpp`, `ImGui_ImplGlfw_UpdateMouseData` may append a polled position when a native window is focused and backend `MouseWindow` is null. On Cocoa, `mouseMoved:` uses event coordinates, while `_glfwGetCursorPosCocoa` reads `mouseLocationOutsideOfEventStream`; these can differ. In `imgui.cpp`, `UpdateInputEvents` can process movement and the following release in one frame; in `imgui_widgets.cpp`, mouse-driven `SliderBehaviorT` clears activation when `MouseDown[0]` is false instead of taking that frame's endpoint. Recheck these conditions when dependencies change.
+
+**Single-machine observation, not a universal rule.** In a macOS Computer Use trial, foreground clicks missed while the physical pointer was outside the window; ImGui's position matched polling rather than the event. Starting the app in the background, keeping its window visible and unfocused, allowed selection changes, also repeated after removing instrumentation. Backend private fields were not directly observed, so the fallback branch was not proven active. If the same symptoms occur, try this visible/unfocused arrangement (not minimized) and verify each result; it neither guarantees success on other systems nor diagnoses a human-input defect.
+
 ## 9. Documentation and contribution
 
 Generate Doxygen locally with:
