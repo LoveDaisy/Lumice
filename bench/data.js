@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798790692537,
+  "lastUpdate": 1798790695136,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14737,6 +14737,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 8932293.5,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "204afe6360efcfbef60ae8676918d0dbd145d893",
+          "message": "Merge pull request #966 from LoveDaisy/goal/distinguish-lamp-distance-selections-and-simplif\n\nClarify Lamp distance selections and simplify uncertainty display",
+          "timestamp": "2027-01-01T16:01:50+08:00",
+          "tree_id": "22c11e0c70933c5d1df320062f9cdff70cee352a",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/204afe6360efcfbef60ae8676918d0dbd145d893"
+        },
+        "date": 1798790694471,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 10090548.5,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
