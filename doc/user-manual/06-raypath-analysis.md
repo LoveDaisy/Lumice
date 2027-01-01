@@ -34,18 +34,32 @@ path discovered in Point Cone. **Layers → MC Path Preview** controls the canva
 turning it off leaves an open Inspector's distance profile available. With Inspector closed,
 turning it on starts sampling on demand.
 
-The main sky shows sampled contribution in Y/sr on a smoothly interpolated **256×128**
-map. Right-drag the distance plot or left-drag its edges to select **Distance Range**
-`[lower, upper)` in meters. Numeric bounds include the tails; **Invert** selects outside
-the interval over Whole Sky and **Reset** restores all distances. Range changes reuse the
-capture and update the sky and Text Information without retracing. Choose contribution/m,
-raw Y/m, bin fraction or energy. The 64 interior bins adapt to the captured distance extent;
-linear/log distance changes re-bin the same sample and preserve the active filter.
-The reference distribution stays visible while the selection updates. Out-of-range tails
-have a compact summary; detailed mass and fraction readouts, sampling status and caveats are
-in collapsible **Text Information**. The **(i)** tooltip explains gestures and SE bars.
-SE and replication counts describe finite CPU sampling, not convergence, a confidence bound
-or a full Render decomposition. Tails have no assigned density width.
+The existing canvas controls offer **MC Image** (the original Render), **MC Path Preview**
+(the independent path sample), and **Lamp Outline** in Layers. They can be toggled independently.
+Preview defaults to **Fixed**: all distance slices share this path's full-distance sky peak.
+**Auto** explicitly stretches the current slice to its own peak. Both are relative heatmaps,
+not Render absolute brightness. Zero-contribution background leaves MC Image visible;
+unavailable cells retain a hatch. Valid cells interpolate on the **256×128** sky atlas.
+
+Left-drag empty plot space to create **Distance Range** `[lower, upper)` in meters,
+even from the default full range. Drag inside the outlined interval to move it; drag either
+edge to resize (edges have priority). Linear movement preserves meter width; log movement
+preserves the endpoint ratio. The whole interval stops at the plot boundary. **Invert**
+selects outside the outlined interval; that same interval remains the drag target.
+Right-drag also creates a range. **Esc** restores the range before the current drag;
+double-click empty space or **Reset** restores all distances and clears Invert.
+Exact numeric bounds can include tails; editing retains full precision while idle values
+use compact significant digits. The sky and current readouts update during dragging,
+reducing the retained capture without retracing.
+
+One full-distance reference curve shows contribution per meter, normalized by emitted
+exposure. The linked right axis shows full-path **%/m**, including tails in its denominator;
+actual meter bin widths apply on both linear and log axes. Hover gives distance, density,
+whole-bin percentage, raw Y and gesture hints. Current range, selected percentage and
+sample counts stay beside the plot. **Layers → SE band** controls the faint standard-error
+band (on by default); missing SE leaves gaps. Sampling details and tails are collapsible
+in **Text Information**. SE describes finite independent CPU replications, not convergence,
+a confidence bound or a full Render decomposition. Tails have mass without an invented density.
 
 **Lamp Outline approximation:** an ideal omnidirectional point source, ignoring finite
 lamp radius, orientation broadening and the beam cone. Hover the **(i)** beside

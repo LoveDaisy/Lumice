@@ -24,7 +24,7 @@ struct InspectorDisplay {
   bool tir_markers = false, optical_bounds = false, corridor_walls = false;
   bool entry_grazing = false, exit_grazing = false;
   bool lamp_preview = false;
-  presenter::LampDistanceMetric distance_metric = presenter::LampDistanceMetric::kContributionPerMeter;
+  bool distance_uncertainty = true, lamp_preview_auto = false;
   presenter::LampDistanceScale distance_scale = presenter::LampDistanceScale::kLinear;
   bool lamp_outline = true, eye_adjacent = false;  // Independent Lamp-only display preferences.
   bool ShowGrazing() const { return entry_grazing || exit_grazing; }
@@ -158,6 +158,7 @@ class AnalyzeRuntime {
   // Input latches belong to the host, not to the stateless views or immutable result.
   components::PressCapture crystal_press, profile_press, sphere_press;
   components::PressCapture distance_brush;
+  presenter::LampQuerySlice distance_drag_start;
 
  private:
   enum class Work {

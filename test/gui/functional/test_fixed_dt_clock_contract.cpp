@@ -89,6 +89,9 @@ bool FilterEqualsProbeName(const char* filter, const char* probe_name) {
 // ---- Leg 1: simulated time past the kill window, UI frame clock unchanged ----
 
 void UiClockSurvivesPastSimulatedWatchdogWindow(ImGuiTestContext* ctx) {
+  // The clock contract must not redraw a predecessor's simulation for 10,900 frames.
+  // Use the normal isolated document without changing clocks or watchdog thresholds.
+  ResetTestState();
   IM_CHECK_EQ(ctx->EngineIO->ConfigWatchdogWarning, 30.0f);
   IM_CHECK_EQ(ctx->EngineIO->ConfigWatchdogKillTest, 180.0f);
   const double sim_time_before = ImGui::GetTime();

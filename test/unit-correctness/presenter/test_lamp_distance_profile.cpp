@@ -167,6 +167,34 @@ TEST(LampDistanceProfile, AdaptiveEdgesFrameMetersAndKilometersInBothScales) {
   }
 }
 
+TEST(LampDistanceProfile, TranslationPreservesAxisWidthAndStopsTheWholeInterval) {
+  auto slice = vm::BrushLampDistance({}, 2, 8);
+  slice.complement = true;
+  auto moved = vm::TranslateLampDistance(slice, 4, 7, { 1, 20 }, vm::LampDistanceScale::kLinear);
+  EXPECT_DOUBLE_EQ(moved.lower_m, 5);
+  EXPECT_DOUBLE_EQ(moved.upper_m, 11);
+  EXPECT_TRUE(moved.complement);
+  moved = vm::TranslateLampDistance(slice, 4, 100, { 1, 20 }, vm::LampDistanceScale::kLinear);
+  EXPECT_DOUBLE_EQ(moved.lower_m, 14);
+  EXPECT_DOUBLE_EQ(moved.upper_m, 20);
+  moved = vm::TranslateLampDistance(slice, 4, 0, { 1, 20 }, vm::LampDistanceScale::kLinear);
+  EXPECT_DOUBLE_EQ(moved.lower_m, 1);
+  EXPECT_DOUBLE_EQ(moved.upper_m, 7);
+  moved = vm::TranslateLampDistance(slice, 4, 8, { 1, 20 }, vm::LampDistanceScale::kLog);
+  EXPECT_NEAR(moved.lower_m, 4, 1e-14);
+  EXPECT_NEAR(moved.upper_m, 16, 1e-14);
+  moved = vm::TranslateLampDistance(slice, 4, 100, { 1, 20 }, vm::LampDistanceScale::kLog);
+  EXPECT_NEAR(moved.lower_m, 5, 1e-14);
+  EXPECT_DOUBLE_EQ(moved.upper_m, 20);
+  EXPECT_NEAR(moved.upper_m / moved.lower_m, 4, 1e-14);
+  const auto back = vm::TranslateLampDistance(moved, 10, 5, { 1, 20 }, vm::LampDistanceScale::kLog);
+  EXPECT_LT(back.upper_m, moved.upper_m);
+  EXPECT_NEAR(back.upper_m / back.lower_m, 4, 1e-14);
+  EXPECT_TRUE(vm::TranslateLampDistance({}, 1, 2, { 1, 20 }, vm::LampDistanceScale::kLinear) == vm::LampQuerySlice{});
+  EXPECT_NE(vm::LampDistanceNumber(1e-20), "0");
+  EXPECT_EQ(vm::LampDistanceNumber(kNaN), "unavailable");
+}
+
 TEST(LampDistanceProfile, HalfOpenBrushNormalizesPhysicalBoundsAndPreservesEdges) {
   vm::LampQuerySlice slice;
   const auto original = slice;
@@ -201,6 +229,7 @@ TEST(LampDistanceProfile, ReadoutsPreservePrecisionSupportCoverageAndMissingUnce
   LUMICE_LampQuerySummary summary{};
   summary.has_estimate = 1;
   summary.exposure = 123;
+  summary.selected.y = 1e-20;
   summary.attempted_roots = 20;
   summary.initialized_roots = 18;
   summary.selected.contribution = { 0.25, kNaN, 8, 2, 0, LUMICE_LAMP_PRECISION_FEW_REPLICATIONS };
@@ -212,7 +241,7 @@ TEST(LampDistanceProfile, ReadoutsPreservePrecisionSupportCoverageAndMissingUnce
   }
   for (const auto* expected :
        { "Single-layer CPU", "not a full Render", "Whole Sky in the frozen scene", "physical zero",
-         "independent replications", "not a confidence bound", "18/20", "SE unavailable", "few replications",
+         "independent replications", "not a confidence bound", "18/20", "SE unavailable", "Y 1e-20", "few replications",
          "replications 8, useful 5, other-side useful 4", "Identity detail capped" }) {
     EXPECT_NE(text.find(expected), std::string::npos) << expected;
   }

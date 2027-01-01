@@ -1031,6 +1031,10 @@ presenter::SkyRasterLayer AnalyzeRuntime::PathRaster() const {
   if (input_.lamp) {
     auto layer = display_.lamp_preview && LampPreviewWanted() && lamp_query_.Value() ? lamp_query_.Value()->Layer() :
                                                                                        presenter::SkyRasterLayer{};
+    if (!display_.lamp_preview_auto) {
+      const auto reference = lamp_reference_.Value();
+      layer.normalization_max = reference && std::isfinite(reference->sky_max_per_sr) ? reference->sky_max_per_sr : 0;
+    }
     layer.revision = lamp_raster_revision_;
     return layer;
   }
@@ -1405,10 +1409,8 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
     case Kind::kDistanceComplement:
       SetLampQuerySlice(presenter::ComplementLampDistance(lamp_slice_, edit.enabled));
       break;
-    case Kind::kDistanceMetric:
-      if (edit.index >= 0 && edit.index <= static_cast<int>(presenter::LampDistanceMetric::kEnergy)) {
-        display_.distance_metric = static_cast<presenter::LampDistanceMetric>(edit.index);
-      }
+    case Kind::kDistanceUncertainty:
+      display_.distance_uncertainty = edit.enabled;
       break;
     case Kind::kDistanceScale:
       display_.distance_scale =
@@ -1418,6 +1420,9 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
         slice.distance_scale = display_.distance_scale;
         SetLampQuerySlice(std::move(slice));
       }
+      break;
+    case Kind::kLampPreviewAuto:
+      display_.lamp_preview_auto = edit.enabled;
       break;
     case Kind::kLampPreview:
       SetLampPreviewEnabled(edit.enabled);

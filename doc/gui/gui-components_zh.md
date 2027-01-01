@@ -138,3 +138,9 @@ AnalysisList 身份、结果寿命、分组与搜索导航归 presenter/宿主�
 Path Inspector 的 Sky Map、u-Sphere 槽位、Crystal3D、Physical Profile、Controls/Readouts 共用一个绑定结果的 arc/sky 游标。Wide/Compact 不产生第二游标、查询或图层存储。四个原生曲线层不是旧 overlay 组的兼容映射。新路径只消费 presenter 与 v2 能力面（I1）；旧诊断卡片、载荷/refiner 约定与两个独立检视窗不构成保留义务。组件边界不裁定物理解释或预期外观。
 
 **Lamp 表单适配。** 主窗和子窗沿用 Render 的后置短标签同排行及前置复选框；删除无消费者的 above-label 档，真正窄宽仍按组件已有测量回退。注册表的 `panel_label` 不改变 key 或 Settings/Summary 的完整 `label`；`help` 给整行提供同源操作提示，禁用原因优先。`DrawSectionHeading(text, help_id, help)` 为主题 InfoIcon 在分隔线中留位，主窗入口与子窗共用坐标概念文案。`compact_exact` 选择两位常用读数、极小非零的有效位及输入激活前的 `%.9g` 精度；不舍入模型或滑杆结果，非 Lamp 消费者格式不变。`slider_domain` 只约束轨道，旁边输入保持物理域；半径用既有平方根映射。光束预设及取消跟随的原子语义归 presenter，不在视图写多字段。
+
+`DrawDomainDouble` 为会话内 double 边界提供可选的紧凑常态格式（`%.6g`）。鼠标或导航激活时，
+在 ImGui 捕获编辑缓冲之前切换为 `%.17g`，重绘与未修改的 Enter 不改变模型精确值。外部模型变化
+仍由既有的精确位比较重载活动输入。距离剖面启用此选项，其他使用者保留原格式。
+共享画布路由可声明非默认鼠标指针，按同一命中优先级显示边界调整、内部平移和创建提示；
+声明指针的路由也用语义命中判据判断悬停。按下后保留已捕获路由的指针，不重新分类操作。

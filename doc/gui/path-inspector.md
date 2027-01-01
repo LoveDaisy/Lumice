@@ -556,7 +556,16 @@ have no finite density. Zero observations remain zero; unavailable denominators,
 incomplete captures and missing SE remain explicitly unavailable (NaN/precision
 state). A zero full-atlas maximum differs from an unavailable maximum. The selected
 atlas remains in linear contribution/sr units; the reference exposes a stable
-brightness anchor for a display consumer without imposing a new drawing mode.
+brightness anchor for Fixed preview (the default). Auto uses the selected atlas peak.
+`SkyRasterLayer::normalization_max` carries the display anchor to the renderer; a negative
+value requests Auto. Equality includes the anchor, so a mode switch uploads the same
+physical pixels with the new transfer without a query. Lamp heatmap opacity follows
+relative-log magnitude, preserving the original MC image in zero-contribution cells;
+valid-only interpolation and unavailable-cell hatching remain. Sun keeps its original transfer.
+The curve uses contribution/m and a linked percent/m axis with scale `100/full_path_contribution`;
+missing/zero full contribution omits the percent axis. Direct interval input uses the shared
+canvas press owner, snapshots the pre-drag interval for Esc, and translates in linear/log
+axis space with whole-interval boundary clamping. SE is a display-only default-on band.
 
 中文技术摘要：同一次冻结光路以 Whole Sky 捕获一次，保存线性、对数全距参考剖面和全距热图。
 刷选、反选只更新区间统计与选区热图，切轴保留物理选区，Reset 恢复全距统计。每米按实际米宽计算，
@@ -564,3 +573,7 @@ brightness anchor for a display consumer without imposing a new drawing mode.
 协方差计算。尾部不伪造密度，零观测与不可用分母、缺失标准误明确区分。全距热图的每球面度贡献最大值
 作为稳定亮度参照；换光路或重采样撤回旧参照。运行时串行归约，保留 32 MiB 捕获与 16 MiB 归约预算，
 不重复追迹、不随拖动重建全距参照。
+默认 Fixed 通过 raster 描述携带全距峰值，Auto 仅改用当前切片峰值，不产生查询；零贡献覆盖不遮暗原图。
+左轴每米贡献与右轴每米百分比按 `100/全光路贡献` 同步；缺失或零分母省略右轴。共享按压路由
+按边界、内部平移、空处创建的顺序裁决，Esc 恢复按下前的范围；平移在轴空间保持宽度并整段限位。
+标准误带默认开启，Layers 中可关闭，缺失估计留空。

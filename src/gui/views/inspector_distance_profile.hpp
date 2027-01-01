@@ -7,6 +7,6 @@ namespace lumice::gui::views {
 void CreateInspectorPlotContext();
 void DestroyInspectorPlotContext();
 void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::PressCapture& press,
-                                  InspectorEdits& edits);
+                                  presenter::LampQuerySlice& drag_start, InspectorEdits& edits);
 void DrawInspectorDistanceReadouts(const AnalyzeRuntime& runtime);
 }  // namespace lumice::gui::views
