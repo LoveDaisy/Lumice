@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "presenter/lamp_distance_profile.hpp"
+#include "presenter/lamp_spatial_density.hpp"
 
 namespace {
 namespace vm = lumice::presenter;
@@ -250,5 +251,159 @@ TEST(LampDistanceProfile, ReadoutsPreservePrecisionSupportCoverageAndMissingUnce
   }
   summary.has_estimate = 0;
   EXPECT_NE(vm::LampDistanceReadouts(summary).back().find("Estimate unavailable"), std::string::npos);
+}
+}  // namespace
+
+namespace {
+namespace spatial = lumice::lamp_scene;
+TEST(LampSpatialDensity, OrthogonalBoxIsDepthUnboundedAndCameraInvariant) {
+  vm::LampDensityCamera camera;
+  const spatial::Viewport viewport{ 640, 320 };
+  camera.spatial.target = { 12, -7, 4 };
+  camera.spatial.vertical_span = 40;
+  for (const auto view : { vm::LampDensityView::kSide, vm::LampDensityView::kTop }) {
+    vm::SetLampDensityView(camera, view);
+    const auto planes = vm::LampDensityBoxPlanes(camera, viewport, { 400, 240 }, { 200, 80 });
+    if (planes.size() != 4) {
+      ADD_FAILURE() << "Orthographic box must produce four planes";
+      continue;
+    }
+    vm::LampQuerySlice slice;
+    slice.planes = planes;
+    const auto frame = spatial::CameraFrame(camera.spatial);
+    const auto center = spatial::Unproject(camera.spatial, viewport, { 300, 160 });
+    EXPECT_TRUE(vm::LampPointSelected({ center + frame.forward * 1e6, 10, 1 }, slice));
+    EXPECT_TRUE(vm::LampPointSelected({ center - frame.forward * 1e6, 10, 1 }, slice));
+    for (const spatial::Vec2 outside : { spatial::Vec2{ 199, 160 }, { 401, 160 }, { 300, 79 }, { 300, 241 } }) {
+      EXPECT_FALSE(vm::LampPointSelected({ spatial::Unproject(camera.spatial, viewport, outside), 10, 1 }, slice));
+    }
+    slice.lower_m = 10;
+    slice.upper_m = 20;
+    EXPECT_TRUE(vm::LampPointSelected({ center, 10, 1 }, slice));
+    EXPECT_FALSE(vm::LampPointSelected({ center, 20, 1 }, slice));
+    slice.complement = true;
+    EXPECT_TRUE(vm::LampPointSelected({ center, 20, 1 }, slice));
+    EXPECT_FALSE(vm::LampPointSelected({ center + frame.right * 100, 30, 1 }, slice));
+    const auto copy = slice;
+    spatial::Pan(camera.spatial, viewport, { 35, 15 });
+    spatial::Zoom(camera.spatial, viewport, { 300, 160 }, 1.3);
+    EXPECT_TRUE(slice == copy);
+    EXPECT_TRUE(vm::LampPointSelected({ center, 20, 1 }, slice));
+  }
+  vm::SetLampDensityView(camera, vm::LampDensityView::kOrbit);
+  EXPECT_TRUE(vm::LampDensityBoxPlanes(camera, viewport, { 100, 100 }, { 200, 200 }).empty());
+  vm::SetLampDensityView(camera, vm::LampDensityView::kSide);
+  EXPECT_TRUE(vm::LampDensityBoxPlanes(camera, viewport, { 100, 100 }, { 101, 200 }).empty());
+}
+TEST(LampSpatialDensity, EyeUsesExactSkyProjectionAndFitRetainsFarTail) {
+  vm::LampSpatialDensity data;
+  data.points = { { { 2, 0, 1 }, std::sqrt(5.), 2 }, { { 10000, 1, 8 }, 10000, 1 } };
+  vm::LampDensityCamera camera;
+  const spatial::Viewport viewport{ 700, 300 };
+  vm::FitLampDensity(camera, viewport, data, { 20, 0, 6 });
+  for (const auto& p : data.points) {
+    EXPECT_TRUE(spatial::Visible(camera.spatial, viewport, p.position));
+  }
+  vm::SetLampDensityView(camera, vm::LampDensityView::kEye);
+  LUMICE_AnnotationView eye{};
+  eye.width = 400;
+  eye.height = 400;
+  eye.lens_type = LUMICE_LENS_TYPE_FISHEYE_EQUAL_AREA;
+  eye.lens_fov = 180;
+  eye.visible = LUMICE_VISIBLE_FULL;
+  float direction[3]{};
+  int inside = 0;
+  ASSERT_EQ(LUMICE_UnprojectPixel(&eye, 250, 190, direction, &inside), LUMICE_OK);
+  ASSERT_TRUE(inside);
+  float x = 0, y = 0;
+  int valid = 0;
+  ASSERT_EQ(LUMICE_ProjectDirection(&eye, direction, &x, &y, &valid), LUMICE_OK);
+  ASSERT_TRUE(valid);
+  const spatial::Vec3 sky{ direction[0], direction[1], direction[2] };
+  const auto near_point = vm::ProjectLampDensity(camera, viewport, sky * 2, eye);
+  const auto far_point = vm::ProjectLampDensity(camera, viewport, sky * 200, eye);
+  ASSERT_TRUE(near_point && far_point);
+  EXPECT_DOUBLE_EQ(near_point->x, far_point->x);
+  EXPECT_DOUBLE_EQ(near_point->y, far_point->y);
+  EXPECT_NEAR(near_point->x, 200 + x * 0.75, 1e-6);
+  EXPECT_NEAR(near_point->y, y * 0.75, 1e-6);
+  EXPECT_FALSE(vm::ProjectLampDensity(camera, viewport, {}, eye));
+}
+TEST(LampSpatialDensity, StreamAndSpatialReductionsAgreeOnLinearMassWithoutRecapture) {
+  LUMICE_Scene* raw = nullptr;
+  ASSERT_EQ(LUMICE_SceneFromJson(R"({"crystal":[{"id":7,"type":"prism","shape":{"height":1},
+    "axis":{"zenith":90,"roll":0,"azimuth":{"type":"uniform","mean":0,"std":360}}}],
+    "filter":[],"render":[],"scene":{"ray_num":2048,"max_hits":8,
+    "light_source":{"type":"lamp","altitude":20,"azimuth":0,"distance":20,"radius":0.15,"range":0,"extinction":0,
+    "spectrum":[{"wavelength":550.2,"weight":1}]},
+    "scattering":[{"prob":0,"entries":[{"crystal":7,"proportion":1}]}]}})",
+                                 &raw),
+            LUMICE_OK);
+  vm::FrozenLampScene frozen;
+  frozen.scene = { raw, [](const LUMICE_Scene* p) { LUMICE_SceneDestroy(const_cast<LUMICE_Scene*>(p)); } };
+  frozen.crystal_id = 7;
+  frozen.physical_symmetry = 7;
+  const auto capture = vm::CaptureSelectedLamp(frozen, { 3, 5 }, nullptr);
+  ASSERT_EQ(capture.error, LUMICE_OK);
+  const auto points = vm::ReadLampSpatialDensity(capture, nullptr);
+  ASSERT_EQ(points.error, LUMICE_OK);
+  ASSERT_EQ(points.status, LUMICE_LAMP_POINT_COMPLETE);
+  ASSERT_FALSE(points.points.empty());
+  EXPECT_EQ(points.points.size(), capture.summary.events);
+  double y = 0, maximum_relative_error = 0;
+  for (const auto& point : points.points) {
+    y += point.y;
+    maximum_relative_error =
+        std::max(maximum_relative_error, std::abs(spatial::Length(point.position) - point.b) / std::max(1., point.b));
+  }
+  // The engine's saved sky direction and distance originate in float sampling.
+  EXPECT_LE(maximum_relative_error, 4 * std::numeric_limits<float>::epsilon());
+  EXPECT_NEAR(y, capture.summary.y, 1e-10 * y);
+  LUMICE_QueryControl* control = nullptr;
+  ASSERT_EQ(LUMICE_QueryControlCreate(&control), LUMICE_OK);
+  LUMICE_QueryControlCancel(control);
+  const auto cancelled = vm::ReadLampSpatialDensity(capture, control);
+  LUMICE_QueryControlDestroy(&control);
+  EXPECT_EQ(cancelled.status, LUMICE_LAMP_POINT_CANCELLED);
+  EXPECT_TRUE(cancelled.points.empty());
+  vm::LampQuerySlice slice;
+  slice.planes = { { { 1, 0, 0 }, 10 }, { { -1, 0, 0 }, 0 }, { { 0, 0, 1 }, 30 }, { { 0, 0, -1 }, 30 } };
+  slice.lower_m = 4;
+  slice.upper_m = 15;
+  const auto reference = vm::MakeLampPathReference(capture, {}, nullptr, slice.planes);
+  ASSERT_TRUE(reference.Profile(vm::LampDistanceScale::kLinear).available);
+  for (const bool invert : { false, true }) {
+    slice.complement = invert;
+    const auto query = vm::ReduceSelectedLamp(capture, slice, nullptr);
+    if (query.error != LUMICE_OK || query.summary.status != LUMICE_LAMP_QUERY_COMPLETE) {
+      ADD_FAILURE() << "Spatial reduction did not complete";
+      continue;
+    }
+    double selected = 0;
+    std::size_t count = 0;
+    for (const auto& point : points.points) {
+      if (vm::LampPointSelected(point, slice)) {
+        selected += point.y;
+        ++count;
+      }
+    }
+    EXPECT_NEAR(selected, query.summary.selected.y, 1e-10 * std::max(1., selected));
+    EXPECT_EQ(query.summary.selected.events, count);
+    EXPECT_EQ(query.summary.run, capture.summary.run);
+    if (invert) {
+      EXPECT_TRUE(query.spatial_distance_complement);
+      EXPECT_TRUE(std::isnan(query.summary.selected.contribution.standard_error));
+    }
+    double bins = 0;
+    for (std::size_t i = 0; i < query.bin_count; ++i) {
+      bins += query.bins[i].mass.y;
+    }
+    EXPECT_NEAR(bins, selected, 1e-10 * std::max(1., selected));
+    double atlas = 0;
+    for (std::size_t i = 0; i < query.atlas.count; ++i) {
+      atlas += query.atlas.sky_per_sr[i] * query.atlas.cell_steradians;
+    }
+    EXPECT_NEAR(atlas, query.summary.selected.contribution.value, 1e-10 * std::max(1., atlas));
+  }
 }
 }  // namespace

@@ -530,7 +530,7 @@ independently of discovery ROI. A capture-owned reference reduction retains both
 64-bin adaptive axes, both tails and their original replication diagnostics, plus
 the 256×128 full-distance atlas. It runs before selected reductions, through the
 same cancellation and stale-key fences. Reference and selected reductions execute
-serially; the 32 MiB capture and 16 MiB reduction limits remain unchanged. The
+serially; the capture is limited to 32 MiB and each C reduction to 16 MiB. The
 reduction allowance includes reserved space for the reference copies and C POD
 views. Reference storage does not retain query handles or duplicate optical events.
 
@@ -599,3 +599,56 @@ sampling and reduction. The Inspector readouts and fixed list status area share
 that authority. The footer uses geometry status for Lamp, without a generic Ready
 claim or Sun BandSum pending label. Discovery completion qualifies only the list;
 the persistent status bar separately names Render MC and active background tasks.
+
+
+### Lamp spatial density and brushing
+
+Frozen Lamp paths use the same Inspector hierarchy as Sun: Distance Profile at
+upper left, 3D Spatial Density below it, and collapsible Text Information on the
+right. The existing main/text and curve/bottom splitters retain their proportions.
+Lamp's first-use companion is 780×500 points, capped to 55% of the work-area height;
+saved placement and manual resizing remain owned by ImGui. Sun panes are unchanged.
+
+Presenter caches one complete `LUMICE_LampPointStream` per capture as compact
+world-position, distance and linear-Y records. It does not resample, discard far
+tails or cap the stream to the query's identity limit. Incomplete/cancelled streams
+are unavailable rather than successful empty clouds. This cache costs
+`sizeof(LampDensityPoint) × events` plus vector capacity, independently of the
+capture and reduction budgets. Camera/display/selection changes reuse that cache.
+
+Side (default) and Top are orthographic. 3D supports left-drag orbit, wheel zoom,
+right/middle-drag pan and Fit (also F over the canvas). Fit includes all retained
+points, O and L. Eye uses the main sky's exact lens, view, visibility, hemisphere
+and aspect ratio, letterboxed into the density canvas. It moves no physical observer.
+O, L, project ground, finite z_min/z_max and the distance endpoints provide geometric
+context. Distance endpoint arcs describe the half-open [lower,upper) shell; Invert
+selects its outside while retaining any spatial box.
+
+Soft radial sprites carry linear Y into two additive RG32F channels: the entire
+path and the selected contribution. Depth testing is disabled. Kernel area is
+normalized so sprite size does not multiply energy. One relative-log tone mapping
+follows accumulation. Fixed uses the full projected path peak; Auto uses the selected
+projected peak, sharing the MC preview's Fixed/Auto preference. The spatial projection
+has its own peak because its pixel measure differs from the sky atlas's Y/sr.
+An unchanged view retains its texture/exposure with no temporal adaptation. Selected
+only hides unselected contributions; Dim outside retains them at 6% linear weight.
+
+Left-dragging a Side/Top box produces four world half-space planes, extruded through
+the viewing depth. A new box replaces the previous one. Camera changes preserve
+those physical planes. Clear or Esc removes only the spatial constraint; Distance
+Reset restores only the distance domain. The main MC preview and full-distance
+profile reduce the same capture through the planes. The curve remains independent
+of the current distance brush and both axes keep their original edges. With a box,
+the secondary axis is Box % / m (full-distance box Y as denominator); the selected
+readout still reports its fraction of the complete path.
+
+With both box and inverted distance, Presenter sums the two disjoint distance-tail
+reductions within the box (one reduction when only one tail exists). The empty
+inversion of the whole domain is an identical-query difference. Positive tail sums
+preserve faint contributions without subtracting near-equal large values. Both requests pass the four planes
+to the existing C API. This avoids complementing the box itself. Two C query owners
+may coexist (up to 32 MiB reduction payload); bins and scalar sky data are owned by
+the resulting Presenter value. Raw Y, event counts and normalized sky contributions
+remain additive. The API does not expose their covariance, so derived SE is explicitly
+unavailable, with a readout explaining the reason. Direct non-inverted reductions
+retain the engine's original uncertainty diagnostics.

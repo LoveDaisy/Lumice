@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "gui/theme.hpp"
+#include "gui/views/inspector_spatial_density.hpp"
 #include "implot.h"
 
 namespace lumice::gui::views {
@@ -27,6 +28,7 @@ void CreateInspectorPlotContext() {
   ImPlot::CreateContext();
 }
 void DestroyInspectorPlotContext() {
+  DestroyInspectorDensityRenderer();
   ImPlot::DestroyContext();
 }
 void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::PressCapture& press,
@@ -50,7 +52,8 @@ void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::Pre
   ImGui::SameLine();
   ImGui::TextDisabled("(i)");
   components::ItemTooltip(
-      "Whole Sky. Left-drag empty space to create, inside the interval to move, edges to resize. "
+      "Whole Sky capture; a spatial box restricts the curve and its percentage denominator. Left-drag empty space to "
+      "create, inside the interval to move, edges to resize. "
       "Right-drag also creates. Double-click empty space to reset; Esc cancels a drag. "
       "Invert selects outside the outlined interval. Numeric bounds also reach the tails. "
       "Contribution is normalized by emitted exposure, not Render brightness.");
@@ -83,7 +86,7 @@ void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::Pre
                      Number(runtime.LampSlice().lower_m).c_str(),
                      std::isinf(runtime.LampSlice().upper_m) ? "infinity" : Number(runtime.LampSlice().upper_m).c_str(),
                      selected.c_str(), runtime.LampQueryBusy() ? " (updating)" : "");
-  ImGui::TextDisabled("Whole Sky | %llu events / %llu roots",
+  ImGui::TextDisabled("%s | %llu events / %llu roots", runtime.LampSlice().planes.empty() ? "Whole Sky" : "Spatial box",
                       static_cast<unsigned long long>(profile->summary.selected.events),
                       static_cast<unsigned long long>(profile->summary.attempted_roots));
   const auto range = presenter::LampDistanceAxisRange(*profile, runtime.Display().distance_scale);
@@ -102,7 +105,8 @@ void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::Pre
     ImPlot::SetupAxisLimits(ImAxis_Y1, 0, maximum, ImGuiCond_Always);
     const double full = profile->summary.selected.contribution.value;
     if (std::isfinite(full) && full > 0) {
-      ImPlot::SetupAxis(ImAxis_Y2, "Path % / m", ImPlotAxisFlags_AuxDefault | ImPlotAxisFlags_Lock);
+      ImPlot::SetupAxis(ImAxis_Y2, runtime.LampSlice().planes.empty() ? "Path % / m" : "Box % / m",
+                        ImPlotAxisFlags_AuxDefault | ImPlotAxisFlags_Lock);
       ImPlot::SetupAxisLimits(ImAxis_Y2, 0, maximum * 100 / full, ImGuiCond_Always);
     }
     ImPlot::SetupFinish();
@@ -242,6 +246,9 @@ void DrawInspectorDistanceReadouts(const AnalyzeRuntime& runtime) {
   if (result && result->error == LUMICE_OK && result->summary.status == LUMICE_LAMP_QUERY_COMPLETE &&
       result->summary.has_estimate) {
     const auto& summary = result->summary;
+    if (result->spatial_distance_complement) {
+      ImGui::TextWrapped("Inverted distance within box: covariance unavailable; derived SE is unavailable.");
+    }
     ImGui::TextWrapped("Contribution %s | Raw Y %s", Number(summary.selected.contribution.value).c_str(),
                        Number(summary.selected.y).c_str());
     ImGui::TextWrapped("%llu selected events", static_cast<unsigned long long>(summary.selected.events));

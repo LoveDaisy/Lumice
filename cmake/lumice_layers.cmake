@@ -408,6 +408,8 @@ set(LUMICE_LAYER_presenter_FILES
   presenter/analysis_list.hpp
   presenter/lamp_distance_profile.hpp
   presenter/lamp_distance_profile.cpp
+  presenter/lamp_spatial_density.hpp
+  presenter/lamp_spatial_density.cpp
   presenter/lamp_preview.hpp
   presenter/lamp_preview.cpp
   presenter/inspector_data.cpp

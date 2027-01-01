@@ -37,7 +37,8 @@ struct LampPathReference {
   SkyRasterLayer Layer() const;
 };
 LampPathReference MakeLampPathReference(const SelectedLampCapture& capture, const std::vector<double>& edges,
-                                        const LUMICE_QueryControl* control);
+                                        const LUMICE_QueryControl* control,
+                                        const std::vector<LUMICE_LampSelectionPlane>& planes = {});
 
 struct LampDistanceValue {
   double value, standard_error;

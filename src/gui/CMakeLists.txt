@@ -63,6 +63,8 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/app.cpp
     ${PROJ_SRC_DIR}/gui/analyze_runtime.cpp
     ${PROJ_SRC_DIR}/gui/views/lamp_scene.cpp
+    ${PROJ_SRC_DIR}/gui/lamp_density_renderer.cpp
+    ${PROJ_SRC_DIR}/gui/views/inspector_spatial_density.cpp
     ${PROJ_SRC_DIR}/gui/views/path_inspector.cpp
     ${PROJ_SRC_DIR}/gui/views/analyze_sky.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_sphere.cpp

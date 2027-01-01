@@ -26,7 +26,8 @@ TEST(InspectorPresentation, CapabilitiesAndEditsFollowSupportedProducers) {
   EXPECT_FALSE(sun.has_spatial_density);
   for (int i = 0; i <= static_cast<int>(InspectorAction::kRetry); ++i) {
     const auto action = static_cast<InspectorAction>(i);
-    const bool distance_only = action == InspectorAction::kDistanceBrush || action == InspectorAction::kDistanceReset ||
+    const bool distance_only = action == InspectorAction::kSpatialBox || action == InspectorAction::kSpatialClear ||
+                               action == InspectorAction::kDistanceBrush || action == InspectorAction::kDistanceReset ||
                                action == InspectorAction::kDistanceComplement ||
                                action == InspectorAction::kLampPreviewAuto ||
                                action == InspectorAction::kDistanceScale || action == InspectorAction::kLampPreview;
@@ -165,6 +166,9 @@ TEST(LampPreviewPresentation, FrozenRowEnablesDistanceAndSkyAndAtlasRequiresACom
   EXPECT_FALSE(caps.can_select_sky);
   EXPECT_FALSE(caps.can_choose_skeleton);
   EXPECT_TRUE(caps.has_distance_profile);
+  EXPECT_TRUE(caps.has_spatial_density);
+  EXPECT_TRUE(caps.Allows(InspectorAction::kSpatialBox));
+  EXPECT_TRUE(caps.Allows(InspectorAction::kSpatialClear));
   LampPreview preview;
   double values[]{ 0, 1, 2, 3 };
   preview.atlas = { nullptr, values, 4, 2, 2, 3.141592653589793 };

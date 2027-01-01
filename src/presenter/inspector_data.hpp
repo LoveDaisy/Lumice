@@ -39,13 +39,14 @@ FiberFocus RankFiberContributions(const PointPayload& point);
 
 // The lamp that lights the scene. Lengths share one unit; heights are measured from the eye.
 struct InspectorLamp {
+  std::optional<double> ground;
   bool beam_enabled = false;
   double distance = 0;
   double range = std::numeric_limits<double>::infinity();  // no crystals farther from the eye
   double low = -std::numeric_limits<double>::infinity(), high = std::numeric_limits<double>::infinity();
   friend bool operator==(const InspectorLamp& a, const InspectorLamp& b) {
-    return a.distance == b.distance && a.range == b.range && a.low == b.low && a.high == b.high &&
-           a.beam_enabled == b.beam_enabled;
+    return a.ground == b.ground && a.distance == b.distance && a.range == b.range && a.low == b.low &&
+           a.high == b.high && a.beam_enabled == b.beam_enabled;
   }
 };
 struct InspectorInput {
