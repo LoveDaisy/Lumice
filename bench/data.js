@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798797351691,
+  "lastUpdate": 1798797353866,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14797,6 +14797,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 10044289.6,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "20f0fbff551a67b7dce4ee6721234ded7bca0928",
+          "message": "Merge pull request #967 from LoveDaisy/goal/keep-lamp-sky-visible-and-clarify-analysis-statu\n\nKeep Lamp sky visible and clarify analysis status",
+          "timestamp": "2027-01-01T17:52:44+08:00",
+          "tree_id": "ff3b7c2f0ce704cc1a1aa360d604c894c03ad32c",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/20f0fbff551a67b7dce4ee6721234ded7bca0928"
+        },
+        "date": 1798797353420,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 8944414.8,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
