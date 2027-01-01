@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798788636636,
+  "lastUpdate": 1798788639170,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14707,6 +14707,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 8325039,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "eee4bce77dd6f34758e7bc6b5176999ce933e793",
+          "message": "Merge pull request #965 from LoveDaisy/goal/preserve-lamp-inspection-and-uninterrupted-roi-g\n\nPreserve Lamp inspection and ROI gesture ownership across changes",
+          "timestamp": "2027-01-01T15:27:29+08:00",
+          "tree_id": "ccc04a04ba809f70a8e0d1ccdba54da1789bb8a5",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/eee4bce77dd6f34758e7bc6b5176999ce933e793"
+        },
+        "date": 1798788638491,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 8932293.5,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
