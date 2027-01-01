@@ -3417,15 +3417,12 @@ void RenderLogPanel(float window_width, float window_height) {
   }
 
   ImGui::SameLine();
+  const auto file_status = GetGuiFileLogStatus();
+  g_state.log_to_file = file_status.enabled;
   if (Checkbox("File", &g_state.log_to_file)) {
-    if (g_file_log_sink) {
-      g_file_log_sink->set_level(g_state.log_to_file ? spdlog::level::trace : spdlog::level::off);
-    }
+    g_state.log_to_file = SetGuiFileLogging(g_state.log_to_file);
   }
-  if (g_state.log_to_file) {
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", g_log_file_path.c_str());
-  }
+  const auto current_file_status = GetGuiFileLogStatus();
 
   // Copy: every line the panel is showing, newline-joined. Read straight off the sink rather than
   // the frame cache below (which this row is drawn before): the sink admits a line by level when
@@ -3442,6 +3439,14 @@ void RenderLogPanel(float window_width, float window_height) {
   ImGui::SameLine(components::ReadLayout().width - 60);
   if (components::DrawAction("Clear")) {
     g_imgui_log_sink->Clear();
+  }
+
+  if (current_file_status.enabled) {
+    ImGui::TextWrapped("File: %s", current_file_status.path.c_str());
+  }
+  if (!current_file_status.error.empty()) {
+    ImGui::TextWrapped("File logging unavailable: %s (%s)", current_file_status.path.c_str(),
+                       current_file_status.error.c_str());
   }
 
   ImGui::Separator();

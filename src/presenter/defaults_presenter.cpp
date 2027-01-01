@@ -195,9 +195,10 @@ std::optional<std::filesystem::path> GetUserConfigDir() {
 
   std::error_code ec;
   std::filesystem::create_directories(*dir, ec);
-  if (!std::filesystem::is_directory(*dir)) {
+  std::error_code inspect_ec;
+  if (!std::filesystem::is_directory(*dir, inspect_ec)) {
     GUI_LOG_WARNING("[GUI] GetUserConfigDir: cannot create '{}' ({}); user defaults are disabled for this session",
-                    PathToU8(*dir), ec.message());
+                    PathToU8(*dir), (ec ? ec : inspect_ec).message());
     return std::nullopt;
   }
   return dir;

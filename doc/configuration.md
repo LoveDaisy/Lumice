@@ -1979,7 +1979,9 @@ One JSON file per OS user-config directory, never next to the executable (a read
 | macOS | `~/Library/Application Support/Lumice/user_defaults.json` |
 | Linux | `$XDG_CONFIG_HOME/lumice/user_defaults.json`, falling back to `~/.config/lumice/user_defaults.json` |
 
-The GUI's log file, previously written unconditionally to `$HOME`, now lives in the same directory.
+GUI file logging is controlled by **File** in the Log panel and defaults to off. Starting, using and exiting the GUI with File off never creates or clears a log. Enabling it appends to `lumice.log` in the configuration directory above for normal launches, or `<dir>/lumice.log` with `--user-config <dir>`. With `--no-user-config`, it uses a process-exclusive directory in the system temporary directory, without accessing personal or shared working-directory logs. An unavailable default configuration directory also uses an exclusive temporary directory. The panel displays the full path actually used. Disabling flushes and stops file writes; re-enabling appends to the same path and preserves existing contents. Temporary logs remain after exit for diagnostic collection.
+
+If the log directory or file cannot be written, File stays off and the panel shows the reason. Console and panel logging remain available; there is no fallback to a personal log or another shared location.
 
 #### Format: a sparse GuiState document, plus a presets subtree
 
