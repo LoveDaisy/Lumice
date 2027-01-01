@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798841537911,
+  "lastUpdate": 1798841540892,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14947,6 +14947,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 10104259.4,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "44610de65f5f019bb62dd4899e39a3a5e39ac272",
+          "message": "Merge pull request #973 from LoveDaisy/goal/fix-lamp-eye-view-projection-sign-and-bare-imgui\n\nFix Lamp Eye-view projection sign and bare-ImGui binary diff crash",
+          "timestamp": "2027-01-02T06:08:16+08:00",
+          "tree_id": "64dc1f75659aa80e06cf1a0aa82e5d3be8888e0a",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/44610de65f5f019bb62dd4899e39a3a5e39ac272"
+        },
+        "date": 1798841540129,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 8207107.7,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
