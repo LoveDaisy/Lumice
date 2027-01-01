@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798833514991,
+  "lastUpdate": 1798833518232,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "7b2ad7f05215efd8adbd149c1ca61141f7ea8127",
-          "message": "Merge pull request #861 from LoveDaisy/goal/cut-release-5-2-1\n\nCut release 5.2.1",
-          "timestamp": "2026-12-23T15:30:31+08:00",
-          "tree_id": "f848ab7fbd3e30413aa4fea7d6ff70ebbdaac335",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/7b2ad7f05215efd8adbd149c1ca61141f7ea8127"
-        },
-        "date": 1798011229793,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 91.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 89.2,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "1ec5c5c2a8e6176839283ecefa2096948396a2fb",
           "message": "Merge pull request #862 from LoveDaisy/goal/promote-incremental-first-parent-loc-history-and\n\nPromote incremental first-parent LOC history and web data",
           "timestamp": "2026-12-23T16:30:04+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.7,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b379cf54e138b7ee1cae38a5aa08a01ddb3102a0",
+          "message": "Merge pull request #971 from LoveDaisy/goal/add-3d-spatial-density-and-box-brushing-to-lamp\n\nAdd 3D spatial density and box brushing to Lamp Inspector",
+          "timestamp": "2027-01-02T03:55:34+08:00",
+          "tree_id": "8094f87c5780a7bcdc0f7673d9202386d8b005b1",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/b379cf54e138b7ee1cae38a5aa08a01ddb3102a0"
+        },
+        "date": 1798833517381,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 98.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.7,
             "unit": "%"
           }
         ]
