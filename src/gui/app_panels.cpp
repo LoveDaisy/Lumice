@@ -2851,29 +2851,29 @@ void RenderStatusBar(float window_width, float window_height) {
   // Status indicator
   switch (g_state.sim_state) {
     case SimState::kIdle:
-      components::DrawStatusText(GoodTextColor(), "Ready");
+      components::DrawStatusText(GoodTextColor(), "MC ready");
       break;
     case SimState::kSimulating:
       // Accent, because that is what the accent is for: the one thing on screen that is live right
       // now. Not a semantic grade — a run in progress is a fact, not a judgement about the
       // document, and doc/gui/gui-visual-language.md section 7 is explicit that folding progress into
       // the warning grade would dilute the grade that means "you need to look at this".
-      components::DrawStatusText(AccentColor(), "Simulating...");
+      components::DrawStatusText(AccentColor(), "MC simulating...");
       break;
     case SimState::kStopping:
       // Winding down: the same frame greys and disables the Stop button, so the word takes the
       // dimmed text colour and says the same thing the button already says.
-      components::DrawStatusText(components::ControlColor(ImGuiCol_TextDisabled), "Stopping...");
+      components::DrawStatusText(components::ControlColor(ImGuiCol_TextDisabled), "MC stopping...");
       break;
     case SimState::kDone:
       // A finished, unmodified run is the resting state, so it takes the resting text colour. The
       // two states that DO carry a judgement keep their grades (Ready good, Modified warning) and
       // the accent above marks the one that is in flight; between them there is nothing left for
       // "Done" to claim that would not weaken one of the other three.
-      ImGui::TextUnformatted("Done");
+      ImGui::TextUnformatted("MC done");
       break;
     case SimState::kModified:
-      components::DrawStatusText(WarningTextColor(), "Modified");
+      components::DrawStatusText(WarningTextColor(), "MC modified");
       break;
   }
 
@@ -2884,10 +2884,18 @@ void RenderStatusBar(float window_width, float window_height) {
   // Accent, same reading as "Simulating..." above: the one thing on screen that is live right
   // now. The drawn string is reported to the wait-feedback field — the status bar runs in every
   // frame, so its field is always this frame's truth, workspace aside.
-  const std::string query_segment = FormatQueryActiveSegment(WorkspaceInspector().Busy());
+  const auto& inspector = WorkspaceInspector();
+  const std::string query_segment = FormatQueryActiveSegment(inspector.Busy() || g_state.analysis_run_in_progress);
   if (!query_segment.empty()) {
     ImGui::SameLine();
     components::DrawStatusText(AccentColor(), "%s", query_segment.c_str());
+    std::string tasks = std::string(g_state.analysis.list.RunStatusText()) + "\n";
+    if (inspector.Input().lamp) {
+      tasks += inspector.LampGeometryStatus() + "\n" + inspector.LampPreviewStatus();
+    } else {
+      tasks += inspector.Status();
+    }
+    components::ItemTooltip(tasks.c_str());
   }
 
   // Stats

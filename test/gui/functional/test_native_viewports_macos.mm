@@ -3,6 +3,7 @@
 #include <GLFW/glfw3.h>
 
 #include "IconsFontAwesome6.h"
+#include "analyze_test_helpers.hpp"
 #include "gui/components/window_shell.hpp"
 #include "gui/edit_modals.hpp"
 #include "gui/panels.hpp"
@@ -12,6 +13,7 @@
 
 namespace {
 namespace comp = lumice::gui::components;
+namespace analyze = lumice::test::analyze;
 struct NativeProbe {
   bool open = true;
   int focus = 0, selected = 0;
@@ -241,11 +243,18 @@ void RegisterNativeViewportTests(ImGuiTestEngine* engine) {
     gui::g_state.color_window_open = true;
     gui::g_state.config_summary_window_open = true;
     gui::g_state.spectrum_window_open = true;
-    // This checks the Inspector's native shell, not a query. A retained selection keeps the
-    // product's no-selection retirement guard from immediately closing that empty shell.
-    gui::g_state.analysis.list.Select("native shell ownership probe");
-    gui::g_state.analysis.inspector_open = true;
+    // The native shell needs a real captured path. A fabricated selection is
+    // correctly retired by the product before it can create an owned viewport.
+    const analyze::WorkspaceCleanup inspector_cleanup{ ctx };
+    analyze::SeedMappedScene();
+    gui::g_state.use_lamp = true;
+    gui::g_state.lamp.distance = 20;
+    gui::g_state.lamp.radius = 0.15f;
+    IM_CHECK(analyze::InstallPayload(ctx, analyze::Payload({ analyze::Entry("C0:3-5", 100) })));
+    gui::g_state.analysis.list.Select("C0:3-5");
+    IM_CHECK(gui::OpenAnalysisInspector(gui::g_state));
     ctx->Yield(8);
+    IM_CHECK(gui::WorkspaceInspector().Input().lamp.has_value());
     IM_CHECK_EQ(real.remaining_tool_mask, 15);
     if (real.has_second_display) {
       ctx->WindowMove("Path Inspector", real.second_display);

@@ -224,7 +224,7 @@ TEST_F(AnalyzeWorkspaceChain, CompletionKeepsAdmissionClosedUntilMatchingDrainAn
       gui::SyncAnalysisRun(state, &observation, source);
       EXPECT_TRUE(state.analysis_run_in_progress);
       EXPECT_EQ(list.RunStatus(), pres::AnalysisRunStatus::kRunning);
-      EXPECT_NE(list.Csv("undrained").find("# run_status: Analyze running"), std::string::npos);
+      EXPECT_NE(list.Csv("undrained").find("# run_status: Discovery running"), std::string::npos);
       EXPECT_FALSE(gui::CanRunFromModal(true, gui::GuiState::SimState::kDone, state.analysis_run_in_progress));
       EXPECT_EQ(gui::WhyCannotContinue(true, gui::GuiState::SimState::kDone, state.analysis_run_in_progress,
                                        gui::RunIntent::kRunCompleted, false, true),
@@ -251,7 +251,7 @@ TEST_F(AnalyzeWorkspaceChain, CompletionKeepsAdmissionClosedUntilMatchingDrainAn
       EXPECT_EQ(list.Payload()->literal_entries.size(), 2u);
       EXPECT_EQ(list.Selection(), std::optional<std::string>{ "C0:3-5" });
       EXPECT_NE(list.Csv("final").find("C0:3-6,"), std::string::npos);
-      EXPECT_NE(list.Csv("final").find("# run_status: Analyze completed."), std::string::npos);
+      EXPECT_NE(list.Csv("final").find("# run_status: Discovery completed (list only)."), std::string::npos);
       EXPECT_TRUE(gui::CanRunFromModal(true, gui::GuiState::SimState::kDone, state.analysis_run_in_progress));
       EXPECT_EQ(state.sun.altitude, edited);
       observation.analysis = SettlementRows(99, true);
@@ -298,8 +298,9 @@ TEST_F(AnalyzeWorkspaceChain, FinalReadWithoutFirstPollCanCompleteEmptyOrReportU
       EXPECT_FALSE(state.analysis_run_in_progress);
       EXPECT_FALSE(state.analysis.list.Payload());
       EXPECT_EQ(state.analysis.list.RunStatus(), pres::AnalysisRunStatus::kFailed);
-      EXPECT_NE(state.analysis.list.Csv("failed").find("# run_status: Analyze final read failed: no result available."),
-                std::string::npos);
+      EXPECT_NE(
+          state.analysis.list.Csv("failed").find("# run_status: Discovery final read failed: no result available."),
+          std::string::npos);
       EXPECT_TRUE(gui::CanRunFromModal(true, gui::GuiState::SimState::kDone, state.analysis_run_in_progress));
       EXPECT_EQ(source.reads, drain_error ? 0 : 1);
     };
@@ -392,9 +393,9 @@ TEST_F(AnalyzeWorkspaceChain, StoppingKeepsAdmissionClosedAndSettlesOnlyTheExpli
   gui::FinishAnalysisRun(state, source.Read(), true);
   EXPECT_FALSE(state.analysis_run_in_progress);
   EXPECT_EQ(state.analysis.list.RunStatus(), pres::AnalysisRunStatus::kStopped);
-  EXPECT_STREQ(state.analysis.list.RunStatusText(), "Analyze stopped: partial results.");
+  EXPECT_STREQ(state.analysis.list.RunStatusText(), "Discovery stopped: partial results.");
   EXPECT_TRUE(gui::CanRunFromModal(true, gui::GuiState::SimState::kDone, state.analysis_run_in_progress));
-  EXPECT_NE(state.analysis.list.Csv("stopped").find("# run_status: Analyze stopped: partial results."),
+  EXPECT_NE(state.analysis.list.Csv("stopped").find("# run_status: Discovery stopped: partial results."),
             std::string::npos);
   const auto held = state.analysis.list.Payload();
   observation.analysis = SettlementRows(99);
@@ -456,9 +457,9 @@ TEST_F(AnalyzeWorkspaceChain, StopWithoutFirstPayloadDistinguishesAbsentResultFr
               gui::SyncAnalysisRun(state, &observation, source);
             }
             const bool cancelled_without_result = stopped && !prior && !read_error;
-            const char* status = cancelled_without_result ? "Analyze stopped: no result available." :
-                                 prior ? "Analyze final read failed: last partial results retained." :
-                                         "Analyze final read failed: no result available.";
+            const char* status = cancelled_without_result ? "Discovery stopped: no result available." :
+                                 prior ? "Discovery final read failed: last partial results retained." :
+                                         "Discovery final read failed: no result available.";
             EXPECT_EQ(list.RunStatus(),
                       cancelled_without_result ? pres::AnalysisRunStatus::kStopped : pres::AnalysisRunStatus::kFailed);
             EXPECT_STREQ(list.RunStatusText(), status);

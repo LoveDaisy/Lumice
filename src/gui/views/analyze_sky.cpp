@@ -718,13 +718,13 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
           warning(frame.busy ? "Lamp Outline pending" : "Lamp Outline unsearched / stopped");
         } else {
           if (frame.data.lamp->incomplete) {
-            warning("Lamp Outline incomplete / refused");
+            warning("Lamp Outline incomplete / refused; MC sample independent");
           } else if (frame.data.lamp->lines.empty()) {
             warning("Lamp Outline: none sampled in layer / range");
           }
           for (const auto& report : frame.data.lamp->reports) {
             if (report.error != LUMICE_OK) {
-              warning("Lamp member " + std::to_string(report.member + 1) + " / C API error " +
+              warning("Lamp Outline member " + std::to_string(report.member + 1) + " / C API error " +
                       std::to_string(report.error));
             } else if (report.info.collapsed) {
               warning("Collapsed optics (no area)");
@@ -762,7 +762,7 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
   }
   ink->PopClipRect();
   if (frame.busy) {
-    comp::DrawPictureBusy(rect, pick.hovered, pick.position);
+    comp::DrawPictureBusy(rect, pick.hovered, pick.position, frame.activity);
   }
   if (!hover.text.empty()) {
     comp::DrawValueTooltip(hover.text);

@@ -5,6 +5,7 @@
 #include <iterator>
 
 #include "gui/analyze_region_wheel.hpp"
+#include "gui/gui_constants.hpp"
 #include "gui/theme.hpp"
 #include "gui/tooltip.hpp"
 
@@ -92,7 +93,7 @@ PictureInput RoutePictureInput(CanvasRect rect, std::optional<ImVec2> marker, bo
            cursor, path_active && !locked && event.action == "path" && event.stationary_release, hovered };
 }
 
-void DrawPictureBusy(CanvasRect rect, bool hovered, ImVec2 cursor) {
+void DrawPictureBusy(CanvasRect rect, bool hovered, ImVec2 cursor, const char* activity) {
   auto* ink = ImGui::GetWindowDrawList();
   const auto color = ImGui::GetColorU32(ImGuiCol_Text);
   auto spinner = [&](ImVec2 center) {
@@ -102,12 +103,12 @@ void DrawPictureBusy(CanvasRect rect, bool hovered, ImVec2 cursor) {
     ink->PathStroke(color, 0, UiPx(2));
   };
   const float height = ImGui::GetFrameHeight();
-  const float width = ImGui::CalcTextSize("Analyzing...").x + UiPx(36);
+  const float width = ImGui::CalcTextSize(activity).x + UiPx(36);
   const ImVec2 corner(rect.max.x - width - UiPx(8), rect.min.y + UiPx(8));
   ink->AddRectFilled(corner, ImVec2(corner.x + width, corner.y + height), ImGui::GetColorU32(ImGuiCol_PopupBg),
                      UiPx(4));
   spinner(ImVec2(corner.x + UiPx(12), corner.y + height / 2));
-  ink->AddText(ImVec2(corner.x + UiPx(24), corner.y + ImGui::GetStyle().FramePadding.y), color, "Analyzing...");
+  ink->AddText(ImVec2(corner.x + UiPx(24), corner.y + ImGui::GetStyle().FramePadding.y), color, activity);
   if (hovered) {
     ink = ImGui::GetForegroundDrawList(ImGui::GetWindowViewport());
     spinner(ImVec2(std::clamp(cursor.x + UiPx(20), rect.min.x + UiPx(8), rect.max.x - UiPx(8)),
@@ -150,6 +151,20 @@ ImVec2 PictureViewportOrigin() {
 
 void PrepareFloatingWindow(ImVec2 size, float& previous_scale) {
   ImGui::SetNextWindowSize(size, WindowResizeCondForScale(previous_scale, ImGuiCond_FirstUseEver));
+}
+
+void PreparePictureCompanionWindow(ImVec2 size, float& previous_scale) {
+  // Seed only the first layout. Saved geometry, user drags and detached viewports
+  // remain owned by ImGui across path changes and repeated discovery runs.
+  const auto* viewport = ImGui::GetMainViewport();
+  const auto area = viewport->WorkSize;
+  size.x = std::min(size.x, std::max(1.0f, area.x * 0.65f));
+  size.y = std::min(size.y, std::max(1.0f, area.y * 0.42f));
+  ImGui::SetNextWindowSize(size, ImGuiCond_FirstUseEver);
+  previous_scale = CurrentUiScale();
+  ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + std::min(UiPx(12), std::max(0.0f, area.x - size.x)),
+                                 viewport->WorkPos.y + std::max(0.0f, area.y - size.y - UiPx(kStatusBarHeight + 12))),
+                          ImGuiCond_FirstUseEver);
 }
 
 }  // namespace lumice::gui::components

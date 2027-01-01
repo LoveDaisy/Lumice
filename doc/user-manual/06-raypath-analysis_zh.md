@@ -18,8 +18,26 @@ Lamp 支持 **Run → Analyze → Run Analyze**、**Whole sky** 和 **Point** �
 
 Whole sky 和 Point 均可直接双击尚未选中的行：首击预览，第二击打开对应路径。
 选择、采样、取消及切换光路不会挪动列表行。表格下方固定高度的状态区显示发现与预览状态、
-失败和 **Cancel preview / Retry preview**；较长的选择详情可在该区滚动查看。
+失败和 **Stop MC sample / Retry MC sample**；较长的选择详情可在该区滚动查看。
 **AnalysisList** 旁的 **(i)** 提供 CPU 采样来源、覆盖限制及能量/不确定度列的解释。
+
+Lamp Inspector 首次打开时位于可用区左下角，默认最多 720×380 设计像素，
+宽、高分别不超过可用区的 65% 和 42%，便于同时观察天空中心和拖动距离图。可按需移动、缩放；
+切换光路和重新 Analyze 会保留窗口、分隔条及图层选择。已有保存布局优先，仍支持独立视口。
+
+状态按任务分别报告：
+
+| 状态归属 | 含义 |
+|---|---|
+| **Discovery** | 列表发现：等待首个结果、运行中的部分列表、停止中、已停止、完成、中断或最终读取失败。`Completed (list only)` 只表示列表发现完成。 |
+| **Path query** | 所选光路的几何查询正在运行、已返回、失败或停止；`settled` 不表示已找到全部边界。 |
+| **Lamp Outline** | 几何轮廓等待、不可用、部分结果/拒答、停止或搜索结束。保留可用线段；成员/API 警告只影响轮廓。未采到边界不证明边界不存在。 |
+| **MC sample / MC Path Preview** | CPU 采样和距离/天空归约独立报告进度、停止、内存/覆盖错误和有限采样完成。预览另标明 `visible` 或 `hidden`；Inspector 打开时，隐藏预览仍继续采样和更新距离图。 |
+
+底栏 `MC ready / MC done` 描述 Render 模拟；`Background` 表示仍有后台任务，悬停可查看各任务状态；
+天空旋转标记另标明 `Path query` 和/或 `MC sample`。轮廓警告不否定已有 MC 距离估计；MC 失败也
+不能裁定几何覆盖。列表下方的状态区可滚动查看完整原因，Inspector 底栏显示几何状态。
+没有所选光路时明确显示空态。停止发现或几何查询会保留已有列表/几何结果；停止 MC 采样会释放捕获，需要显式重试；Inspector 打开时，重试保留原来的预览显示选择。
 
 **MC Path Preview 与 Distance Profile**：打开符合条件的冻结 Lamp 行的 Inspector 即自动启动
 单层 CPU 采样（32 MiB 捕获 / 16 MiB 归约）并显示主画布预览，无需在 Inspector 内另勾选开关。
@@ -97,8 +115,8 @@ Whole sky 和 Point 均可直接双击尚未选中的行：首击预览，第二
 Sun 与视图控件，中间是主图，右侧是 AnalysisList。尚无 MC 图像/服务器时，先用顶栏 **Run**
 渲染场景。选择 **Whole sky** 或 **Point**（初始选择），在 **Options** 中设置锥半径与光线预算，
 再显式按 **Run Analyze**。Stop 等待发现运行退出并保留最终部分表格，工作区和 CSV
-标注 **Analyze stopped: partial results**。首帧前显示等待状态，预算完成标注
-**Analyze completed**。选中一行或打开 Inspector 都不是 Run。
+标注 **Discovery stopped: partial results.**。首帧前显示等待状态，预算完成标注
+**Discovery completed (list only).**。选中一行或打开 Inspector 都不是 Run。
 拖动 Point 标记或 Alt/Option+单击主图可放置锥中心；普通拖动与滚轮仍是相机手势。
 
 主图把 MC 预览与所选路径的 Sky Map 叠在一起。**Layers** 独立控制 **MC Image**、

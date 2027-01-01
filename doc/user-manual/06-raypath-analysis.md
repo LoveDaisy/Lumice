@@ -23,9 +23,35 @@ and u-Sphere remain Sun-only.
 You can double-click an unselected row directly in either Whole sky or Point. The
 first click previews it; selection, sampling, cancellation and row changes keep the
 list rows in place. The fixed status area below the table shows discovery and preview
-status, failures and **Cancel preview / Retry preview**. Scroll that area for longer
+status, failures and **Stop MC sample / Retry MC sample**. Scroll that area for longer
 selection details. The **(i)** beside **AnalysisList** explains CPU sampling provenance,
 coverage limits and energy/uncertainty columns.
+
+The Lamp Inspector first opens as a compact window at the lower left (up to
+720×380 design pixels, with width/height limited to 65%/42% of the available work area).
+The sky center stays exposed while you brush the distance plot. Move or resize the
+window as needed; switching paths and repeating Analyze retain your layout,
+pane dividers and layer choices. Saved layouts take precedence over this default,
+and detached windows remain supported.
+
+Read each status by its named task:
+
+| Status owner | What it tells you |
+|---|---|
+| **Discovery** | List acquisition: waiting, running with partial rows, stopping, stopped, completed, interrupted or final-read failure. “Completed (list only)” makes no claim about the selected path or geometric coverage. |
+| **Path query** | Selected-path geometry work is running, settled, failed or stopped. Settled means the query has returned, not that every boundary was found. |
+| **Lamp Outline** | Sampled geometry is pending, unavailable, partial/refused, stopped, or its search has finished. Partial geometry stays visible; member/API warnings refer to the outline only. “None sampled” does not prove absence. |
+| **MC sample / MC Path Preview** | CPU capture and distance/sky reduction have their own progress, stop, memory/coverage errors and finite-sample completion. The preview separately says **visible** or **hidden**. An open Inspector continues sampling and distance updates with the preview hidden. |
+
+The bottom bar's **MC ready / MC done** describes the Render simulation. Its **Background** indicator means work is still active; hover it to see
+the separate discovery, path query and MC sample states. The sky spinner names
+path query and/or MC sample work. An outline warning does not invalidate an available MC distance
+estimate; an MC failure does not certify or invalidate geometric coverage. Inspect
+the status area below the list (scroll for details) and the Inspector footer for
+the relevant reason. No selected path produces an explicit empty Inspector rather
+than a success label. Stopping discovery or geometry work retains available list/geometry results;
+stopping the MC sample releases its capture and requires an explicit retry. Retrying
+with the Inspector open preserves the preview visibility you chose.
 
 **MC Path Preview and Distance Profile:** opening an eligible frozen Lamp row's
 Inspector automatically samples the path on CPU (32 MiB capture / 16 MiB reduction)
@@ -135,9 +161,9 @@ the main picture in the middle, and AnalysisList on the right. Use the top-bar *
 to render the scene first if no MC image/server is available. Choose **Whole sky**
 or **Point** (the initial choice), set the cone radius and ray budget in **Options**,
 then explicitly press **Run Analyze**. Stop drains the discovery run and retains its final
-partial table, labeled **Analyze stopped: partial results** in the workspace and CSV.
+partial table, labeled **Discovery stopped: partial results.** in the workspace and CSV.
 Before the first frame the workspace shows a waiting status; a completed budget is labeled
-**Analyze completed**. Selecting a row
+**Discovery completed (list only).** Selecting a row
 or opening the Inspector does not start one. Drag the Point marker or Alt/Option-click
 the picture to place the cone; ordinary drag and wheel remain camera gestures.
 

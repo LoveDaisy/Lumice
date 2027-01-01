@@ -787,7 +787,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(std::string(state.analysis.search.data()), std::string("3-5"));
       ctx->ItemInputValue(kSearch, "");
       const auto csv_pending = state.analysis.list.Csv("pending");
-      IM_CHECK(csv_pending.find("# run_status: Analyze running") != std::string::npos);
+      IM_CHECK(csv_pending.find("# run_status: Discovery running") != std::string::npos);
       IM_CHECK(CaptureWorkspace(ctx, "settlement_pending.png"));
       source.drain = LUMICE_DrainResult{ 41, 41 };
       ctx->Yield(3);
@@ -802,7 +802,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const auto held = state.analysis.list.Payload();
       const auto csv = state.analysis.list.Csv("settled");
       IM_CHECK(csv.find("#1(3-6),") != std::string::npos);
-      IM_CHECK(csv.find("# run_status: Analyze completed.") != std::string::npos);
+      IM_CHECK(csv.find("# run_status: Discovery completed (list only).") != std::string::npos);
       IM_CHECK(gui::ExportAnalysisResultsCsv(GuiTestTempPath("settled.csv"), csv));
       IM_CHECK(CaptureWorkspace(ctx, "settlement_completed.png"));
       g_probe.settlement_tick = {};
@@ -841,8 +841,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!state.analysis_run_in_progress);
       IM_CHECK(!state.analysis.list.Payload());
       IM_CHECK(state.analysis.list.RunStatus() == pres::AnalysisRunStatus::kFailed);
-      IM_CHECK(RenderedText(ctx).find("Analyze final read failed: no result available.") != std::string::npos);
-      IM_CHECK(state.analysis.list.Csv("failed").find("# run_status: Analyze final read failed") != std::string::npos);
+      IM_CHECK(RenderedText(ctx).find("Discovery final read failed: no result available.") != std::string::npos);
+      IM_CHECK(state.analysis.list.Csv("failed").find("# run_status: Discovery final read failed") !=
+               std::string::npos);
       IM_CHECK(CaptureWorkspace(ctx, "settlement_failed_without_payload.png"));
       g_probe.settlement_tick = {};
     };
@@ -3473,7 +3474,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       runtime.CancelLampPreview();
       ctx->Yield(2);
       IM_CHECK(stable());
-      IM_CHECK(RenderedText(ctx).find("MC Path Preview cancelled") != std::string::npos);
+      IM_CHECK(runtime.LampPreviewStatus().find("MC sample stopping") != std::string::npos ||
+               runtime.LampPreviewStatus().find("MC sample cancelled") != std::string::npos);
       // Cancellation is immediate; its worker may still be draining under load.
       IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.SelectedLampBusy() && !runtime.LampQueryBusy(); }));
       IM_CHECK(stable());
@@ -3741,6 +3743,89 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     };
   }
   {
+    auto* test = IM_REGISTER_TEST(engine, "lamp_layout", "first_open_keeps_sky_and_distance_interactive");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      const ScopedWindowBasis window_basis(ctx);
+      g_probe.park_inspector = false;
+      SeedMappedScene();
+      auto& state = gui::g_state;
+      state.use_lamp = true;
+      state.layers = { gui::Layer{ 0, { gui::EntryCard{ 1 } } } };
+      state.lamp.distance = 20;
+      state.lamp.altitude = 12;
+      state.lamp.radius = 0.15f;
+      state.sim.infinite = false;
+      state.sim.ray_num_millions = 0.03f;
+      IM_CHECK(StartServer(ctx));
+      ctx->ItemClick("//##TopBar/" ICON_FA_PLAY " Run");
+      IM_CHECK(WaitFor(ctx, [] { return gui::g_state.sim_state == gui::GuiState::SimState::kDone; }, 45));
+      ctx->ItemClick(kWhole);
+      state.analysis.list.SetBudget(0.05f, false);
+      ctx->ItemClick(kRun);
+      IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
+      const auto& rows = state.analysis.list.Payload()->entries;
+      const auto row = std::find_if(rows.begin(), rows.end(), [](const auto& e) {
+        return e.chain_len == 1 && e.chain[0].segment_len == 2 && e.chain[0].segment[0] == 3 &&
+               e.chain[0].segment[1] == 5;
+      });
+      IM_CHECK(row != rows.end());
+      auto& runtime = gui::WorkspaceInspector();
+      for (const auto size : { ImVec2(1600, 980), ImVec2(1280, 800), ImVec2(1024, 720) }) {
+        const auto check = [&] {
+          IM_CHECK(Resize(ctx, static_cast<int>(size.x), static_cast<int>(size.y)));
+          // Simulate a fresh layout without the harness's usual Inspector parking.
+          if (auto* window = ImGui::FindWindowByName("Path Inspector")) {
+            window->SetWindowPosAllowFlags |= ImGuiCond_FirstUseEver;
+            window->SetWindowSizeAllowFlags |= ImGuiCond_FirstUseEver;
+          }
+          ctx->SetRef(kList);
+          ctx->ItemDoubleClick(RowRef(row->display).c_str());
+          IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+          auto* window = ActiveWindow("Path Inspector");
+          IM_CHECK(window && runtime.DistanceProfile());
+          const auto position = window->Pos, extent = window->Size;
+          const auto* viewport = ImGui::GetMainViewport();
+          const ImRect work_area{ viewport->WorkPos, ImVec2(viewport->WorkPos.x + viewport->WorkSize.x,
+                                                            viewport->WorkPos.y + viewport->WorkSize.y) };
+          IM_CHECK(work_area.Contains(window->Rect()));
+          const auto* sky = ActiveWindow("##AnalyzePanorama");
+          IM_CHECK(sky && !window->Rect().Contains(sky->Rect().GetCenter()));
+          const auto* list_window = ActiveWindow("##AnalyzeShareList");
+          IM_CHECK(list_window && window->Rect().Max.x <= list_window->Rect().Min.x);
+          IM_CHECK(FullyVisible(ctx, "//Path Inspector/**/distance_brush"));
+          IM_CHECK(FullyVisible(ctx, "//Path Inspector/**/Invert"));
+          IM_CHECK(FullyVisible(ctx, "//Path Inspector/**/Reset"));
+          ctx->SetRef("//Path Inspector");
+          const auto plot = ctx->ItemInfo("**/distance_brush").RectFull;
+          ctx->MouseMoveToPos({ plot.Min.x + .2f * plot.GetWidth(), plot.GetCenter().y });
+          ctx->MouseDown(ImGuiMouseButton_Left);
+          ctx->MouseMoveToPos({ plot.Min.x + .6f * plot.GetWidth(), plot.GetCenter().y });
+          ctx->MouseUp(ImGuiMouseButton_Left);
+          IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+          IM_CHECK(std::isfinite(runtime.LampSlice().upper_m));
+          IM_CHECK_EQ(window->Pos.x, position.x);
+          IM_CHECK_EQ(window->Pos.y, position.y);
+          IM_CHECK_EQ(window->Size.x, extent.x);
+          IM_CHECK_EQ(window->Size.y, extent.y);
+          IM_CHECK(
+              CaptureWorkspace(ctx, ("lamp_first_open_" + std::to_string(static_cast<int>(size.x)) + ".png").c_str()));
+          ctx->LogInfo("First-use host %.0fx%.0f Inspector %.0f,%.0f %.0fx%.0f", size.x, size.y, position.x, position.y,
+                       extent.x, extent.y);
+          ctx->WindowClose("//Path Inspector");
+          runtime.Apply({ gui::InspectorEdit::Kind::kDistanceReset });
+          ctx->Yield(3);
+        };
+        check();
+        if (ctx->IsError()) {
+          return;
+        }
+      }
+    };
+  }
+  {
     auto* test =
         IM_REGISTER_TEST(engine, "lamp_continuity", "real_reruns_keep_geometry_follow_identity_and_respect_close");
     test->GuiFunc = DrawFixture;
@@ -3862,6 +3947,13 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!runtime.Display().lamp_preview);
       record("preview_off");
       IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_04c_preview_off.png"));
+      runtime.CancelLampPreview();
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      ctx->ItemClick("//##AnalyzeShareList/**/retry_lamp_preview/###command");
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(runtime.DistanceProfile() && !runtime.LampPreviewCancelled());
+      IM_CHECK(!runtime.Display().lamp_preview && !gui::AnalyzeMainCanvasLayers().show_path_density);
+      IM_CHECK(CaptureWorkspace(ctx, "lamp_continuity_04d_hidden_retry.png"));
       const auto frozen_distance = runtime.Input().lamp->distance;
       state.lamp.distance += 5;
       state.MarkStructHardDirty();
@@ -4096,7 +4188,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       auto& list = state.analysis.list;
       IM_CHECK(list.RunStatus() == pres::AnalysisRunStatus::kCompleted);
       IM_CHECK(SameRowsAsFrame(list.Parameters().symmetry));
-      IM_CHECK(RenderedText(ctx).find("Analyze completed.") != std::string::npos);
+      IM_CHECK(RenderedText(ctx).find("Discovery completed (list only).") != std::string::npos);
       IM_CHECK(Enabled(ctx, "//##TopBar/" ICON_FA_PLAY " Run"));
       IM_CHECK(CaptureWorkspace(ctx, "lamp_completed_run_reenabled.png"));
       IM_CHECK(gui::ExportAnalysisResultsCsv(GuiTestTempPath("lamp_completed.csv"), list.Csv("Lamp completed")));

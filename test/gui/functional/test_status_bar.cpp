@@ -314,9 +314,9 @@ void RegisterStatusBarTests(ImGuiTestEngine* engine) {
     // plus the dirty marker.
     const float filename_allowance = ImGui::CalcTextSize("| scene.lmc *").x;
     const float log_button = ImGui::CalcTextSize(ICON_FA_CHEVRON_RIGHT " Log").x + style.FramePadding.x * 2;
-    const float required = style.WindowPadding.x + ImGui::CalcTextSize("Simulating...").x + spacing + query_segment_w +
-                           spacing + total_rays_w + spacing + sampling_w + spacing + res_lens_w + spacing +
-                           filename_allowance + spacing + log_button + style.WindowPadding.x;
+    const float required = style.WindowPadding.x + ImGui::CalcTextSize("MC simulating...").x + spacing +
+                           query_segment_w + spacing + total_rays_w + spacing + sampling_w + spacing + res_lens_w +
+                           spacing + filename_allowance + spacing + log_button + style.WindowPadding.x;
     const float floor_width = static_cast<float>(lumice::gui::kMinWindowWidth);
     ctx->LogInfo("required=%.1f min_window=%.1f headroom=%.1f", required, floor_width, floor_width - required);
     IM_CHECK_LE(required, floor_width);

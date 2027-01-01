@@ -52,7 +52,10 @@ single-crystal row activates **Lamp Outline** (default on); hovering its read-on
 segments reports observer-distance endpoint values in meters. **Eye-adjacent Arcs**
 is separate and default off, enabled only when the frozen layer contains z = 0,
 including its boundary. Both leave camera/ROI gestures intact and supply no arc-node
-or Fiber picks. A frozen single-crystal Lamp row opens the unified Path Inspector
+or Fiber picks. The Lamp host first opens compactly at the lower left of the available work area,
+leaving the sky center exposed. Saved/manual geometry takes precedence, and neither
+row replacement nor repeat discovery repositions it.
+A frozen single-crystal Lamp row opens the unified Path Inspector
 via double-click or Inspect Path. Its Distance Profile and Text Information panes
 are capability-driven; analytic Profile, Fiber, Blur and u-Sphere remain Sun-only.
 **MC Path Preview** in Layers defaults off and controls only the main-canvas overlay.
@@ -65,7 +68,7 @@ Both SelectedLamp and LampQuery always cover **Whole Sky**, independent of wheth
 Discovery used Whole Sky or Point Cone; there is no Inspector scope toggle.
 The Y/sr equal-solid-angle sky atlas uses **256×128** cells with valid-only bilinear
 interpolation, wrapping longitude and clamping polar rows. Lamp Outline remains independent.
-Status reports pending, cancellation, memory limits and unsupported scenes; Cancel/Retry
+Status reports pending, cancellation, memory limits and unsupported scenes; Stop MC sample/Retry MC sample
 is explicit. Row/source replacement fences stale completions. Live scene edits keep the
 frozen Inspector available while suppressing main-canvas overlays until fresh Analyze.
 Left-drag empty Distance Profile space to create `[lower_m, upper_m)`, including from
@@ -105,7 +108,7 @@ preview switch while Inspector is open. Closing both consumers releases the capt
 An unselected valid row admits a stationary double-click in Whole sky and Point:
 first press selects/previews, second press opens that same path without re-aiming.
 Selection, path replacement and preview status changes must preserve table origin,
-row positions and scrollable extent. Async status, Cancel/Retry and selection details
+row positions and scrollable extent. Async status, Stop/Retry and selection details
 occupy a fixed-height scrolling area below the table. Discovery provenance and coverage
 qualifications live in the information tooltip beside AnalysisList.
 The Lamp Outline information marker owns point-source, radius, orientation and beam

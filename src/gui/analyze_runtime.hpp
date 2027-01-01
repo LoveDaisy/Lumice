@@ -115,6 +115,7 @@ class AnalyzeRuntime {
   void Open(presenter::InspectorInput input, std::uint64_t generation = 0, presenter::FrozenLampScene frozen_lamp = {});
   void SetLampPreviewEnabled(bool enabled);
   void CancelLampPreview();
+  void RetryLampSample();
   bool LampPreviewCancelled() const { return lamp_cancelled_; }
   bool SelectedLampBusy() const { return selected_lamp_.Busy(); }
   bool LampQueryBusy() const { return lamp_reference_.Busy() || lamp_query_.Busy(); }
@@ -134,6 +135,7 @@ class AnalyzeRuntime {
   }
   presenter::SkyRasterLayer PathRaster() const;
   std::string LampPreviewStatus() const;
+  std::string LampGeometryStatus() const;
   void SetBandSumEnabled(bool enabled);
   void SetInspectorOpen(bool open);
   void SetMainSkyOpen(bool open);
@@ -143,7 +145,12 @@ class AnalyzeRuntime {
   void Poll();
   void Apply(const InspectorEdit& edit);
   void Cancel();
-  bool Busy() const { return pending_ || WorkerBusy() || selected_lamp_.Busy() || LampQueryBusy(); }
+  bool PathQueryBusy() const { return pending_ || WorkerBusy(); }
+  const char* ActivityLabel() const {
+    const bool sample = SelectedLampBusy() || LampQueryBusy();
+    return PathQueryBusy() && sample ? "Path query + MC sample..." : sample ? "MC sample..." : "Path query...";
+  }
+  bool Busy() const { return PathQueryBusy() || selected_lamp_.Busy() || LampQueryBusy(); }
   bool Cancelled() const { return cancelled_; }
   const presenter::AnalyzeViewModel& Model() const { return model_; }
   const presenter::InspectorInput& Input() const { return input_; }

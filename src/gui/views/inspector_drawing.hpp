@@ -121,7 +121,9 @@ inline bool CurrentDetails(const InspectorFrame& frame) {
 }
 inline std::string InspectorStatusText(const InspectorFrame& frame, bool& warning) {
   std::string notice;
-  warning = frame.status.find("failed") != std::string::npos || frame.status.find("Stopped") != std::string::npos;
+  warning = frame.status.find("failed") != std::string::npos || frame.status.find("Stopped") != std::string::npos ||
+            frame.status.find("stopped") != std::string::npos || frame.status.find("partial") != std::string::npos ||
+            frame.status.find("unavailable") != std::string::npos;
   if (frame.model.Selection().arc) {
     if (!CurrentDetails(frame)) {
       notice = "Evaluating selected-node expansion; no previous node's ray is shown.";
@@ -136,8 +138,8 @@ inline std::string InspectorStatusText(const InspectorFrame& frame, bool& warnin
       warning = true;
     }
   }
-  const bool density_pending =
-      frame.display.sky_map && frame.busy && frame.data.raster.error == LUMICE_OK && !frame.data.raster.map.View();
+  const bool density_pending = !frame.input.lamp && frame.display.sky_map && frame.busy &&
+                               frame.data.raster.error == LUMICE_OK && !frame.data.raster.map.View();
   return (density_pending ? "Path density (BandSum) pending | " : "") + frame.status +
          (notice.empty() ? "" : " | " + notice);
 }

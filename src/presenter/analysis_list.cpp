@@ -106,21 +106,21 @@ void AnalysisList::BeginCapture(bool lamp, unsigned long long generation_floor) 
 const char* AnalysisList::RunStatusText() const {
   switch (run_status_) {
     case AnalysisRunStatus::kRunning:
-      return payload_ ? "Analyze running: partial results." : "Analyze running: waiting for the first result.";
+      return payload_ ? "Discovery running: partial results." : "Discovery running: waiting for the first result.";
     case AnalysisRunStatus::kStopping:
-      return "Analyze stopping: waiting for the final partial result.";
+      return "Discovery stopping: waiting for the final partial result.";
     case AnalysisRunStatus::kStopped:
-      return payload_ ? "Analyze stopped: partial results." : "Analyze stopped: no result available.";
+      return payload_ ? "Discovery stopped: partial results." : "Discovery stopped: no result available.";
     case AnalysisRunStatus::kCompleted:
-      return "Analyze completed.";
+      return "Discovery completed (list only).";
     case AnalysisRunStatus::kFailed:
-      return payload_ ? "Analyze final read failed: last partial results retained." :
-                        "Analyze final read failed: no result available.";
+      return payload_ ? "Discovery final read failed: last partial results retained." :
+                        "Discovery final read failed: no result available.";
     case AnalysisRunStatus::kInterrupted:
-      return payload_ ? "Analyze interrupted by a replacement run: partial results retained." :
-                        "Analyze interrupted by a replacement run: no result available.";
+      return payload_ ? "Discovery interrupted by a replacement run: partial results retained." :
+                        "Discovery interrupted by a replacement run: no result available.";
     case AnalysisRunStatus::kNotStarted:
-      return "Analyze has not started.";
+      return "Discovery has not started.";
   }
   return "";
 }

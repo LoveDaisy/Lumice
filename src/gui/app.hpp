@@ -809,7 +809,7 @@ std::string FormatSamplingDensityCompact(LUMICE_RayCount draws, LUMICE_RayCount 
 std::string FormatSamplingSegment(LUMICE_RayCount crystals, LUMICE_RayCount orientations, LUMICE_RayCount rays);
 std::string FormatSamplingTooltip(LUMICE_RayCount crystals, LUMICE_RayCount orientations, LUMICE_RayCount rays);
 
-// The status bar's background-query active segment (AC2 of the wait-feedback layer): "| Analyzing..."
+// The status bar's background-query active segment (AC2 of the wait-feedback layer): "| Background..."
 // while any analysis query face owes an answer, and the empty string — the segment simply not
 // there — once every face has settled. The text is fixed on purpose: the segment says that a
 // query is live, the same single fact "Simulating..." says about a run, and the per-face waits'

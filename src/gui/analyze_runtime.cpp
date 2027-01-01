@@ -956,11 +956,16 @@ bool AnalyzeRuntime::LampPreviewWanted() const {
 void AnalyzeRuntime::SetLampPreviewEnabled(bool enabled) {
   display_.lamp_preview = enabled;
   if (enabled) {
-    lamp_cancelled_ = false;
+    RetryLampSample();
+    return;
   }
-  if (!enabled && !inspector_open_) {
+  if (!inspector_open_) {
     selected_lamp_.Invalidate();
   }
+  StartLampPreview();
+}
+void AnalyzeRuntime::RetryLampSample() {
+  lamp_cancelled_ = false;
   StartLampPreview();
 }
 void AnalyzeRuntime::CancelLampPreview() {
@@ -1041,65 +1046,106 @@ presenter::SkyRasterLayer AnalyzeRuntime::PathRaster() const {
   }
   return snapshot_->raster.Layer();
 }
+std::string AnalyzeRuntime::LampGeometryStatus() const {
+  const std::string query = cancelled_ ?
+                                (PathQueryBusy() ? "Path query stopping (draining). " : "Path query stopped. ") :
+                            pending_                               ? "Path query queued. " :
+                            WorkerBusy()                           ? "Path query running. " :
+                            status_.rfind("Query failed:", 0) == 0 ? "Path " + status_ + ". " :
+                                                                     "Path query settled. ";
+  const auto outline_status = [&]() -> std::string {
+    const auto reason = presenter::InspectorLampUnavailable(input_, model_);
+    if (reason) {
+      return std::string("Lamp Outline unavailable: ") + reason;
+    }
+    const auto& outline = snapshot_->lamp;
+    if (!outline) {
+      return cancelled_               ? "Lamp Outline unsearched / stopped." :
+             !display_.lamp_outline   ? "Lamp Outline hidden / not requested." :
+             pending_ || WorkerBusy() ? "Lamp Outline pending." :
+                                        "Lamp Outline not available.";
+    }
+    const bool error = std::any_of(outline->reports.begin(), outline->reports.end(),
+                                   [](const auto& report) { return report.error != LUMICE_OK; });
+    if (outline->incomplete || error) {
+      return "Lamp Outline partial / refused; available geometry retained.";
+    }
+    return outline->lines.empty() ? "Lamp Outline: none sampled; absence not proved." :
+                                    "Lamp Outline search finished; sampled geometry, not complete coverage.";
+  };
+  return query + outline_status() + " MC sample is independent.";
+}
 std::string AnalyzeRuntime::LampPreviewStatus() const {
-  if (!LampPreviewEligible()) {
-    return "MC Path Preview unavailable: select a frozen single-crystal Lamp row.";
-  }
-  if (cancelled_ || lamp_cancelled_) {
-    return "MC Path Preview cancelled; retry explicitly.";
-  }
-  if (!display_.lamp_preview && !inspector_open_) {
-    return "MC Path Preview off (on demand; 32 MiB capture / 16 MiB reduction).";
-  }
-  if (!main_sky_open_ && !inspector_open_) {
-    return "MC Path Preview deferred: Analyze sky and Inspector closed.";
-  }
-  const auto& source = selected_lamp_.Value();
-  if (!source) {
-    return "MC Path Preview: sampling on CPU (32 MiB capture limit).";
-  }
-  if (source->error != LUMICE_OK) {
-    return "MC Path Preview capture failed: C API error " + std::to_string(source->error);
-  }
-  switch (source->summary.status) {
-    case LUMICE_SELECTED_LAMP_CANCELLED:
-      return "MC Path Preview capture cancelled.";
-    case LUMICE_SELECTED_LAMP_MEMORY_LIMIT:
-      return "MC Path Preview capture memory limit (32 MiB); no estimate.";
-    case LUMICE_SELECTED_LAMP_UNSUPPORTED:
-      return "MC Path Preview unsupported frozen scene; no estimate.";
-    case LUMICE_SELECTED_LAMP_COMPLETE:
-      break;
-  }
-  const auto& query = lamp_query_.Value();
-  if (!query) {
-    return "MC Path Preview: reducing sky and distance bins (16 MiB limit).";
-  }
-  if (query->error != LUMICE_OK) {
-    return "MC Path Preview reduction failed: C API error " + std::to_string(query->error);
-  }
-  switch (query->summary.status) {
-    case LUMICE_LAMP_QUERY_CANCELLED:
-      return "MC Path Preview reduction cancelled.";
-    case LUMICE_LAMP_QUERY_MEMORY_LIMIT:
-      return "MC Path Preview reduction memory limit (16 MiB); no estimate.";
-    case LUMICE_LAMP_QUERY_COVERAGE_UNAVAILABLE:
-      return "MC Path Preview coverage unavailable for frozen ROI.";
-    case LUMICE_LAMP_QUERY_SOURCE_INCOMPLETE:
-      return "MC Path Preview capture incomplete; no estimate.";
-    case LUMICE_LAMP_QUERY_COMPLETE:
-      break;
-  }
-  if (!query->summary.has_estimate) {
-    return "MC Path Preview estimate unavailable: no useful emitted exposure.";
-  }
-  if (!query->atlas.sky_per_sr) {
-    return "MC Path Preview: distance reduction complete; sky unavailable without whole-sky coverage (frozen ROI).";
-  }
-  return "MC Path Preview: " + std::to_string(source->summary.events) + " events; " +
-         std::to_string(query->summary.attempted_roots) + " roots; Y/sr, log-relative; " +
-         (source->summary.events ? "finite CPU sample, not converged coverage." :
-                                   "no useful samples; coverage not established.");
+  const auto sample_status = [&]() -> std::string {
+    if (!LampPreviewEligible()) {
+      return "MC sample unavailable: select a frozen single-crystal Lamp row.";
+    }
+    if (cancelled_ || lamp_cancelled_) {
+      return SelectedLampBusy() || LampQueryBusy() ? "MC sample stopping (draining); retry explicitly." :
+                                                     "MC sample cancelled; retry explicitly.";
+    }
+    if (!display_.lamp_preview && !inspector_open_) {
+      return "MC sample off (on demand; 32 MiB capture / 16 MiB reduction).";
+    }
+    if (!main_sky_open_ && !inspector_open_) {
+      return "MC sample deferred: Analyze sky and Inspector closed.";
+    }
+    const auto& source = selected_lamp_.Value();
+    if (SelectedLampBusy() || !source) {
+      return "MC sample: sampling on CPU (32 MiB capture limit).";
+    }
+    if (source->error != LUMICE_OK) {
+      return "MC sample capture failed: C API error " + std::to_string(source->error);
+    }
+    switch (source->summary.status) {
+      case LUMICE_SELECTED_LAMP_CANCELLED:
+        return "MC sample capture cancelled.";
+      case LUMICE_SELECTED_LAMP_MEMORY_LIMIT:
+        return "MC sample capture memory limit (32 MiB); no estimate.";
+      case LUMICE_SELECTED_LAMP_UNSUPPORTED:
+        return "MC sample unsupported frozen scene; no estimate.";
+      case LUMICE_SELECTED_LAMP_COMPLETE:
+        break;
+    }
+    const auto& query = lamp_query_.Value();
+    if (LampQueryBusy() || !query) {
+      return "MC sample: reducing sky and distance bins (16 MiB limit).";
+    }
+    if (query->error != LUMICE_OK) {
+      return "MC sample reduction failed: C API error " + std::to_string(query->error);
+    }
+    switch (query->summary.status) {
+      case LUMICE_LAMP_QUERY_CANCELLED:
+        return "MC sample reduction cancelled.";
+      case LUMICE_LAMP_QUERY_MEMORY_LIMIT:
+        return "MC sample reduction memory limit (16 MiB); no estimate.";
+      case LUMICE_LAMP_QUERY_COVERAGE_UNAVAILABLE:
+        return "MC sample coverage unavailable for frozen ROI.";
+      case LUMICE_LAMP_QUERY_SOURCE_INCOMPLETE:
+        return "MC sample capture incomplete; no estimate.";
+      case LUMICE_LAMP_QUERY_COMPLETE:
+        break;
+    }
+    if (!query->summary.has_estimate) {
+      return "MC sample estimate unavailable: no useful emitted exposure.";
+    }
+    if (!query->atlas.sky_per_sr) {
+      return "MC sample: distance reduction complete; sky unavailable without whole-sky coverage (frozen ROI).";
+    }
+    const auto reference = lamp_reference_.Value();
+    if (reference && reference->error != LUMICE_OK) {
+      return "MC slice reduction complete; Distance Profile unavailable: C API error " +
+             std::to_string(reference->error);
+    }
+    if (!DistanceProfile()) {
+      return "MC slice reduction complete; Distance Profile unavailable (no usable reference bins).";
+    }
+    return "MC sample complete: " + std::to_string(source->summary.events) + " events; " +
+           std::to_string(query->summary.attempted_roots) + " roots; Y/sr, log-relative; " +
+           (source->summary.events ? "finite CPU sample, not converged coverage." :
+                                     "no useful samples; coverage not established.");
+  };
+  return std::string("MC Path Preview ") + (display_.lamp_preview ? "visible" : "hidden") + " | " + sample_status();
 }
 void AnalyzeRuntime::SetBandSumEnabled(bool enabled) {
   band_sum_enabled_ = enabled;

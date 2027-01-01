@@ -66,8 +66,14 @@ TEST(InspectorRuntimeChain, LampReferenceSurvivesAxisBrushResetEmptyAndRapidSele
   input.lamp.emplace();
   gui::AnalyzeRuntime runtime;
   runtime.Open(input, 1, frozen);
-  runtime.SetLampPreviewEnabled(true);
+  runtime.SetInspectorOpen(true);
+  runtime.SetLampPreviewEnabled(false);
+  EXPECT_NE(runtime.LampPreviewStatus().find("MC Path Preview hidden"), std::string::npos);
+  EXPECT_NE(runtime.LampPreviewStatus().find("sampling on CPU"), std::string::npos);
   ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_NE(runtime.LampPreviewStatus().find("MC sample complete"), std::string::npos);
+  EXPECT_EQ(runtime.LampPreviewStatus().find("Ready"), std::string::npos);
+  runtime.SetLampPreviewEnabled(true);
   const auto capture = runtime.SelectedLampResult();
   const auto reference = runtime.LampReferenceResult();
   ASSERT_TRUE(capture && reference);
@@ -166,7 +172,9 @@ TEST(InspectorRuntimeChain, LampReferenceSurvivesAxisBrushResetEmptyAndRapidSele
   runtime.CancelLampPreview();
   EXPECT_FALSE(runtime.LampReferenceResult());
   EXPECT_FALSE(runtime.DistanceProfile());
-  runtime.SetLampPreviewEnabled(true);
+  runtime.SetLampPreviewEnabled(false);
+  runtime.RetryLampSample();
+  EXPECT_FALSE(runtime.Display().lamp_preview);
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   ASSERT_TRUE(runtime.LampReferenceResult());
   EXPECT_NE(runtime.LampReferenceResult()->summary.run, reference->summary.run);
