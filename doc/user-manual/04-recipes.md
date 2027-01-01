@@ -2,144 +2,47 @@
 
 # Recipes — Reproduce Classic Halos
 
-This chapter gives you four runnable recipes for solar and street-lamp halos. Each recipe lists:
-
-- the phenomenon and what to look for in the output;
-- a runnable JSON config (inline below or linked to the bundled example, for `Lumice -f <file>`);
-- expected runtime and visual signature;
-- pointers into the schema reference for tweaking.
-
-> Recipes are minimal by design: they keep `ray_num` modest so the first run finishes quickly. To get a clean, low-noise image, raise `ray_num` to `5e7` or higher once the recipe behaves as expected.
+Use the `examples/` directory bundled with the [release](01-install.md). Commands run from the extracted folder; Windows PowerShell uses `.\Lumice.exe` in place of `./Lumice`. Start with a small `--rays` budget to check the scene, then raise it for a smoother picture. Timing depends on the scene, backend and machine; noisy previews do not establish final quality. Read [Understanding Parameters](03-understanding-parameters.md) before changing several controls at once.
 
 ## Recipe 1 — 22° halo (the classic)
 
-The most familiar halo: a bright ring with an inner edge near 22° from the sun, caused by light refracting through the 60° prism faces of randomly-oriented hexagonal columns.
+Open [`examples/22-halo.json`](../../examples/22-halo.json). Randomly oriented hexagonal prisms refract light through a 60° prism path, spreading the minimum-deviation edge around the Sun into a ring.
 
-**Expected output**: a continuous ring centred on the sun position, brightest on its inner edge, fading outwards. The reference render below uses 50M rays:
-
-![22° halo reference render](../figs/sim05E_50M.jpg)
-
-**Config** (save the JSON below as `22-halo.json`):
-
-```json
-{
-  "crystal": [
-    {
-      "id": 1,
-      "type": "prism",
-      "shape": { "height": 1.2 },
-      "axis": {
-        "azimuth": { "type": "uniform", "mean": 0, "std": 360 },
-        "zenith":  { "type": "uniform", "mean": 0, "std": 360 },
-        "roll":    { "type": "uniform", "mean": 0, "std": 360 }
-      }
-    }
-  ],
-  "filter": [{ "id": 1, "type": "none", "symmetry": "P" }],
-  "scene": {
-    "light_source": {
-      "type": "sun", "altitude": 20.0,
-      "spectrum": [
-        {"wavelength": 420, "weight": 1.0},
-        {"wavelength": 550, "weight": 1.0},
-        {"wavelength": 660, "weight": 1.0}
-      ]
-    },
-    "ray_num": 1000000, "max_hits": 7,
-    "scattering": [
-      { "prob": 0.0, "entries": [{ "crystal": 1, "proportion": 1.0, "filter": 1 }] }
-    ]
-  },
-  "render": [
-    {
-      "id": 1, "lens": { "type": "fisheye_equidistant", "fov": 60 },
-      "resolution": [800, 800],
-      "view": { "elevation": 20, "azimuth": 0 }
-    }
-  ]
-}
+```sh
+./Lumice -f examples/22-halo.json --rays 1M -o halo-22 --backend cpu
 ```
 
-The three `uniform` distributions (`mean=0, std=360` on each axis angle) make the orientation isotropic on the sphere. `AxisDistribution::IsFullSphereUniform` in `src/core/random.cpp` recognizes the case, and `lat_path::SelectLatPath` in `src/core/shared/lat_path_selection.hpp` selects the shared full-sphere path used by all backends. Without `axis`, the crystal is locked to a single fixed orientation and you get arcs/spots, not a closed 22° ring. The single scattering entry with `prob: 0.0` makes every outgoing ray exit (single-scatter recipe); see Recipe 3 for the multi-scatter form.
+Look for a continuous ring with a sharp inner edge about 22° from the Sun, redder inside and bluer outside. The file explicitly randomises all three axis angles; omitting `axis` would fix the crystal and change the pattern. Its one layer has `prob: 0`, so light leaves after one crystal encounter.
 
-Run (the output directory is created if missing):
+![Historical illustration of a sky with halo structures, not an exact render of this recipe](../figs/sim05E_50M.jpg)
 
-```bash
-./build/cmake_install/static/Lumice -f 22-halo.json -o /tmp/out
-```
-
-For the prism field semantics, see [`../configuration.md`](../configuration.md) §`crystal`.
-
----
+For shape and orientation, see the [concepts chapter](03-understanding-parameters.md).
 
 ## Recipe 2 — Sun dogs (parhelia)
 
-Bright spots ~22° to the **left and right** of the sun, caused by hexagonal **plate** crystals oriented with their c-axis vertical (basal faces horizontal). They are common around sunrise/sunset when the sun is low.
+Open [`examples/sun-dogs.json`](../../examples/sun-dogs.json). Thin plates (`height: 0.1`) have nearly vertical c-axes (`zenith` Gaussian, mean 0°, std 0.3°), with free azimuth and roll. The low Sun is at 5° altitude.
 
-**Expected output**: two concentrated bright patches at the sun's altitude, on each side at ~22° azimuth. Use `scene.light_source.altitude=10` for a textbook view.
-
-**Config** (save the JSON below as `sun-dogs.json`):
-
-```json
-{
-  "crystal": [
-    {
-      "id": 1,
-      "type": "prism",
-      "shape": { "height": 0.3 },
-      "axis": {
-        "zenith": { "type": "gauss", "mean": 0,   "std": 1.0 },
-        "roll":   { "type": "uniform", "mean": 0, "std": 360 }
-      }
-    }
-  ],
-  "filter": [{ "id": 1, "type": "none", "symmetry": "P" }],
-  "scene": {
-    "light_source": {
-      "type": "sun", "altitude": 10.0,
-      "spectrum": [
-        {"wavelength": 420, "weight": 1.0},
-        {"wavelength": 550, "weight": 1.0},
-        {"wavelength": 660, "weight": 1.0}
-      ]
-    },
-    "ray_num": 1000000, "max_hits": 7,
-    "scattering": [
-      { "prob": 0.0, "entries": [{ "crystal": 1, "proportion": 1.0, "filter": 1 }] }
-    ]
-  },
-  "render": [
-    {
-      "id": 1, "lens": { "type": "fisheye_equidistant", "fov": 60 },
-      "resolution": [800, 800],
-      "view": { "elevation": 10, "azimuth": 0 }
-    }
-  ]
-}
+```sh
+./Lumice -f examples/sun-dogs.json --rays 1M -o sun-dogs --backend cpu
 ```
 
-Notes:
-
-- `height: 0.3` makes the crystal a flat plate (low aspect ratio).
-- `axis.zenith ~ Gauss(0, 1°)` keeps the c-axis nearly vertical (plate orientation), with a small wobble for realism.
-- `roll` uses a uniform distribution with `mean: 0` and full width `std: 360` degrees (−180° to +180°), letting the prism rotate freely around its vertical axis.
-
-For the full distribution syntax (`gauss`, `uniform`, `laplacian`, `zigzag`), see [`../crystal-orientation-sampling.md`](../geometry/crystal-orientation-sampling.md).
-
----
+Look for bright patches to either side of the Sun, near its altitude and about 22° away at this low Sun. They are **parhelia**, concentrated by orientation. Raise the Sun and Run again to see their position change; widening the tilt distribution softens the features. Shape and orientation are separate settings.
 
 ## Recipe 3 — 44° parhelia from multiple scattering
 
-The GUI can build the same scene with **+ Layer**; the JSON below is the reproducible CLI form.
+Use the verified [`examples/44-parhelia.json`](../../examples/44-parhelia.json). Lumice's ordered scattering layers let you sample successive crystal encounters directly and attach a path filter at each encounter. This efficiently concentrates the accepted output on a faint double-refraction mechanism instead of mixing it with unrelated reflected paths.
 
-When light is scattered twice by parallel plate crystals, a fainter ring appears at ~44° from the sun (twice the prism deviation). Reproducing it requires **two scattering layers**, each independently configurable in either the GUI or JSON.
+Horizontal plates produce **22° parhelia in one scatter**. Two successive `3-5` refractions can instead produce **44° parhelia**. These are spots to the sides of the low Sun, not circular rings; they also differ from the 46° minimum-deviation feature of a 90° prism.
 
-**Expected output**: a dim outer ring at ~44°, in addition to the bright 22° halo (from single scattering). Reference renders:
+```sh
+./Lumice -f examples/44-parhelia.json --rays 5M -o parhelia-44 --backend cpu
+```
 
-![44° parhelia reference](../figs/44-degree%20parhelia.jpg)
-![Plate multi-scatter GUI preview](../figs/gui_plate_multi_scatter.jpg)
+Look for a pair of fainter features near 44° to either side of the Sun. The packaged config uses two identical horizontal-plate populations, a 5° Sun, D65 light, a 140° equidistant fisheye and **two bound `3-5` filters** with `PBD` symmetry. It deliberately selects double scattering: first-layer `prob: 1`, last-layer `prob: 0`. It does not promise a bright single-scattering pair in that same run.
 
-**Config** (save the JSON below as `44-parhelia.json`):
+For a controlled **single-scattering comparison**, copy this file, remove the second `scattering` entry, and change the remaining layer's `prob` to 0. Keep the same filter and render settings, then Run the copy: the principal refracted pair is now near 22°. To mix first- and second-order output, restore two layers and use `[0.5,0]`; relative brightness is determined by tracing and transmission, not simply by the continuation percentages.
+
+The complete packaged config is reproduced below for reading and direct execution; the linked example is the maintained source:
 
 ```json
 {
@@ -147,46 +50,106 @@ When light is scattered twice by parallel plate crystals, a fainter ring appears
     {
       "id": 1,
       "type": "prism",
-      "shape": { "height": 0.3 },
+      "shape": {
+        "height": 0.1
+      },
       "axis": {
-        "zenith": { "type": "gauss", "mean": 0,   "std": 1.0 },
-        "roll":   { "type": "uniform", "mean": 0, "std": 360 }
+        "zenith": {
+          "type": "gauss",
+          "mean": 0,
+          "std": 0.3
+        },
+        "azimuth": {
+          "type": "uniform",
+          "mean": 0,
+          "std": 360
+        },
+        "roll": {
+          "type": "uniform",
+          "mean": 0,
+          "std": 360
+        }
       }
     }
   ],
-  "filter": [{ "id": 1, "type": "none", "symmetry": "P" }],
+  "filter": [
+    {
+      "id": 1,
+      "type": "raypath",
+      "raypath": [
+        3,
+        5
+      ],
+      "symmetry": "PBD"
+    }
+  ],
   "scene": {
     "light_source": {
-      "type": "sun", "altitude": 20.0,
-      "spectrum": [
-        {"wavelength": 420, "weight": 1.0},
-        {"wavelength": 550, "weight": 1.0},
-        {"wavelength": 660, "weight": 1.0}
-      ]
+      "type": "sun",
+      "altitude": 5,
+      "azimuth": 0,
+      "diameter": 0.5,
+      "spectrum": "D65"
     },
-    "ray_num": 5000000, "max_hits": 12,
+    "ray_num": 5000000,
+    "max_hits": 8,
     "scattering": [
-      { "prob": 0.5, "entries": [{ "crystal": 1, "proportion": 1.0, "filter": 1 }] },
-      { "prob": 0.0, "entries": [{ "crystal": 1, "proportion": 1.0, "filter": 1 }] }
+      {
+        "prob": 1,
+        "entries": [
+          {
+            "crystal": 1,
+            "proportion": 1,
+            "filter": 1
+          }
+        ]
+      },
+      {
+        "prob": 0,
+        "entries": [
+          {
+            "crystal": 1,
+            "proportion": 1,
+            "filter": 1
+          }
+        ]
+      }
     ]
   },
   "render": [
     {
-      "id": 1, "lens": { "type": "fisheye_equidistant", "fov": 90 },
-      "resolution": [900, 900],
-      "view": { "elevation": 20, "azimuth": 0 }
+      "id": 1,
+      "lens": {
+        "type": "fisheye_equidistant",
+        "fov": 140
+      },
+      "resolution": [
+        1000,
+        700
+      ],
+      "view": {
+        "elevation": 5,
+        "azimuth": 0
+      },
+      "visible": "full",
+      "background": [
+        0,
+        0,
+        0
+      ],
+      "ev_mode": "relative"
     }
   ]
 }
 ```
 
-Notes:
+- `prob` controls continuation to another crystal, not reflection inside one crystal.
+- `max_hits: 8` caps face interactions per crystal and resets at the next crystal; no increase is required merely because a second layer exists.
+- Each layer binds filter 1, which accepts the `3-5` 60° prism path and its symmetry equivalents. `(3-5) -> (3-5)` describes the two-crystal sequence. This isolates the mechanism; a filtered render is not the brightness of an unfiltered atmospheric scene.
+- In the GUI, use **+ Layer**, select the same plate population and filter in both layers, and set Prob. to 1 then 0. More rays smooth the faint pair; a wide enough FOV keeps it in frame.
 
-- The **two scattering entries** model "every ray hits a plate, then a fraction proceed to a second plate". `scattering[i].prob` is the probability that an outgoing ray from layer `i` *continues* into layer `i+1` (the last entry's `prob` flips that ray to "outgoing", so set it to `0.0`). With `[0.5, 0.0]` half the rays exit after a single scatter (giving the bright 22° ring) and half continue into a second scatter (giving the dim 44° outer ring) — see [`../configuration.md`](../configuration.md) §`scattering`.
-- `max_hits: 12` caps face interactions within **each individual crystal**, including the entry face; the limit resets for the next crystal. It does not set the scattering order, which is controlled by the layers and their `prob` values.
-- The 44° ring is dim — `ray_num=5e6` gives a usable preview; raise to `5e7` for a clean image.
-
----
+![Historical illustration of 44° parhelia; not an exact output of the current config](../figs/44-degree%20parhelia.jpg)
+![Historical plate multiple-scattering illustration](../figs/gui_plate_multi_scatter.jpg)
 
 ## Recipe 4 — Street-lamp halo
 
@@ -208,13 +171,13 @@ A finite-distance lamp illuminates nearly horizontal plate crystals. Unlike the 
 - `view` points at elevation 12°, azimuth 0°, roll 0°; `visible: "full"` includes both hemispheres; `background: [0, 0, 0]` is black.
 - `intensity_factor: 1` leaves the exposure multiplier at unity; `ev_mode: "relative"` uses relative exposure normalization.
 
-Run from the repository root (the output directory is created if missing):
+Run from the extracted release folder (the output directory is created if missing):
 
 ```bash
-./build/cmake_install/static/Lumice -f examples/street_lamp_halo.json -o /tmp/lamp-halo
+./Lumice -f examples/street_lamp_halo.json --rays 500K -o lamp-halo --backend cpu
 ```
 
-The image is `/tmp/lamp-halo/img_01.jpg`. In the GUI, **Open** the same JSON and press **Run**; **Light Source → Lamp** selects this source in a new scene. **Lamp Scene (3D)...** edits lamp, eye, beam and crystal-layer geometry. GUI heights are above ground; JSON heights are eye-relative.
+The image is `lamp-halo/img_01.jpg`. In the GUI, **Open** the same JSON and press **Run**; **Light Source → Lamp** selects this source in a new scene. **Lamp Scene (3D)...** edits lamp, eye, beam and crystal-layer geometry. GUI heights are above ground; JSON heights are eye-relative.
 
 The modest extinction suppresses very long paths without adding a hard distance cutoff. It changes physical brightness: paired CPU renders at 500,000 rays (seeds 7, 19, 43), compared in linear XYZ per emitted energy, reduced total image Y by about 5–8% relative to extinction 0. The preview remains noisy; this is not a promise of an unchanged halo or a universally clean image. Choose attenuation to represent your atmosphere.
 
@@ -227,6 +190,6 @@ Field details: [finite-distance lamp](../configuration.md#finite-distance-lamp-t
 ## Where to go from here
 
 - Tweak any recipe and re-run from the CLI → [`03-cli-quickstart.md`](03-cli-quickstart.md).
-- Understand performance trade-offs (`ray_num × wavelengths`) → [`05-faq.md`](05-faq.md).
+- Understand performance trade-offs (ray budget and noise) → [`05-faq.md`](05-faq.md).
 - Full schema with every field → [`../configuration.md`](../configuration.md).
 - Coordinate system used by `altitude` / `zenith` / `azimuth` → [`../coordinate-convention.md`](../geometry/coordinate-convention.md).

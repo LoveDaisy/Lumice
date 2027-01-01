@@ -250,11 +250,12 @@
             <div><ol class="steps-list">
               <li data-i18n="home.start.rel.s1">Download and fully extract the package for your platform. Check System Requirements below first.</li>
               <li data-i18n="home.start.rel.s2">Keep all bundled libraries: on Windows, keep both engine DLLs beside both executables; on Linux x64, keep the lib/ tree intact. Open a terminal in the extracted directory containing Lumice.</li>
-              <li data-i18n="home.start.rel.s3">Save the linked bench_config.json beside the executable, using that exact filename (not .json.txt). It is a 10M-ray prism scene with one output view.</li>
-              <li data-i18n="home.start.rel.s4">Run the CPU command for your platform. Images are written to out/ in this directory. For the GUI, open LumiceGUI.exe (Windows), LumiceGUI.app (macOS), or LumiceGUI (Linux x64). Linux ARM64 has CLI only.</li>
+              <li data-i18n="home.start.rel.s3">Use bundled examples/quickstart.json for a 50K-ray smoke test. No separate example download is needed.</li>
+              <li data-i18n="home.start.rel.s4">Run the CPU command below and open out/img_01.jpg. Or launch LumiceGUI.exe (Windows), LumiceGUI.app (macOS), or LumiceGUI (Linux x64) and press Run for the default scene. Windows SmartScreen may show More info → Run anyway for the unsigned package. Linux ARM64 is CLI-only.</li>
             </ol>
-              <p><a href="https://raw.githubusercontent.com/LoveDaisy/Lumice/main/examples/bench_config.json" data-i18n="home.start.example">Save CPU example: bench_config.json</a></p>
+              <p><a href="https://github.com/LoveDaisy/Lumice/blob/main/examples/quickstart.json" data-i18n="home.start.example">Bundled example: quickstart.json</a></p>
               <p><a href="https://raw.githubusercontent.com/LoveDaisy/Lumice/main/examples/config_example.json" data-i18n="home.start.heroExample">Hero scene: config_example.json (450M rays)</a></p>
+              <p><a data-doc-en="doc/user-manual/01-install.md" data-doc-zh="doc/user-manual/01-install_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/01-install.md" data-i18n="home.docs.install">Get &amp; Install Lumice</a></p>
               <p><a href="#requirements" data-i18n="home.sys.fullGuide">Read Full System Requirements</a></p>
             </div>
             <div class="release-commands">
@@ -263,21 +264,21 @@
                   <span>Windows · PowerShell</span>
                   <button type="button" class="copy-btn" data-copy-target="code-windows" data-i18n="copy.idle">Copy</button>
                 </div>
-                <pre><code id="code-windows">.\Lumice.exe -f .\bench_config.json -o .\out --backend cpu</code></pre>
+                <pre><code id="code-windows">.\Lumice.exe -f .\examples\quickstart.json --rays 50K -o .\out --backend cpu</code></pre>
               </div>
               <div class="code-block">
                 <div class="code-block-head">
                   <span>macOS · Terminal</span>
                   <button type="button" class="copy-btn" data-copy-target="code-mac" data-i18n="copy.idle">Copy</button>
                 </div>
-                <pre><code id="code-mac">./Lumice -f ./bench_config.json -o ./out --backend cpu</code></pre>
+                <pre><code id="code-mac">./Lumice -f examples/quickstart.json --rays 50K -o out --backend cpu</code></pre>
               </div>
               <div class="code-block">
                 <div class="code-block-head">
                   <span>Linux · Terminal</span>
                   <button type="button" class="copy-btn" data-copy-target="code-linux" data-i18n="copy.idle">Copy</button>
                 </div>
-                <pre><code id="code-linux">./Lumice -f ./bench_config.json -o ./out --backend cpu</code></pre>
+                <pre><code id="code-linux">./Lumice -f examples/quickstart.json --rays 50K -o out --backend cpu</code></pre>
               </div>
             </div>
           </div>
@@ -306,7 +307,7 @@
 open ./build/cmake_install/static/LumiceGUI.app</code></pre>
             </div>
             <div class="note-box">
-              <p style="margin:0" data-i18n="home.start.src.note">examples/config_example.json requests 450M total rays across 9 wavelengths and contains four output views. For a smaller first run, use examples/bench_config.json (10M rays), or reduce scene.ray_num in a saved copy.</p>
+              <p style="margin:0" data-i18n="home.start.src.note">The examples directory is in the source checkout too. For a quick first run, use examples/quickstart.json with --rays 50K; config_example.json requests 450M total rays and four views.</p>
             </div>
           </div>
         </div>
@@ -425,16 +426,28 @@ open ./build/cmake_install/static/LumiceGUI.app</code></pre>
                 <span data-i18n="home.docs.overview.d">User journeys for GUI and CLI workflows</span>
               </li>
               <li>
-                <a data-doc-en="doc/user-manual/01-install.md" data-doc-zh="doc/user-manual/01-install_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/01-install.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.install">Install &amp; Build</a>
-                <span data-i18n="home.docs.install.d">Prerequisites, build.sh flavors, smoke test</span>
+                <a data-doc-en="doc/user-manual/01-install.md" data-doc-zh="doc/user-manual/01-install_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/01-install.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.install">Get &amp; Install Lumice</a>
+                <span data-i18n="home.docs.install.d">Download, extract, platform first launch and smoke test; optional source build</span>
               </li>
               <li>
                 <a data-doc-en="doc/user-manual/02-gui-quickstart.md" data-doc-zh="doc/user-manual/02-gui-quickstart_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/02-gui-quickstart.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.guiQuick">GUI Quickstart</a>
-                <span data-i18n="home.docs.guiQuick.d">Panels, live preview, Channel B−R, Continue</span>
+                <span data-i18n="home.docs.guiQuick.d">First render, reading the preview, presets and saving</span>
               </li>
               <li>
                 <a data-doc-en="doc/user-manual/03-cli-quickstart.md" data-doc-zh="doc/user-manual/03-cli-quickstart_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/03-cli-quickstart.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.cliQuick">CLI Quickstart</a>
                 <span data-i18n="home.docs.cliQuick.d">render, benchmark, and analyze subcommands</span>
+              </li>
+              <li>
+                <a data-doc-en="doc/user-manual/03-understanding-parameters.md" data-doc-zh="doc/user-manual/03-understanding-parameters_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/03-understanding-parameters.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.concepts">Understanding Parameters</a>
+                <span data-i18n="home.docs.concepts.d">Crystal physics, orientation, sampling, projection and exposure</span>
+              </li>
+              <li>
+                <a data-doc-en="doc/user-manual/04-recipes.md" data-doc-zh="doc/user-manual/04-recipes_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/04-recipes.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.recipes">Recipes</a>
+                <span data-i18n="home.docs.recipes.d">Solar and lamp scenes from bundled examples</span>
+              </li>
+              <li>
+                <a data-doc-en="doc/user-manual/05-faq.md" data-doc-zh="doc/user-manual/05-faq_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/05-faq.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.faq">FAQ &amp; Troubleshooting</a>
+                <span data-i18n="home.docs.faq.d">Startup, configuration, noise and output help</span>
               </li>
               <li>
                 <a data-doc-en="doc/user-manual/06-raypath-analysis.md" data-doc-zh="doc/user-manual/06-raypath-analysis_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/06-raypath-analysis.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.raypath">Raypath Analysis &amp; Path Inspector</a>

@@ -81,14 +81,14 @@ From left to right, the Top Bar exposes:
   configuration (version, sun, simulation,
   render settings, then every layer with its entries' crystal, shape, axis and filter) laid out
   in two columns to fit one 1280 × 900 screen and be screenshotted and shared — each row under
-  the label the panel itself uses, and only the rows the panel currently shows (Sky Color or
-  Paper Color, never both). New/Open/Save/Colors/Summary/Settings share one width tier:
+  the label the panel itself uses, including both Sky Color and Paper Color rows.
+  New/Open/Save/Colors/Summary/Settings share one width tier:
   all show icon + word when the complete bar fits, all show only their icons in a narrow window.
   Tooltips keep every command's name and explanation, including disabled New/Open.
   The Summary has no image export of its own: take the picture with
   your operating system's screenshot tool (⌘⇧4 on macOS, Win+Shift+S on Windows, or your
   desktop's equivalent on Linux); **Copy as text** on the line below the version, aligned left,
-  puts the same page on the clipboard as tab-separated text. See [User Manual — Configuration Summary](../user-manual/07-config-summary.md).
+  puts the same page on the clipboard as tab-separated text. See [Configuration Summary](#configuration-summary).
 - **Render | Analyze**: switches between rendering and analysis without changing the document or starting/stopping a run. See [User Manual — Raypath Analysis](../user-manual/06-raypath-analysis.md) for discovery and Inspector use, and the [interaction contract](analyze-interaction-contract.md) for gestures and availability.
 - **Settings** (gear icon, with its word when wide; always named in its tooltip): the personal-defaults editor — what a *new* document starts from, plus the
   `Application preferences` rows at the top, which describe this machine rather than any document:
@@ -254,7 +254,6 @@ The lens choice changes the geometry of the projected image dramatically:
 - **Rendering**: `Resolution` (512 / 1024 / 2048 / 4096; changing it re-runs the simulation), and `EV` (−8 to +16 stops of exposure offset).
 - **EV Anchor**: `Relative` (factory default) adds manual EV to the automatic brightness anchor; `Absolute` anchors to emitted source energy and does not apply the auto offset, allowing scene comparisons at the same EV. Switching anchors changes display only, without a new simulation. The permanent readout below EV is `Relative | EV +a + auto +b = +c` or `Absolute | EV +a vs physical`, with signed two-decimal values. See [adaptive brightness](../rendering/adaptive-brightness.md) for the auto-anchor algorithm.
 - **Mode**: `Screen` adds light to **Sky Color**; `Print` lays the halo down as ink on **Paper Color**, darkening where the halo is strongest. The panel shows the swatch used by the current mode and retains both colors when switching. The Screen eyedropper samples sky color from a visible background photo.
-- **Normal / Channel B-R**: the switch at the preview's upper right, called **Show As** in Settings. Channel B-R shows halo blue minus red: mid-grey means no difference, lighter means bluer and darker means redder; it hides the background photo and colored composite. Print disables the switch while retaining its value.
 - **Background**: `Load Bg...`, `Clear`, the `Show` checkbox, and an `Alpha` slider for compositing the loaded background under the rendered halo. The section also hosts the `Aspect` combo, which lists every reachable preset-and-orientation pair in one menu — Free, 16:9, 16:9 Portrait, 3:2, 3:2 Portrait, 4:3, 4:3 Portrait, 1:1, 2:1, 2:1 Portrait, Match Background. `Match Background` is selectable even with no image loaded — it then behaves like `Free` until one is, which a hover on the item says — which is why the combo lives here. When the requested aspect cannot be honoured (window too small) a warning row reports the achieved versus requested ratio.
 
 ### Overlay
@@ -274,7 +273,23 @@ Expand **Angular Distance from...**. `Sun`, `Lens Center` (the optical axis), `A
 - In the sidebar or Settings, type one angle or paste degrees separated by spaces, tabs, line breaks, commas or semicolons, e.g. `9, 22.5, 46`. Click **Add** or press Enter. Each list holds 16 sorted angles from 0.1° through 180°. Angles less than 0.01° apart are treated as repeats (exactly 0.01° apart is allowed). Repeats are skipped; a conflicting replacement, malformed or over-capacity batch leaves the list unchanged. The input clears when at least one angle is added. Otherwise it stays available for correction.
 - **Pick** turns on that group's line. Point at the preview to read the angle, then click to add it. Esc or right-click cancels the pick. Picking is unavailable in Settings.
 
+Picking ignores points outside the lens or hidden by Visibility or Front. Camera dragging and scrolling are suspended during a pick; cancelling leaves the family’s Line enabled.
+
 **Reference Points** controls the six markers separately. The `All` row toggles all lines or names; its `Style` sets their shared opacity and marker radius, not the circle stroke width.
+
+### Channel B-R
+
+The Settings field for this switch is **Show As**.
+
+The **Normal | Channel B-R** switch in the top-right corner of the preview (dim until you hover it; greyed under Print mode, which has no separate red and blue to subtract) turns the preview into a colour diagnostic: every pixel shows the blue channel minus the red channel of the halo-only picture at the same exposure and view, **without the sky colour** (the displayed sRGB values, after gamma — the same subtraction you would do in an image editor's channel calculator), as grey. Mid grey means no difference; lighter than mid grey is bluer, darker is redder. Pure-blue halo reads white, pure-red halo reads black, and any neutral pixel — including empty sky and everything outside the lens circle — reads mid grey. Switch back to **Normal** to get the ordinary picture; nothing is re-simulated either way.
+
+Three things to know before reading the numbers:
+
+- **The value moves with EV.** B and R are the exposed, displayed channels, so raising the exposure makes the same halo read further from mid grey.
+- **Clipping flattens it.** Once red or blue reaches full brightness it stops growing, so the difference is compressed in the brightest parts of the image.
+- **So compare places at the same EV** — two readings taken at different exposures are not comparable.
+
+Overlays (grid, circles, markers, labels, lens border) are drawn on top in their own colours. The background photo and the Colored raypath composite are hidden while the diagnostic is on (your settings for them are kept), and under **Mode ▶ Print** the option is greyed out: print has no separate red and blue to subtract. Screenshot exports what the screen shows by default, and its options window can also export the other display mode for just that one picture; an exported config carries `"display_mode": "channel_br"`, so the CLI renders the same grey image.
 
 ## Render Preview
 
@@ -553,4 +568,50 @@ The status bar derives `MC ready` / `MC simulating...` / `MC stopping...` / `MC 
 - [Developer Guide](../developer-guide.md) — GUI testing and development
 - [User Manual — GUI Quickstart](../user-manual/02-gui-quickstart.md) — step-by-step tour for first-time users
 - [User Manual — Raypath Analysis](../user-manual/06-raypath-analysis.md) — which raypaths make a halo, and how to exclude one
-- [User Manual — Configuration Summary](../user-manual/07-config-summary.md) — one page of the configuration, for sharing a screenshot
+- [Configuration Summary](#configuration-summary) — one page of the configuration, for sharing a screenshot
+
+<a id="configuration-summary"></a>
+## Configuration Summary
+
+The Summary window lays the current configuration out on one page — the crystals, their shapes and orientations, the light source, its spectrum, the lens and view, the exposure — for a screenshot that someone else can read at a glance, without opening the app or a file. It shows the configuration only: the rendered picture is exported separately (Save → `Screenshot...`), and the page is not meant to be re-imported — for that, share the `.lmc` or the exported config JSON.
+
+### 1. Where it is
+
+Click the **Summary** button (document icon) in the Top Bar, next to **Colors**. It opens an independent, non-modal "Summary" window beside the preview; click the button again, or the window's ×, to close it. Opening a different document — New, Open (including JSON import), or Revert — closes it too, since the page describes one document.
+
+The window is a fixed 1200 px wide and laid out in two columns — the settings groups on the left, the layers and their entries on the right — so that a typical document fits on one 1280 × 900 screen without scrolling; its height follows the content up to that budget, and only a very long document scrolls past it. It is read-only: nothing on it edits anything.
+
+### 2. What is on the page
+
+From the top:
+
+- **Version** — the Lumice build that produced this picture. Two summaries that disagree are easiest to compare when both say which version drew them.
+- **Sun** — Altitude, Diameter, Spectrum (or the custom spectrum's table). For a lamp document this is **Lamp (meters; heights above ground)** instead: altitude, eye distance, eye height, radius, beam and crystal-height-bound switches and their enabled fields, range, extinction (/km), and spectrum. Inactive-source and disabled fields are omitted.
+- **Simulation** — Rays(M) (in millions, as the slider shows it), Max hits, Infinite rays.
+- **Render** — Lens Type, FOV, the camera's Elevation / Azimuth / Roll, Visible and Front, Resolution, EV and EV Anchor, Mode (screen / print), Show As (normal / channel_br, while Mode is Screen), Back fade, Ray color, and both Sky Color and Paper Color. Screen uses Sky Color; Print uses Paper Color. Back fade is listed even outside Globe, where it has no effect; Ray color has no GUI tint control.
+- **Use lamp** — a boolean source selector: `false` for Sun, `true` for Lamp (the main panel uses **Sun | Lamp** buttons).
+- **Settings** — the few settings that have no control on the main panels and are edited only in the Settings panel (today: ray allocation). They are set apart so that, reading the page beside the app, you know where to look for them.
+- **Layer N** — a heading with the layer's multi-scatter probability and its entry count, then two tables, one entry per row, both numbered by the entry's position in the layer (`#`) so a row in one can be paired with its row in the other:
+  - **Crystals** — `#`, **Enabled** and **Weight** (the card's toggle and proportion); **Crystal**, the zero-based pool number (distinct from the one-based entry `#`), the name you gave it and the type, spelled exactly as the crystal card and the Colors window spell it; **Zenith / Azimuth / Roll**, the three orientation distributions in full, the zenith led by the crystal's axis label (`Plate · G 0(1)`: Column / Plate / Parry / Lowitz / Random / Custom — the label the crystal carries, not a re-classification of its parameters), so a retuned preset (a Column at std 5 rather than 1) is visible; a label whose parameters have drifted outside its usual range carries an **!** badge beside the zenith, with the details on hover; and **Filter** as the card summarises it (`3-5-1 In PBD`, or `None`), followed by the filter's name — a multi-row filter shows its first row and `(+N more)`, as on the card; the Filter Editor is where the rows are read in full.
+  - **Shape** — `#`, then the columns of the editor's Crystal tab: Height for a prism, Prism H / Upper H / Lower H / Upper A / Lower A for a pyramid, then Face 3–8. The columns cover both types, and a column that does not apply to a row is simply empty.
+
+  Under the tables, a one-line legend spells out the distribution letters.
+
+**Distribution notation.** Wherever a value is drawn from a distribution — the three axis angles, and any shape scalar you randomized — the cell reads `letter centre(spread)`: the letter names the distribution (`G` Gauss, `U` Uniform, `Z` Zigzag, `L` Laplacian, `G*` Gauss (legacy)), and the two numbers are exactly the two on the panel's own controls — the mean and the Std / Range / Amplitude / Scale box of an axis, the centre and spread of a shape scalar — with no conversion: `U 0.900(0.100)` is a uniform whose Range box says 0.100, i.e. the interval [0.85, 0.95], not ±0.100. Two shortcuts: a shape scalar that is not randomized is just its number (`1.000`), and a full-circle uniform axis — mean 0, range 360, the Random preset's azimuth and roll — is folded to the bare `U`. A synced shape scalar carries `· sync N` after its value.
+
+Most labels match the panels — `Rays(M)`, `EV Anchor`, `Sky Color`. `Visible` corresponds to the View panel's three radio buttons under *Visibility*; `Use lamp`, `Ray color` and `Back fade` have the differences noted above. Fields disabled for the current configuration are omitted: full-sky lenses omit FOV / Elevation / Azimuth / Roll / Visible / Front, and Infinite rays omits Rays(M). Both Sky Color and Paper Color remain listed in either Mode.
+
+The values are what the panels show, not what the simulator is asked for internally: a `linear` lens reads `linear` even though the preview always simulates a full-sky texture and reprojects it on the screen. Settings that describe your view of the app rather than the scene — overlay lines and their colours, the background photo and its path, panel layout, log levels, which windows are open — are not on the page, so the screenshot omits those local preferences.
+
+Value spelling is the document's own: `fisheye_equal_area`, `relative`, `full` — the same words a `.lmc` file and the Settings panel's read-only column use.
+
+### 3. Taking the picture
+
+There is no image export button; use the operating system's screenshot tool and select the window — ⌘⇧4 then space-click the window on macOS, Win+Shift+S on Windows, or your desktop environment's equivalent on Linux. A document of a few layers fits the window with room to spare; if one is long enough for the page to scroll, take two screenshots or shrink the document first — the page prints every layer and entry, however many there are.
+
+For the page as text rather than as a picture, **Copy as text** on the next line below the version, aligned left, puts it on the clipboard: the version line, then each group as its title and one `label<TAB>value` line per field, then each layer as its heading and its two tables with tab-separated cells, header row first, and the distribution legend last. It is the same page model the window draws, so a row on screen is a line on the clipboard.
+
+### 4. See also
+
+- The exported config JSON, which describes the same picture in a form the CLI can render → Top Bar **Save** → `Config JSON...` ([gui-guide.md](gui-guide.md))
+- Save your current settings as personal defaults → the **Settings** panel, which lists the same settings rows with their factory values ([gui-guide.md](gui-guide.md))

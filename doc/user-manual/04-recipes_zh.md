@@ -2,24 +2,47 @@
 
 # 配方 — 复现经典光晕
 
-本章给出 4 个可直接运行的配方，复现太阳与路灯照明下的光晕。每个配方包含：
+使用[发布包](01-install_zh.md)内置的 `examples/`。命令在解压目录执行；Windows PowerShell 将 `./Lumice` 换为 `.\Lumice.exe`。先用较小 `--rays` 预算检查场景，再增加采样使图像平滑。耗时取决于场景、后端与机器；带噪预览不能代表最终质量。一次改多个控件前先读[理解参数](03-understanding-parameters_zh.md)。
 
-- 现象简述与输出特征；
-- 可运行的 JSON 配置（下方内联或链接到随仓库提供的示例，直接给 `Lumice -f <file>` 用）；
-- 预期耗时与视觉效果；
-- 想调整参数时该去 schema 哪里查。
+## 配方 1 — 22° 晕（经典）
 
-> 配方按"最小可跑"设计：`ray_num` 偏小，方便快速看到效果。要拿到干净低噪点的图，把 `ray_num` 升到 `5e7` 或更高即可。
+打开 [`examples/22-halo.json`](../../examples/22-halo.json)。随机取向的六角棱柱通过 60° 棱镜路径折射光，将最小偏向边缘铺成绕太阳的环。
 
-## 配方 1 — 22° 光晕（最经典）
+```sh
+./Lumice -f examples/22-halo.json --rays 1M -o halo-22 --backend cpu
+```
 
-最常见的光晕：太阳周围内缘约在 22° 的明亮圆环，由光线穿过随机取向的六棱柱晶体的 60° 棱面折射而成。
+寻找距太阳约 22°、内缘清晰、内侧偏红外侧偏蓝的连续环。文件显式随机化三个轴角；省略 `axis` 会固定晶体并改变图样。单层 `prob: 0` 让光在遇到一颗晶体后离开。
 
-**预期输出**：以太阳为中心的连续圆环，内边缘最亮，向外渐暗。下方为 50M 光线下的参考渲染：
+![含晕结构的历史天空示意，并非本配方的精确输出](../figs/sim05E_50M.jpg)
 
-![22° 光晕参考渲染](../figs/sim05E_50M.jpg)
+形状与取向见[概念章](03-understanding-parameters_zh.md)。
 
-**配置**（将下方 JSON 保存为 `22-halo.json`）：
+## 配方 2 — 幻日（parhelia）
+
+打开 [`examples/sun-dogs.json`](../../examples/sun-dogs.json)。薄片（`height: 0.1`）的 c 轴近乎竖直（`zenith` 高斯分布，均值 0°、标准差 0.3°），方位角与 roll 自由。低太阳位于高度 5°。
+
+```sh
+./Lumice -f examples/sun-dogs.json --rays 1M -o sun-dogs --backend cpu
+```
+
+寻找太阳两侧的亮斑，在这个低太阳场景中约与太阳等高、相距 22°。它们是由取向集中的**幻日**。提高太阳再 Run 可观察位置变化；增大倾斜展宽会软化结构。形状与取向是分开的设置。
+
+## 配方 3 — 多次散射产生的 44° 幻日
+
+使用已验证的 [`examples/44-parhelia.json`](../../examples/44-parhelia.json)。Lumice 的有序散射层直接采样连续晶体相遇，每次相遇都可绑定光路过滤器；这让通过的输出高效集中在微弱双次折射机制上，减少无关反射路径的混杂。
+
+水平片晶**单次散射产生 22° 幻日**；连续两次 `3-5` 折射可产生 **44° 幻日**。它们是低太阳两侧的斑点，不是圆环，也不同于 90° 棱镜的 46° 最小偏向结构。
+
+```sh
+./Lumice -f examples/44-parhelia.json --rays 5M -o parhelia-44 --backend cpu
+```
+
+寻找太阳左右各约 44° 的较弱结构。内置配置使用两层相同的水平片晶、5° 太阳、D65 光、140° 等距鱼眼，以及**两层均绑定的 `3-5` 过滤器**，对称性为 `PBD`。它有意选择双次散射：第一层 `prob: 1`，末层 `prob: 0`。同次运行不保证出现明亮的单次散射亮斑对。
+
+受控的**单次散射对照**：复制文件，删除第二个 `scattering` 条目，将剩余层 `prob` 改为 0。保持过滤器与渲染设置不变再 Run，主要折射亮斑对会回到约 22°。若想混合一阶与二阶输出，恢复两层并使用 `[0.5,0]`；相对亮度由追踪与透射决定，不直接等于续散射百分比。
+
+下面展示完整内置配置，便于阅读和直接运行；维护源是上面的示例链接：
 
 ```json
 {
@@ -27,166 +50,106 @@
     {
       "id": 1,
       "type": "prism",
-      "shape": { "height": 1.2 },
+      "shape": {
+        "height": 0.1
+      },
       "axis": {
-        "azimuth": { "type": "uniform", "mean": 0, "std": 360 },
-        "zenith":  { "type": "uniform", "mean": 0, "std": 360 },
-        "roll":    { "type": "uniform", "mean": 0, "std": 360 }
+        "zenith": {
+          "type": "gauss",
+          "mean": 0,
+          "std": 0.3
+        },
+        "azimuth": {
+          "type": "uniform",
+          "mean": 0,
+          "std": 360
+        },
+        "roll": {
+          "type": "uniform",
+          "mean": 0,
+          "std": 360
+        }
       }
     }
   ],
-  "filter": [{ "id": 1, "type": "none", "symmetry": "P" }],
-  "scene": {
-    "light_source": {
-      "type": "sun", "altitude": 20.0,
-      "spectrum": [
-        {"wavelength": 420, "weight": 1.0},
-        {"wavelength": 550, "weight": 1.0},
-        {"wavelength": 660, "weight": 1.0}
-      ]
-    },
-    "ray_num": 1000000, "max_hits": 7,
-    "scattering": [
-      { "prob": 0.0, "entries": [{ "crystal": 1, "proportion": 1.0, "filter": 1 }] }
-    ]
-  },
-  "render": [
-    {
-      "id": 1, "lens": { "type": "fisheye_equidistant", "fov": 60 },
-      "resolution": [800, 800],
-      "view": { "elevation": 20, "azimuth": 0 }
-    }
-  ]
-}
-```
-
-三个朝向角各自配 `uniform`（`mean=0, std=360`）让晶体取向在球面上各向同性。`src/core/random.cpp` 的 `AxisDistribution::IsFullSphereUniform` 识别该情形，`src/core/shared/lat_path_selection.hpp` 的 `lat_path::SelectLatPath` 再选择三后端共用的全球面路径。如果省略 `axis` 块，晶体会默认为单一固定取向，输出只会是弧线或亮斑，无法形成完整的 22° 圆环。单条 `scattering` 配 `prob: 0.0` 表示每条出射光线直接射出（单次散射 recipe）；多次散射写法见配方 3。
-
-跑（输出目录不存在时自动创建）：
-
-```bash
-./build/cmake_install/static/Lumice -f 22-halo.json -o /tmp/out
-```
-
-棱柱字段语义见 [`../configuration_zh.md`](../configuration_zh.md) §`crystal`。
-
----
-
-## 配方 2 — 幻日（Sun dogs / parhelia）
-
-太阳左右两侧约 22° 的明亮光斑，由 c 轴垂直（基底面水平）取向的六角片晶折射形成。日出日落时太阳低角度时常见。
-
-**预期输出**：在太阳高度上、左右两侧 ~22° 方位的两团亮斑。`scene.light_source.altitude=10` 是教科书构图。
-
-**配置**（将下方 JSON 保存为 `sun-dogs.json`）：
-
-```json
-{
-  "crystal": [
+  "filter": [
     {
       "id": 1,
-      "type": "prism",
-      "shape": { "height": 0.3 },
-      "axis": {
-        "zenith": { "type": "gauss", "mean": 0,   "std": 1.0 },
-        "roll":   { "type": "uniform", "mean": 0, "std": 360 }
-      }
+      "type": "raypath",
+      "raypath": [
+        3,
+        5
+      ],
+      "symmetry": "PBD"
     }
   ],
-  "filter": [{ "id": 1, "type": "none", "symmetry": "P" }],
   "scene": {
     "light_source": {
-      "type": "sun", "altitude": 10.0,
-      "spectrum": [
-        {"wavelength": 420, "weight": 1.0},
-        {"wavelength": 550, "weight": 1.0},
-        {"wavelength": 660, "weight": 1.0}
-      ]
+      "type": "sun",
+      "altitude": 5,
+      "azimuth": 0,
+      "diameter": 0.5,
+      "spectrum": "D65"
     },
-    "ray_num": 1000000, "max_hits": 7,
+    "ray_num": 5000000,
+    "max_hits": 8,
     "scattering": [
-      { "prob": 0.0, "entries": [{ "crystal": 1, "proportion": 1.0, "filter": 1 }] }
+      {
+        "prob": 1,
+        "entries": [
+          {
+            "crystal": 1,
+            "proportion": 1,
+            "filter": 1
+          }
+        ]
+      },
+      {
+        "prob": 0,
+        "entries": [
+          {
+            "crystal": 1,
+            "proportion": 1,
+            "filter": 1
+          }
+        ]
+      }
     ]
   },
   "render": [
-    {
-      "id": 1, "lens": { "type": "fisheye_equidistant", "fov": 60 },
-      "resolution": [800, 800],
-      "view": { "elevation": 10, "azimuth": 0 }
-    }
-  ]
-}
-```
-
-要点：
-
-- `height: 0.3` 让晶体成为扁平片状（低长径比）。
-- `axis.zenith ~ Gauss(0, 1°)` 把 c 轴近似垂直（片状取向），加点小抖动模拟现实。
-- `roll` 使用均匀分布，`mean: 0`、全宽 `std: 360` 度（−180° 到 +180°），让晶体绕竖直轴自由旋转。
-
-完整分布语法（`gauss`、`uniform`、`laplacian`、`zigzag`）见 [`../crystal-orientation-sampling_zh.md`](../geometry/crystal-orientation-sampling_zh.md)。
-
----
-
-## 配方 3 — 多重散射 44° parhelia
-
-GUI 也能用 **+ Layer** 搭出同一场景；下方 JSON 是便于复现的 CLI 形式。
-
-光线被两次平行片晶散射后，会在 ~44°（两倍棱镜偏折角）出现一圈较暗的环。复现需要**两层 scattering**，每层可在 GUI 或 JSON 中独立配置。
-
-**预期输出**：除了 22° 主环（单次散射）外，外侧出现一圈暗 44° 环。参考渲染：
-
-![44° parhelia 参考](../figs/44-degree%20parhelia.jpg)
-![GUI 中预览的多层片晶散射](../figs/gui_plate_multi_scatter.jpg)
-
-**配置**（将下方 JSON 保存为 `44-parhelia.json`）：
-
-```json
-{
-  "crystal": [
     {
       "id": 1,
-      "type": "prism",
-      "shape": { "height": 0.3 },
-      "axis": {
-        "zenith": { "type": "gauss", "mean": 0,   "std": 1.0 },
-        "roll":   { "type": "uniform", "mean": 0, "std": 360 }
-      }
-    }
-  ],
-  "filter": [{ "id": 1, "type": "none", "symmetry": "P" }],
-  "scene": {
-    "light_source": {
-      "type": "sun", "altitude": 20.0,
-      "spectrum": [
-        {"wavelength": 420, "weight": 1.0},
-        {"wavelength": 550, "weight": 1.0},
-        {"wavelength": 660, "weight": 1.0}
-      ]
-    },
-    "ray_num": 5000000, "max_hits": 12,
-    "scattering": [
-      { "prob": 0.5, "entries": [{ "crystal": 1, "proportion": 1.0, "filter": 1 }] },
-      { "prob": 0.0, "entries": [{ "crystal": 1, "proportion": 1.0, "filter": 1 }] }
-    ]
-  },
-  "render": [
-    {
-      "id": 1, "lens": { "type": "fisheye_equidistant", "fov": 90 },
-      "resolution": [900, 900],
-      "view": { "elevation": 20, "azimuth": 0 }
+      "lens": {
+        "type": "fisheye_equidistant",
+        "fov": 140
+      },
+      "resolution": [
+        1000,
+        700
+      ],
+      "view": {
+        "elevation": 5,
+        "azimuth": 0
+      },
+      "visible": "full",
+      "background": [
+        0,
+        0,
+        0
+      ],
+      "ev_mode": "relative"
     }
   ]
 }
 ```
 
-要点：
+- `prob` 控制继续遇到另一颗晶体，不控制单晶体内部反射。
+- `max_hits: 8` 限制每颗晶体的面交互，到下一颗重置；不必仅因增加第二层就提高它。
+- 每层引用过滤器 1，接受 `3-5` 这一 60° 棱镜路径及其对称等价路径。`(3-5) -> (3-5)` 表示两晶体序列。这是机制隔离；过滤后的图不代表未过滤大气场景的亮度。
+- GUI 中用 **+ Layer**，两层选相同片晶群体和过滤器，Prob. 依次设为 1、0。增加光线可平滑微弱亮斑；视场需足够宽以容纳它们。
 
-- **两个 scattering 条目** 表达"每条光线先打一片，部分光线继续打第二片"。`scattering[i].prob` 是从层 `i` 的出射光线*继续*进入层 `i+1` 的概率（最后一条 entry 的 `prob` 决定该光线是否最终射出，因此设为 `0.0`）。`[0.5, 0.0]` 表示一半光线单次散射后射出（贡献 22° 主环），一半继续二次散射（贡献 44° 暗环）——详见 [`../configuration_zh.md`](../configuration_zh.md) §`scattering`。
-- `max_hits: 12` 限制光线在**每个单独晶体内**与面的作用次数（含入口面），到下一晶体重新计数；散射阶次由层及其 `prob` 决定，不由 `max_hits` 决定。
-- 44° 环本身较暗，`ray_num=5e6` 已能看到轮廓；想拿干净图请升到 `5e7`。
-
----
+![44° 幻日历史示意，并非当前配置的精确输出](../figs/44-degree%20parhelia.jpg)
+![片晶多次散射历史示意](../figs/gui_plate_multi_scatter.jpg)
 
 ## 配方 4 — 路灯光晕
 
@@ -208,13 +171,13 @@ GUI 也能用 **+ Layer** 搭出同一场景；下方 JSON 是便于复现的 CL
 - `view` 指向仰角 12°、方位角 0°、roll 0°；`visible: "full"` 包含上下两个半球；`background: [0, 0, 0]` 为黑色。
 - `intensity_factor: 1` 保持曝光倍率为 1；`ev_mode: "relative"` 使用相对曝光归一化。
 
-在仓库根目录运行（输出目录不存在时自动创建）：
+在发布包解压目录运行（输出目录不存在时自动创建）：
 
 ```bash
-./build/cmake_install/static/Lumice -f examples/street_lamp_halo.json -o /tmp/lamp-halo
+./Lumice -f examples/street_lamp_halo.json --rays 500K -o lamp-halo --backend cpu
 ```
 
-图像写到 `/tmp/lamp-halo/img_01.jpg`。GUI 中 **Open** 同一个 JSON 后按 **Run**；新场景可用 **Light Source → Lamp** 选择灯光。**Lamp Scene (3D)...** 编辑灯、眼睛、光束和晶层几何。GUI 高度相对地面，JSON 高度相对眼睛。
+图像写到 `lamp-halo/img_01.jpg`。GUI 中 **Open** 同一个 JSON 后按 **Run**；新场景可用 **Light Source → Lamp** 选择灯光。**Lamp Scene (3D)...** 编辑灯、眼睛、光束和晶层几何。GUI 高度相对地面，JSON 高度相对眼睛。
 
 温和消光会抑制很长的光程，不增加硬性的距离截断，但会改变物理亮度：在 500,000 光线、种子 7、19、43 的成对 CPU 渲染中，按发射能量归一的线性 XYZ 比较显示，相对零消光，图像总 Y 降低约 5–8%。预览仍有噪声；这不保证晕完全不变，也不保证任意场景都干净。请按实际大气选择消光。
 

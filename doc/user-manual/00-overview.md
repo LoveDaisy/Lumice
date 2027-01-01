@@ -1,62 +1,31 @@
 [中文版](00-overview_zh.md)
 
+<a id="user-journeys"></a>
+<a id="what-this-manual-is-not"></a>
+<a id="conventions-in-this-manual"></a>
+<a id="further-reading"></a>
+
 # Lumice User Manual — Overview
 
-Welcome to the Lumice user manual. Lumice is a C++17 ice halo ray-tracing simulator: it traces light through ice crystals to reproduce halo patterns you might see around the sun on a cold day.
+Lumice traces light through ice crystals to reproduce solar and nearby-lamp halos. Start with a prebuilt download; no compiler or Python installation is needed to use it.
 
-This manual is the **getting-started entry point**. It is organised by user journey, not by reference topic. If you want a complete configuration schema, internal architecture, or developer-side details, follow the "Further reading" links at the end of each chapter back into the technical references in `doc/`.
+## Choose your path
 
-> **Goal**: a new user, starting from a clean checkout, should reach their first rendered halo image in under 30 minutes by following one of the journeys below.
+1. [Get & Install Lumice](01-install.md): download, extract, launch and check the bundled example. Check [system requirements and GPU options](../system-requirements.md) before downloading.
+2. [GUI Quickstart](02-gui-quickstart.md): Run the default scene, read the preview, change a crystal and save your work. For scripts or a headless machine, take the [CLI Quickstart](03-cli-quickstart.md) instead.
+3. [Understanding Parameters](03-understanding-parameters.md): connect the controls to crystal physics, sampling and image projection.
+4. [Recipes](04-recipes.md): reproduce a 22° halo, sun dogs, double-scattering 44° parhelia and a street-lamp halo.
+5. [FAQ and troubleshooting](05-faq.md): recover from startup, configuration and rendering problems.
 
-## User journeys
+## Go further
 
-Pick the path that matches your goal. Each path is self-contained — you do not need to read the others first.
+- [Raypath Analysis and Path Inspector](06-raypath-analysis.md): investigate which light paths make a feature.
+- [GUI guide](../gui/gui-guide.md): detailed controls, colour diagnostics, angular-distance picking, project caches and [Configuration Summary](../gui/gui-guide.md#configuration-summary).
+- [Configuration reference](../configuration.md): the authority for JSON fields, required conditions, limits and defaults.
+- [Technical documentation index](../README.md): coordinate conventions, APIs, development and performance.
 
-```
-   ┌────────────┐     ┌──────────────────┐     ┌─────────────────┐
-   │ 01-install │ ──▶ │ 02-gui-quickstart│ ──▶ │   04-recipes    │
-   └────────────┘     │ (interactive)    │     │ (reproduce      │
-        │             └──────────────────┘     │  classic halos) │
-        │                                      └─────────────────┘
-        │             ┌──────────────────┐               ▲
-        └───────────▶ │ 03-cli-quickstart│ ──────────────┘
-                      │ (batch / JSON)   │
-                      └──────────────────┘
-                              │
-                              ▼
-                      ┌──────────────────┐
-                      │ 05-faq           │
-                      │ (defaults, GUI   │
-                      │  vs JSON, edge   │
-                      │  cases)          │
-                      └──────────────────┘
-```
+## Command conventions
 
-- **GUI-first** (recommended for first-time users): `01-install` → `02-gui-quickstart` → `04-recipes`.
-- **CLI-first** (recommended for batch / scripted runs): `01-install` → `03-cli-quickstart` → `04-recipes`.
-- **Stuck?** Jump to `05-faq` for default values, "GUI vs JSON" capability differences, and known limitations.
+Unless a section says otherwise, commands run in the **extracted release folder**, beside `Lumice` and the bundled `examples/`. macOS/Linux use `./Lumice`; Windows PowerShell uses `.\Lumice.exe`. Relative config paths are resolved from that working directory. The output directory is created automatically.
 
-## What this manual is not
-
-This manual does **not** replicate the technical references already in `doc/`. For deep dives, see:
-
-| Topic | Reference |
-|-------|-----------|
-| Full JSON configuration schema | [`configuration.md`](../configuration.md) |
-| Coordinate system conventions | [`coordinate-convention.md`](../geometry/coordinate-convention.md) |
-| GUI internals and panel reference | [`gui-guide.md`](../gui/gui-guide.md) |
-| C API for embedding | [`c_api.md`](../interfaces/c_api.md) |
-| Performance tuning and benchmarks | [`performance-testing.md`](../testing/performance-testing.md) |
-| System architecture | [`architecture.md`](../architecture.md) |
-
-## Conventions in this manual
-
-- All shell commands assume you are at the project root (the directory containing `CMakeLists.txt`).
-- Paths inside the manual use `../` to reach `doc/` siblings (e.g. `../figs/<image>.jpg`).
-- Code blocks are tested against the build artefact at `build/cmake_install/static/Lumice` produced by `./scripts/build.sh -j release`.
-- Source-backed facts prefer stable symbol and document references over line numbers that drift as the code moves.
-
-## Further reading
-
-- Next, install Lumice → [`01-install.md`](01-install.md)
-- All technical references → [`../README.md`](../README.md)
+Source builders can substitute `./build/cmake_install/static/Lumice` from the repository root. Build instructions are a [secondary installation path](01-install.md#build-from-source).

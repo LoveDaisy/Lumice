@@ -1,6 +1,6 @@
 # System requirements for Lumice downloads
 
-[Download a release](https://github.com/LoveDaisy/Lumice/releases/latest) · [中文速览](#中文速览)
+[Download a release](https://github.com/LoveDaisy/Lumice/releases/latest) · [Get & Install](user-manual/01-install.md) · [获取与安装](user-manual/01-install_zh.md) · [中文速览](#中文速览)
 
 **The CLI can simulate on the CPU without a graphics session.** The GUI needs a
 desktop session and an **OpenGL 3.3 Core** driver even when tracing on the CPU.
@@ -15,7 +15,7 @@ expose an older OpenGL version than the physical GPU supports.
 | `linux-arm64` | 64-bit ARM Linux with compatible glibc and libstdc++ runtimes | CLI only, CPU |
 
 No prebuilt packages are provided for Intel Macs or Windows ARM64. For other
-platforms, see the [source build instructions](user-manual/01-install.md); the
+platforms, see the [source build instructions](user-manual/01-install.md#build-from-source); the
 release matrix does not establish compatibility for those systems.
 
 Extract the **entire** archive to a new directory. Windows selects the baseline
@@ -85,4 +85,4 @@ error dialog. A successful CLI run checks only the CLI.
 - Windows x64 以 Windows 11 为参考环境。安装 [VC++ v14 x64 运行库](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)，保留两个引擎 DLL。程序自动选择基础版或 x86-64-v3，无需 AVX2；可用 `--isa=baseline` 强制基础引擎，仅在 CPU 与系统支持时用 `--isa=x86-64-v3`。
 - Windows 可选 NVIDIA 加速，需要计算能力至少 6.1 的显卡和兼容 CUDA 12.9 的驱动，无需安装 Toolkit。GUI 检测到可用设备才显示 **Use GPU**。CLI 请求 `--backend cuda` 时若设备不可用，会提示并回退 CPU。查看输出的 `backend` 确认实际后端。
 - **v5.2.3** 将 CUDA 运行库静态链接进各引擎 DLL，无需独立的 `cudart64_12.dll`；VC++ 运行库仍为动态链接，须安装 Redistributable。旧下载若依赖独立 CUDA DLL，请升级并完整解压 v5.2.3，不要混用版本文件。Win7 SP1 x64 仅尝试兼容 CPU，尚未实测。加载器更新、UCRT 和兼容的 VC++ 运行库仍可能阻止启动，详见[试跑步骤](#checking-an-older-windows-pc)。
-- macOS 包需要 Apple 芯片和 macOS 13 或更新版本，可用 Metal。Linux 发布包用 CPU，x64 GUI 需要 X11、GTK 3 和 libOpenGL，ARM64 包仅含 CLI。不提供 Intel Mac 或 Windows ARM64 预编译包；其他平台可参考[源码构建](user-manual/01-install_zh.md)，发布矩阵不代表已验证这些平台兼容性。
+- macOS 包需要 Apple 芯片和 macOS 13 或更新版本，可用 Metal。Linux 发布包用 CPU，x64 GUI 需要 X11、GTK 3 和 libOpenGL，ARM64 包仅含 CLI。不提供 Intel Mac 或 Windows ARM64 预编译包；其他平台可参考[源码构建](user-manual/01-install_zh.md#build-from-source)，发布矩阵不代表已验证这些平台兼容性。

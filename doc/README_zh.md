@@ -9,7 +9,9 @@ Lumice 文档按受众与主题组织。产品使用从用户手册开始；参�
 ### 用户
 
 - [下载系统要求与 GPU 加速](system-requirements.md#中文速览)：预编译包、平台支持与运行库
-- [用户手册](user-manual/00-overview_zh.md)：安装、GUI 与 CLI 快速上手、配方、FAQ、光路分析和配置摘要
+- [用户手册](user-manual/00-overview_zh.md)：下载与安装、GUI 与 CLI 快速上手、参数概念、配方、FAQ 和光路分析
+
+从这里开始：[获取与安装](user-manual/01-install_zh.md) → [GUI 快速上手](user-manual/02-gui-quickstart_zh.md) → [理解参数](user-manual/03-understanding-parameters_zh.md) → [配方](user-manual/04-recipes_zh.md) → [FAQ](user-manual/05-faq_zh.md)。手册使用预编译包和内置示例，源码构建为可选路径。
 - [配置参考](configuration_zh.md)：JSON 配置字段、默认值与校验规则
 - [GUI 指南](gui/gui-guide_zh.md)：应用工作流、预览与 `.lmc` 项目文件
 - [C API 参考](interfaces/c_api_zh.md)：引擎 API 用法、错误、所有权与集成

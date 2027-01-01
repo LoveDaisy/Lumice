@@ -141,24 +141,40 @@ def test_gui_field_bounds(suffix):
 
 
 @pytest.mark.parametrize("suffix", ("", "_zh"))
-def test_cli_help_blocks(suffix, lumice_binary, tmp_path):
+def test_cli_help_entry_points(suffix, lumice_binary, tmp_path):
     relative_path = f"doc/user-manual/03-cli-quickstart{suffix}.md"
-    blocks = [body for _, _, body in _code_blocks(relative_path) if body.startswith("Usage: ")]
-    commands = ([], ["benchmark"], ["analyze"])
-    assert len(blocks) == len(commands), f"{relative_path}: expected all three help pages"
-    for command, documented in zip(commands, blocks):
+    text = (ROOT / relative_path).read_text(encoding="utf-8")
+    assert "--rays 50K" in text
+    assert "examples/quickstart.json" in text
+    assert not any(body.startswith("Usage: ") for _, _, body in _code_blocks(relative_path))
+    for command in ([], ["render"], ["benchmark"], ["analyze"]):
+        invocation = " ".join(["./Lumice", *command, "-h"])
+        assert invocation in text, relative_path
         result = _run(lumice_binary, [*command, "-h"], tmp_path)
         assert result.returncode == 0, result.stderr
-        # Help embeds argv[0]; installation paths and .exe differ across platforms.
-        actual = result.stdout.replace(str(lumice_binary), "./build/cmake_install/static/Lumice")
-        if not command and "  --rays <N>" not in documented:
-            # Older manual snapshots predate the render budget option. Keep every existing
-            # row exact; newer snapshots must include the live row verbatim too.
-            actual = actual.replace(
-                "  --rays <N>         Override scene.ray_num for this run (positive integer; optional\n"
-                "                     K/M/G suffix, e.g. 50K). Default: the scene's own ray_num.\n", "",
-            )
-        assert documented == actual, f"{relative_path}: Lumice {' '.join([*command, '-h'])}"
+        assert "Usage:" in result.stdout
+
+
+@pytest.mark.parametrize("chapter", (
+    "00-overview", "01-install", "02-gui-quickstart", "03-cli-quickstart",
+    "03-understanding-parameters", "04-recipes", "05-faq", "07-config-summary",
+))
+def test_bilingual_manual_structure_and_examples(chapter):
+    paths = [f"doc/user-manual/{chapter}{suffix}.md" for suffix in ("", "_zh")]
+    texts = [(ROOT / path).read_text(encoding="utf-8") for path in paths]
+    # Keep the learning sequence and executable material aligned across languages.
+    headings = [re.findall(r"^(#{1,6}) ", text, re.MULTILINE) for text in texts]
+    assert headings[0] == headings[1], chapter
+    blocks = [[(language, body) for _, language, body in _code_blocks(path)] for path in paths]
+    assert blocks[0] == blocks[1], chapter
+
+
+@pytest.mark.parametrize("suffix", ("", "_zh"))
+def test_double_scattering_document_matches_packaged_config(suffix):
+    path = f"doc/user-manual/04-recipes{suffix}.md"
+    configs = [json.loads(body) for _, language, body in _code_blocks(path) if language == "json"]
+    expected = json.loads((ROOT / "examples/44-parhelia.json").read_text(encoding="utf-8"))
+    assert expected in configs, path
 
 
 @pytest.mark.parametrize("name", (

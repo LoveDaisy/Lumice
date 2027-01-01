@@ -1,8 +1,10 @@
 [English version](05-faq.md)
 
-# FAQ、默认值与已知限制
+<a id="2-ray_num--波长语义--光线数到底是什么意思"></a>
 
-一些"新手常被绊住的点"汇总。扫一眼标题，挑你关心的看。
+# FAQ、默认值与排错
+
+首跑结果不符合预期时可查本章。参数解释先看[理解参数](03-understanding-parameters_zh.md)，准确默认值与上限统一见[配置参考](../configuration_zh.md)。
 
 ## 1. 配置默认值速查
 
@@ -31,35 +33,11 @@
 | `scene.ray_allocation` | `"proportional"` | `"adaptive"` |
 | `scene.light_source.diameter`（Sun） | `0`（点光源） | `0.5`（度） |
 
-## 2. `ray_num` × 波长语义 — "光线数"到底是什么意思？
+## 2. 光线数与光谱
 
-**简短回答**：`ray_num` 是**所有波长加起来的总光线数**——离散 spectrum 还是标准光源都一样，不是每个波长各自的数。（这是一次迁移后的语义：早先它的语义是「每个离散波长各自的光线数」，9 段 spectrum 会把实际光线总数悄悄乘 9；迁移说明与历史见 [`../configuration_zh.md`](../configuration_zh.md)。）
+`ray_num` 是跨波长的总预算。增加离散波段会把该预算分给更多波段，不会成倍增加预算。每段样本变少，颜色噪声可能增加。D65 等标准照明体也使用总预算。先用 `--rays 50K`，确认几何后再增加。
 
-**为什么重要**：因为 `ray_num` 是总数，给离散 spectrum 加波段**不会**让同一个 `ray_num` 跑得更慢——同一个总数被摊到更多波段上。真正会变的是每段的噪点：波段越多，摊到每段的光线越少，所以同一个 `ray_num` 下 9 段 spectrum 会比单波段更"糙"，即便两者墙钟耗时差不多。加波段时想保住每段的采样量，就要相应调高 `ray_num`。
-
-**源代码事实**（`src/server/ray_num_semantics.hpp`——这个换元唯一发生的地方，被 `src/server/server.cpp` 的 `ServerImpl::GenerateScene` 调用，早于任何 batch 到达 simulator）：
-
-```cpp
-// Per-wavelength ray budget from the total-across-wavelengths ray_num.
-// n_wl <= 1 (illuminant / single wavelength) is the identity. For discrete spectra the
-// per-wavelength count is ceil(total / n_wl) so at least `total` rays are traced overall.
-inline std::size_t PerWavelengthRayNum(std::size_t total, std::size_t n_wl) {
-  if (n_wl <= 1)
-    return total;
-  return (total + n_wl - 1) / n_wl;  // ceil
-}
-```
-
-两种 spectrum 模式开销曲线相同——`ray_num` 都是总数：
-
-- **离散波长**（`spectrum: [{wavelength, weight}, ...]`）：开销 ≈ `ray_num`（向上取整除法把总数均匀摊到 N 段；实际模拟总数是 `⌈ray_num/N⌉ × N ≥ ray_num`，有一点点向上溢出）。内置示例 `examples/config_example.json` 的 `ray_num` 是 `4.5e8`（`450000000`），覆盖其 9 段 spectrum——折合每段约 5×10⁷ 条。
-- **标准光源**（`spectrum: "D65"`、`"D50"` 等）：开销 ≈ `ray_num`。每个物理 batch 在 `[380, 780)` nm 内均匀抽取波长，再用 SPD 作为光线的能量权重（`n_wl = 1`，上面的除法是恒等变换）。
-
-**实操建议**：
-
-- 首跑？`ray_num=1e6` + 单波长（`[{"wavelength": 550, "weight": 1.0}]`），几秒出图。
-- 想要完整离散 spectrum 下的低噪最终图？`ray_num=4.5e8` 以上（内置示例的值，其 9 段 spectrum 下折合每段约 5×10⁷）是常见配方。
-- 想 GUI 内连续累积预览？`ray_num: "infinite"`，看够了手动停。
+噪声、权重与曝光的解释见[理解参数](03-understanding-parameters_zh.md)。准确分配、取整与迁移语义统一见[配置参考](../configuration_zh.md#scene场景配置)，这里不再抄写一份。
 
 ## 3. GUI 与 JSON 能力差异
 
@@ -91,13 +69,29 @@ GUI 包了同一个引擎，但**并非** JSON config 的完全超集 — 一些
 - CLI：写到 `-o <dir>` 指定的目录（不存在时自动创建；默认当前目录）。JPG/PNG 下每个 `render` entry 一张图，命名 `img_<两位补零的 render id>.<format>`，例如 `img_01.jpg`。`--format npy` 改为每个 renderer 写 `img_XX.npy` 与 `img_XX.json` 元数据 sidecar；已配置的彩色合成图仍是图片文件。
 - GUI：渲染图留在内存，选择 **Save ▶ Screenshot...**（或某个全景导出）才落盘；GUI 不会自行写出渲染图。
 
-## 6. "我的光晕看上去淡 / 噪点多 / 不对" — 排查清单
+<a id="6-我的光晕看上去淡--噪点多--不对--排查清单"></a>
 
-1. **太淡？** 先区分亮度与噪声。默认 `relative` EV 模式下，增加光线应让画面收敛稳定，而不是系统性变亮；曝光太低时调高 EV。`absolute` 模式同样按发射能量归一化：增加光线改善覆盖率并降低噪声，不会系统性提高平均亮度。两种模式下，稀疏采样都可能让弱晕难以辨认。
-2. **噪点多？** 升 `scene.ray_num`，或者把 spectrum 收窄一点（如果色散噪声占主导）。若只是某一个晕的边缘比画面其余部分粗糙（弱晕挨着亮晕），确认 `scene.ray_allocation` 是 `"adaptive"`——GUI 里就是 Settings 里的 `sim.ray_allocation`，默认 `adaptive`，可切到 `proportional`。
-3. **完全没光晕？** 确认相机指向太阳：`render[].view.elevation` ≈ `scene.light_source.altitude`，`view.azimuth` ≈ `light_source.azimuth`。
-4. **形状不对？** 检查 `crystal[].axis` — 随机取向出圆环，定向片晶出弧线和亮斑。
-5. **还是不对？** 用 `-d` 重跑，检查 `ConsumeData: batch rays=... outgoing=...` 或 `0-exit batch` 等批次诊断。`-v` 选择 VERBOSE 级别；普通 Sun 运行可能只比默认日志多出一行启动确认。
+<a id="6-排错"></a>
+## 6. 排错
+
+从最小可复现场景开始。一次改多个设置前，先跑 [CPU 冒烟测试](01-install_zh.md#3-冒烟测试)。
+
+| 症状 | 检查与处理 |
+| --- | --- |
+| 下载后无法启动 / 缺 DLL | 完整解压官方包、保留库，并安装 Windows VC++ x64 运行库。Windows SmartScreen 对未签名官方包可能需要“更多信息 → 仍要运行”；受管理策略可能需要管理员处理。见[安装](01-install_zh.md#2-首次启动)。 |
+| CLI 正常，GUI 启动失败 | CPU CLI 不验证 OpenGL。按[系统要求](../system-requirements.md#中文速览)检查桌面会话与 OpenGL 3.3 Core 驱动。Linux ARM64 包无 GUI。 |
+| 配置加载失败并显示错误码 | 阅读随附的字段路径诊断。对照 `examples/quickstart.json`，保留顶层 `crystal`、`filter`、`scene`、`render`，render 的 `id`/`resolution`，以及各层 `prob`/`entries`。使用[字段与校验参考](../configuration_zh.md)。 |
+| 警告 filter 已定义但未绑定 | 定义过滤器不等于使用它。在目标散射条目引用其 ID，或删除无用定义。确认层引用后再判断过滤是否生效。 |
+| 改晶体没变化 | 检查活动层引用的晶体 ID，确认卡片启用、Weight 非零，再重新 Run；旧预览不是新的物理数据。 |
+| CLI 一直运行 / 没有最终图 | 检查无限光线或意外的大预算。用 `--rays 50K` 重跑；无人值守使用有限预算。长运行可能保存中间图。 |
+| 黑图或下半部分缺失 | 先检查相机方向、镜头/FOV、Visibility 与 Front，再看过滤器。对准太阳并试 Full。Lamp 先用 Omni 与合法晶体高度界，见 [Lamp 限制](../gui/gui-guide_zh.md#scene场景)。 |
+| 想要环却得到斑点 | 检查 `axis`：JSON 省略取向时固定为零。用 Random 或显式各向同性配方。Plate 取向产生幻日。 |
+| 太暗或颜色过曝 | 调 EV；relative/absolute 都会归一化采样，不是只随光线数变亮。白色过曝区应降低 EV。见[曝光概念](03-understanding-parameters_zh.md#10-曝光ev-与-ev_mode)。 |
+| 图像颗粒多 | 增加光线或在 GUI Continue；曝光不是降噪控制。混合群体可尝试自适应分配，见[配置参考](../configuration_zh.md)的 `ray_allocation`。 |
+| 没有 Use GPU / 实际后端是 CPU | CPU 即可使用。检查 [GPU 要求与回退](../system-requirements.md#optional-gpu-tracing)；有硬件不代表所有场景都兼容 GPU。 |
+| 旧工程预览无法正确调曝光 | 见[缓存能力与 Run 后 Save 的恢复步骤](../gui/gui-guide_zh.md#项目文件格式lmc)。检查重开结果前保留原文件。 |
+
+仍卡住？用 `-d` 重跑短 CLI 场景，检查 `ConsumeData: batch rays=... outgoing=...` 或 `0-exit batch` 等批次诊断。`-v` 选择 VERBOSE，普通 Sun 运行可能只多一行启动确认。GUI 打开 **Log** 并使用[诊断报告](../gui/gui-guide_zh.md#诊断报告)。提交 [issue](https://github.com/LoveDaisy/Lumice/issues) 时附版本/包名、系统、复现步骤、配置、预期与实际图片、实际后端及相关日志。分享前去掉个人路径与私有文件。
 
 ## 7. 界面太小（或太大）——能调字号吗？
 

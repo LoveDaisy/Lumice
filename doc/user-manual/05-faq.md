@@ -1,8 +1,11 @@
 [中文版](05-faq_zh.md)
 
-# FAQ, Defaults, and Known Limitations
+<a id="faq-defaults-and-known-limitations"></a>
+<a id="2-ray_num--wavelength-semantics--what-does-ray-count-really-mean"></a>
 
-A grab bag of "things that surprise new users". Skim the headings and dive into whichever matches your question.
+# FAQ, Defaults, and Troubleshooting
+
+Use this chapter when a first run surprises you. For parameter explanations, start with [Understanding Parameters](03-understanding-parameters.md); exact defaults and limits remain in the [configuration reference](../configuration.md).
 
 ## 1. Default config quick reference
 
@@ -31,35 +34,11 @@ Two common differences between hand-written JSON and GUI factory defaults follow
 | `scene.ray_allocation` | `"proportional"` | `"adaptive"` |
 | `scene.light_source.diameter` (Sun) | `0` (point source) | `0.5` (degrees) |
 
-## 2. `ray_num` × wavelength semantics — what does "ray count" really mean?
+## 2. Ray count and spectrum
 
-**Short answer**: `ray_num` is the **total** ray budget across every wavelength in the spectrum, discrete or illuminant alike — not a per-wavelength count. (This is a migrated semantics: earlier the field meant *rays per discrete wavelength*, so a 9-band spectrum silently multiplied the traced total by 9; see [`../configuration.md`](../configuration.md) for the migration note and history.)
+`ray_num` is the total ray budget across wavelengths. Adding discrete bands spreads that budget among more bands; it does not multiply it. Per-band samples become fewer, so colour noise can increase. Standard illuminants such as D65 also use the total budget. Start with `--rays 50K`, then raise it after checking geometry.
 
-**Why this matters**: because `ray_num` is the total, adding bands to a discrete spectrum does **not** make a run slower at the same `ray_num` — the same total is spread across however many bands the spectrum has. What it does change is per-band noise: more bands means fewer rays land in each one, so a 9-band scene looks grainier than a 1-band scene at the same `ray_num`, even though both cost about the same wall-clock time. Raise `ray_num` when you add bands if you want to keep each band's own sample count.
-
-**Source-anchored evidence** (`src/server/ray_num_semantics.hpp`, the single place this division happens — called from `ServerImpl::GenerateScene` in `src/server/server.cpp` before any batch reaches the simulator):
-
-```cpp
-// Per-wavelength ray budget from the total-across-wavelengths ray_num.
-// n_wl <= 1 (illuminant / single wavelength) is the identity. For discrete spectra the
-// per-wavelength count is ceil(total / n_wl) so at least `total` rays are traced overall.
-inline std::size_t PerWavelengthRayNum(std::size_t total, std::size_t n_wl) {
-  if (n_wl <= 1)
-    return total;
-  return (total + n_wl - 1) / n_wl;  // ceil
-}
-```
-
-So both spectrum modes have the same cost profile — `ray_num` is the total either way:
-
-- **Discrete spectrum** (`spectrum: [{wavelength, weight}, ...]`): cost ≈ `ray_num` (the ceiling division spreads it evenly across the N bands; the actual simulated total is `⌈ray_num/N⌉ × N ≥ ray_num`, a small overshoot). The bundled `examples/config_example.json` sets `ray_num` to `4.5e8` (`450000000`) for its 9-band spectrum — ~5×10⁷ rays per band.
-- **Standard illuminant** (`spectrum: "D65"`, `"D50"`, …): cost ≈ `ray_num`. Each physics batch samples a wavelength uniformly over `[380, 780)` nm, then applies the SPD as the ray's energy weight (`n_wl = 1`, so the division above is the identity).
-
-**Practical advice**:
-
-- First run? `ray_num=1e6` + a single wavelength (`[{"wavelength": 550, "weight": 1.0}]`) finishes in seconds.
-- Need a low-noise final image with the full discrete spectrum? `ray_num=4.5e8` or higher (the bundled example's value, ~5×10⁷ per band on its 9-band spectrum) is the usual recipe.
-- Need a continuous live preview in the GUI? Set `ray_num: "infinite"` and stop manually.
+For an explanation of noise, weights and exposure, see [Understanding Parameters](03-understanding-parameters.md). The exact allocation, rounding and migration semantics live in the [configuration reference](../configuration.md#scene-scene-configuration), rather than a second copy here.
 
 ## 3. GUI vs JSON capabilities
 
@@ -91,13 +70,29 @@ If you hit "I set X in the JSON and nothing happened", check this list first, th
 - CLI: into the directory passed via `-o <dir>` (created if missing; default: current working directory). For JPG/PNG, one image per `render` entry is named `img_<render-id padded to two digits>.<format>` — for example `img_01.jpg`. `--format npy` instead writes `img_XX.npy` plus an `img_XX.json` metadata sidecar per renderer; a configured color composite remains an image file.
 - GUI: rendered images stay in memory until you choose **Save ▶ Screenshot...** (or one of the panorama exports). The GUI never writes a rendered image on its own.
 
-## 6. "My halo looks faint / noisy / wrong" — checklist
+<a id="6-my-halo-looks-faint--noisy--wrong--checklist"></a>
 
-1. **Faint?** First distinguish brightness from noise. In the default `relative` EV mode, adding rays should stabilize the image rather than systematically brighten it; raise EV if the exposure is too low. `absolute` mode also normalizes by emitted energy: more rays improve coverage and reduce noise, rather than systematically increasing mean brightness. Sparse samples can still make a faint feature hard to see in either mode.
-2. **Noisy?** Increase `scene.ray_num`, or narrow the wavelength band if the colour fringing dominates. If one halo's edge is rougher than the rest of the image (a faint halo next to bright ones), make sure `scene.ray_allocation` is `"adaptive"` — in the GUI that is Settings' `sim.ray_allocation`, default `adaptive`, switchable to `proportional`.
-3. **No halo at all?** Verify the camera points at the sun: set `render[].view.elevation` ≈ `scene.light_source.altitude` and `view.azimuth` ≈ `light_source.azimuth`.
-4. **Wrong shape?** Check `crystal[].axis` — random orientation gives circles; oriented plates give arcs and spots.
-5. **Still stuck?** Re-run with `-d` and inspect batch diagnostics such as `ConsumeData: batch rays=... outgoing=...` or `0-exit batch`. `-v` selects VERBOSE; ordinary Sun runs may show only its startup confirmation beyond the default logs.
+<a id="6-troubleshooting"></a>
+## 6. Troubleshooting
+
+Work from the smallest reproducible scene. Run the [CPU smoke test](01-install.md#3-smoke-test) before changing several settings.
+
+| Symptom | Check and action |
+| --- | --- |
+| Download will not launch / missing DLL | Fully extract the official package, retain its libraries, and install the Windows VC++ x64 runtime. Windows SmartScreen may require More info → Run anyway for the unsigned official package; managed policy may require administrator help. See [installation](01-install.md#2-first-launch). |
+| CLI works, GUI fails at startup | A CPU CLI run does not test OpenGL. Check desktop session and OpenGL 3.3 Core driver in [system requirements](../system-requirements.md). Linux ARM64 has no packaged GUI. |
+| Config load fails with an error code | Read the accompanying field-path diagnostic. Compare with `examples/quickstart.json`; keep top-level `crystal`, `filter`, `scene`, `render`, render `id`/`resolution`, and each layer's `prob`/`entries`. Use the [schema and validation reference](../configuration.md). |
+| Warning about declared but unbound filters | Defining a filter does not use it. Bind its ID in the intended scattering entry, or remove an unused definition. Inspect the layer before assuming filtering took effect. |
+| Editing a crystal changes nothing | Check which crystal ID the active layer references and that the card is enabled with nonzero Weight. Then Run again; the old preview is not new physical data. |
+| CLI keeps running / no final image yet | Check for infinite rays or an unexpectedly large budget. Re-run with `--rays 50K`; use finite budgets for unattended work. Long renders may save intermediate images. |
+| Empty picture or missing lower part | Check camera direction, lens/FOV, Visibility and Front, then filters. Point at the Sun and try Full visibility. For Lamp start with Omni and valid crystal-layer bounds; see [Lamp limits](../gui/gui-guide.md#scene). |
+| Spots when you expected a ring | Check `axis`: omitted JSON orientation is fixed at zero. Use Random or the explicit isotropic recipe. Plate orientation produces sun dogs. |
+| Faint or clipped colours | Adjust EV; relative/absolute exposure both normalise samples rather than simply brightening with ray count. Lower EV for clipped white regions. See [exposure concepts](03-understanding-parameters.md#10-exposure-ev-and-ev_mode). |
+| Speckled image | Increase rays or Continue in the GUI; do not use exposure as a noise control. Adaptive allocation may help mixed populations; see `ray_allocation` in the [configuration reference](../configuration.md). |
+| Use GPU absent / actual backend is CPU | CPU is sufficient. Check [GPU requirements and fallback](../system-requirements.md#optional-gpu-tracing); available hardware alone does not make every scene GPU-compatible. |
+| Old project preview cannot change exposure correctly | See [cache capabilities and Run-then-Save recovery](../gui/gui-guide.md#project-file-format-lmc). Keep the original file until you have checked the reopened result. |
+
+Still stuck? Re-run a short CLI case with `-d` and inspect batch diagnostics such as `ConsumeData: batch rays=... outgoing=...` or `0-exit batch`. `-v` selects VERBOSE and may add only a startup confirmation for an ordinary Sun run. In the GUI open **Log** and use [Diagnostics Report](../gui/gui-guide.md#diagnostics-report). File an [issue](https://github.com/LoveDaisy/Lumice/issues) with version/package name, OS, reproduction steps, config, expected/actual image, actual backend and relevant logs. Remove personal paths or private files before sharing.
 
 ## 7. The interface is too small (or too large) — can I change the text size?
 
