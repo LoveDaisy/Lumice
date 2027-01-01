@@ -327,6 +327,8 @@ void PrintRenderOptions() {
             << "                     times the absolute-mode exposure scale at intensity_factor 1\n"
             << "                     (normalized). Overrides the config's raw_export.normalization.\n"
             << "                     Default: raw.\n"
+            << "  --rays <N>         Override scene.ray_num for this run (positive integer; optional\n"
+            << "                     K/M/G suffix, e.g. 50K). Default: the scene's own ray_num.\n"
             << kHelpSeedOption << kHelpBackendOption << kHelpWorkersOption << kHelpLogAndHelpOptions;
 }
 
@@ -1138,6 +1140,7 @@ struct RenderOptions {
   // parser can reject it under a format that has no use for it, and so RunRender can tell a flag
   // (which overrides the config's `raw_export.normalization`) from the absence of one.
   std::optional<RawExportMode> raw_normalization;
+  std::optional<LUMICE_RayCount> ray_num;  // nullopt = keep the scene's budget
   // 0 = "not specified" — the same value LUMICE_ServerConfig::num_workers already uses to mean
   // "let the server pick" (the platform's core count, capped — server.cpp), so no separate
   // was-it-set flag is needed.
@@ -1378,6 +1381,42 @@ bool TryParseSeedOption(int argc, char** argv, int& i, unsigned int& out_seed) {
   return true;
 }
 
+// `--rays <N>`: digits with an optional K / M / G suffix (case-insensitive), e.g. 20M. The
+// suffix is decimal (1000-based), as the config's ray_num is read by a human and 20M means
+// twenty million rays, not 20 * 2^20. Zero is rejected: the C API would honour it as a
+// zero-ray run, which is never what a person typed --rays for.
+std::optional<LUMICE_RayCount> ParseRayBudget(std::string_view text) {
+  if (text.empty()) {
+    return std::nullopt;
+  }
+  unsigned long long multiplier = 1;
+  std::string_view digits = text;
+  switch (std::tolower(static_cast<unsigned char>(text.back()))) {
+    case 'k':
+      multiplier = 1'000ull;
+      digits.remove_suffix(1);
+      break;
+    case 'm':
+      multiplier = 1'000'000ull;
+      digits.remove_suffix(1);
+      break;
+    case 'g':
+      multiplier = 1'000'000'000ull;
+      digits.remove_suffix(1);
+      break;
+    default:
+      break;
+  }
+  const auto parsed = ParseStrictUnsigned(digits);
+  if (!parsed.has_value() || *parsed == 0) {
+    return std::nullopt;
+  }
+  if (*parsed > std::numeric_limits<unsigned long long>::max() / multiplier) {
+    return std::nullopt;
+  }
+  return static_cast<LUMICE_RayCount>(*parsed * multiplier);
+}
+
 // Parses argv[first..) as the `render` option set. `print_usage` is the help this
 // invocation form should show — the top-level overview when `render` was implicit,
 // the subcommand's own page when it was named — and is what every diagnostic
@@ -1443,6 +1482,19 @@ int ParseRenderOptions(int argc, char** argv, int first, void (*print_usage)(con
       }
       if (opts.jpeg_quality < 1 || opts.jpeg_quality > 100) {
         std::cerr << "Error: --quality must be between 1 and 100, got " << opts.jpeg_quality << "\n\n";
+        print_usage(argv[0]);
+        return 1;
+      }
+    } else if (arg == "--rays") {
+      if (++i >= argc) {
+        std::cerr << "Error: --rays requires an argument\n\n";
+        print_usage(argv[0]);
+        return 1;
+      }
+      opts.ray_num = ParseRayBudget(argv[i]);
+      if (!opts.ray_num.has_value()) {
+        std::cerr << "Error: --rays must be a positive integer with an optional K/M/G suffix (e.g. 20M), got '"
+                  << argv[i] << "'\n\n";
         print_usage(argv[0]);
         return 1;
       }
@@ -1527,42 +1579,6 @@ int ParseBenchmarkOptions(int argc, char** argv, int first, BenchmarkOptions& op
     return 1;
   }
   return -1;
-}
-
-// `--rays <N>`: digits with an optional K / M / G suffix (case-insensitive), e.g. 20M. The
-// suffix is decimal (1000-based), as the config's ray_num is read by a human and 20M means
-// twenty million rays, not 20 * 2^20. Zero is rejected: the C API would honour it as a
-// zero-ray run, which is never what a person typed --rays for.
-std::optional<LUMICE_RayCount> ParseRayBudget(std::string_view text) {
-  if (text.empty()) {
-    return std::nullopt;
-  }
-  unsigned long long multiplier = 1;
-  std::string_view digits = text;
-  switch (std::tolower(static_cast<unsigned char>(text.back()))) {
-    case 'k':
-      multiplier = 1'000ull;
-      digits.remove_suffix(1);
-      break;
-    case 'm':
-      multiplier = 1'000'000ull;
-      digits.remove_suffix(1);
-      break;
-    case 'g':
-      multiplier = 1'000'000'000ull;
-      digits.remove_suffix(1);
-      break;
-    default:
-      break;
-  }
-  const auto parsed = ParseStrictUnsigned(digits);
-  if (!parsed.has_value() || *parsed == 0) {
-    return std::nullopt;
-  }
-  if (*parsed > std::numeric_limits<unsigned long long>::max() / multiplier) {
-    return std::nullopt;
-  }
-  return static_cast<LUMICE_RayCount>(*parsed * multiplier);
 }
 
 // `--chain-capacity <N>`: a plain integer in [1, LUMICE_MAX_RAYPATH_CHAIN_CAPACITY], no suffix.
@@ -1933,6 +1949,25 @@ int RunRender(const RenderOptions& opts) {
     return 1;
   }
   ScenePtr scene(raw_scene);
+  if (opts.ray_num.has_value()) {
+    // Read the validated handle, not the file again: preserve every other simulation parameter.
+    size_t size = 0;
+    auto err = LUMICE_SceneToJson(scene.get(), nullptr, 0, &size);
+    std::vector<char> json(size + 1);
+    if (err == LUMICE_OK) {
+      err = LUMICE_SceneToJson(scene.get(), json.data(), json.size(), nullptr);
+    }
+    if (err == LUMICE_OK) {
+      const auto sim = nlohmann::json::parse(json.data()).at("scene");
+      err = LUMICE_SceneSetSimParams(scene.get(), /*infinite=*/0, *opts.ray_num, sim.at("max_hits").get<int>(),
+                                     sim.value("geom_clock", 0));
+    }
+    if (err != LUMICE_OK) {
+      std::cerr << "Error: failed to override ray budget: " << DescribeError(err) << "\n";
+      LUMICE_DestroyServer(server);
+      return 1;
+    }
+  }
   if (const auto err = LUMICE_CommitScene(server, scene.get(), /*out_reused=*/nullptr); err != LUMICE_OK) {
     std::cerr << "Error: failed to commit configuration: " << DescribeError(err) << "\n";
     LUMICE_DestroyServer(server);

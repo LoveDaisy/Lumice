@@ -9,8 +9,10 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 from test.e2e.base import LumiceTestCase
-from test.e2e.runner import get_project_root
+from test.e2e.runner import get_project_root, run_lumice
 
 # scripts/version.py's CMakeLists.txt reader is the same ground truth its own `check`
 # command trusts; same idiom as test/unit-correctness/scripts/test_check_new_refs.py.
@@ -1347,3 +1349,74 @@ class TestConfigSilentNoopWarnings(LumiceTestCase):
             combined,
             f"expected misplaced-key warning:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}",
         )
+
+
+@pytest.mark.parametrize("command", ([], ["render"]))
+@pytest.mark.parametrize("budget,expected", (("50000", 50000), ("50K", 50000), ("50k", 50000), ("1M", 1000000)))
+def test_render_rays_override(command, budget, expected, tmp_path):
+    config = json.loads((get_project_root() / "examples/quickstart.json").read_text())
+    config["scene"]["ray_num"] = "infinite"
+    config["scene"]["geom_clock"] = 16
+    path = tmp_path / "scene.json"
+    path.write_text(json.dumps(config))
+    result = run_lumice([*command, "-f", str(path), "--rays", budget, "--seed", "7", "-o", str(tmp_path)], timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert re.search(rf"Stats: sim_rays={expected}\b", result.stdout), result.stdout
+    assert (tmp_path / "img_01.jpg").is_file()
+    assert json.loads(path.read_text()) == config
+
+
+@pytest.mark.parametrize("command", ([], ["render"]))
+@pytest.mark.parametrize("value", (
+    None, "0", "0K", "-1", "1.5M", "+1", " 1", "1Kx", "K", "", "18446744073709551616", "18446744074G",
+))
+def test_render_rays_rejects_invalid(command, value):
+    args = [*command, "--rays"] + ([] if value is None else [value])
+    result = run_lumice(args)
+    assert result.returncode == 1
+    diagnostic = "requires an argument" if value is None else "must be a positive integer"
+    assert f"--rays {diagnostic}" in result.stderr
+
+
+@pytest.mark.parametrize("command", ([], ["render"]))
+def test_render_rays_help(command):
+    result = run_lumice([*command, "--help"])
+    assert result.returncode == 0
+    assert "--rays <N>" in result.stdout
+    assert "K/M/G suffix" in result.stdout
+
+
+@pytest.mark.parametrize("budget", ("1m", "1G", "1g"))
+def test_render_large_ray_suffixes_parse(budget):
+    # Stop before tracing a billion rays: a missing file must be the first error.
+    result = run_lumice(["render", "-f", "nonexistent-budget-config.json", "--rays", budget])
+    assert result.returncode == 1
+    assert "LUMICE_ERR_FILE_NOT_FOUND" in result.stderr
+    assert "--rays must" not in result.stderr
+
+
+def test_render_rays_preserves_simulation_parameters(tmp_path):
+    config = json.loads((get_project_root() / "examples/quickstart.json").read_text())
+    config["scene"].update(ray_num=50000, max_hits=2, geom_clock=16, ray_allocation="adaptive")
+    path = tmp_path / "scene.json"
+    for override in (False, True):
+        if override:
+            config["scene"]["ray_num"] = "infinite"
+        path.write_text(json.dumps(config))
+        result = run_lumice([
+            "-f", str(path), "--seed", "7", "--format", "npy", "-o", str(tmp_path / str(override)),
+            *(["--rays", "50K"] if override else []),
+        ], timeout=10)
+        assert result.returncode == 0, result.stderr
+    assert (tmp_path / "False/img_01.npy").read_bytes() == (tmp_path / "True/img_01.npy").read_bytes()
+
+
+def test_render_rays_does_not_mask_invalid_scene_budget(tmp_path):
+    config = json.loads((get_project_root() / "examples/quickstart.json").read_text())
+    config["scene"]["ray_num"] = 0
+    path = tmp_path / "scene.json"
+    path.write_text(json.dumps(config))
+    result = run_lumice(["-f", str(path), "--rays", "50K", "-o", str(tmp_path)])
+    assert result.returncode == 1
+    assert "scene.ray_num" in result.stderr
+    assert "LUMICE_ERR_INVALID_VALUE" in result.stderr

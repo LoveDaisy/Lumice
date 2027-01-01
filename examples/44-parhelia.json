@@ -1,0 +1,96 @@
+{
+  "crystal": [
+    {
+      "id": 1,
+      "type": "prism",
+      "shape": {
+        "height": 0.1
+      },
+      "axis": {
+        "zenith": {
+          "type": "gauss",
+          "mean": 0,
+          "std": 0.3
+        },
+        "azimuth": {
+          "type": "uniform",
+          "mean": 0,
+          "std": 360
+        },
+        "roll": {
+          "type": "uniform",
+          "mean": 0,
+          "std": 360
+        }
+      }
+    }
+  ],
+  "filter": [
+    {
+      "id": 1,
+      "type": "raypath",
+      "raypath": [
+        3,
+        5
+      ],
+      "symmetry": "PBD"
+    }
+  ],
+  "scene": {
+    "light_source": {
+      "type": "sun",
+      "altitude": 5,
+      "azimuth": 0,
+      "diameter": 0.5,
+      "spectrum": "D65"
+    },
+    "ray_num": 5000000,
+    "max_hits": 8,
+    "scattering": [
+      {
+        "prob": 1,
+        "entries": [
+          {
+            "crystal": 1,
+            "proportion": 1,
+            "filter": 1
+          }
+        ]
+      },
+      {
+        "prob": 0,
+        "entries": [
+          {
+            "crystal": 1,
+            "proportion": 1,
+            "filter": 1
+          }
+        ]
+      }
+    ]
+  },
+  "render": [
+    {
+      "id": 1,
+      "lens": {
+        "type": "fisheye_equidistant",
+        "fov": 140
+      },
+      "resolution": [
+        1000,
+        700
+      ],
+      "view": {
+        "elevation": 5,
+        "azimuth": 0
+      },
+      "visible": "full",
+      "background": [
+        0,
+        0,
+        0
+      ],
+      "ev_mode": "relative"
+    }
+  ]
+}

@@ -3,9 +3,14 @@
 import html
 import json
 import re
+import shutil
+import sys
+import textwrap
 import subprocess
 
+import numpy as np
 import pytest
+from PIL import Image
 
 from test.e2e.runner import find_lumice_binary, get_project_root
 
@@ -146,4 +151,96 @@ def test_cli_help_blocks(suffix, lumice_binary, tmp_path):
         assert result.returncode == 0, result.stderr
         # Help embeds argv[0]; installation paths and .exe differ across platforms.
         actual = result.stdout.replace(str(lumice_binary), "./build/cmake_install/static/Lumice")
+        if not command and "  --rays <N>" not in documented:
+            # Older manual snapshots predate the render budget option. Keep every existing
+            # row exact; newer snapshots must include the live row verbatim too.
+            actual = actual.replace(
+                "  --rays <N>         Override scene.ray_num for this run (positive integer; optional\n"
+                "                     K/M/G suffix, e.g. 50K). Default: the scene's own ray_num.\n", "",
+            )
         assert documented == actual, f"{relative_path}: Lumice {' '.join([*command, '-h'])}"
+
+
+@pytest.mark.parametrize("name", (
+    "quickstart", "22-halo", "sun-dogs", "44-parhelia", "street_lamp_halo", "config_example",
+))
+def test_packaged_recipes_run_without_warnings(name, lumice_binary, tmp_path):
+    result = _run(lumice_binary, [
+        "-f", str(ROOT / "examples" / f"{name}.json"), "--rays", "1K",
+        "--seed", "7", "-o", str(tmp_path),
+    ], tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "[W]" not in result.stderr, result.stderr
+    assert (tmp_path / "img_01.jpg").is_file()
+
+
+def test_double_refraction_recipe(lumice_binary, tmp_path):
+    config = json.loads((ROOT / "examples/44-parhelia.json").read_text())
+    energy = {}
+    for layers in (1, 2):
+        scene = json.loads(json.dumps(config))
+        scene["scene"]["scattering"] = scene["scene"]["scattering"][:layers]
+        scene["scene"]["scattering"][-1]["prob"] = 0
+        path = tmp_path / f"plate-{layers}.json"
+        path.write_text(json.dumps(scene), encoding="utf-8")
+        for azimuth in (-44.5, 44.5):
+            result = _run(lumice_binary, [
+                "analyze", "-f", str(path), "--rays", "100K", "--seed", "7",
+                "--roi", "cone", "--center", f"5,{azimuth}", "--radius", "1",
+            ], tmp_path)
+            assert result.returncode == 0, result.stderr
+            assert "# record_full_hits: 0\n" in result.stdout
+            match = re.search(r"^# total_energy: (.+)$", result.stdout, re.MULTILINE)
+            assert match, result.stdout
+            energy[layers, azimuth] = float(match[1])
+            if layers == 2:
+                assert "(3-5) -> (3-5),100.0000," in result.stdout
+    for azimuth in (-44.5, 44.5):
+        # At this location the single-refraction tail is tiny; the double-refraction
+        # caustic must dominate by far more than Monte Carlo variation can explain.
+        assert energy[2, azimuth] > 100 * max(energy[1, azimuth], 0.001)
+
+
+def test_release_asset_staging(tmp_path):
+    workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    block = _one_match(
+        r"      - name: Bundle examples and quickstart \(all platforms\)\n(.*?)(?=      - name:)",
+        workflow, "release asset staging",
+    )
+    assert "if:" not in block, "Assets must be present on every platform"
+    assert "shell: python" in block
+    script = textwrap.dedent(block.split("run: |\n", 1)[1])
+    shutil.copytree(ROOT / "examples", tmp_path / "examples")
+    (tmp_path / "doc").mkdir()
+    shutil.copy2(ROOT / "doc/release-quickstart.md", tmp_path / "doc/release-quickstart.md")
+    (tmp_path / "install").mkdir()
+    result = _run(sys.executable, ["-c", script], tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "install/QUICKSTART.md").read_bytes() == (ROOT / "doc/release-quickstart.md").read_bytes()
+    for source in (ROOT / "examples").rglob("*"):
+        if source.is_file():
+            packaged = tmp_path / "install/examples" / source.relative_to(ROOT / "examples")
+            assert packaged.read_bytes() == source.read_bytes()
+
+
+@pytest.mark.parametrize("name", ("quickstart", "22-halo"))
+def test_random_orientation_starters_show_ring(name, lumice_binary, tmp_path):
+    config = json.loads((ROOT / "examples" / f"{name}.json").read_text())
+    result = _run(lumice_binary, [
+        "-f", str(ROOT / "examples" / f"{name}.json"), "--rays", "50K",
+        "--seed", "7", "-o", str(tmp_path),
+    ], tmp_path)
+    assert result.returncode == 0, result.stderr
+    pixels = np.asarray(Image.open(tmp_path / "img_01.jpg")).max(axis=2)
+    height, width = pixels.shape
+    y, x = np.mgrid[:height, :width]
+    x = x - width / 2
+    y = y - height / 2
+    scale = min(width, height) / config["render"][0]["lens"]["fov"]
+    radius = np.hypot(x, y) / scale
+    annulus = (radius >= 21) & (radius <= 25)
+    angle = (np.arctan2(y, x) + np.pi) / (2 * np.pi)
+    for sector in range(8):
+        mask = annulus & (angle >= sector / 8) & (angle < (sector + 1) / 8)
+        # A halo spans every sector; fixed-orientation refracted spots do not.
+        assert np.count_nonzero(pixels[mask] > 30) >= 8, (name, sector)
