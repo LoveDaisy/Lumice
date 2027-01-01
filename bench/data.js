@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798830743631,
+  "lastUpdate": 1798830745934,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14827,6 +14827,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 8944414.8,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d54e894e5476ffac6de21868eb195ebeab6695df",
+          "message": "Merge pull request #969 from LoveDaisy/goal/add-render-rays-clean-examples-and-bundle-into-r\n\nAdd render --rays, clean examples, and bundle into releases",
+          "timestamp": "2027-01-02T03:09:10+08:00",
+          "tree_id": "f10b055eae11a3ac01d35296810268ec4052a913",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/d54e894e5476ffac6de21868eb195ebeab6695df"
+        },
+        "date": 1798830745415,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 10100683.8,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
