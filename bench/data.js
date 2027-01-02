@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798884465782,
+  "lastUpdate": 1798884468817,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -15204,6 +15204,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 9085461.7,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3bf12bcf482c12f19a598478720fc36af6caceb8",
+          "message": "Merge pull request #980 from LoveDaisy/goal/remove-dead-core-code-and-share-filter-shared-h\n\nRemove dead core code and share filter_shared.h in MSL",
+          "timestamp": "2027-01-02T17:57:43+08:00",
+          "tree_id": "cd8bd10567b5380b2abf091ab8ba546e216b9806",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/3bf12bcf482c12f19a598478720fc36af6caceb8"
+        },
+        "date": 1798884467972,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 9480046.2,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
