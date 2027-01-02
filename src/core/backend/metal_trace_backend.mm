@@ -1,3 +1,6 @@
+#include <type_traits>
+#include "core/backend/gpu_scene_pack.hpp"
+#include "core/shared/gpu_pack_layout.h"
 #include "core/backend/gpu_renderer_layout.hpp"
 #include "core/spectral_sampling.hpp"
 // Metal backend for TraceBackend (Apple platforms). Pimpl over Objective-C
@@ -85,35 +88,14 @@ constexpr int kTraceKernelRecCap = 64;
 static_assert(lm_filter::kDevRecCap == kTraceKernelRecCap,
               "kDevRecCap (filter-match helper) and kRecCap (trace kernel) must match");
 
-// task-358.1 (metal-color-parity, Design-2 migration): per-slot max number of
-// color-descriptor symmetry groups (each group = one synthesized
-// ComplexFilterParam wrapping predicates that share the same P/B/D bitmask).
-// The 3-bit P/B/D bitmask spans 8 values in principle, but production
-// raypath_color configs cluster on {kSymNone, kSymP, kSymB, kSymPB} — 4 is a
-// tight soft cap; assert fires on overflow (mirrors kDeviceFilterMaxOrClauses).
-// Raising it: bump this constant AND the MSL sibling (kColorMaxGroupsPerSlot in
-// lumice_trace.metal) together, and audit color_desc_offset / color_bits_offset
-// arithmetic downstream. See plan §4 Step 1 + assumption B.
-constexpr size_t kColorMaxGroupsPerSlot = 4;
-
-// task-358.1 Step 4 (AC3 device-side Y-lane accumulation): host-side upper
-// bound on the number of runtime color classes shipped into the trace kernel.
-// KernelParams carries `color_class_count`, `color_class_bits[kMaxColorClassesDevice]`
-// (uint64) and `color_class_combine[kMaxColorClassesDevice]` (uint8) — sizing
-// these arrays statically keeps the parameter block simple and avoids the
-// extra buffer binding a variable-length descriptor would need. 16 comfortably
-// covers current + planned raypath_color palettes (typical GUI configs use 2-8
-// classes; scrum-342 documented palettes up to 12). Assert fires on overflow;
-// raising the cap = bump this constant AND the MSL sibling
-// (`kMaxColorClassesDeviceMsl`) together.
-constexpr size_t kMaxColorClassesDevice = 16;
+constexpr size_t kColorMaxGroupsPerSlot = kGpuColorMaxGroupsPerSlot;
+constexpr size_t kMaxColorClassesDevice = kGpuMaxColorClasses;
 
 // Multi-renderer device-fused seam: the most renderers one Metal session can
 // serve. KernelParams carries one RendererPlaneDesc per renderer in a fixed
 // `renderers[kMaxRenderersDevice]` array (constant-space data, like the colour-
 // class tables above) — a fixed cap rather than a variable-length descriptor
-// buffer because every one of Metal's 30 per-stage buffer bindings is already
-// spoken for; the N renderers therefore share the three accumulation bindings
+// buffer; the N renderers share the three accumulation bindings
 // (image / landed_weight / class_lane_buf) via per-renderer OFFSETS. 4 covers
 // the real base rate (a GUI-exported config carries 2: preview + export) with
 // headroom, and equals LUMICE_MAX_CONFIG_RENDERERS — the count the C API
@@ -233,62 +215,16 @@ struct KernelParams {
   // (append the ray's (this_mask, weight) — now purely Design-2 colour bits —
   // to the capture ring). Mirrors MSL KernelParams::capture_ray_mask.
   uint32_t capture_ray_mask;
-  // task-358.1 (metal-color-parity, Design-2 ColorGateTable migration):
-  //   has_color_groups        : 1 iff ColorGateTable non-empty AND at least one
-  //                             placement has ≥1 color group in this session; 0
-  //                             skips the color pass entirely (zero-cost path).
-  //   color_desc_offset       : index (in DeviceFilterDesc units) into
-  //                             filter_desc_buf_ where the color-descriptor
-  //                             region starts (= physical n_slot). Kernel reads
-  //                             gate_filter_desc[color_desc_offset +
-  //                                              gate_slot * kColorMaxGroupsPerSlot + g]
-  //                             for group g of the current slot. See plan §4
-  //                             Step 1 addressing公式 + assumption B.
-  //   color_bits_offset       : index (in uint8_t units) into
-  //                             gate_component_bits_buf_ where the color-region
-  //                             begins (= physical n_slot * stride).
-  //   color_max_groups_per_slot: stride for the color-descriptor region and the
-  //                              color-component-bit region (kColorMaxGroupsPerSlot,
-  //                              currently 4). Passed as a param to avoid
-  //                              hard-coding in MSL.
   uint32_t has_color_groups;
-  uint32_t color_desc_offset;
-  uint32_t color_bits_offset;
   uint32_t color_max_groups_per_slot;
-  // task-358.1 Step 4 (AC3 device-side Y-lane accumulation): per-class predicate
-  // over each ray's OR-accumulated component mask, evaluated in the emit gate.
-  //   color_class_count       : N painted classes; exclusive mode also writes natural XYZ at N=0.
-  //   color_class_bits        : per-class OR-union of member component bits
-  //                             (matches ColorClass.member_bits_).
-  //   color_class_combine     : per-class predicate combinator; 0 = kAny (mask &
-  //                             bits) != 0, 1 = kAll (mask & bits) == bits.
-  //
-  // Layout: color_class_count sits at offset 156 (the 4 preceding step-1+2
-  // fields bring the running offset to 156, itself 4-aligned but not 8-aligned).
-  // A single uint32_t at 156 lands color_class_bits at offset 160 which is
-  // exactly 8-aligned (uint64_t's requirement) — no explicit padding needed.
   uint32_t color_class_count;
   uint64_t color_class_bits[kMaxColorClassesDevice];
   uint8_t  color_class_combine[kMaxColorClassesDevice];
   ColorProgram assignment;
-  // task-device-flat-and-terms: byte offset (in bytes) inside the shared
-  // complex_sub_desc_buf_ where the flat `and_term_counts` region begins. The
-  // kernel derives `gate_and_term_counts = base + offset` via reinterpret_cast
-  // (both regions share buffer 27 to stay within Metal's 30-buffer per-stage
-  // cap). Zero when no Complex filter is present. Must match the MSL field of
-  // the same name in `KernelParams`.
-  uint32_t and_term_counts_base_offset;
-  // The EXPOSURE ANCHOR's projection (core/anchor_buffer.hpp): a fixed full-sky dual
-  // equal-area view the user's config cannot touch. Built ONCE per session by
-  // BuildAnchorProjParams and consumed by a second lm_proj::ProjectExitToPixel call in the
-  // exit tail, whose hit is atomically added into anchor_buf (buffer 24).
-  //
-  // A whole second ProjParams rather than a couple of scalars because the anchor goes
-  // through the SAME projection function the render pass uses — the one property that makes
-  // the three backends' anchors agree without anyone auditing three copies of the math.
-  //
-  // Placed last, after the 4-byte and_term_counts_base_offset, so it starts at offset 300
-  // — 4-aligned, which is all ProjParams (max member alignment 4) requires.
+  GpuSceneOffsets scene_offsets;
+  GpuGeometryOffsets geometry_offsets;
+  GpuCaptureOffsets capture_offsets;
+  GpuStatsOffsets stats_offsets;
   lm_proj::ProjParams anchor_proj;
   // 1 when this dispatch's layer deals by q and the exit tails must add into
   // ExitStats::tally_w / tally_w2; 0 on every proportional dispatch (one branch
@@ -300,23 +236,8 @@ struct KernelParams {
   divergent::DeviceParams divergent;
   uint32_t directed_literal_count;  // Nonzero selects packed root_tf; implicit tail padding to 8 bytes.
 };
-// sizeof(ProjParams) == 72 (5 ints + 4 floats + float[9]). Two fields have left it in the 478
-// series: rectangular's `az0` (the lens now consumes the full camera pose out of `rot` like every
-// other pose-following type) and `visible_range` (478.2 — `visible` is a display clip, so no
-// branch of ProjectExitToPixel reads it any more); one has joined it since, `globe_back_fade`
-// (the globe lens's far-side fade range, 0 on every other type).
-// The multi-renderer seam moved the per-session `proj` (72) out of the leading block and into
-// the trailing `renderers[]` array, and folded img_w + img_h (8) into num_renderers (4):
-// 13 leading 4-byte scalars = 52 → capture_ray_mask + 4 colour-region knobs + color_class_count
-// = 24 → offset 76, NOT 8-aligned, so 4 bytes of pad land ahead of color_class_bits[16] (uint64)
-// at 80: bits (128) at 80-208, combine[16] (16) at 208-224, and_term_counts_base_offset (4) at
-// 224-228, anchor_proj (72, alignment 4) at 228-300, alloc_tally (4) at 300-304, then
-// renderers[kMaxRenderersDevice] (4 × 84 = 336, alignment 4) at 304-640 — 84, not 80, since each
-// renderer carries its far-side plane offset — and 640 is already a multiple of the struct's
-// alignment of 8 (color_class_bits), so no tail pad. That the two numbers move independently is
-// the whole reason both are asserted rather than one derived from the other.
 static_assert(sizeof(lm_proj::ProjParams) == 72u, "ProjParams layout drift — check projection_shared.h");
-static_assert(sizeof(KernelParams) == 648u + sizeof(ColorProgram) + sizeof(divergent::DeviceParams),
+static_assert(sizeof(KernelParams) == 704u + sizeof(ColorProgram) + sizeof(divergent::DeviceParams),
               "KernelParams size mismatch — update host struct to match Metal-side layout");
 
 // Device root-gen latitude path tags. Numeric wire encoding is single-sourced
@@ -333,12 +254,15 @@ static_assert(lat_path::ToWireValue(lat_path::LatPathKind::kLutInverseCdf) == lm
               "LatPathKind::kLutInverseCdf must match lm_pcg::kLatPathLutInverseCdf");
 
 
-
 size_t ComputeOutCap(size_t n, size_t max_hits) {
   // explore mh16 ~9.8x fan-out; (max_hits*2+4) covers the observed upper
   // bound with margin; cap at 64M to bound device-memory usage.
   size_t cap = n * (max_hits * 2 + 4);
   return std::min<size_t>(cap, 64u * 1024u * 1024u);
+}
+
+void* BufferRegion(id<MTLBuffer> buffer, uint32_t offset) {
+  return static_cast<uint8_t*>([buffer contents]) + offset;
 }
 
 Logger& EffectiveLogger(Logger* logger) {
@@ -802,7 +726,7 @@ struct MetalTraceBackend::Impl {
   //   anchor_proj_params_ : BuildAnchorProjParams(), a constant of the build. Held as a
   //                         member (not recomputed per dispatch) purely so the KernelParams
   //                         fill stays a copy.
-  //   anchor_buf_         : atomic_float[kAnchorWidth * kAnchorHeight] of Y — Y ALONE, not
+  //   stats anchor region : atomic_float[kAnchorWidth * kAnchorHeight] of Y — Y ALONE, not
   //                         packed XYZ, because the only consumer is a P99 over the Y
   //                         channel. Same PERSISTENT third-clock lifecycle as
   //                         class_lane_buf_ / xyz_image: zeroed on allocation, then reset
@@ -810,7 +734,7 @@ struct MetalTraceBackend::Impl {
   //                         (BeginSession runs per BATCH, so zeroing there would discard
   //                         every batch of the window but the last).
   lm_proj::ProjParams anchor_proj_params_{};
-  id<MTLBuffer>   anchor_buf_ = nil;
+
 
   RandomNumberGenerator rng{ 0 };
   // Seed-once flag — see CpuTraceBackend::seeded_ rationale (per-SimBatch
@@ -841,17 +765,7 @@ struct MetalTraceBackend::Impl {
   // and to locate each plane (offsets are a pure function of this list).
   std::vector<std::pair<int, int>> alloc_dims_;
 
-  // Polygon geometry (uploaded per-layer; capacity-resized lazily).
-  id<MTLBuffer> poly_n_buf  = nil;
-  id<MTLBuffer> poly_d_buf  = nil;
-  // per-instance GetFn table, one uchar (canonical face-number) per
-  // ABSOLUTE pool polygon, laid out in lock-step with poly_n_buf/poly_d_buf so
-  // the trace kernel indexes it by the ray's own shape_poly_off + LOCAL path
-  // index. Replaces the former per-(layer,ci) prototype getfn table, whose
-  // shared stripe mis-mapped degenerate pool instances under strong shape
-  // randomization (the emit gate read another face's canonical value → the
-  // entry_exit filter collapsed to 0). Allocated in EnsurePolyBuffers.
-  id<MTLBuffer> poly_fn_buf = nil;
+  // Polygon geometry and per-instance face labels share a grow-only allocation.
   size_t        poly_capacity = 0;
 
   // First-layer root rays (uploaded from host).
@@ -985,28 +899,23 @@ struct MetalTraceBackend::Impl {
   size_t        cont_counts[2]   = { 0, 0 };
   size_t        out_cap = 0;
 
-  id<MTLBuffer> counter_buf  = nil;
-  id<MTLBuffer> rec_sink_buf = nil;
+
+  id<MTLBuffer> geometry_buf_ = nil;
+  GpuGeometryOffsets geometry_offsets_{};
+  id<MTLBuffer> stats_buf_ = nil;
+  GpuStatsOffsets stats_offsets_{};
+  id<MTLBuffer> test_capture_buf_ = nil;
+  GpuCaptureOffsets capture_offsets_{};
+  id<MTLBuffer> scene_ro_buf_ = nil;
+  GpuSceneOffsets scene_offsets_{};
+  std::vector<DeviceFilterDesc> lamp_filters_;
   size_t        rec_sink_capacity = 0;
   size_t        max_produced = 0;
 
-  // Exit-ray statistics buffer (parity harness + online allocation tallies).
-  // One `ExitStats` allocation bound at buffer(14); buffer(15) carries
-  // the per-ray pool-shape offset carrier
-  // (`r_pool_shape`) that the K-shape geometry pool feeds into
-  // `trace_layer_kernel`. Populated by the kernel in both ms_mode branches and
-  // read back after each DispatchLayer; cached in `last_stats` for the
-  // producing TraceLayer to hand off to MetalLayerHandle.
-  id<MTLBuffer> exit_stats_buf_ = nil;
+  // Statistics are read after each dispatch; landed weights and anchor Y retain
+  // their independent drain windows within the same native allocation.
   LayerStats    last_stats{};
 
-  // S1 device-fused: landed-weight accumulator, ONE float PER RENDERER (slot 17,
-  // indexed by renderer position). The trace kernel atomically adds in-bounds
-  // filter-pass primary-hit weights here. ReadbackXyzAccum reads it alongside
-  // the XYZ planes. Same persistent third-clock lifecycle as xyz_image: grown
-  // by EnsureLandedWeightBuf, zeroed with the planes on a shape change and by
-  // every drain, never per BeginSession.
-  id<MTLBuffer> landed_weight_buf_ = nil;
   size_t        landed_weight_capacity_ = 0;  // floats the buffer holds
 
   // Exit-record buffers — retained as nil members for compile compatibility
@@ -1042,77 +951,19 @@ struct MetalTraceBackend::Impl {
   //   * cont_component_buf_[2]: out_cap × uint64, ping-pong with cont_d/cont_w/
   //     cont_wl_idx — MUST move in lockstep through the shuffle gather + the
   //     Recombine handle swap (LANDMINE, mirror CPU RayBuffer::SwapRay).
-  //   * gate_component_bits_buf_: Design-2 color-region summand → color-bit map
-  //     (task-358.3 removed the leading Fork-C physical-bits region — the buffer
-  //     now holds ONLY the color-region bytes, starting at offset 0). Built in
-  //     EnsureFilterBuffers alongside filter_desc_buf_'s color region.
-  //   * exit_comp_* : per-batch capture ring for emitted rays (mid-exit +
-  //     final). Drained per layer into captured_masks_/captured_ws_ when
-  //     capture_ray_mask_ is on (test-only; production leaves capture off).
-  //     Buffer names retain the *_comp_* / *_component_* legacy for historical
-  //     reasons (task-358.3 renamed only the flag/API layer to avoid touching
-  //     the buffer-allocation and MSL binding-slot code); semantically these
-  //     hold the ray's uint64 `this_mask` (== capture_ray_mask), which is now
-  //     purely Design-2 colour bits.
-  // K-shape pool per-ray carrier: gen_root_kernel (first_ms) and
-  // transit_root_kernel (later layers) each write `{poly_off, poly_cnt}` for
-  // the shape they picked; trace_layer_kernel reads it as `r_pool_shape` at
-  // slot 16 (freed by the ExitStats merge). Not carried across layers — every
-  // (layer, ci) resolves its own pool and every root pass redraws freshly.
-  //
-  // Single buffer (no ping-pong): the (layer, ci) cadence is fully synchronous
-  // — DispatchLayer waits at WaitAndReadbackLayer() at the ci-loop tail before
-  // the next ci's root-gen re-encodes into this same buffer. This is the same
-  // reason `pool_shape_table_buf_` above is single-instance. Contrast with
-  // cont_d_buf_[2] / cont_w_buf_[2] / cont_wl_idx_buf_[2] etc, which ping-pong
-  // because they carry per-ray STATE across MS layer transitions (transit_root
-  // reads the previous layer's slot while writing into the next). r_pool_shape
-  // holds a fresh per-root-pass draw with no cross-layer read dependency, so
-  // the ping-pong ping-pong buys nothing. If future work introduces cross-ci
-  // pipelining that breaks the WaitAndReadbackLayer sync boundary, this needs
-  // to become cont_pool_shape_buf_[2] (mirror the pattern above).
   id<MTLBuffer> root_pool_shape_buf_   = nil;  // n × uint2 = n × 8 bytes
   id<MTLBuffer> root_component_buf_    = nil;
   id<MTLBuffer> cont_component_buf_[2] = { nil, nil };
-  id<MTLBuffer> gate_component_bits_buf_ = nil;
-  id<MTLBuffer> exit_comp_mask_buf_ = nil;
-  id<MTLBuffer> exit_comp_w_buf_    = nil;
-  id<MTLBuffer> exit_comp_cnt_buf_  = nil;
+
+
   size_t        exit_comp_capacity_ = 0;
   bool          capture_ray_mask_   = false;
   std::vector<uint64_t> captured_masks_;
   std::vector<float>    captured_ws_;
 
-  // task-358.1 (metal-color-parity): Design-2 ColorGateTable state built once
-  // per BeginSession from spec.raypath_color. Empty when no raypath_color config
-  // is active — has_color_groups_ then stays false and the emit gate skips the
-  // color pass entirely (zero-cost hot-path, AC4).
-  //   color_gate_table_       : per-(layer, crystal_id) predicate → color-bit map
-  //                             (config/color_gate_table.hpp). Owned by Impl for
-  //                             the session's lifetime; EnsureFilterBuffers reads
-  //                             it while synthesizing per-slot symmetry groups.
-  //   has_color_groups_       : true iff at least one (layer, ci) placement in
-  //                             this session produced ≥1 color group. When
-  //                             false, KernelParams.has_color_groups = 0 and the
-  //                             MSL color pass is compile-out-equivalent.
-  //   color_desc_offset_      : n_slot (offset in filter_desc_buf_ where color
-  //                             descriptors start; kernel reads at
-  //                             color_desc_offset_ + gate_slot * K + g). The
-  //                             filter-desc buffer still carries the physical
-  //                             filter descriptors up-front (used by filter
-  //                             matching itself); the color region is appended
-  //                             after them (see EnsureFilterBuffers).
-  //   color_bits_offset_      : 0 (task-358.3 removed the leading Fork-C
-  //                             physical-bits region from gate_component_bits_
-  //                             buf_; the color region now begins at buffer
-  //                             offset 0). Kept as a KernelParams field for
-  //                             symmetry with color_desc_offset and to keep the
-  //                             MSL addressing formula unchanged.
+  // Shared scene tables and color state live until the next session preparation.
   ColorGateTable color_gate_table_{};
   bool           has_color_groups_  = false;
-  uint32_t       color_desc_offset_ = 0u;
-  uint32_t       color_bits_offset_ = 0u;
-
   // task-358.1 Step 4 (AC3 device-side Y-lane accumulation).
   //   class_table_          : runtime color-class table (parity with server-side
   //                           RenderConsumer::class_table_). Built in
@@ -1168,38 +1019,7 @@ struct MetalTraceBackend::Impl {
   float                           last_ms_prob_      = 0.0f;
   uint8_t                         last_ms_layer_idx_ = 0u;
 
-  // scrum-267 task-msl-filter-match-port (Step 4): device filter MATCH state.
-  // Filled once per session by EnsureFilterBuffers. Layout contract — both this
-  // upload path AND the parity test build the buffers with these semantics:
-  //   * filter_desc_buf_: array of DeviceFilterDesc, one entry per
-  //     (ms_layer, ci) flattened as `ms_layer * max_ci + ci` (see
-  //     filter_desc_strides_). Same crystal/filter pair across layers does
-  //     NOT dedup — keeps lookup O(1).
-  // the GetFn remap table is no longer part of this per-slot
-  // filter state. It was a per-(layer,ci) prototype stripe (getfn_offsets_buf_
-  // + getfn_bytes_buf_) built from a single fixed-seed crystal, which mis-mapped
-  // degenerate pool instances under strong shape randomization. It is replaced
-  // by the per-instance poly_fn_buf (built in UploadCrystalPool, indexed by the
-  // ray's absolute polygon offset).
-  id<MTLBuffer> filter_desc_buf_    = nil;
-  // Complex filter sub-spec flat buffer (267.1b). For each top-level Complex
-  // desc, `sub_desc_start` indexes here and `or_clause_count` +
-  // `and_term_counts[]` describe the OR/AND layout. Sub-descs are always
-  // Simple (None/Raypath/EntryExit/Direction/Crystal); Complex never nests
-  // Complex (host semantics: `ComplexSpec` uses `SimpleSpecCreator`).
-  // Allocated even when there are no Complex filters (1-byte dummy) so the
-  // kernel buffer(11) binding is never nil.
-  id<MTLBuffer> complex_sub_desc_buf_ = nil;
-  size_t filter_desc_count_    = 0;  // total descs uploaded (flattened slots)
-  size_t filter_desc_max_ci_   = 0;  // per-layer ci stride; flattened slot
-                                     // (mi, ci) → mi * max_ci + ci
-  // task-device-flat-and-terms: byte offset inside `complex_sub_desc_buf_`
-  // where the flat AND-term counts region begins (packed AFTER the
-  // DeviceFilterDesc[] region in the SAME MTLBuffer allocation to stay under
-  // Metal's 30-buffer per-stage cap). Populated by EnsureFilterBuffers along
-  // with the desc/count layout; propagated to the kernel via
-  // `KernelParams::and_term_counts_base_offset`.
-  uint32_t and_term_counts_base_offset_ = 0u;
+  size_t filter_desc_max_ci_ = 0;  // gate slot = layer * max_ci + population.
   // Session preparation, in acquisition order. Native ownership stays in this Impl.
   void PrepareBatch(const SessionSpec& session_spec);
   void PrepareRenderers(std::vector<std::pair<int, int>>& dims, std::vector<bool>& far_flags);
@@ -1400,14 +1220,13 @@ size_t MetalTraceBackend::Impl::TotalPixels(const std::vector<std::pair<int, int
 }
 
 void MetalTraceBackend::Impl::EnsureLandedWeightBuf(size_t n) {
-  if (landed_weight_buf_ != nil && n <= landed_weight_capacity_) {
-    return;
+  EnsureAnchorBuf();
+  if (n > kMaxRenderersDevice) {
+    throw BackendUnavailableError("Metal landed-weight renderer count exceeds capacity");
   }
-  landed_weight_buf_ = [device newBufferWithLength:n * sizeof(float) options:MTLResourceStorageModeShared];
-  assert(landed_weight_buf_ != nil);
-  landed_weight_capacity_ = n;
-  std::memset([landed_weight_buf_ contents], 0, n * sizeof(float));
+  landed_weight_capacity_ = kMaxRenderersDevice;
 }
+
 
 void MetalTraceBackend::Impl::EnsureImage(const std::vector<std::pair<int, int>>& dims, const std::vector<bool>& far_flags) {
   const size_t pix = layout_.pixels;
@@ -1438,10 +1257,10 @@ void MetalTraceBackend::Impl::EnsureImage(const std::vector<std::pair<int, int>>
     // before EnsureImage) — assert the invariant loudly rather than silently
     // best-effort, so a future caller that forgets the ordering can't silently
     // reintroduce the split reset (xyz reset while landed keeps stale rays).
-    assert(landed_weight_buf_ != nil && landed_weight_capacity_ >= dims.size() &&
+    assert(stats_buf_ != nil && landed_weight_capacity_ >= dims.size() &&
            "EnsureImage: landed_weight_buf_ must be allocated for every renderer before reset");
     std::memset([xyz_image contents], 0, (pix + far_pix) * 3 * sizeof(float));
-    std::memset([landed_weight_buf_ contents], 0, landed_weight_capacity_ * sizeof(float));
+    std::memset(BufferRegion(stats_buf_, stats_offsets_.landed), 0, landed_weight_capacity_ * sizeof(float));
     alloc_dims_ = dims;
     alloc_far_ = far_flags;
   }
@@ -1472,35 +1291,28 @@ void MetalTraceBackend::Impl::EnsureClassLaneBuf() {
 }
 
 void MetalTraceBackend::Impl::EnsureAnchorBuf() {
-  if (anchor_buf_ != nil) {
-    return;
-  }
-  const size_t elems = static_cast<size_t>(kAnchorWidth) * static_cast<size_t>(kAnchorHeight);
-  anchor_buf_ = [device newBufferWithLength:elems * sizeof(float) options:MTLResourceStorageModeShared];
-  assert(anchor_buf_ != nil);
-  std::memset([anchor_buf_ contents], 0, elems * sizeof(float));
+  if (stats_buf_ != nil) { return; }
+  GpuBufferLayout layout;
+  stats_offsets_.counter = layout.Reserve(sizeof(uint32_t));
+  stats_offsets_.exits = layout.Reserve(sizeof(ExitStats));
+  stats_offsets_.landed = layout.Reserve(kMaxRenderersDevice * sizeof(float));
+  stats_offsets_.anchor = layout.Reserve(kAnchorWidth * kAnchorHeight * sizeof(float));
+  stats_buf_ = [device newBufferWithLength:layout.Size() options:MTLResourceStorageModeShared];
+  assert(stats_buf_ != nil);
+  std::memset([stats_buf_ contents], 0, layout.Size());
 }
 
+
 void MetalTraceBackend::Impl::EnsurePolyBuffers(size_t poly_cnt) {
-  // poly_cnt == 0 (a whole pool of degenerate/empty crystals) is reachable —
-  // see EnsureTriBuffers. newBufferWithLength:0 returns nil on some drivers and
-  // Metal forbids nil bindings, so allocate a 1-polygon dummy for the zero case
-  // (the gen kernel's gp.tri_count==0 guard means these are never read then).
-  size_t need = std::max<size_t>(poly_cnt, 1u);
-  if (need <= poly_capacity && poly_n_buf != nil) {
-    return;
-  }
+  const size_t need = std::max<size_t>(poly_cnt, 1u);
+  if (need <= poly_capacity && geometry_buf_ != nil) { return; }
   poly_capacity = need;
-  poly_n_buf  = [device newBufferWithLength:need * 3 * sizeof(float)
-                                    options:MTLResourceStorageModeShared];
-  assert(poly_n_buf != nil);
-  poly_d_buf  = [device newBufferWithLength:need * sizeof(float)
-                                    options:MTLResourceStorageModeShared];
-  assert(poly_d_buf != nil);
-  // per-instance GetFn table, one uchar per absolute pool polygon.
-  poly_fn_buf = [device newBufferWithLength:need * sizeof(uint8_t)
-                                    options:MTLResourceStorageModeShared];
-  assert(poly_fn_buf != nil);
+  GpuBufferLayout bytes;
+  geometry_offsets_.normals = bytes.Reserve(need * 3 * sizeof(float));
+  geometry_offsets_.distances = bytes.Reserve(need * sizeof(float));
+  geometry_offsets_.face_numbers = bytes.Reserve(need * sizeof(uint8_t));
+  geometry_buf_ = [device newBufferWithLength:bytes.Size() options:MTLResourceStorageModeShared];
+  assert(geometry_buf_ != nil);
 }
 
 void MetalTraceBackend::Impl::EnsureRootBuffers(size_t n) {
@@ -1624,35 +1436,38 @@ void MetalTraceBackend::Impl::EnsureContBuffer(int slot) {
 }
 
 void MetalTraceBackend::Impl::EnsureComponentCaptureBuffers(size_t cap) {
-  // task-331.5: grow-only per-batch capture ring for emitted (mid-exit + final)
-  // rays. Only allocated when capture_ray_mask_ is on; production never calls
-  // this (the kernel's capture branch is gated by KernelParams.capture_ray_mask).
-  // The atomic counter buffer is allocated once (1 × uint32).
-  if (exit_comp_cnt_buf_ == nil) {
-    exit_comp_cnt_buf_ = [device newBufferWithLength:sizeof(uint32_t)
-                                            options:MTLResourceStorageModeShared];
-    assert(exit_comp_cnt_buf_ != nil);
+  if (cap <= exit_comp_capacity_ && test_capture_buf_ != nil &&
+      capture_offsets_.recorder + rec_sink_capacity * sizeof(float) <= [test_capture_buf_ length]) { return; }
+  const auto previous_offsets = capture_offsets_;
+  const auto previous_capacity = exit_comp_capacity_;
+  exit_comp_capacity_ = std::max({cap, exit_comp_capacity_, size_t{1}});
+  GpuBufferLayout bytes;
+  capture_offsets_.count = bytes.Reserve(sizeof(uint32_t));
+  capture_offsets_.masks = bytes.Reserve(exit_comp_capacity_ * sizeof(uint64_t));
+  capture_offsets_.weights = bytes.Reserve(exit_comp_capacity_ * sizeof(float));
+  capture_offsets_.recorder = bytes.Reserve(rec_sink_capacity * sizeof(float));
+  auto next = [device newBufferWithLength:bytes.Size() options:MTLResourceStorageModeShared];
+  assert(next != nil);
+  // Growth can happen between population dispatches after earlier captures.
+  // Preserve accumulated captures; recorder diagnostics are per-dispatch.
+  if (test_capture_buf_ != nil) {
+    auto* dst = static_cast<uint8_t*>([next contents]);
+    auto* src = static_cast<const uint8_t*>([test_capture_buf_ contents]);
+    std::memcpy(dst + capture_offsets_.masks, src + previous_offsets.masks, previous_capacity * sizeof(uint64_t));
+    std::memcpy(dst + capture_offsets_.weights, src + previous_offsets.weights, previous_capacity * sizeof(float));
+    std::memcpy(dst + capture_offsets_.count, src + previous_offsets.count, sizeof(uint32_t));
+  } else {
+    *static_cast<uint32_t*>(BufferRegion(next, capture_offsets_.count)) = 0u;
   }
-  if (cap <= exit_comp_capacity_ && exit_comp_mask_buf_ != nil) {
-    return;
-  }
-  exit_comp_capacity_ = cap;
-  exit_comp_mask_buf_ = [device newBufferWithLength:cap * sizeof(uint64_t)
-                                           options:MTLResourceStorageModeShared];
-  assert(exit_comp_mask_buf_ != nil);
-  exit_comp_w_buf_ = [device newBufferWithLength:cap * sizeof(float)
-                                        options:MTLResourceStorageModeShared];
-  assert(exit_comp_w_buf_ != nil);
+  test_capture_buf_ = next;
 }
 
 void MetalTraceBackend::Impl::EnsureRecSink(size_t n) {
-  if (n <= rec_sink_capacity) {
-    return;
-  }
+  if (n <= rec_sink_capacity && test_capture_buf_ != nil) { return; }
   rec_sink_capacity = n;
-  rec_sink_buf = [device newBufferWithLength:n * sizeof(float)
-                                     options:MTLResourceStorageModeShared];
-  assert(rec_sink_buf != nil);
+  // Force a repack with the enlarged recorder while retaining captures.
+  const auto cap = exit_comp_capacity_;
+  EnsureComponentCaptureBuffers(cap);
 }
 
 // EnsureExitBuffers was removed in S1 device-fused: exit records are no longer
@@ -1677,321 +1492,31 @@ void MetalTraceBackend::Impl::EnsureWlPoolBuffer() {
   assert(wl_pool_buf_ != nil);
 }
 
-// scrum-267 task-msl-filter-match-port (Step 4): upload per-session filter
-// descriptors for the fused emit gate. Layout: one DeviceFilterDesc per
-// (ms_layer, ci) slot, flat-indexed as `ms_layer * max_ci + ci` (max_ci = max
-// setting_.size() across layers).
-//
-// this function no longer builds a GetFn remap table. The former
-// design derived GetFn from a single fixed-seed prototype crystal per slot
-// (assuming "all hexagonal crystals share poly_face_cnt_ == 8, so any sampled
-// instance suffices"). That invariant is false under strong shape
-// randomization: degenerate face_distance draws drop lateral faces per
-// instance, so the prototype's local->canonical mapping mis-mapped the actual
-// traced instances (entry_exit filter collapsed to 0 at gauss std >= 0.30).
-// The GetFn table is now per-instance (poly_fn_buf, built in UploadCrystalPool
-// from each pool crystal's own GetFn and indexed by the ray's absolute polygon
-// offset). The proto crystal is still built here only for BuildDeviceFilterDesc
-// (canonical bytes / symmetry / sigma_a), which are filter-config-derived and
-// crystal-topology-independent.
+// Upload session tables together; publish drain metadata after packing succeeds.
 void MetalTraceBackend::Impl::EnsureFilterBuffers(const SessionSpec& session_spec) {
-  filter_desc_count_ = 0;
-  filter_desc_max_ci_ = 0;
-  filter_desc_buf_ = nil;
-  complex_sub_desc_buf_ = nil;
-  and_term_counts_base_offset_ = 0u;
-  // task-358.1: reset color state up-front; the descriptor append below turns
-  // it back on when at least one placement produces groups.
-  has_color_groups_  = false;
-  color_desc_offset_ = 0u;
-  color_bits_offset_ = 0u;
-  // scrum-267 task-fused-emit-gate Step 3a (R5 fix): the trace kernel's emit
-  // gate unconditionally binds filter_desc_buf_ / complex_sub_desc_buf_ (slots
-  // 23/26) plus the per-instance poly_fn_buf (slot 25, allocated in
-  // EnsurePolyBuffers). Metal disallows nil-buffer bindings, so each early-
-  // return path must still allocate a 1-byte dummy for the filter descriptor
-  // buffers. The kernel never reads through them in the no-filter case
-  // (DeviceFilterCheck on a None desc returns true and the gate proceeds, but on
-  // the ms_mode==0 path the gate is never entered; the ms_mode==1 path only
-  // fires when there are MS layers, which co-occurs with EnsureFilterBuffers
-  // having a real desc array).
-  auto alloc_filter_dummies = [&]() {
-    filter_desc_buf_ = [device newBufferWithLength:1
-                                          options:MTLResourceStorageModeShared];
-    assert(filter_desc_buf_ != nil);
-    complex_sub_desc_buf_ = [device newBufferWithLength:1
-                                               options:MTLResourceStorageModeShared];
-    assert(complex_sub_desc_buf_ != nil);
-    // task-331.5: kernel binds gate_component_bits unconditionally (slot 21);
-    // 1-byte dummy for the no-filter path (never read when capture is off).
-    gate_component_bits_buf_ = [device newBufferWithLength:1
-                                                  options:MTLResourceStorageModeShared];
-    assert(gate_component_bits_buf_ != nil);
-  };
-  gate_component_bits_buf_ = nil;
-  if (session_spec.scene == nullptr) {
-    alloc_filter_dummies();
-    return;
+  auto pack = BuildGpuFilterColorPack(session_spec.scene, session_spec.raypath_color.get(), EffectiveLogger(logger_));
+  GpuPackedBytes bytes;
+  GpuSceneOffsets offsets{};
+  offsets.filters = bytes.Append(pack.filters);
+  offsets.colors = bytes.Append(pack.colors);
+  offsets.sub_descs = bytes.Append(pack.sub_descs);
+  offsets.and_terms = bytes.Append(pack.and_term_counts);
+  offsets.component_bits = bytes.Append(pack.component_bits);
+  offsets.lat_lut = bytes.Reserve(3 * LatLut::kNodes * sizeof(float));
+  auto next = [device newBufferWithBytes:bytes.data.data() length:bytes.data.size()
+                                options:MTLResourceStorageModeShared];
+  if (next == nil) {
+    throw BackendUnavailableError("Metal scene table allocation failed");
   }
-  size_t n_layers = session_spec.scene->ms_.size();
-  if (n_layers == 0) {
-    alloc_filter_dummies();
-    return;
-  }
-  size_t max_ci = 0;
-  for (const auto& ms : session_spec.scene->ms_) {
-    if (ms.setting_.size() > max_ci) { max_ci = ms.setting_.size(); }
-  }
-  if (max_ci == 0) {
-    alloc_filter_dummies();
-    return;
-  }
-  filter_desc_max_ci_ = max_ci;
-  size_t n_slot = n_layers * max_ci;
-
-  // Build a per-slot prototype crystal via a private RNG so the session's main
-  // rng stream (used for trace) is not advanced. The prototype feeds
-  // BuildDeviceFilterDesc only, whose canonical_bytes / symmetry / sigma_a are
-  // filter-config-derived and crystal-topology-independent — so any instance is
-  // fine HERE. (the prototype is NOT used to build a GetFn remap
-  // table anymore; the actual per-instance GetFn is uploaded via poly_fn_buf in
-  // UploadCrystalPool. The old "any sampled instance suffices for the GetFn
-  // table" assumption is exactly what strong shape randomization broke.)
-  RandomNumberGenerator proto_rng(0xC0FEFEEDu);
-  std::vector<DeviceFilterDesc> descs(n_slot);
-  // Flat sub-desc buffer for Complex filters (267.1b). Inlined collection so a
-  // Complex slot's `sub_desc_start` is recorded BEFORE pushing its sub-descs —
-  // avoids needing a separate (slot, ComplexFilterParam) map for a second pass.
-  std::vector<DeviceFilterDesc> all_sub_descs;
-  // task-device-flat-and-terms: flat AND-term counts buffer, one uint8 per
-  // OR-clause across all Complex filters, packed in OR-clause order under each
-  // parent desc. `and_terms_start` on the parent indexes here; two-region
-  // packing into `complex_sub_desc_buf_` keeps Metal's 30-buffer per-stage cap
-  // intact (single binding at atIndex:26; kernel reinterprets the tail).
-  std::vector<uint8_t> and_term_counts_flat;
-  for (size_t mi = 0; mi < n_layers; ++mi) {
-    const auto& ms = session_spec.scene->ms_[mi];
-    for (size_t ci = 0; ci < ms.setting_.size(); ++ci) {
-      const auto& setting = ms.setting_[ci];
-      Crystal proto = MakeCrystal(proto_rng, setting.crystal_.param_);
-      size_t slot = mi * max_ci + ci;
-      descs[slot] = detail::BuildDeviceFilterDesc(setting.filter_, proto, setting.crystal_.axis_);
-      // Inline Complex sub-desc collection — see plan §3 D5 / Step 3 rationale.
-      if (descs[slot].type == kDeviceFilterTypeComplex) {
-        const auto* complex_p = std::get_if<ComplexFilterParam>(&setting.filter_.param_);
-        // FillComplexDescTop is only invoked for ComplexFilterParam, so this
-        // get_if must succeed (defensive against future variant additions).
-        assert(complex_p != nullptr && "Complex desc type without ComplexFilterParam variant");
-        descs[slot].sub_desc_start = static_cast<uint32_t>(all_sub_descs.size());
-        descs[slot].and_terms_start = static_cast<uint32_t>(and_term_counts_flat.size());
-        detail::BuildComplexSubDescs(*complex_p, proto, descs[slot], all_sub_descs, and_term_counts_flat);
-      }
-    }
-    // Empty trailing slots (ms.setting_.size() < max_ci) keep zero-init
-    // DeviceFilterDesc{type=kDeviceFilterTypeNone} + empty GetFn stripe; the
-    // device path treats type=None as pass-through true, so an invalid index
-    // surfaces as a benign true rather than a memory fault.
-  }
-
-  // task-358.1 (metal-color-parity): APPEND color-group descriptors after the
-  // physical filter descriptors, into the SAME filter_desc_buf_ + complex_sub_
-  // desc_buf_ (buffer-slot budget assumption B; new bindings would exceed
-  // Metal's per-stage 30-buffer ceiling). Addressing公式 for the kernel:
-  //   color_slot = color_desc_offset_ + gate_slot * kColorMaxGroupsPerSlot + g
-  // where color_desc_offset_ = n_slot (physical-region size). The formula is
-  // TIGHTLY COUPLED to the physical-descriptor region size — if a future
-  // maintainer changes the physical layout above (e.g. adds trailing padding
-  // for a new descriptor field), color_desc_offset_ MUST track that change.
-  // See plan §4 Step 1 Minor 1 + assumption B for the slot-budget derivation.
-  //
-  // Per placement (mi, ci), we build ColorSpecGroups via BuildColorSpecGroups
-  // (same code path as CPU cpu_trace_backend.cpp:367-373 → SimulateOneWavelength
-  // → CollectData). Each group carries:
-  //   - one ComplexFilterParam (OR-of-singleton-AND-clauses over predicates
-  //     sharing a P/B/D symmetry)
-  //   - a parallel `bits[]` array mapping local summand idx → global color bit
-  // We synthesize a `FilterConfig{ symmetry_=group.sym, action_=kFilterIn }`,
-  // hand it to BuildDeviceFilterDesc / BuildComplexSubDescs (same as physical),
-  // and append. Empty group slots stay zero-initialised (type=None), which the
-  // MSL DeviceFilterSummandMask treats as "no summand matches" (mask=0) —
-  // guaranteed benign no-op, matching the physical-region convention.
-  color_desc_offset_ = static_cast<uint32_t>(n_slot);
-  // task-358.3: Fork-C physical-bits region deleted; color region starts at
-  // buffer offset 0 (see gate_component_bits_buf_ comment).
-  color_bits_offset_ = 0u;
-  const size_t color_desc_region = n_slot * kColorMaxGroupsPerSlot;
-  std::vector<DeviceFilterDesc> color_descs(color_desc_region);  // zero-init
-  const size_t color_bits_region = color_desc_region * kDeviceFilterMaxOrClauses;
-  std::vector<uint8_t> color_bit_map(color_bits_region, ComponentTable::kNoBit);
-  bool any_color_group = false;
-
-  // Per-slot color-region build. Group formation delegated to the shared
-  // authority (GroupPlacementBySymmetry, config/color_gate_table.hpp) so this
-  // path and CPU's BuildColorSpecGroups (filter_spec.cpp) can never silently
-  // disagree on group order (task-358.1 code-review round 2: this used to be
-  // an inline copy of the CPU algorithm, kept in sync only by comment
-  // discipline).
-  for (size_t mi = 0; mi < n_layers; ++mi) {
-    const auto& ms = session_spec.scene->ms_[mi];
-    for (size_t ci = 0; ci < ms.setting_.size(); ++ci) {
-      const auto& setting = ms.setting_[ci];
-      ColorGatePlacement placement = ColorGatePlacementFor(
-          color_gate_table_, static_cast<IdType>(mi), setting.crystal_.id_, setting.population_);
-      if (placement.predicates_.empty()) { continue; }
-      RandomNumberGenerator color_proto_rng(0xC0FEFEEDu ^
-                                            static_cast<uint32_t>(mi * 65537u + ci));
-      Crystal proto = MakeCrystal(color_proto_rng, setting.crystal_.param_);
-      ColorPlacementGrouping grouping = GroupPlacementBySymmetry(placement);
-      const std::vector<uint8_t>& group_symmetry = grouping.group_symmetry_;
-      const std::vector<size_t>& group_of = grouping.group_of_;
-      const size_t group_count_raw = group_symmetry.size();
-      // Runtime clamp (not just the assert below, which -DNDEBUG release
-      // builds compile out): color_descs/color_bit_map are sized for exactly
-      // kColorMaxGroupsPerSlot groups per gate slot. A placement producing
-      // more distinct symmetry groups than that budget must drop the excess
-      // groups rather than write past color_descs/color_bit_map's allocation
-      // (code-review round 2 Major: this was assert-only, i.e. a
-      // heap-buffer-overflow write in release for any placement exceeding the
-      // as-yet-unaudited-in-production kColorMaxGroupsPerSlot=4 cap).
-      if (group_count_raw > kColorMaxGroupsPerSlot) {
-        ILOG_ERROR(EffectiveLogger(logger_),
-                   "MetalTraceBackend::EnsureFilterBuffers: color placement (layer={}, crystal_id={}) produced {} "
-                   "symmetry groups, exceeding kColorMaxGroupsPerSlot={} — dropping the excess {} group(s) rather "
-                   "than overflowing color_descs/color_bit_map. Raise kColorMaxGroupsPerSlot (+ MSL sibling) if this "
-                   "config is intentional.",
-                   mi, setting.crystal_.id_, group_count_raw, kColorMaxGroupsPerSlot,
-                   group_count_raw - kColorMaxGroupsPerSlot);
-        last_color_degrade_.symmetry_group_overflow += group_count_raw - kColorMaxGroupsPerSlot;
-      }
-      const size_t group_count = std::min(group_count_raw, kColorMaxGroupsPerSlot);
-      assert(group_count <= kColorMaxGroupsPerSlot &&
-             "Color placement produced more symmetry groups than "
-             "kColorMaxGroupsPerSlot; raise the constant + MSL sibling together");
-      any_color_group = true;
-      size_t gate_slot = mi * max_ci + ci;
-      for (size_t gi = 0; gi < group_count; ++gi) {
-        uint8_t sym = group_symmetry[gi];
-        // Rebuild the ComplexFilterParam (singleton AND-clauses in placement
-        // order, filtered to this group's symmetry).
-        ComplexFilterParam cfp;
-        std::vector<uint8_t> local_bits;
-        for (size_t k = 0; k < placement.predicates_.size(); ++k) {
-          if (group_of[k] != gi) continue;
-          // Runtime clamp (same failure class as the group-count guard
-          // above): color_bit_map reserves exactly kDeviceFilterMaxOrClauses
-          // summand slots per color_slot. Stop accepting summands once full
-          // instead of writing past this slot's span into the next one (or
-          // past the vector end for the last slot).
-          if (local_bits.size() >= kDeviceFilterMaxOrClauses) {
-            ILOG_ERROR(EffectiveLogger(logger_),
-                       "MetalTraceBackend::EnsureFilterBuffers: color group (layer={}, crystal_id={}, symmetry={}) "
-                       "has more than kDeviceFilterMaxOrClauses={} OR-summands — dropping the remainder rather than "
-                       "overflowing color_bit_map.",
-                       mi, setting.crystal_.id_, static_cast<int>(sym), kDeviceFilterMaxOrClauses);
-            // Count every remaining summand in THIS group (from k onward) that
-            // the break will drop, so the GUI modal reports the true total.
-            for (size_t kk = k; kk < placement.predicates_.size(); ++kk) {
-              if (group_of[kk] == gi) {
-                last_color_degrade_.or_summand_overflow += 1;
-              }
-            }
-            break;
-          }
-          cfp.filters_.push_back({ { kInvalidId, placement.predicates_[k] } });
-          local_bits.push_back(placement.bits_[k]);
-        }
-        // Build the top-level Complex DeviceFilterDesc with the group's
-        // symmetry (routed into ReduceRaypath canonical bytes) + kFilterIn
-        // action, mirroring BuildColorSpecGroups's synthesized FilterConfig.
-        FilterConfig fc{};
-        fc.id_ = kInvalidId;
-        fc.symmetry_ = sym;
-        fc.action_ = FilterConfig::kFilterIn;
-        fc.param_ = FilterParam{ cfp };
-        DeviceFilterDesc top = detail::BuildDeviceFilterDesc(fc, proto, setting.crystal_.axis_);
-        // sub_desc_start / and_terms_start assigned BEFORE BuildComplexSubDescs
-        // appends (mirrors the physical-slot loop above).
-        top.sub_desc_start = static_cast<uint32_t>(all_sub_descs.size());
-        top.and_terms_start = static_cast<uint32_t>(and_term_counts_flat.size());
-        detail::BuildComplexSubDescs(cfp, proto, top, all_sub_descs, and_term_counts_flat);
-        // Place the descriptor at color_slot = gate_slot * K + gi (region-local
-        // index; absolute filter_desc_buf_ index adds n_slot when we upload).
-        size_t color_slot = gate_slot * kColorMaxGroupsPerSlot + gi;
-        assert(color_slot < color_desc_region);
-        color_descs[color_slot] = top;
-        // Populate the color bit map at the SAME region-local stride the MSL
-        // will index with: color_slot * kDeviceFilterMaxOrClauses + summand.
-        assert(local_bits.size() <= kDeviceFilterMaxOrClauses &&
-               "Color group has more OR-summands than kDeviceFilterMaxOrClauses");
-        size_t bit_base = color_slot * kDeviceFilterMaxOrClauses;
-        for (size_t s = 0; s < local_bits.size(); ++s) {
-          color_bit_map[bit_base + s] = local_bits[s];
-        }
-      }
-    }
-  }
-  has_color_groups_ = any_color_group;
-
-  // Upload physical + color descs together.
-  filter_desc_count_ = n_slot;
-  size_t total_desc_count = n_slot + color_desc_region;
-  size_t descs_bytes = total_desc_count * sizeof(DeviceFilterDesc);
-  filter_desc_buf_ = [device newBufferWithLength:descs_bytes
-                                          options:MTLResourceStorageModeShared];
-  assert(filter_desc_buf_ != nil);
-  {
-    DeviceFilterDesc* dst = static_cast<DeviceFilterDesc*>([filter_desc_buf_ contents]);
-    std::memcpy(dst, descs.data(), n_slot * sizeof(DeviceFilterDesc));
-    std::memcpy(dst + n_slot, color_descs.data(),
-                color_desc_region * sizeof(DeviceFilterDesc));
-  }
-
-  // the per-slot prototype GetFn table upload used to live here.
-  // The GetFn remap is now per-instance (poly_fn_buf, UploadCrystalPool).
-
-  // Upload Complex sub-desc flat buffer (267.1b) + flat AND-term counts
-  // (task-device-flat-and-terms) packed after it. Allocate a 1-byte dummy when
-  // both are empty so the kernel's buffer(27) binding is always valid (Metal
-  // disallows nil buffer binds). Kernel derives the counts pointer via
-  // `reinterpret_cast<device const uchar*>(sub_desc_buf) + and_term_counts_base_offset`.
-  //
-  // Layout audit: `sub_desc_bytes` is finalized BEFORE `and_term_counts_flat`
-  // is packed onto the tail (both vectors were populated in the same pass over
-  // Complex descriptors above), so `and_term_counts_base_offset_` cannot drift
-  // during the packing.
-  //
-  // Future extension: if a third distinct region ever needs to piggy-back on
-  // this buffer, replace the hand-tracked offsets with a small region table
-  // (offset + length per region) instead of adding another hand-computed
-  // constant — the "handful of offsets in KernelParams" pattern does not
-  // scale. See doc/gpu-porting-checklist.md for how to record shared-buffer
-  // regions when propagating to CUDA / future GPU backends.
-  size_t sub_desc_bytes = all_sub_descs.size() * sizeof(DeviceFilterDesc);
-  size_t and_term_bytes = and_term_counts_flat.size();
-  size_t sub_alloc_bytes = std::max<size_t>(sub_desc_bytes + and_term_bytes, 1);
-  complex_sub_desc_buf_ = [device newBufferWithLength:sub_alloc_bytes
-                                              options:MTLResourceStorageModeShared];
-  assert(complex_sub_desc_buf_ != nil);
-  if (sub_desc_bytes > 0) {
-    std::memcpy([complex_sub_desc_buf_ contents], all_sub_descs.data(), sub_desc_bytes);
-  }
-  if (and_term_bytes > 0) {
-    auto* base = static_cast<uint8_t*>([complex_sub_desc_buf_ contents]);
-    std::memcpy(base + sub_desc_bytes, and_term_counts_flat.data(), and_term_bytes);
-  }
-  and_term_counts_base_offset_ = static_cast<uint32_t>(sub_desc_bytes);
-
-  // task-358.3: upload the Design-2 color-region bit map as the sole content of
-  // gate_component_bits_buf_ (the leading Fork-C physical-bits region is gone;
-  // color_bits_offset_ is now 0). Kernel indexes color with:
-  //   color_bit = gate_component_bits[color_bits_offset_
-  //                                   + color_slot * kDeviceFilterMaxOrClauses + summand]
-  // where color_slot = gate_slot * kColorMaxGroupsPerSlot + g.
-  const size_t color_bits_count = color_bits_region;
-  gate_component_bits_buf_ = [device newBufferWithLength:color_bits_count * sizeof(uint8_t)
-                                                options:MTLResourceStorageModeShared];
-  assert(gate_component_bits_buf_ != nil);
-  std::memcpy([gate_component_bits_buf_ contents], color_bit_map.data(), color_bits_count);
+  scene_ro_buf_ = next;
+  scene_offsets_ = offsets;
+  filter_desc_max_ci_ = pack.max_ci;
+  lamp_filters_ = std::move(pack.filters);
+  has_color_groups_ = pack.has_color_groups;
+  color_gate_table_ = std::move(pack.gates);
+  class_table_ = std::move(pack.classes);
+  class_count_ = pack.class_count;
+  last_color_degrade_ = pack.degrade;
 }
 
 uint32_t MetalTraceBackend::Impl::PoolMaxTriangleCount() const {
@@ -2003,127 +1528,38 @@ uint32_t MetalTraceBackend::Impl::PoolMaxTriangleCount() const {
 }
 
 void MetalTraceBackend::Impl::UploadCrystalPool(const std::vector<Crystal>& pool, const ScatteringSetting* entry_setting) {
-  // Release-safe guard: caller must supply at least one crystal so we have a
-  // legal shape 0 to flatten. Instead of downstream buffers ending up unwritten
-  // (poly/tri_* left at prior contents), abort the upload — TraceLayer sees
-  // pool_shape_table_h_ stay empty and skips the dispatch via its num_rays==0
-  // downstream gating (or fires the sibling asserts below with an explicit
-  // failure site rather than a silent partial upload).
   if (pool.empty()) {
-    ILOG_ERROR(EffectiveLogger(logger_),
-               "UploadCrystalPool: empty pool (caller must build at least one shape); "
-               "skipping upload. Downstream EncodeGenRoot / EncodeTransitRoot guards will "
-               "flag the missing pool_shape_table.");
+    ILOG_ERROR(EffectiveLogger(logger_), "UploadCrystalPool: empty pool");
     pool_shape_table_h_.clear();
     return;
   }
-  // The early-return above already covers the empty case in every build
-  // configuration, so no post-guard `assert(!pool.empty())` follows here —
-  // it would be unreachable dead code (misleading rather than protective).
-
-  // First pass: compute per-shape offsets + accumulated buffer sizes. Recorded
-  // into pool_shape_table_h_ so the caller can also read them (test hook +
-  // gen_root/transit_root shape-picker later).
-  pool_shape_table_h_.clear();
-  pool_shape_table_h_.reserve(pool.size());
-  size_t poly_acc = 0, tri_acc = 0;
+  GpuCrystalPack pack;
   for (const auto& crystal : pool) {
-    size_t poly_cnt = crystal.PolygonFaceCount();
-    // Triangle count from the closed-form polygon geometry (cf_geom_), matching
-    // the on-the-fly sub-triangle build in the second pass — not the Mesh cache.
-    size_t tri_cnt  = detail::CountEntrySubTris(crystal.CfGeom());
-    pool_shape_table_h_.push_back({static_cast<uint32_t>(poly_acc),
-                                   static_cast<uint32_t>(poly_cnt),
-                                   static_cast<uint32_t>(tri_acc),
-                                   static_cast<uint32_t>(tri_cnt)});
-    poly_acc += poly_cnt;
-    tri_acc  += tri_cnt;
+    pack.Append(crystal, entry_setting, spec.scene->max_hits_);
   }
-
-  // A pool whose crystals are all degenerate (each an empty Crystal from
-  // MakeCrystal's closed-form validity gate — a legitimate ~11.6% outcome at
-  // face_distance gauss std=0.5) has zero total polygons/triangles. This is a
-  // reachable input, not a bug: the gen kernel's gp.tri_count==0 guard early-
-  // returns (0 rays emitted) before it ever reads the pool tables, and the
-  // trace pass is then skipped by num_rays==0 gating. We keep the normal upload
-  // path (non-empty pool_shape_table_h_ so BuildGenRootParams' precondition
-  // holds); Ensure{Poly,Tri}Buffers allocate a 1-element dummy for the zero
-  // case so the buffers stay bindable (Metal forbids nil bindings) even when
-  // the very first pool of the session is all-degenerate. A PARTIALLY
-  // degenerate pool (tri_acc>0) uploads normally; the kernel's per-shape
-  // tri_cnt==0 branch routes rays that pick an empty shape to a zero-weight drop.
-  EnsurePolyBuffers(poly_acc);
-  EnsureTriBuffers(tri_acc);
+  pool_shape_table_h_ = pack.shapes;
+  EnsurePolyBuffers(pack.poly_d.size());
+  EnsureTriBuffers(pack.tri_area.size());
   EnsurePoolShapeTableBuffer(pool.size());
-
-  auto* poly_n_ptr    = static_cast<float*>([poly_n_buf contents]);
-  auto* poly_d_ptr    = static_cast<float*>([poly_d_buf contents]);
-  auto* poly_fn_ptr   = static_cast<uint8_t*>([poly_fn_buf contents]);
-  auto* tri_vtx_ptr   = static_cast<float*>([tri_vtx_buf_ contents]);
-  auto* tri_norm_ptr  = static_cast<float*>([tri_norm_buf_ contents]);
-  auto* tri_area_ptr  = static_cast<float*>([tri_area_buf_ contents]);
-  auto* tri_to_poly_ptr = static_cast<uint32_t*>([tri_to_poly_buf_ contents]);
-
-  // Second pass: flatten each shape into the shared buffers at its own offset.
-  // Sentinel `kInvalidIdU32` is the file-scope translation-unit constant near
-  // the top of this file (single source of truth mirroring MSL kInvalidId).
-  for (size_t s = 0; s < pool.size(); s++) {
-    const auto& crystal = pool[s];
-    const uint32_t poly_off = pool_shape_table_h_[s][0];
-    const uint32_t poly_cnt = pool_shape_table_h_[s][1];
-    const uint32_t tri_off  = pool_shape_table_h_[s][2];
-    const uint32_t tri_cnt  = pool_shape_table_h_[s][3];
-
-    std::memcpy(poly_n_ptr + poly_off * 3, crystal.GetPolygonFaceNormal(),
-                poly_cnt * 3 * sizeof(float));
-    std::memcpy(poly_d_ptr + poly_off, crystal.GetPolygonFaceDist(),
-                poly_cnt * sizeof(float));
-
-    // per-instance GetFn table. detail::BuildDeviceGetFnBytes returns
-    // exactly poly_cnt bytes = this instance's own GetFn(local) for each present
-    // face — the SAME single-source builder the retired per-slot prototype path
-    // used, now applied to the actual traced instance instead of a fixed-seed
-    // prototype. Written at this shape's absolute poly_off so the trace kernel's
-    // gate_poly_fn[shape_poly_off + local] lookup lands on the right instance.
-    const std::vector<uint8_t> fn_bytes = detail::BuildDeviceGetFnBytes(crystal);
-    assert(fn_bytes.size() == poly_cnt && "poly_fn stripe length must equal poly_cnt");
-    std::memcpy(poly_fn_ptr + poly_off, fn_bytes.data(), poly_cnt * sizeof(uint8_t));
-
-    // Triangle geometry built on the fly from cf_geom_ (detail::BuildEntrySubTris,
-    // the same helper CPU InitRay_p_fid uses) — NOT the crystal's triangle Mesh
-    // cache (GetTriangleVtx/Normal/Area + PolygonFaceOfTri). Same sub-triangles /
-    // fan order / winding, but each sub-tri carries its compact present-face LOCAL
-    // id directly, so no PolygonFaceOfTri reverse lookup is needed.
-    std::vector<detail::EntrySubTri> sub(tri_cnt);
-    detail::BuildEntrySubTris(crystal.CfGeom(), sub.data());
-    if (entry_setting) {
-      auto filter = FilterSpec::Create(entry_setting->filter_, crystal, entry_setting->crystal_.axis_, spec.scene->max_hits_);
-      detail::RestrictEntryAreas(crystal, filter.get(), sub.data(), sub.size());
+  auto copy = [](id<MTLBuffer> buffer, size_t offset, const auto& values) {
+    if (!values.empty()) {
+      std::memcpy(static_cast<uint8_t*>([buffer contents]) + offset, values.data(),
+                  values.size() * sizeof(typename std::decay_t<decltype(values)>::value_type));
     }
-    for (uint32_t t = 0; t < tri_cnt; t++) {
-      std::memcpy(tri_vtx_ptr + (tri_off + t) * 9, sub[t].v, 9 * sizeof(float));
-      std::memcpy(tri_norm_ptr + (tri_off + t) * 3, sub[t].n, 3 * sizeof(float));
-      tri_area_ptr[tri_off + t] = sub[t].area;
-      // tri_to_poly stores ABSOLUTE polygon indices so gen_root/transit_root can
-      // compose "shape.tri_off + local_tri → tri_to_poly[..] → abs poly_idx" with
-      // a single offset addition on the triangle side and none on the polygon
-      // side. sub[t].face_id is the compact present-face LOCAL id (always in range
-      // for a cf_geom-built crystal), so add this shape's poly_off to absolutize
-      // it — the LOCAL→ABSOLUTE step that must not be dropped in a multi-shape
-      // pool (a single-shape pool has poly_off==0 and would mask a missing add).
-      tri_to_poly_ptr[tri_off + t] = poly_off + static_cast<uint32_t>(sub[t].face_id);
+  };
+  copy(geometry_buf_, geometry_offsets_.normals, pack.poly_n);
+  copy(geometry_buf_, geometry_offsets_.distances, pack.poly_d);
+  copy(geometry_buf_, geometry_offsets_.face_numbers, pack.poly_fn);
+  copy(tri_vtx_buf_, 0, pack.tri_vtx);
+  copy(tri_norm_buf_, 0, pack.tri_norm);
+  copy(tri_area_buf_, 0, pack.tri_area);
+  auto* faces = static_cast<uint32_t*>([tri_to_poly_buf_ contents]);
+  for (const auto& shape : pack.shapes) {
+    for (size_t t = shape[2]; t < shape[2] + shape[3]; ++t) {
+      faces[t] = shape[0] + pack.tri_to_poly[t];
     }
   }
-
-  // Populate device pool_shape_table_buf_ (uint4 per shape).
-  auto* table_ptr = static_cast<uint32_t*>([pool_shape_table_buf_ contents]);
-  for (size_t s = 0; s < pool_shape_table_h_.size(); s++) {
-    table_ptr[s * 4 + 0] = pool_shape_table_h_[s][0];
-    table_ptr[s * 4 + 1] = pool_shape_table_h_[s][1];
-    table_ptr[s * 4 + 2] = pool_shape_table_h_[s][2];
-    table_ptr[s * 4 + 3] = pool_shape_table_h_[s][3];
-  }
-
+  copy(pool_shape_table_buf_, 0, pack.shapes);
 }
 
 // 330.2 S3b: allocate the three fixed-size shared LUT buffers if not yet present.
@@ -2787,12 +2223,9 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   // has_color_groups = 0 when the session has no raypath_color config (or the
   // ColorGateTable has no matching placements) → MSL color pass is skipped
   // entirely (AC4 zero-cost). When 1, the MSL indexes color descriptors at
-  // color_desc_offset + gate_slot * color_max_groups_per_slot + g, and color
-  // component-bits at color_bits_offset + color_slot * kDeviceFilterMaxOrClauses
-  // + summand. Offsets computed in EnsureFilterBuffers.
+  // gate_slot * color_max_groups_per_slot + g within the color region.
+  // Component bits use color_slot * kDeviceFilterMaxOrClauses + summand.
   params.has_color_groups = has_color_groups_ ? 1u : 0u;
-  params.color_desc_offset = color_desc_offset_;
-  params.color_bits_offset = color_bits_offset_;
   params.color_max_groups_per_slot = static_cast<uint32_t>(kColorMaxGroupsPerSlot);
   // The assignment flag distinguishes all-natural from no color pass.
   params.assignment = class_table_.program_;
@@ -2832,9 +2265,6 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   params.gate_seed = gen_seed_ ^
                      (ms_layer_idx * 65537u + crystal_id * 2654435761u);
   params.filter_desc_max_ci = static_cast<uint32_t>(filter_desc_max_ci_);
-  // task-device-flat-and-terms: kernel derives `gate_and_term_counts` from the
-  // shared `gate_sub_desc_buf` via this byte offset.
-  params.and_term_counts_base_offset = and_term_counts_base_offset_;
   // crystal_config_id is consumed only by DeviceFilterMatchCrystal; current
   // canonical configs leave it at kInvalidId (0xffff) so the filter rejects.
   uint16_t cfg_id = current_crystal.config_id_;
@@ -2847,7 +2277,7 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   assert(crystal_id < kMaxCrystalNum && "crystal_id out of range — check KernelParams layout");
   // face_seq_cap_ assertion removed in S1 device-fused (field unused, always 0).
 
-  EnsureRecSink(std::max(num_rays, static_cast<size_t>(3 * LatLut::kNodes)));
+  EnsureRecSink(num_rays);
   if (spec.scene->light_source_.lamp_) {
     const auto& setting = spec.scene->ms_[ms_layer_idx].setting_[crystal_id];
     const auto gp = BuildGenRootParams(setting, num_rays);
@@ -2858,7 +2288,7 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
                        (crystal_id * 2654435761u);
     if (proposal.lat_lut_n != 0u) {
       const auto* lut = GetSharedLatLut(setting.crystal_.axis_.latitude_dist);
-      auto* packed = static_cast<float*>([rec_sink_buf contents]);
+      auto* packed = static_cast<float*>(BufferRegion(scene_ro_buf_, scene_offsets_.lat_lut));
       std::copy(lut->theta.begin(), lut->theta.end(), packed);
       std::copy(lut->cdf.begin(), lut->cdf.end(), packed + LatLut::kNodes);
       std::copy(lut->cells.begin(), lut->cells.end(), packed + 2 * LatLut::kNodes);
@@ -2869,27 +2299,21 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   // Sized to out_cap when capturing; a 1-element dummy otherwise (kernel's
   // capture branch is gated by KernelParams.capture_ray_mask == 0).
   EnsureComponentCaptureBuffers(capture_ray_mask_ ? out_cap : 1u);
+  params.scene_offsets = scene_offsets_;
+  params.geometry_offsets = geometry_offsets_;
+  params.capture_offsets = capture_offsets_;
+  params.stats_offsets = stats_offsets_;
+
   // Multi-ci append semantics: counter_init carries the running offset of
   // already-written continuation rays from previous ci dispatches; the
   // kernel's atomic_fetch_add resumes from there. ci=0 always passes 0
   // (equivalent to the previous unconditional reset).
   // last_stats is NOT reset here — TraceLayer zeroes it once before the
   // ci loop, and each DispatchLayer accumulates via += below.
-  if (counter_buf == nil) {
-    counter_buf = [device newBufferWithLength:sizeof(uint32_t)
-                                      options:MTLResourceStorageModeShared];
-  }
-  *static_cast<uint32_t*>([counter_buf contents]) = counter_init;
-  // exit_stats holds the merged {count, w_sum} atomic accumulators populated
-  // by the kernel. Reset before each dispatch and add the readback into
-  // last_stats so the per-ci contributions sum correctly.
-  if (exit_stats_buf_ == nil) {
-    exit_stats_buf_ = [device newBufferWithLength:sizeof(ExitStats)
-                                          options:MTLResourceStorageModeShared];
-    assert(exit_stats_buf_ != nil);
-  }
+  EnsureAnchorBuf();
+  *static_cast<uint32_t*>(BufferRegion(stats_buf_, stats_offsets_.counter)) = counter_init;
   {
-    auto* es = static_cast<ExitStats*>([exit_stats_buf_ contents]);
+    auto* es = static_cast<ExitStats*>(BufferRegion(stats_buf_, stats_offsets_.exits));
     *es = ExitStats{};
   }
 
@@ -2910,9 +2334,11 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   if (pending_gen_params_.has_value()) {
     assert(existing_cb == nil && "gen_root stash + existing_cb both set");
     params.directed_literal_count = pending_gen_params_->plan.count;
-    if (spec.scene->light_source_.lamp_ && !params.capture_ray_mask &&
-        params.num_renderers == 1 && !params.has_color_groups && !params.color_class_count && !params.assignment.enabled) {
-      const auto* filters = static_cast<const DeviceFilterDesc*>([filter_desc_buf_ contents]);
+    const LampOutputContext lamp_output{params.num_renderers, true, params.capture_ray_mask != 0,
+                                        params.has_color_groups != 0, params.color_class_count,
+                                        params.assignment.enabled != 0};
+    if (AllowsLampTransmission(*spec.scene, lamp_output)) {
+      const auto* filters = lamp_filters_.data();
       const auto& filter = spec.scene->ms_.front().setting_.at(crystal_id).filter_;
       transmission = PlanTransmission(*spec.scene, current_crystal, filters[crystal_id], wl_pool_host_, num_rays,
                                       crystal_id, pending_gen_params_->params.alloc_correction,
@@ -2922,11 +2348,9 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
         ILOG_VERBOSE(EffectiveLogger(logger_), "Metal lamp transmission mask={} roots={}", params.divergent.transmission_mask,num_rays);
       }
     }
-    if (spec.scene->light_source_.lamp_ && !params.directed_literal_count &&
-        !params.capture_ray_mask && params.num_renderers == 1 && !params.has_color_groups &&
-        !params.color_class_count && !params.assignment.enabled &&
-        SupportsSingleExit(*spec.scene, params.divergent.beam.enabled,
-                           divergent::SelectSampler(params.divergent.lamp, params.divergent.support))) {
+    if (AllowsLampSingleExit(*spec.scene, lamp_output, params.directed_literal_count != 0,
+                             params.divergent.beam.enabled,
+                             divergent::SelectSampler(params.divergent.lamp, params.divergent.support))) {
       // Keep the session's full-exit PSO unless the entire dispatch can
       // use single exit. Only this specialization reads gen_* during trace.
       if (auto sampled = SingleExitPso(logger_)) {
@@ -2945,65 +2369,26 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   }
   id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
   [enc setComputePipelineState:trace_pso];
-  [enc setBuffer:r_d            offset:0 atIndex:0];
-  [enc setBuffer:r_p            offset:0 atIndex:1];
-  [enc setBuffer:r_w            offset:0 atIndex:2];
-  [enc setBuffer:r_tf           offset:0 atIndex:3];
-  [enc setBuffer:poly_n_buf     offset:0 atIndex:4];
-  [enc setBuffer:poly_d_buf     offset:0 atIndex:5];
-  [enc setBytes:&params length:sizeof(KernelParams) atIndex:6];
-  // Slot 7: every renderer's XYZ plane packed in one buffer (offsets travel in
-  // params.renderers[r].xyz_off).
-  [enc setBuffer:xyz_image      offset:0 atIndex:7];
-  [enc setBuffer:cont_d[out_slot]  offset:0 atIndex:8];
-  // Slots 9/11 carry the wavelength pool (read) + per-ray root wl_idx (read);
-  // cont_w sits at 10. cont_wl_idx (write) is at slot 28. The trace kernel
-  // reads per-ray optics from wl_pool[wl_idx] so a per-batch n_idx / cie_x/y/z
-  // no longer travels in KernelParams.
-  [enc setBuffer:wl_pool_buf_      offset:0 atIndex:9];
-  [enc setBuffer:cont_w[out_slot]  offset:0 atIndex:10];
-  [enc setBuffer:root_wl_idx_buf_  offset:0 atIndex:11];
-  [enc setBuffer:counter_buf    offset:0 atIndex:12];
-  [enc setBuffer:rec_sink_buf   offset:0 atIndex:13];
-  [enc setBuffer:exit_stats_buf_ offset:0 atIndex:14];
-  // K-shape pool per-ray shape carrier: the preceding gen_root_kernel
-  // (first_ms) or transit_root_kernel (later layers) wrote
-  // {poly_off, poly_cnt} for each ray's picked shape; trace_layer_kernel
-  // reads it here at slot 15 to drive its ray-polygon loop over the
-  // ray-specific polygon slice.
-  [enc setBuffer:root_pool_shape_buf_ offset:0 atIndex:15];
-  [enc setBuffer:root_rot_buf   offset:0 atIndex:16];
-  // S1 device-fused: slot 17 = landed_weight, one float per renderer. Exit
-  // records are not materialised — the kernel accumulates directly into
-  // image + landed_weight.
-  [enc setBuffer:landed_weight_buf_ offset:0 atIndex:17];
-  // Emit-gate filter state (scrum-267 task-fused-emit-gate Step 4b). Bound for
-  // every dispatch (Metal disallows nil buffers). EnsureFilterBuffers guarantees
-  // non-nil even in no-filter sessions via the 1-byte dummy fallback (R5 fix).
-  // Slots 23/25/26 carry filter descriptors + the per-instance GetFn table.
-  // Slot 24 (the retired prototype prefix-sum table) is no longer bound — the
-  // kernel drops that param. poly_fn_buf is the per-instance GetFn
-  // table, bound at 25 in place of the former shared getfn byte stream.
-  [enc setBuffer:filter_desc_buf_      offset:0 atIndex:23];
-  [enc setBuffer:poly_fn_buf           offset:0 atIndex:25];
-  [enc setBuffer:complex_sub_desc_buf_ offset:0 atIndex:26];
-  // cont_wl_idx propagates the photon's lifetime wavelength tag into the
-  // continuation ring (slot 28) so the next layer's trace reads its optics
-  // from the same wl_pool entry the ray originally sampled.
-  [enc setBuffer:cont_wl_idx_buf_[out_slot] offset:0 atIndex:28];
-  // Per-ray raypath-color state: uint64 component-mask carry (18/19), summand→
-  // bit table (20), and the emit capture ring (21/22/27). All bound
-  // unconditionally (Metal disallows nil); the kernel's capture branch is gated
-  // by KernelParams.capture_ray_mask so production dispatches skip them.
-  [enc setBuffer:root_component_buf_       offset:0 atIndex:18];
-  [enc setBuffer:cont_component_buf_[out_slot] offset:0 atIndex:19];
-  [enc setBuffer:gate_component_bits_buf_  offset:0 atIndex:20];
-  [enc setBuffer:exit_comp_mask_buf_       offset:0 atIndex:21];
-  [enc setBuffer:exit_comp_w_buf_          offset:0 atIndex:22];
-  [enc setBuffer:exit_comp_cnt_buf_        offset:0 atIndex:27];
-  // Color regions at renderers[r].lane_off, or a dummy if no lanes are needed.
-  [enc setBuffer:class_lane_buf_           offset:0 atIndex:29];
-  [enc setBuffer:anchor_buf_               offset:0 atIndex:24];
+  [enc setBuffer:r_d offset:0 atIndex:0];
+  [enc setBuffer:r_p offset:0 atIndex:1];
+  [enc setBuffer:r_w offset:0 atIndex:2];
+  [enc setBuffer:r_tf offset:0 atIndex:3];
+  [enc setBuffer:geometry_buf_ offset:0 atIndex:4];
+  [enc setBytes:&params length:sizeof(KernelParams) atIndex:5];
+  [enc setBuffer:xyz_image offset:0 atIndex:6];
+  [enc setBuffer:cont_d[out_slot] offset:0 atIndex:7];
+  [enc setBuffer:wl_pool_buf_ offset:0 atIndex:8];
+  [enc setBuffer:cont_w[out_slot] offset:0 atIndex:9];
+  [enc setBuffer:root_wl_idx_buf_ offset:0 atIndex:10];
+  [enc setBuffer:stats_buf_ offset:0 atIndex:11];
+  [enc setBuffer:root_pool_shape_buf_ offset:0 atIndex:12];
+  [enc setBuffer:root_rot_buf offset:0 atIndex:13];
+  [enc setBuffer:root_component_buf_ offset:0 atIndex:14];
+  [enc setBuffer:cont_component_buf_[out_slot] offset:0 atIndex:15];
+  [enc setBuffer:scene_ro_buf_ offset:0 atIndex:16];
+  [enc setBuffer:test_capture_buf_ offset:0 atIndex:17];
+  [enc setBuffer:cont_wl_idx_buf_[out_slot] offset:0 atIndex:18];
+  [enc setBuffer:class_lane_buf_ offset:0 atIndex:19];
 
   NSUInteger tg = std::min<NSUInteger>(256, trace_pso.maxTotalThreadsPerThreadgroup);
   [enc dispatchThreads:MTLSizeMake(num_rays, 1, 1)
@@ -3047,7 +2432,7 @@ void MetalTraceBackend::Impl::WaitAndReadbackLayer() {
     assert(false && "MetalTraceBackend: GPU dispatch failed");
   }
 
-  uint32_t produced = *static_cast<uint32_t*>([counter_buf contents]);
+  uint32_t produced = *static_cast<uint32_t*>(BufferRegion(stats_buf_, stats_offsets_.counter));
   if (produced > out_cap) {
     ILOG_ERROR(EffectiveLogger(logger_),
                "MetalTraceBackend: continuation overflow produced={} out_cap={}",
@@ -3068,7 +2453,7 @@ void MetalTraceBackend::Impl::WaitAndReadbackLayer() {
   // into last_stats so the multi-ci loop's contributions sum correctly;
   // TraceLayer is responsible for zeroing last_stats before the ci loop.
   {
-    auto* es = static_cast<ExitStats*>([exit_stats_buf_ contents]);
+    auto* es = static_cast<ExitStats*>(BufferRegion(stats_buf_, stats_offsets_.exits));
     last_stats.exit_count += es->count;
     last_stats.exit_w_sum += es->w_sum;
     // This dispatch alone, for the (layer, ci) tally TraceLayer records next.
@@ -3152,11 +2537,7 @@ void MetalTraceBackend::Impl::Reset() {
   // scrum-267 task-msl-filter-match-port (Step 4): per-session device filter
   // state. Re-uploaded on the next BeginSession; clear here so a stale config
   // cannot bleed into a re-used backend instance.
-  filter_desc_count_ = 0;
   filter_desc_max_ci_ = 0;
-  filter_desc_buf_ = nil;
-  complex_sub_desc_buf_ = nil;
-  and_term_counts_base_offset_ = 0u;
   spec = SessionSpec{};
 }
 
@@ -3277,36 +2658,10 @@ void MetalTraceBackend::Impl::PrepareTransport() {
 }
 
 void MetalTraceBackend::Impl::PrepareExitBindings() {
-  ColorClassTable class_table;
-  size_t class_count = 0;
-  {
-    RaypathColorConfig empty_color;
-    const RaypathColorConfig& color_cfg = spec.raypath_color ? *spec.raypath_color : empty_color;
-    color_gate_table_ = BuildColorGateTable(color_cfg, *spec.scene);
-    class_table = color_cfg.compiled_ ? *color_cfg.compiled_ : BuildColorClassTable(color_cfg, *spec.scene, color_gate_table_);
-    const size_t class_count_raw = class_table.classes_.size();
-    if (class_count_raw > kMaxColorClassesDevice) {
-      ILOG_ERROR(EffectiveLogger(logger_),
-                 "MetalTraceBackend::BeginSession: raypath_color configured {} color classes, exceeding "
-                 "kMaxColorClassesDevice={} — dropping the excess {} class(es) rather than overflowing "
-                 "KernelParams.color_class_bits/combine. Raise kMaxColorClassesDevice (+ MSL sibling) if this "
-                 "config is intentional.",
-                 class_count_raw, kMaxColorClassesDevice, class_count_raw - kMaxColorClassesDevice);
-      last_color_degrade_.color_class_overflow += class_count_raw - kMaxColorClassesDevice;
-    }
-    class_count = std::min(class_count_raw, kMaxColorClassesDevice);
-    assert(class_count <= kMaxColorClassesDevice &&
-           "raypath_color class count exceeds kMaxColorClassesDevice; raise both host + MSL "
-           "sibling and audit KernelParams padding.");
-  }
-
   EnsureFilterBuffers(spec);
-
   // Publish matching lane metadata only after throwing host preparation succeeds.
-  layout_.PrepareLanes(class_table, class_count);
+  layout_.PrepareLanes(class_table_, class_count_);
   EnsureClassLaneBuf();
-  class_table_ = std::move(class_table);
-  class_count_ = class_count;
   for (size_t r = 0; r < planes_.size(); ++r) {
     planes_[r].desc.lane_off = static_cast<uint32_t>(layout_.slices[r].lane_off);
   }
@@ -3361,7 +2716,7 @@ void MetalTraceBackend::Impl::ResetLayerAccounting(bool first_ms, size_t total_r
   }
   if (capture_ray_mask_) {
     EnsureComponentCaptureBuffers(out_cap);
-    *static_cast<uint32_t*>([exit_comp_cnt_buf_ contents]) = 0u;
+    *static_cast<uint32_t*>(BufferRegion(test_capture_buf_, capture_offsets_.count)) = 0u;
   }
 }
 
@@ -3411,13 +2766,13 @@ std::optional<size_t> MetalTraceBackend::Impl::PrepareCrystalRoots(const RootRay
       // inside GenerateFirstLayerRootsForCi, including when this Sun gate is false.
       in_count = GenerateFirstLayerRootsForCi(setting, ci, ci_n, can_use_device_gen, attempts_win_off, correction);
       if (spec.scene->light_source_.lamp_ && pending_gen_params_) {
-        const auto* filters = static_cast<const DeviceFilterDesc*>([filter_desc_buf_ contents]);
+        const auto* filters = lamp_filters_.data();
         const auto slot = ms_idx * filter_desc_max_ci_ + ci;
         auto& dispatch = *pending_gen_params_;
         const char* reason = MakeLampPlan(setting.crystal_.param_, current_crystal, filters[slot], wl_pool_host_,
                                           crystal_cnt, use_host, dispatch.plan);
         dispatch.use_lamp_cdf =
-            dispatch.plan.count != 0u || (illuminant_mode_ && filters[slot].type == kDeviceFilterTypeNone);
+            dispatch.plan.count != 0u || UseOrdinaryLampCdf(*spec.scene, filters[slot], illuminant_mode_);
         if (reason && root_ray_count == ci_n) {
           ILOG_VERBOSE(EffectiveLogger(logger_), "Metal lamp ordinary tracing: {}", reason);
         }
@@ -3563,10 +2918,10 @@ LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
     // so the counter + buffers are coherent. Clamp to capacity (the kernel's
     // `cslot < out_cap` guard drops overflow; assert-free like the cont ring).
     if (impl_->capture_ray_mask_) {
-      uint32_t n_cap = *static_cast<uint32_t*>([impl_->exit_comp_cnt_buf_ contents]);
+      uint32_t n_cap = *static_cast<uint32_t*>(BufferRegion(impl_->test_capture_buf_, impl_->capture_offsets_.count));
       size_t n = std::min<size_t>(n_cap, impl_->exit_comp_capacity_);
-      const uint64_t* mptr = static_cast<const uint64_t*>([impl_->exit_comp_mask_buf_ contents]);
-      const float*    wptr = static_cast<const float*>([impl_->exit_comp_w_buf_ contents]);
+      const uint64_t* mptr = static_cast<const uint64_t*>(BufferRegion(impl_->test_capture_buf_, impl_->capture_offsets_.masks));
+      const float*    wptr = static_cast<const float*>(BufferRegion(impl_->test_capture_buf_, impl_->capture_offsets_.weights));
       impl_->captured_masks_.insert(impl_->captured_masks_.end(), mptr, mptr + n);
       impl_->captured_ws_.insert(impl_->captured_ws_.end(), wptr, wptr + n);
     }
@@ -3685,7 +3040,7 @@ void MetalTraceBackend::ReadbackXyzAccum(std::vector<XyzImageData>& xyz_planes, 
                                          std::shared_ptr<const TransmissionPlanes>* transmission) {
   // Release-safe gates (mirror the CUDA backend; asserts are no-ops under NDEBUG,
   // review-Minor: every precondition throws, not asserts).
-  if (impl_->xyz_image == nil || impl_->landed_weight_buf_ == nil) {
+  if (impl_->xyz_image == nil || impl_->stats_buf_ == nil) {
     throw BackendUnavailableError("MetalTraceBackend::ReadbackXyzAccum: unallocated buffer");
   }
   // Invariant (review-Minor): alloc_dims_ and xyz_pix_capacity encode the same
@@ -3728,7 +3083,7 @@ void MetalTraceBackend::ReadbackXyzAccum(std::vector<XyzImageData>& xyz_planes, 
   }
   // Use the same persistent slices as the native session descriptors.
   const float* xyz_base = static_cast<const float*>([impl_->xyz_image contents]);
-  const float* landed_base = static_cast<const float*>([impl_->landed_weight_buf_ contents]);
+  const float* landed_base = static_cast<const float*>(BufferRegion(impl_->stats_buf_, impl_->stats_offsets_.landed));
   landed_weight.assign(xyz_planes.size(), 0.0f);
   for (size_t i = 0; i < xyz_planes.size(); ++i) {
     const size_t pix = impl_->layout_.slices[i].pixels;
@@ -3741,7 +3096,7 @@ void MetalTraceBackend::ReadbackXyzAccum(std::vector<XyzImageData>& xyz_planes, 
   // planes only: the far-side planes past them are ReadbackFarXyzAccum's to read and
   // reset, which the simulator calls right after this.
   std::memset([impl_->xyz_image contents], 0, impl_->xyz_pix_capacity * 3 * sizeof(float));
-  std::memset([impl_->landed_weight_buf_ contents], 0, impl_->landed_weight_capacity_ * sizeof(float));
+  std::memset(BufferRegion(impl_->stats_buf_, impl_->stats_offsets_.landed), 0, impl_->landed_weight_capacity_ * sizeof(float));
 }
 
 // The far-side planes packed after the XYZ planes (see xyz_image). Called by the simulator
@@ -3814,15 +3169,15 @@ void MetalTraceBackend::ReadbackClassLanes(std::vector<std::vector<float>>& lane
 // ReadbackClassLanes above. Fixed size, so unlike the lane drain there is no capacity
 // invariant to check — the plane is kAnchorWidth * kAnchorHeight or it does not exist.
 void MetalTraceBackend::ReadbackAnchorBuffer(std::vector<float>& anchor_y) {
-  if (impl_->anchor_buf_ == nil) {
+  if (impl_->stats_buf_ == nil) {
     anchor_y.clear();
     return;
   }
   const size_t elems = static_cast<size_t>(kAnchorWidth) * static_cast<size_t>(kAnchorHeight);
   anchor_y.resize(elems);
-  std::memcpy(anchor_y.data(), [impl_->anchor_buf_ contents], elems * sizeof(float));
+  std::memcpy(anchor_y.data(), BufferRegion(impl_->stats_buf_, impl_->stats_offsets_.anchor), elems * sizeof(float));
   impl_->transmission_.DrainAnchor(anchor_y);
-  std::memset([impl_->anchor_buf_ contents], 0, elems * sizeof(float));
+  std::memset(BufferRegion(impl_->stats_buf_, impl_->stats_offsets_.anchor), 0, elems * sizeof(float));
 }
 
 void MetalTraceBackend::EndSession() {
@@ -4057,17 +3412,17 @@ size_t MetalTraceBackendTestHooks::ReadbackRecSink(std::vector<float>& out, size
   // simple ceiling `rec_sink[i] < max_hits × PolygonFaceCount`. Unified-memory
   // shared buffer → plain memcpy.
   auto& impl = *backend_.impl_;
-  if (impl.rec_sink_buf == nil || count == 0u) {
+  if (impl.test_capture_buf_ == nil || count == 0u) {
     out.clear();
     return 0u;
   }
   const size_t cap_floats =
-      static_cast<size_t>([impl.rec_sink_buf length]) / sizeof(float);
+      impl.rec_sink_capacity;
   if (count > cap_floats) {
     count = cap_floats;
   }
   out.assign(count, 0.0f);
-  std::memcpy(out.data(), [impl.rec_sink_buf contents], count * sizeof(float));
+  std::memcpy(out.data(), BufferRegion(impl.test_capture_buf_, impl.capture_offsets_.recorder), count * sizeof(float));
   return count;
 }
 

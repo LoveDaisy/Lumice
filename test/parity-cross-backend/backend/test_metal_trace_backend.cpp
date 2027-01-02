@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstring>
 #include <set>
+#include <string_view>
 #include <vector>
 
 #include "config/raypath_color_config.hpp"
@@ -26,6 +27,7 @@
 #include "core/lens_proj_build.hpp"  // NeedsFarXyzShadow
 #include "core/shared/lamp_path_shared.h"
 #include "core/trace_ops.hpp"
+#include "lumice_trace_src_embed.h"
 #include "metal_test_helpers.hpp"
 #include "support/env_var.hpp"
 #include "support/incidence_sampling_oracle.hpp"
@@ -39,6 +41,25 @@ using metal_test::MakeMetalSceneRandomH;
 using metal_test::MakeRectangularRender;
 using metal_test::RelErr;
 using metal_test::ShouldSkipMetalTests;
+
+TEST(MetalTraceBackend, TraceBufferBindingsLeavePhysicalSceneHeadroom) {
+  const std::string_view source{ kLumiceCombinedKernelSrc };
+  const auto start = source.find("kernel void trace_layer_kernel(");
+  ASSERT_NE(start, std::string_view::npos);
+  const auto end = source.find("thread_position_in_grid", start);
+  ASSERT_NE(end, std::string_view::npos);
+  const auto signature = source.substr(start, end - start);
+  size_t count = 0;
+  for (size_t pos = signature.find("[[buffer("); pos != std::string_view::npos;
+       pos = signature.find("[[buffer(", pos + 1)) {
+    const auto slot = std::stoul(std::string{ signature.substr(pos + 9) });
+    EXPECT_LT(slot, 20u);
+    ++count;
+  }
+  EXPECT_LE(count, 20u);
+  EXPECT_NE(signature.find("scene_ro_buf"), std::string_view::npos);
+  EXPECT_NE(signature.find("test_capture_buf"), std::string_view::npos);
+}
 
 TEST(MetalTraceBackend, SingleExitAndFullPlacementRoutes) {
   if (ShouldSkipMetalTests()) {

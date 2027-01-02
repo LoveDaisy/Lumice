@@ -1,3 +1,5 @@
+#include <type_traits>
+#include "core/backend/gpu_scene_pack.hpp"
 #include "core/backend/gpu_renderer_layout.hpp"
 #include "core/spectral_sampling.hpp"
 // CUDA backend for TraceBackend (NVIDIA GPUs).
@@ -266,14 +268,9 @@ constexpr uint32_t kCudaGenNonce     = 0x3C9A7F11u;
 // independent (Metal-side kMetalShuffleNonce takes the same value, symmetric).
 constexpr uint32_t kCudaShuffleNonce = 0xB17CA3D9u;
 
-// task-358.2 (cuda-color-parity): Design-2 color-gate hot-path sizing constants.
-// Mirror Metal `kColorMaxGroupsPerSlot` (metal_trace_backend.mm:89) and
-// `kMaxColorClassesDevice` (metal_trace_backend.mm:101) — kept as CUDA-file
-// constants (not a shared header) since Metal's sibling values sit in the
-// Metal-only namespace. Both platforms must be bumped together if either
-// changes; MSL/CUDA-side sibling code enforces the same cap.
-constexpr size_t kColorMaxGroupsPerSlot = 4u;
-constexpr size_t kMaxColorClassesDevice = 16u;
+// Host and device use the same color table capacities.
+constexpr size_t kColorMaxGroupsPerSlot = kGpuColorMaxGroupsPerSlot;
+constexpr size_t kMaxColorClassesDevice = kGpuMaxColorClasses;
 
 // Per-dispatch color-gate parameter POD (plan D2). CUDA's `trace_single_ms_kernel`
 // takes a flat parameter list (no host/MSL KernelParams equivalent); packing the
@@ -765,8 +762,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                        // task-device-flat-and-terms: parallel flat AND-term counts
                                        // buffer, indexed via each Complex parent's `and_terms_start`.
                                        // CUDA has no per-stage binding cap so this is an
-                                       // independent device pointer (Metal packs it into buffer 27
-                                       // via KernelParams.and_term_counts_base_offset instead).
+                                       // independent device pointer; Metal uses a scene-table byte offset.
                                        const uint8_t* __restrict__ d_and_term_counts,
                                        uint32_t filter_desc_max_ci,
                                        uint32_t crystal_config_id,
@@ -2913,40 +2909,11 @@ void CudaTraceBackend::Impl::EnsureGeomCapacity(size_t poly_cnt, size_t tri_cnt)
   }
 }
 
-namespace {
-// Build the flat triangle SoA the device entry sampler consumes, straight from
-// the crystal's closed-form polygon geometry (cf_geom_) via the same
-// detail::BuildEntrySubTris helper CPU InitRay_p_fid uses — the triangle Mesh
-// cache (GetTriangleVtx/Normal/Area + PolygonFaceOfTri) is no longer read. Same
-// sub-triangles / fan order / winding as the Mesh path, but each sub-tri carries
-// its compact present-face LOCAL id (0..PolygonFaceCount()-1) directly, so no
-// PolygonFaceOfTri reverse lookup and no kInvalidId path are needed — a
-// cf_geom-built crystal's face_id is always in range. Appends `tri_cnt`
-// triangles to the four SoA arrays (vtx: 9/tri, norm: 3/tri, area+tri2poly: 1/tri).
-void AppendCfGeomTriangles(const Crystal& crystal, size_t tri_cnt, std::vector<float>& vtx9,
-                           std::vector<float>& norm3, std::vector<float>& area, std::vector<uint16_t>& tri2poly,
-                           const ScatteringSetting* entry_setting, size_t reachable_hits) {
-  std::vector<detail::EntrySubTri> sub(tri_cnt);
-  detail::BuildEntrySubTris(crystal.CfGeom(), sub.data());
-  if (entry_setting) {
-    auto filter = FilterSpec::Create(entry_setting->filter_, crystal, entry_setting->crystal_.axis_, reachable_hits);
-    detail::RestrictEntryAreas(crystal, filter.get(), sub.data(), sub.size());
-  }
-  for (size_t t = 0; t < tri_cnt; ++t) {
-    vtx9.insert(vtx9.end(), sub[t].v, sub[t].v + 9);
-    norm3.insert(norm3.end(), sub[t].n, sub[t].n + 3);
-    area.push_back(sub[t].area);
-    tri2poly.push_back(static_cast<uint16_t>(sub[t].face_id));
-  }
-}
-}  // namespace
-
 void CudaTraceBackend::Impl::UploadCrystalGeometry(const Crystal& crystal, const ScatteringSetting* entry_setting) {
   // Per-CI geometry H2D, mirrors Metal UploadCrystal (metal_trace_backend.mm:1158).
   // Polygon-face slab geometry + triangle pool (for transit entry-point sampling)
   // + the tri_to_poly slot table. Updates poly_cnt_/tri_cnt_ to this crystal.
-  // The triangle pool is built on the fly from cf_geom_ (AppendCfGeomTriangles),
-  // not the crystal's triangle Mesh cache — see that helper for the equivalence.
+  // GpuCrystalPack derives entry triangles from the closed-form geometry.
   size_t poly_cnt = crystal.PolygonFaceCount();
   size_t tri_cnt  = detail::CountEntrySubTris(crystal.CfGeom());
   if (poly_cnt == 0) {
@@ -2963,31 +2930,15 @@ void CudaTraceBackend::Impl::UploadCrystalGeometry(const Crystal& crystal, const
   }
   EnsureGeomCapacity(poly_cnt, tri_cnt);
 
-  CheckCuda(cudaMemcpy(d_poly_n_, crystal.GetPolygonFaceNormal(), 3 * poly_cnt * sizeof(float),
-                       cudaMemcpyHostToDevice), "UploadCrystalGeometry cudaMemcpy d_poly_n");
-  CheckCuda(cudaMemcpy(d_poly_d_, crystal.GetPolygonFaceDist(), poly_cnt * sizeof(float),
-                       cudaMemcpyHostToDevice), "UploadCrystalGeometry cudaMemcpy d_poly_d");
-  const std::vector<uint8_t> h_poly_fn = detail::BuildDeviceGetFnBytes(crystal);
-  assert(h_poly_fn.size() == poly_cnt && "poly_fn stripe length must equal poly_cnt");
-  CheckCuda(cudaMemcpy(d_poly_fn_, h_poly_fn.data(), poly_cnt * sizeof(uint8_t),
-                       cudaMemcpyHostToDevice), "UploadCrystalGeometry cudaMemcpy d_poly_fn");
-
-  std::vector<float>    h_tri_vtx, h_tri_norm, h_tri_area;
-  std::vector<uint16_t> h_tri2poly;
-  h_tri_vtx.reserve(9 * tri_cnt);
-  h_tri_norm.reserve(3 * tri_cnt);
-  h_tri_area.reserve(tri_cnt);
-  h_tri2poly.reserve(tri_cnt);
-  AppendCfGeomTriangles(crystal, tri_cnt, h_tri_vtx, h_tri_norm, h_tri_area, h_tri2poly, entry_setting, scene_ ? scene_->max_hits_ : kMaxHits);
-  CheckCuda(cudaMemcpy(d_tri_vtx_, h_tri_vtx.data(), 9 * tri_cnt * sizeof(float),
-                       cudaMemcpyHostToDevice), "UploadCrystalGeometry cudaMemcpy d_tri_vtx");
-  CheckCuda(cudaMemcpy(d_tri_norm_, h_tri_norm.data(), 3 * tri_cnt * sizeof(float),
-                       cudaMemcpyHostToDevice), "UploadCrystalGeometry cudaMemcpy d_tri_norm");
-  CheckCuda(cudaMemcpy(d_tri_area_, h_tri_area.data(), tri_cnt * sizeof(float),
-                       cudaMemcpyHostToDevice), "UploadCrystalGeometry cudaMemcpy d_tri_area");
-  CheckCuda(cudaMemcpy(d_tri_to_poly_, h_tri2poly.data(), tri_cnt * sizeof(uint16_t),
-                       cudaMemcpyHostToDevice), "UploadCrystalGeometry cudaMemcpy d_tri_to_poly");
-
+  GpuCrystalPack pack;
+  pack.Append(crystal, entry_setting, scene_ ? scene_->max_hits_ : kMaxHits);
+  CheckCuda(cudaMemcpy(d_poly_n_, pack.poly_n.data(), pack.poly_n.size() * sizeof(float), cudaMemcpyHostToDevice), "crystal pack upload");
+  CheckCuda(cudaMemcpy(d_poly_d_, pack.poly_d.data(), pack.poly_d.size() * sizeof(float), cudaMemcpyHostToDevice), "crystal pack upload");
+  CheckCuda(cudaMemcpy(d_poly_fn_, pack.poly_fn.data(), pack.poly_fn.size() * sizeof(uint8_t), cudaMemcpyHostToDevice), "crystal pack upload");
+  CheckCuda(cudaMemcpy(d_tri_vtx_, pack.tri_vtx.data(), pack.tri_vtx.size() * sizeof(float), cudaMemcpyHostToDevice), "crystal pack upload");
+  CheckCuda(cudaMemcpy(d_tri_norm_, pack.tri_norm.data(), pack.tri_norm.size() * sizeof(float), cudaMemcpyHostToDevice), "crystal pack upload");
+  CheckCuda(cudaMemcpy(d_tri_area_, pack.tri_area.data(), pack.tri_area.size() * sizeof(float), cudaMemcpyHostToDevice), "crystal pack upload");
+  CheckCuda(cudaMemcpy(d_tri_to_poly_, pack.tri_to_poly.data(), pack.tri_to_poly.size() * sizeof(uint16_t), cudaMemcpyHostToDevice), "crystal pack upload");
   poly_cnt_ = static_cast<uint32_t>(poly_cnt);
   tri_cnt_  = static_cast<uint32_t>(tri_cnt);
 }
@@ -3168,9 +3119,14 @@ void CudaTraceBackend::Impl::BuildGeomPool(const SceneConfig& scene, size_t ray_
   // second answer, and the answer that matters is the one on the path this
   // function is not on.
 
-  std::vector<float>    h_poly_n, h_poly_d, h_tri_vtx, h_tri_norm, h_tri_area;
-  std::vector<uint8_t>  h_poly_fn;
-  std::vector<uint16_t> h_tri2poly;
+  GpuCrystalPack pack;
+  const auto& h_poly_n = pack.poly_n;
+  const auto& h_poly_d = pack.poly_d;
+  const auto& h_poly_fn = pack.poly_fn;
+  const auto& h_tri_vtx = pack.tri_vtx;
+  const auto& h_tri_norm = pack.tri_norm;
+  const auto& h_tri_area = pack.tri_area;
+  const auto& h_tri2poly = pack.tri_to_poly;
   uint32_t poly_acc = 0u, tri_acc = 0u;
 
   for (size_t mi = 0; mi < scene.ms_.size(); ++mi) {
@@ -3242,18 +3198,7 @@ void CudaTraceBackend::Impl::BuildGeomPool(const SceneConfig& scene, size_t ray_
               " (layer=" + std::to_string(mi) + " ci=" + std::to_string(ci) +
               " shape=" + std::to_string(s) + "/" + std::to_string(p_ci) + ")");
         }
-        const float* pn = crystal.GetPolygonFaceNormal();
-        const float* pd = crystal.GetPolygonFaceDist();
-        h_poly_n.insert(h_poly_n.end(), pn, pn + 3 * poly_cnt);
-        h_poly_d.insert(h_poly_d.end(), pd, pd + poly_cnt);
-        const std::vector<uint8_t> fn = detail::BuildDeviceGetFnBytes(crystal);
-        assert(fn.size() == poly_cnt && "poly_fn stripe length must equal poly_cnt");
-        h_poly_fn.insert(h_poly_fn.end(), fn.begin(), fn.end());
-        // Triangle geometry built on the fly from cf_geom_ (AppendCfGeomTriangles),
-        // not the crystal's triangle Mesh cache. face_id is the compact present-face
-        // LOCAL id carried by each sub-tri (no PolygonFaceOfTri reverse lookup, no
-        // kInvalidId path — always in range for a cf_geom-built crystal).
-        AppendCfGeomTriangles(crystal, tri_cnt, h_tri_vtx, h_tri_norm, h_tri_area, h_tri2poly, scene.light_source_.lamp_ ? nullptr : &settings[ci], scene.max_hits_);
+        pack.Append(crystal, scene.light_source_.lamp_ ? nullptr : &settings[ci], scene.max_hits_);
 
         pool_poly_off_.push_back(poly_acc);
         pool_poly_cnt_.push_back(static_cast<uint32_t>(poly_cnt));
@@ -3710,382 +3655,45 @@ void CudaTraceBackend::Impl::EnsureAllocTallyBuffer(size_t entries, uint32_t ban
   alloc_tally_bands_ = bands;
 }
 
-// EnsureFilterBuffers — mirror of Metal `EnsureFilterBuffers`
-// (metal_trace_backend.mm:1090-1226). Builds the per-(layer,ci) DeviceFilterDesc
-// array + the flat GetFn byte stream + Complex sub-desc buffer; uploads them
-// to device memory. For sessions with no Scene/ms_/setting_ entries the four
-// device pointers fall back to 1-byte dummies so the kernel's ms_mode==1 emit
-// gate can always bind valid pointers; a `type=kDeviceFilterTypeNone` dummy
-// desc makes DeviceFilterCheck return true (pass-through).
-//
-// Single-CI MVP: max_ci is structurally 1, so `gate_slot = ms_layer_idx`.
-// Multi-CI per-layer crystal pool is 296.6.
+// Scene tables persist in VRAM across batches; only scene changes rebuild them.
 void CudaTraceBackend::Impl::EnsureFilterBuffers(const SessionSpec& spec) {
-  // scrum-306.2 increment 4: filter descriptors are per-session-constant (config
-  // fixed across batches) — built once per scene and persisted (filter_built_,
-  // reset on scene change / full teardown). Skips the free+malloc+H2D churn that
-  // ran every BeginSession (post-pool the dominant host-API cost).
-  if (filter_built_) {
-    return;
+  if (filter_built_) { return; }
+  const auto pack = BuildGpuFilterColorPack(spec.scene, spec.raypath_color.get(), logger ? *logger : GetGlobalLogger());
+  auto upload = [this](auto*& dst, const auto& values) {
+    using T = typename std::decay_t<decltype(values)>::value_type;
+    cudaFree(dst);
+    dst = nullptr;
+    const size_t bytes = std::max<size_t>(values.size(), 1) * sizeof(T);
+    CheckCuda(cudaMalloc(&dst, bytes), "scene pack malloc");
+    if (!values.empty()) {
+      CheckCuda(cudaMemcpy(dst, values.data(), values.size() * sizeof(T), cudaMemcpyHostToDevice), "scene pack upload");
+    } else {
+      CheckCuda(cudaMemset(dst, 0, bytes), "scene pack dummy");
+    }
+  };
+  upload(d_filter_desc_, pack.filters);
+  upload(d_complex_sub_desc_, pack.sub_descs);
+  upload(d_and_term_counts_, pack.and_term_counts);
+  upload(d_color_filter_desc_, pack.colors);
+  upload(d_color_bit_map_, pack.component_bits);
+  filter_desc_max_ci_ = static_cast<uint32_t>(pack.max_ci);
+  filter_n_slot_ = static_cast<uint32_t>(pack.filters.size());
+  lamp_filters_.clear();
+  use_ordinary_cdf_.clear();
+  if (spec.scene && !spec.scene->ms_.empty()) {
+    lamp_filters_.assign(pack.filters.begin(), pack.filters.begin() + spec.scene->ms_.front().setting_.size());
+    for (const auto& desc : lamp_filters_) {
+      use_ordinary_cdf_.push_back(UseOrdinaryLampCdf(*spec.scene, desc, illuminant_mode_));
+    }
+    final_ms_prob_ = spec.scene->ms_.back().prob_;
   }
-  // Free any prior session's filter buffers (cudaFree on nullptr is a no-op).
-  cudaFree(d_filter_desc_);       d_filter_desc_       = nullptr;
-  cudaFree(d_complex_sub_desc_);  d_complex_sub_desc_  = nullptr;
-  cudaFree(d_and_term_counts_);   d_and_term_counts_   = nullptr;
-  // task-358.2: free any prior session's independent color-region buffers.
-  cudaFree(d_color_filter_desc_);   d_color_filter_desc_ = nullptr;
-  cudaFree(d_color_bit_map_);       d_color_bit_map_     = nullptr;
-  color_gate_table_ = ColorGateTable{};
-  class_table_      = ColorClassTable{};
-  class_count_      = 0;
-  has_color_groups_ = false;
+  color_gate_table_ = pack.gates;
+  class_table_ = pack.classes;
+  class_count_ = pack.class_count;
+  has_color_groups_ = pack.has_color_groups;
+  last_color_degrade_ = pack.degrade;
   color_desc_offset_ = 0u;
   color_bits_offset_ = 0u;
-  filter_desc_max_ci_ = 0u;
-  filter_n_slot_      = 0u;
-
-  auto ck = [this](cudaError_t e, const char* ctx) {
-    if (e != cudaSuccess) {
-      Reset();
-      throw BackendUnavailableError(std::string{"CudaTraceBackend::EnsureFilterBuffers: "} + ctx + ": " +
-                                    cudaGetErrorString(e));
-    }
-  };
-
-  auto alloc_dummies = [&]() {
-    ck(cudaMalloc(&d_filter_desc_, sizeof(DeviceFilterDesc)), "cudaMalloc d_filter_desc (dummy)");
-    DeviceFilterDesc dummy{};
-    dummy.type = kDeviceFilterTypeNone;
-    ck(cudaMemcpy(d_filter_desc_, &dummy, sizeof(DeviceFilterDesc), cudaMemcpyHostToDevice),
-       "cudaMemcpy d_filter_desc (dummy)");
-    ck(cudaMalloc(&d_complex_sub_desc_, sizeof(DeviceFilterDesc)), "cudaMalloc d_complex_sub_desc (dummy)");
-    // task-device-flat-and-terms: 1-byte dummy so the kernel pointer stays
-    // bindable in no-Complex sessions (the Complex branch is never entered).
-    ck(cudaMalloc(&d_and_term_counts_, 1u), "cudaMalloc d_and_term_counts (dummy)");
-    // task-358.2: independent color-region buffers — 1-byte dummies for the
-    // no-scene fallback so the kernel color-pass pointers are always bindable
-    // (the color pass is gated by color_params.has_color_groups; a no-scene
-    // session sets this to 0 in the kernel arg block, so the dummies are never
-    // read).
-    ck(cudaMalloc(&d_color_filter_desc_, sizeof(DeviceFilterDesc)), "cudaMalloc d_color_filter_desc (dummy)");
-    ck(cudaMalloc(&d_color_bit_map_,     1u), "cudaMalloc d_color_bit_map (dummy)");
-    color_gate_table_ = ColorGateTable{};
-    class_table_      = ColorClassTable{};
-    class_count_      = 0;
-    has_color_groups_ = false;
-    color_desc_offset_ = 0u;
-    color_bits_offset_ = 0u;
-    filter_desc_max_ci_ = 1u;
-    filter_n_slot_      = 1u;
-    filter_built_       = true;
-  };
-
-  if (spec.scene == nullptr || spec.scene->ms_.empty()) {
-    alloc_dummies();
-    return;
-  }
-
-  size_t n_layers = spec.scene->ms_.size();
-  size_t max_ci   = 0;
-  for (const auto& ms : spec.scene->ms_) {
-    if (ms.setting_.size() > max_ci) {
-      max_ci = ms.setting_.size();
-    }
-  }
-  if (max_ci == 0) {
-    alloc_dummies();
-    return;
-  }
-
-  filter_desc_max_ci_ = static_cast<uint32_t>(max_ci);
-  size_t n_slot = n_layers * max_ci;
-  filter_n_slot_ = static_cast<uint32_t>(n_slot);
-
-  // Build per-slot descriptors via a private proto RNG (private to keep the
-  // session's main rng_ pristine for the first TraceLayer's per-batch
-  // MakeCrystal). The descriptor fields sampled here (symmetry, sigma_a,
-  // d_applicable, Complex sub-descs) are shape-invariant across
-  // orientation/aspect, so any sampled instance suffices (mirrors Metal
-  // proto_rng pattern). The per-instance GetFn table is NOT built here — it
-  // rides alongside each pool crystal's polygon geometry (built in
-  // BuildGeomPool / UploadCrystalGeometry) and is indexed by the ray's own
-  // poly_off.
-  RandomNumberGenerator proto_rng(0xC0FEFEEDu);
-  std::vector<DeviceFilterDesc> descs(n_slot);
-  std::vector<DeviceFilterDesc> all_sub_descs;
-  // task-device-flat-and-terms: parallel flat buffer of per-OR-clause AND-term
-  // counts, indexed via `and_terms_start` on each Complex parent desc.
-  std::vector<uint8_t> and_term_counts_flat;
-
-  for (size_t mi = 0; mi < n_layers; ++mi) {
-    const auto& ms = spec.scene->ms_[mi];
-    for (size_t ci = 0; ci < ms.setting_.size(); ++ci) {
-      const auto& setting = ms.setting_[ci];
-      Crystal proto = MakeCrystal(proto_rng, setting.crystal_.param_);
-      size_t slot = mi * max_ci + ci;
-      descs[slot] = detail::BuildDeviceFilterDesc(setting.filter_, proto, setting.crystal_.axis_);
-      if (descs[slot].type == kDeviceFilterTypeComplex) {
-        const auto* complex_p = std::get_if<ComplexFilterParam>(&setting.filter_.param_);
-        // BuildDeviceFilterDesc produces Complex only when the variant carries
-        // ComplexFilterParam; absence here is a programming error.
-        assert(complex_p != nullptr && "Complex desc type without ComplexFilterParam variant");
-        descs[slot].sub_desc_start = static_cast<uint32_t>(all_sub_descs.size());
-        descs[slot].and_terms_start = static_cast<uint32_t>(and_term_counts_flat.size());
-        detail::BuildComplexSubDescs(*complex_p, proto, descs[slot], all_sub_descs, and_term_counts_flat);
-      }
-    }
-    // Trailing slots (ms.setting_.size() < max_ci) keep zero-init
-    // DeviceFilterDesc{type=kDeviceFilterTypeNone}, so an out-of-range gate_slot
-    // surfaces as a pass-through true.
-  }
-
-  // Upload descriptors.
-  lamp_filters_.assign(descs.begin(), descs.begin() + spec.scene->ms_.front().setting_.size());
-  // A filtered fallback still uses the uniform draw, even when another
-  // population in this dispatch uses the CDF. Discrete pools replicate one wavelength.
-  use_ordinary_cdf_.clear();
-  if (spec.scene->light_source_.lamp_ && illuminant_mode_) {
-    for (size_t ci = 0; ci < spec.scene->ms_.front().setting_.size(); ++ci) {
-      use_ordinary_cdf_.push_back(descs[ci].type == kDeviceFilterTypeNone);
-    }
-  }
-  size_t descs_bytes = n_slot * sizeof(DeviceFilterDesc);
-  ck(cudaMalloc(&d_filter_desc_, descs_bytes), "cudaMalloc d_filter_desc");
-  ck(cudaMemcpy(d_filter_desc_, descs.data(), descs_bytes, cudaMemcpyHostToDevice), "cudaMemcpy d_filter_desc");
-
-  // per-instance GetFn is uploaded as d_pool_poly_fn_/d_poly_fn_ in
-  // BuildGeomPool/UploadCrystalGeometry; no shared prototype GetFn table here.
-
-  // Upload Complex sub-descs (1-byte dummy fallback when none present, so the
-  // kernel pointer is always bindable; DeviceFilterCheck only reads through it
-  // on Complex slots).
-  size_t sub_desc_bytes = all_sub_descs.size() * sizeof(DeviceFilterDesc);
-  size_t sub_alloc_bytes = std::max<size_t>(sub_desc_bytes, sizeof(DeviceFilterDesc));
-  ck(cudaMalloc(&d_complex_sub_desc_, sub_alloc_bytes), "cudaMalloc d_complex_sub_desc");
-  if (sub_desc_bytes > 0) {
-    ck(cudaMemcpy(d_complex_sub_desc_, all_sub_descs.data(), sub_desc_bytes, cudaMemcpyHostToDevice),
-       "cudaMemcpy d_complex_sub_desc");
-  }
-  // task-device-flat-and-terms: parallel flat AND-term counts buffer. 1-byte
-  // dummy fallback so the kernel pointer stays bindable when no Complex filter
-  // exists. This upload is REDONE in the color-rebuild step below when the
-  // color pass appends further Complex sub-descs; see the mirroring `if
-  // (any_color_group)` block. Missing that mirror is exactly the risk the plan
-  // §7 Risk 4 flagged (silent stale-data bug in color+big-OR configs).
-  {
-    const size_t and_term_bytes = and_term_counts_flat.size();
-    const size_t and_term_alloc = std::max<size_t>(and_term_bytes, 1u);
-    ck(cudaMalloc(&d_and_term_counts_, and_term_alloc), "cudaMalloc d_and_term_counts");
-    if (and_term_bytes > 0) {
-      ck(cudaMemcpy(d_and_term_counts_, and_term_counts_flat.data(), and_term_bytes,
-                    cudaMemcpyHostToDevice),
-         "cudaMemcpy d_and_term_counts");
-    }
-  }
-
-  // task-358.3: Fork-C `BuildComponentTable` upload retired. The independent
-  // Design-2 colour-region build below is now the only summand→bit table on
-  // the CUDA side.
-
-  // task-358.2 (cuda-color-parity): Design-2 ColorGateTable pass. Mirrors
-  // Metal's color-region build (metal_trace_backend.mm:1357-1583) but uses
-  // INDEPENDENT device buffers (plan D1): CUDA has no Metal 30-buffer binding
-  // ceiling, so appending into the existing filter buffers carries no benefit.
-  // Delegates group formation to the single-source `GroupPlacementBySymmetry`
-  // (config/color_gate_table.hpp) — the same function the CPU (BuildColorSpec
-  // Groups) and Metal (EnsureFilterBuffers) call, so all three backends cannot
-  // silently disagree on group order (task-358.1 code-review round 2: this used
-  // to be an inline copy of the CPU algorithm, kept in sync only by comment
-  // discipline).
-  //
-  // Runtime clamps (plan §3 D5): follow the 358.1 code-review lesson —
-  // group_count and local_bits are ILOG_ERROR + std::min clamped at first
-  // landing (NOT assert-only), so a release `-DNDEBUG` build never overflows
-  // color_descs / color_bit_map on placements exceeding the per-slot budget.
-  const size_t color_desc_region = n_slot * kColorMaxGroupsPerSlot;
-  const size_t color_bits_region = color_desc_region * kDeviceFilterMaxOrClauses;
-  std::vector<DeviceFilterDesc> color_descs(color_desc_region);  // zero-init
-  std::vector<uint8_t> color_bit_map(color_bits_region, ComponentTable::kNoBit);
-  bool any_color_group = false;
-  color_gate_table_ = ColorGateTable{};
-  class_table_      = ColorClassTable{};
-  class_count_      = 0;
-  // task-color-degrade-gui-surfacing: reset the GPU color-degrade tally HERE,
-  // INSIDE the filter_built_-guarded body (co-located with the accumulation at
-  // the three caps below), NOT at BeginSession entry. Unlike Metal (whose
-  // EnsureFilterBuffers re-runs every batch), this body runs exactly once per
-  // config (filter_built_ short-circuits batches 2+). Resetting at BeginSession
-  // entry — which DOES re-run every batch — would zero the tally on batch 2+
-  // while this guarded body never re-accumulates, silently losing the counts.
-  last_color_degrade_ = ColorDegradeCounts{};
-  color_desc_offset_ = 0u;  // CUDA uses independent buffers → structural 0
-  color_bits_offset_ = 0u;
-  if (spec.raypath_color != nullptr) {
-    const RaypathColorConfig& color_cfg = *spec.raypath_color;
-    color_gate_table_ = BuildColorGateTable(color_cfg, *spec.scene);
-    class_table_      = color_cfg.compiled_ ? *color_cfg.compiled_ : BuildColorClassTable(color_cfg, *spec.scene, color_gate_table_);
-    const size_t class_count_raw = class_table_.classes_.size();
-    // Runtime clamp (mirrors Metal metal_trace_backend.mm:2619-2632): the
-    // ColorGateParams::color_class_bits[]/color_class_combine[] arrays are
-    // fixed-size to kMaxColorClassesDevice. An unclamped class_count_ would
-    // let the kernel read past the array (heap-buffer-overflow in release).
-    Logger& color_logger = logger != nullptr ? *logger : GetGlobalLogger();
-    if (class_count_raw > kMaxColorClassesDevice) {
-      ILOG_ERROR(color_logger,
-                 "CudaTraceBackend::EnsureFilterBuffers: color class count {} exceeds kMaxColorClassesDevice={} — "
-                 "dropping the excess {} class(es); raise the constant (+ Metal sibling) if this config is intentional.",
-                 class_count_raw, kMaxColorClassesDevice, class_count_raw - kMaxColorClassesDevice);
-      last_color_degrade_.color_class_overflow += class_count_raw - kMaxColorClassesDevice;
-    }
-    class_count_ = std::min(class_count_raw, kMaxColorClassesDevice);
-    assert(class_count_ <= kMaxColorClassesDevice &&
-           "class_count_ exceeds kMaxColorClassesDevice after clamp — bump the constant + Metal sibling together");
-
-    for (size_t mi = 0; mi < n_layers; ++mi) {
-      const auto& ms = spec.scene->ms_[mi];
-      for (size_t ci = 0; ci < ms.setting_.size(); ++ci) {
-        const auto& setting = ms.setting_[ci];
-        ColorGatePlacement placement = ColorGatePlacementFor(
-            color_gate_table_, static_cast<IdType>(mi), setting.crystal_.id_, setting.population_);
-        if (placement.predicates_.empty()) {
-          continue;
-        }
-        RandomNumberGenerator color_proto_rng(0xC0FEFEEDu ^
-                                              static_cast<uint32_t>(mi * 65537u + ci));
-        Crystal proto = MakeCrystal(color_proto_rng, setting.crystal_.param_);
-        ColorPlacementGrouping grouping = GroupPlacementBySymmetry(placement);
-        const std::vector<uint8_t>& group_symmetry = grouping.group_symmetry_;
-        const std::vector<size_t>& group_of = grouping.group_of_;
-        const size_t group_count_raw = group_symmetry.size();
-        // Runtime clamp (mirrors Metal metal_trace_backend.mm:1415-1424 —
-        // 358.1 code-review Major #1). Release `-DNDEBUG` compiles out asserts.
-        if (group_count_raw > kColorMaxGroupsPerSlot) {
-          ILOG_ERROR(color_logger,
-                     "CudaTraceBackend::EnsureFilterBuffers: color placement (layer={}, crystal_id={}) produced {} "
-                     "symmetry groups, exceeding kColorMaxGroupsPerSlot={} — dropping the excess {} group(s) rather "
-                     "than overflowing color_descs / color_bit_map. Raise kColorMaxGroupsPerSlot (+ Metal sibling) "
-                     "if this config is intentional.",
-                     mi, setting.crystal_.id_, group_count_raw, kColorMaxGroupsPerSlot,
-                     group_count_raw - kColorMaxGroupsPerSlot);
-          last_color_degrade_.symmetry_group_overflow += group_count_raw - kColorMaxGroupsPerSlot;
-        }
-        const size_t group_count = std::min(group_count_raw, kColorMaxGroupsPerSlot);
-        assert(group_count <= kColorMaxGroupsPerSlot &&
-               "Color placement produced more symmetry groups than kColorMaxGroupsPerSlot; raise the constant + "
-               "Metal sibling together");
-        any_color_group = true;
-        const size_t gate_slot = mi * max_ci + ci;
-        for (size_t gi = 0; gi < group_count; ++gi) {
-          const uint8_t sym = group_symmetry[gi];
-          ComplexFilterParam cfp;
-          std::vector<uint8_t> local_bits;
-          for (size_t k = 0; k < placement.predicates_.size(); ++k) {
-            if (group_of[k] != gi) {
-              continue;
-            }
-            // Runtime clamp for OR-summands per color slot (same failure class
-            // as group_count above). color_bit_map reserves exactly
-            // kDeviceFilterMaxOrClauses summand slots per color_slot.
-            if (local_bits.size() >= kDeviceFilterMaxOrClauses) {
-              ILOG_ERROR(color_logger,
-                         "CudaTraceBackend::EnsureFilterBuffers: color group (layer={}, crystal_id={}, symmetry={}) "
-                         "has more than kDeviceFilterMaxOrClauses={} OR-summands — dropping the remainder rather "
-                         "than overflowing color_bit_map.",
-                         mi, setting.crystal_.id_, static_cast<int>(sym), kDeviceFilterMaxOrClauses);
-              // Count every remaining summand in THIS group (from k onward) that
-              // the break drops, so the GUI modal reports the true total.
-              for (size_t kk = k; kk < placement.predicates_.size(); ++kk) {
-                if (group_of[kk] == gi) {
-                  last_color_degrade_.or_summand_overflow += 1;
-                }
-              }
-              break;
-            }
-            cfp.filters_.push_back({ { kInvalidId, placement.predicates_[k] } });
-            local_bits.push_back(placement.bits_[k]);
-          }
-          FilterConfig fc{};
-          fc.id_ = kInvalidId;
-          fc.symmetry_ = sym;
-          fc.action_ = FilterConfig::kFilterIn;
-          fc.param_ = FilterParam{ cfp };
-          DeviceFilterDesc top = detail::BuildDeviceFilterDesc(fc, proto, setting.crystal_.axis_);
-          top.sub_desc_start = static_cast<uint32_t>(all_sub_descs.size());
-          top.and_terms_start = static_cast<uint32_t>(and_term_counts_flat.size());
-          detail::BuildComplexSubDescs(cfp, proto, top, all_sub_descs, and_term_counts_flat);
-          const size_t color_slot = gate_slot * kColorMaxGroupsPerSlot + gi;
-          assert(color_slot < color_desc_region);
-          color_descs[color_slot] = top;
-          assert(local_bits.size() <= kDeviceFilterMaxOrClauses);
-          const size_t bit_base = color_slot * kDeviceFilterMaxOrClauses;
-          for (size_t s = 0; s < local_bits.size(); ++s) {
-            color_bit_map[bit_base + s] = local_bits[s];
-          }
-        }
-      }
-    }
-  }
-  has_color_groups_ = any_color_group;
-
-  // Re-upload the (possibly grown) Complex sub-desc buffer AFTER the color pass:
-  // color groups append additional sub-descs into all_sub_descs (same vector the
-  // physical-filter loop populated above), so the previous upload at "Upload
-  // Complex sub-descs" is stale if any_color_group. Redo the malloc + memcpy so
-  // both physical and color slots resolve their sub-descs correctly. When the
-  // color pass added nothing, the vector is unchanged and re-uploading is a
-  // no-op waste — but the check is cheaper than diverging code paths.
-  if (any_color_group) {
-    const size_t sub_desc_bytes_v2 = all_sub_descs.size() * sizeof(DeviceFilterDesc);
-    const size_t sub_alloc_bytes_v2 = std::max<size_t>(sub_desc_bytes_v2, sizeof(DeviceFilterDesc));
-    cudaFree(d_complex_sub_desc_);
-    d_complex_sub_desc_ = nullptr;
-    ck(cudaMalloc(&d_complex_sub_desc_, sub_alloc_bytes_v2), "cudaMalloc d_complex_sub_desc (color rebuild)");
-    if (sub_desc_bytes_v2 > 0) {
-      ck(cudaMemcpy(d_complex_sub_desc_, all_sub_descs.data(), sub_desc_bytes_v2, cudaMemcpyHostToDevice),
-         "cudaMemcpy d_complex_sub_desc (color rebuild)");
-    }
-    // task-device-flat-and-terms: MIRROR the sub-desc re-upload for the flat
-    // AND-term counts buffer. The color pass appends into
-    // `and_term_counts_flat` in lockstep with `all_sub_descs`, so skipping this
-    // rebuild would leave `d_and_term_counts_` pointing at the pre-color-pass
-    // snapshot → in color+big-OR configs the kernel would read stale/misaligned
-    // counts and silently miscount AND-terms. This mirror is plan §7 Risk 4's
-    // headline failure mode; the "big OR + color共存" CUDA e2e config (see the
-    // filter-parity test suite) exists specifically to lock the mirror in.
-    const size_t and_term_bytes_v2 = and_term_counts_flat.size();
-    const size_t and_term_alloc_v2 = std::max<size_t>(and_term_bytes_v2, 1u);
-    cudaFree(d_and_term_counts_);
-    d_and_term_counts_ = nullptr;
-    ck(cudaMalloc(&d_and_term_counts_, and_term_alloc_v2),
-       "cudaMalloc d_and_term_counts (color rebuild)");
-    if (and_term_bytes_v2 > 0) {
-      ck(cudaMemcpy(d_and_term_counts_, and_term_counts_flat.data(), and_term_bytes_v2,
-                    cudaMemcpyHostToDevice),
-         "cudaMemcpy d_and_term_counts (color rebuild)");
-    }
-  }
-
-  // Upload the independent color-region buffers. Always allocate at least 1
-  // element so the kernel pointer stays bindable even when has_color_groups==0
-  // (matches the physical-region dummy discipline above).
-  {
-    const size_t desc_bytes  = std::max<size_t>(color_desc_region * sizeof(DeviceFilterDesc), sizeof(DeviceFilterDesc));
-    const size_t bits_bytes  = std::max<size_t>(color_bits_region * sizeof(uint8_t), 1u);
-    ck(cudaMalloc(&d_color_filter_desc_, desc_bytes), "cudaMalloc d_color_filter_desc");
-    ck(cudaMalloc(&d_color_bit_map_,     bits_bytes), "cudaMalloc d_color_bit_map");
-    if (color_desc_region > 0) {
-      ck(cudaMemcpy(d_color_filter_desc_, color_descs.data(), color_desc_region * sizeof(DeviceFilterDesc),
-                    cudaMemcpyHostToDevice),
-         "cudaMemcpy d_color_filter_desc");
-    }
-    if (color_bits_region > 0) {
-      ck(cudaMemcpy(d_color_bit_map_, color_bit_map.data(), color_bits_region * sizeof(uint8_t),
-                    cudaMemcpyHostToDevice),
-         "cudaMemcpy d_color_bit_map");
-    }
-  }
-
-  final_ms_prob_ = spec.scene->ms_.back().prob_;
   filter_built_ = true;
 }
 
@@ -4851,8 +4459,10 @@ TransmissionPlan CudaTraceBackend::Impl::LaunchCrystalTrace(const LayerExecution
   static_assert(kTraceBlockSize % 32 == 0,
                 "trace_single_ms_kernel's tally epilogue assumes a warp is 32 consecutive tids");
   packed_roots_ = crystal.directed;
-  if (layer.lamp && layer.first_ms && !capture_ray_mask_ && planes_.size() == 1 && !color_params.has_color_groups &&
-      !color_params.color_class_count && !color_params.assignment.enabled) {
+  const LampOutputContext lamp_output{planes_.size(), layer.first_ms, capture_ray_mask_,
+                                      color_params.has_color_groups != 0, color_params.color_class_count,
+                                      color_params.assignment.enabled != 0};
+  if (AllowsLampTransmission(*scene_, lamp_output)) {
     const auto& shape = crystal.ci_crystal_fb ?
                             *crystal.ci_crystal_fb :
                             pool_crystals_[ci_pool_slot_base_[layer_ci_base_[ms_layer_idx_] + crystal.ci]];
@@ -4866,12 +4476,9 @@ TransmissionPlan CudaTraceBackend::Impl::LaunchCrystalTrace(const LayerExecution
       ILOG_VERBOSE(log, "CUDA lamp transmission mask={} roots={}", divergent_params.transmission_mask, crystal.ci_n);
     }
   }
-  const bool single_exit =
-      layer.lamp && layer.first_ms && !crystal.directed && !capture_ray_mask_ && planes_.size() == 1 &&
-      !color_params.has_color_groups && !color_params.color_class_count && !color_params.assignment.enabled &&
-      lamp_filters_.front().type == kDeviceFilterTypeNone &&
-      SupportsSingleExit(*scene_, divergent_params.beam.enabled,
-                         divergent::SelectSampler(divergent_params.lamp, divergent_params.support));
+  const bool single_exit = AllowsLampSingleExit(
+      *scene_, lamp_output, crystal.directed, divergent_params.beam.enabled,
+      divergent::SelectSampler(divergent_params.lamp, divergent_params.support));
   if (single_exit) {
     Logger& log = logger != nullptr ? *logger : GetGlobalLogger();
     ILOG_VERBOSE(log, "CUDA lamp single exit");

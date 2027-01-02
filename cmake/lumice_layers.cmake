@@ -277,6 +277,9 @@ set(LUMICE_LAYER_sim_FILES
   core/axis_density_cache.cpp
   core/axis_density_cache.hpp
   core/backend/gpu_renderer_layout.hpp
+  core/shared/gpu_pack_layout.h
+  core/backend/gpu_scene_pack.hpp
+  core/backend/gpu_scene_pack.cpp
   core/backend/gpu_root_params.hpp
   core/divergent_sampler.cpp
   core/divergent_sampler.hpp
