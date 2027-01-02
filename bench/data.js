@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798855570841,
+  "lastUpdate": 1798855573478,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,45 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "d8ae853c7b87595842b3c78d41e5884b01a61f80",
-          "message": "Merge pull request #865 from LoveDaisy/goal/publish-lumice-pages-and-incremental-history-fro\n\nPublish Lumice Pages and incremental history from main CI",
-          "timestamp": "2026-12-23T19:16:54+08:00",
-          "tree_id": "d4632ba73bf1928f012e605a25fb89926b629667",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/d8ae853c7b87595842b3c78d41e5884b01a61f80"
-        },
-        "date": 1798024751030,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "91a05cadea47302ef586decacee8aa2fde297403",
           "message": "Merge pull request #866 from LoveDaisy/goal/separate-layer-ray-allocation-and-feedback-from\n\nSeparate layer ray allocation and feedback from simulator orchestration",
           "timestamp": "2026-12-23T20:03:51+08:00",
@@ -13998,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.4,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9f39ce10612bc82d484b99ca8ad427eaa5e177d7",
+          "message": "Merge pull request #975 from LoveDaisy/goal/polish-lamp-inspector-layout-sample-pane-and-out\n\nPolish Lamp Inspector layout, sample pane, and outline clarity",
+          "timestamp": "2027-01-02T10:02:40+08:00",
+          "tree_id": "25aac72e1961fbf66b52349585551112d2e9a198",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/9f39ce10612bc82d484b99ca8ad427eaa5e177d7"
+        },
+        "date": 1798855572823,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 89.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.2,
             "unit": "%"
           }
         ]
