@@ -1764,31 +1764,6 @@ void Simulator::SimulateOneWavelengthWithBackend(TraceBackend& backend, const Sc
       }
       return;
     }
-    // Legacy per-batch drain (unified-memory backends, e.g. Metal): readback +
-    // enqueue every batch. Cheap here because the readback is a shared-memory
-    // memcpy, not a synchronous PCIe D2H. Metal moves to the third clock in 312.4.
-    SimData sim_data;
-    sim_data.curr_wl_ = wl_param.wl_;
-    sim_data.generation_ = generation;
-    sim_data.root_ray_count_ = ray_num;
-    sim_data.emitted_energy_ = emitted_weight * backend.GetLastBatchEmittedRayEquivalent(ray_num);
-    sim_data.stochastic_crystal_sample_count_ = backend.GetLastBatchStochasticCrystalSampleCount();
-    sim_data.deterministic_crystal_count_ = deterministic_crystal_count_;
-    sim_data.stochastic_orientation_sample_count_ = backend.GetLastBatchStochasticOrientationSampleCount();
-    sim_data.deterministic_orientation_count_ = deterministic_orientation_count_;
-    // task-color-degrade-gui-surfacing: carry the GPU color-degrade tally on the
-    // legacy per-batch drain too. Dead for today's backends (Metal + CUDA both take
-    // the third-clock window branch above), but keeps this path from silently
-    // dropping the warning if a device-XYZ / non-third-clock backend is ever added.
-    sim_data.color_degrade_counts_ = backend.GetLastColorDegradeCounts();
-    ReadbackDevicePlanes(backend, dims, sim_data);
-    // task-358.1 Step 4: drain the device per-color-class Y-lane accumulator.
-    // No-op when the backend / session has no raypath_color config (AC4).
-    backend.ReadbackClassLanes(sim_data.lane_pixel_data_, sim_data.lane_class_count_);
-    // Exposure anchor plane — see the third-clock drain above for the contract.
-    backend.ReadbackAnchorBuffer(sim_data.anchor_y_pixel_data_);
-    data_queue_->Emplace(std::move(sim_data));
-    return;
   }
 
   // Exit seam (scrum-258.1/258.2): hand the dir/weight projection inputs to

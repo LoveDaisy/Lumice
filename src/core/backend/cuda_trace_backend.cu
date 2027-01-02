@@ -6,10 +6,8 @@
 //   - BeginSession / EndSession: ordered session preparation and retained storage.
 //   - TraceLayer: device root generation (gen_root_kernel) on the first layer,
 //     transit_multi_ms_kernel on continuation layers, then the polygon-slab
-//     trace kernel, with 4B exit/continuation count readbacks. The host
+//     trace kernel, with continuation count readbacks. The host
 //     InitRayFirstMs upload survives as the disable_device_gen_ fallback.
-//   - DrainExits: bulk D2H copy of the ExitRayRecord buffer (destructive; the
-//     buffer recycles across MS layers).
 //   - Recombine: compaction of the continuation ring (optional
 //     shuffle_cont_kernel), returning RootRaySource::FromDevice for the next
 //     TraceLayer.
@@ -124,7 +122,6 @@ constexpr int kCudaCapabilityFloor = 61;
 //     width (value 0xffff). Used for tri_to_poly (uint16 buffer whose native
 //     "no match" sentinel is 0xffff) and any transient host uint16
 //     comparison. Also used for config_id passed to device filter matchers
-//     (crystal_config_id_, ci_cfg_id): those variables are stored in uint32
 //     on device, but the sentinel's actual semantic value is still the
 //     16-bit 0xffff, not a genuinely-32-bit sentinel — this is a case of
 //     "narrow value stored in a wider variable", not "widened sentinel".
@@ -224,19 +221,6 @@ void CheckCuda(cudaError_t err, const char* ctx) {
   }
 }
 
-// scrum-306.2: CUDA's SupportsDeviceXyzAccum() is unconditionally true, so every exit
-// is accumulated into d_xyz_buf_ via EmitToDeviceXyz — the trace kernel writes
-// NOTHING to d_exit_ / d_exit_count_ (DrainExits always reads 0 records). The
-// d_exit_/pinned_exit_ pool is therefore dead weight; sizing it to the analytic
-// bound (n_roots × (2·max_hits+4), formerly computed by a since-removed
-// ComputeExitCap helper) ballooned to GBs at large LUMICE_DISPATCH_RAY_NUM,
-// causing the big-dispatch throughput collapse + parity OOM. Allocate a token
-// slot so the kernel's (unused) d_exit pointer stays bindable. If
-// SupportsDeviceXyzAccum ever goes false, restore that analytic-bound sizing (see
-// ComputeContCap below for the still-live formula) AND the kernel's d_exit
-// write path together.
-constexpr size_t kCudaDeadExitCap = 256u;
-
 // Continuation buffer capacity (296.4). Coefficient 2 = reflect+refract
 // conservative upper bound per hit; +4 = safety margin matching the Metal
 // EnsureExitBuffers constant. Each root may emit up to (max_hits * 2 + 4)
@@ -274,12 +258,6 @@ constexpr uint32_t kCudaGateNonce    = 0x5A5A5A5Au;
 // gen stream disjoint from transit/gate/drain so the same spec.seed produces
 // independent draws across the four streams.
 constexpr uint32_t kCudaGenNonce     = 0x3C9A7F11u;
-// DrainExits host-side prob draw nonce (296.5). The final-layer drain runs its
-// own RNG stream independent of the device-side gate/transit streams so a
-// session that re-seeds (BeginSession) cleanly resets the drain sequence
-// (mirrors Metal `impl_->rng` re-seeding semantics — see scrum-258 lesson on
-// BeginSession RNG resets being filter parity's hidden third rail).
-constexpr uint32_t kCudaDrainNonce   = 0xD5A1B3C7u;
 // Continuation-pool shuffle PCG nonce (task-gpu-backend-recombine-shuffle).
 // shuffle_cont_kernel decorrelates the per-parent-CI grouping the per-CI trace
 // kernels leave in cont[written_slot] before the next layer's per-CI slicing
@@ -761,9 +739,6 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                        const WlEntry* __restrict__ d_wl_pool,   // wl_pool_size entries (per-ray optics)
                                        const uint32_t* __restrict__ d_root_wl_idx,  // n_roots (per-ray wl index, 296.6 DR-3)
                                        uint32_t max_hits,
-                                       ExitRayRecord* __restrict__ d_exit,
-                                       uint32_t exit_cap,
-                                       uint32_t* __restrict__ d_exit_count,
                                        uint16_t crystal_id,
                                        uint8_t ms_layer_idx,
                                        // Continuation buffers are null for terminal dispatches.
@@ -2292,12 +2267,6 @@ struct CudaTraceBackend::Impl {
   std::vector<std::vector<double>> ray_alloc_carry_;
   const LayerRayDeal* lamp_deal_ = nullptr;
 
-  // Session-level exit pool.
-  ExitRayRecord* d_exit_ = nullptr;
-  uint32_t* d_exit_count_ = nullptr;
-  size_t exit_cap_ = 0;
-  size_t alloc_exit_cap_ = 0;  // physically-allocated d_exit_ capacity (grow-only across MS layers)
-  uint32_t h_exit_count_ = 0;
 
   // Pinned staging.
   float* pinned_dirs_ = nullptr;
@@ -2309,7 +2278,6 @@ struct CudaTraceBackend::Impl {
   // n_roots × uint2 (mirrors d_root_pool_shape_). Host-roots fallback only: the
   // device-gen and transit kernels write the carrier themselves.
   uint2* pinned_root_pool_shape_ = nullptr;
-  ExitRayRecord* pinned_exit_ = nullptr;
 
   RandomNumberGenerator rng_{0u};  // re-seeded ONCE per Impl lifetime in BeginSession (rng_seeded_ gate)
   // Seed-once gate for `rng_`. Mirrors the CPU and Metal backends: see
@@ -2320,7 +2288,7 @@ struct CudaTraceBackend::Impl {
   // the per-batch geometry / host-fallback MakeCrystal RNG stream to a
   // constant prefix, freezing crystal-shape randomization end-to-end. Lives
   // on Impl (not reset by EndSession/Reset) — same lifetime convention as
-  // the `gen_seeded_`/`transit_seeded_`/`gate_seeded_`/`drain_seeded_`
+  // the `gen_seeded_`/`transit_seeded_`/`gate_seeded_`
   // siblings below.
   bool     rng_seeded_      = false;
   uint32_t rng_seeded_seed_ = 0;
@@ -2433,7 +2401,6 @@ struct CudaTraceBackend::Impl {
   uint8_t*          d_and_term_counts_   = nullptr;
   uint32_t          filter_desc_max_ci_  = 0u;       // per-layer ci stride (MVP=1)
   uint32_t          filter_n_slot_       = 0u;       // total descriptor slots
-  uint32_t          crystal_config_id_   = kInvalidIdU16;  // for DeviceFilterMatchCrystal
 
   // task-358.2 (cuda-color-parity): Design-2 ColorGateTable state — built once
   // per scene in EnsureFilterBuffers (via BuildColorGateTable / BuildColorClass
@@ -2568,33 +2535,7 @@ struct CudaTraceBackend::Impl {
   // RendererPlaneDesc for why a device buffer and not a kernel parameter).
   RendererPlaneDesc* d_renderers_ = nullptr;
 
-  // --- Final-layer host filter (296.5) -------------------------------------
-  // DrainExits applies FilterSpec::Check + prob to records tagged with the
-  // final ms_layer_idx (mirrors Metal ReadbackExitRays:2447-2578). Captured in
-  // BeginSession from the last ms_setting; single-CI MVP, multi-CI is 296.6.
-  // Multi-CI 全量: the final layer may hold several crystals; DrainExits indexes
-  // these per-exit by ExitRayRecord.crystal_id. Populated in BeginSession from
-  // the last MS layer's settings (proto crystals — filter only needs topology).
-  // Metal used to keep the same per-ci mirror; it no longer does — its emit
-  // gate runs filter+prob on-device, so ReadbackExitRays returns no records
-  // and the mirror had no reader left. CUDA still drains on the host, so this
-  // one is live.
-  std::vector<FilterConfig>     final_layer_filter_configs_;
-  std::vector<Crystal>          final_layer_crystals_;
-  std::vector<AxisDistribution> final_layer_axis_dists_;
-  uint8_t          final_ms_layer_idx_ = 0u;
-  float            final_ms_prob_      = 0.0f;
-  // `drain_rng_` is the host-side prob-draw RNG used by DrainExits. Seeded
-  // ONCE per Run() (first BeginSession, guarded by drain_seeded_) with
-  // `spec.seed XOR kCudaDrainNonce` and advanced monotonically across all
-  // per-wavelength-batch drains — mirroring legacy's single Simulator rng_ and
-  // the transit_/gate_ "seed once, advance" discipline. Re-seeding it on every
-  // BeginSession (as it did before 296.5 Bug B) replays the same mt19937 prefix
-  // each batch, biasing the final-layer prob keep-fraction (measured 0.53 vs
-  // 0.50 → +7.4% energy); corr stayed 0.996 because the bias is spatially
-  // uniform (the "corr masks energy bug" trap).
-  std::mt19937 drain_rng_{0u};
-  bool         drain_seeded_ = false;
+  float final_ms_prob_ = 0.0f;  // Final-layer device emit probability.
 
   // Session borrows/probes end per batch; retained storage ends only on failure
   // or destruction. Neither cleanup operation rewinds the lifetime RNG streams.
@@ -2664,9 +2605,8 @@ struct CudaTraceBackend::Impl {
   // transit_multi_ms_kernel's device-resident continuation rays survive into the
   // next TraceLayer. EnsureSessionBuffers must NOT run on the device-roots path:
   // its n_roots_!=n realloc would free those buffers mid-flight (296.4 root-cause).
-  void EnsureExitCapacity(size_t n);
 
-  // Continuation-layer (3+ MS) capacity growth (grow-only). Grows the exit pool,
+  // Continuation-layer (3+ MS) capacity growth (grow-only). Grows
   // the root/rotation buffers (to hold n_in transit outputs), and ONLY the given
   // out_slot continuation buffer (to hold this layer's fan-out). The in_slot is
   // left intact — it holds the previous layer's continuations being read this
@@ -2740,7 +2680,6 @@ void CudaTraceBackend::Impl::ClearSession() {
   lamp_deal_ = nullptr;
   poly_cnt_ = 0;
   tri_cnt_ = 0;
-  h_exit_count_ = 0;
   h_cont_count_ = 0;
   ms_layer_idx_ = 0u;
   n_ms_layers_ = 0u;
@@ -2836,11 +2775,6 @@ void CudaTraceBackend::Impl::ReleaseRetainedResources() {
   wl_pool_uploaded_ = false;
   filter_desc_max_ci_ = 0u;
   filter_n_slot_ = 0u;
-  crystal_config_id_ = kInvalidIdU16;
-  final_layer_filter_configs_.clear();
-  final_layer_crystals_.clear();
-  final_layer_axis_dists_.clear();
-  final_ms_layer_idx_ = 0u;
   final_ms_prob_ = 0.0f;
 
   alloc_poly_cap_ = 0;
@@ -2875,10 +2809,6 @@ void CudaTraceBackend::Impl::ReleaseRetainedResources() {
     cudaFree(d_cont_count_[s]);
     d_cont_count_[s] = nullptr;
   }
-  cudaFree(d_exit_);
-  d_exit_ = nullptr;
-  cudaFree(d_exit_count_);
-  d_exit_count_ = nullptr;
 
   cudaFree(d_exit_comp_mask_);
   d_exit_comp_mask_ = nullptr;
@@ -2932,8 +2862,6 @@ void CudaTraceBackend::Impl::ReleaseRetainedResources() {
   pinned_root_pool_shape_ = nullptr;
   cudaFreeHost(pinned_cont_count_);
   pinned_cont_count_ = nullptr;
-  cudaFreeHost(pinned_exit_);
-  pinned_exit_ = nullptr;
 
   // A failed create can leave a prefix of the event set acquired.
   for (auto* event : { &ev_start_h2d_, &ev_end_h2d_, &ev_end_kernel_, &ev_end_d2h_ }) {
@@ -2948,8 +2876,6 @@ void CudaTraceBackend::Impl::ReleaseRetainedResources() {
     stream_created_ = false;
   }
 
-  exit_cap_ = 0;
-  alloc_exit_cap_ = 0;
   cont_cap_[0] = 0;
   cont_cap_[1] = 0;
   root_cap_ = 0;
@@ -3421,8 +3347,8 @@ void CudaTraceBackend::Impl::EnsureSessionBuffers(size_t n, bool needs_continuat
       cont_need <= cont_cap_[1]) {
     return;
   }
-  // Guard against UAF: if a prior kernel is still writing to d_exit_, freeing
-  // now would corrupt device memory. cudaDeviceSynchronize is a no-op on the
+  // Wait for prior buffer users before reallocating: freeing live storage
+  // would corrupt device memory. cudaDeviceSynchronize is a no-op on the
   // first call (buffers_allocated_ == false) and safe before any re-alloc.
   if (buffers_allocated_) {
     cudaDeviceSynchronize();
@@ -3441,8 +3367,6 @@ void CudaTraceBackend::Impl::EnsureSessionBuffers(size_t n, bool needs_continuat
   cudaFree(d_root_component_); d_root_component_ = nullptr;  // task-331.6
   cudaFree(d_root_pool_shape_); d_root_pool_shape_ = nullptr;  // K-shape pool
   cudaFree(d_rot_c2w_);  d_rot_c2w_ = nullptr;
-  cudaFree(d_exit_);     d_exit_ = nullptr;
-  cudaFree(d_exit_count_); d_exit_count_ = nullptr;
   for (int s = 0; s < 2; ++s) {
     cudaFree(d_cont_d_[s]);      d_cont_d_[s] = nullptr;
     cudaFree(d_cont_w_[s]);      d_cont_w_[s] = nullptr;
@@ -3457,11 +3381,9 @@ void CudaTraceBackend::Impl::EnsureSessionBuffers(size_t n, bool needs_continuat
   cudaFreeHost(pinned_root_wl_idx_); pinned_root_wl_idx_ = nullptr;
   cudaFreeHost(pinned_rot_c2w_);  pinned_rot_c2w_ = nullptr;
   cudaFreeHost(pinned_root_pool_shape_); pinned_root_pool_shape_ = nullptr;
-  cudaFreeHost(pinned_exit_);     pinned_exit_ = nullptr;
   cudaFreeHost(pinned_cont_count_); pinned_cont_count_ = nullptr;
 
   size_t max_hits = scene_ != nullptr ? scene_->max_hits_ : kMaxHits;
-  exit_cap_ = kCudaDeadExitCap;  // d_exit_ is dead (device-fused XYZ); see kCudaDeadExitCap
   const size_t cont_cap0 = ComputeContCap(n, max_hits);
   cont_cap_[0] = cont_cap0;
   cont_cap_[1] = cont_cap0;
@@ -3498,8 +3420,6 @@ void CudaTraceBackend::Impl::EnsureSessionBuffers(size_t n, bool needs_continuat
   // (uint2 = 8B, same locality as wl_idx).
   ck(cudaMalloc(&d_root_pool_shape_, buf_cap * sizeof(uint2)), "cudaMalloc d_root_pool_shape");
   ck(cudaMalloc(&d_rot_c2w_,     9 * buf_cap * sizeof(float)),             "cudaMalloc d_rot_c2w");
-  ck(cudaMalloc(&d_exit_,        exit_cap_ * sizeof(ExitRayRecord)),       "cudaMalloc d_exit");
-  ck(cudaMalloc(&d_exit_count_,  sizeof(uint32_t)),                        "cudaMalloc d_exit_count");
   for (int s = 0; s < 2; ++s) {
     ck(cudaMalloc(&d_cont_d_[s],      3 * cont_cap0 * sizeof(float)),       "cudaMalloc d_cont_d");
     ck(cudaMalloc(&d_cont_w_[s],      cont_cap0 * sizeof(float)),           "cudaMalloc d_cont_w");
@@ -3516,7 +3436,6 @@ void CudaTraceBackend::Impl::EnsureSessionBuffers(size_t n, bool needs_continuat
   ck(cudaHostAlloc(&pinned_root_wl_idx_, n * sizeof(uint32_t),             cudaHostAllocDefault), "cudaHostAlloc pinned_root_wl_idx");
   ck(cudaHostAlloc(&pinned_rot_c2w_,  9 * n * sizeof(float),               cudaHostAllocDefault), "cudaHostAlloc pinned_rot_c2w");
   ck(cudaHostAlloc(&pinned_root_pool_shape_, n * sizeof(uint2),           cudaHostAllocDefault), "cudaHostAlloc pinned_root_pool_shape");
-  ck(cudaHostAlloc(&pinned_exit_,     exit_cap_ * sizeof(ExitRayRecord),   cudaHostAllocDefault), "cudaHostAlloc pinned_exit");
   ck(cudaHostAlloc(&pinned_cont_count_, sizeof(uint32_t),                  cudaHostAllocDefault), "cudaHostAlloc pinned_cont_count");
 
   // First-use cont-counter zeroing. cudaMalloc carries no zero-init guarantee
@@ -3531,26 +3450,12 @@ void CudaTraceBackend::Impl::EnsureSessionBuffers(size_t n, bool needs_continuat
   ck(cudaMemset(d_cont_count_[1], 0, sizeof(uint32_t)), "cudaMemset d_cont_count_[1] (init)");
 
   n_roots_ = n;
-  alloc_exit_cap_ = exit_cap_;  // track physical d_exit_ size for grow-only EnsureExitCapacity
   buffers_allocated_ = true;
 }
 
-void CudaTraceBackend::Impl::EnsureExitCapacity(size_t n) {
-  // Device-roots continuation layer: root buffers already hold the transit
-  // output and are sized by the layer that wrote them — do NOT touch them. Only
-  // the exit pool may need to grow for this layer's fan-out. exit_cap_ tracks the
-  // logical cap used by the kernel/overflow-clamp; alloc_exit_cap_ tracks the
-  // physical d_exit_ allocation so we realloc only when genuinely insufficient.
-  // scrum-306.2: d_exit_ is dead (device-fused XYZ; SupportsDeviceXyzAccum() always
-  // true → the kernel never writes d_exit_/d_exit_count_). It never needs to grow;
-  // keep the token capacity. See kCudaDeadExitCap.
-  (void)n;
-  exit_cap_ = kCudaDeadExitCap;
-}
+
 
 void CudaTraceBackend::Impl::EnsureContCapacity(size_t n_in, int out_slot) {
-  // Exit pool grows for this layer's fan-out (also updates exit_cap_).
-  EnsureExitCapacity(n_in);
   if (!buffers_allocated_) {
     return;  // first layer hasn't allocated yet (shouldn't happen on the device-roots path)
   }
@@ -4180,36 +4085,7 @@ void CudaTraceBackend::Impl::EnsureFilterBuffers(const SessionSpec& spec) {
     }
   }
 
-  // Capture final-layer host filter state PER-CI — DrainExits applies FilterSpec
-  // on records tagged with the final ms_layer_idx, indexed by ExitRayRecord
-  // .crystal_id. Proto crystals (deterministic rng) suffice: the host filter
-  // only needs the face topology (GetFn), which is param-determined, not the
-  // exact traced instance.
-  const auto& last_ms_layer = spec.scene->ms_.back();
-  const size_t last_ci_cnt = last_ms_layer.setting_.size();
-  RandomNumberGenerator drain_proto_rng(0xC0FEFEEDu);
-  final_layer_filter_configs_.clear();
-  final_layer_crystals_.clear();
-  final_layer_axis_dists_.clear();
-  final_layer_filter_configs_.reserve(last_ci_cnt);
-  final_layer_crystals_.reserve(last_ci_cnt);
-  final_layer_axis_dists_.reserve(last_ci_cnt);
-  for (size_t ci = 0; ci < last_ci_cnt; ++ci) {
-    const auto& s = last_ms_layer.setting_[ci];
-    final_layer_filter_configs_.push_back(s.filter_);
-    final_layer_crystals_.push_back(MakeCrystal(drain_proto_rng, s.crystal_.param_));
-    final_layer_axis_dists_.push_back(s.crystal_.axis_);
-  }
-  final_ms_layer_idx_ = static_cast<uint8_t>(n_layers - 1u);
-  final_ms_prob_ = last_ms_layer.prob_;
-
-  // crystal_config_id_ for DeviceFilterMatchCrystal. Per-ci config ids are passed
-  // inline to the trace kernel (ci_cfg_id); this session-level value mirrors the
-  // first final-layer crystal for any legacy single-value consumer.
-  crystal_config_id_ =
-      (!final_layer_crystals_.empty() && final_layer_crystals_[0].config_id_ != kInvalidId)
-          ? static_cast<uint32_t>(final_layer_crystals_[0].config_id_)
-          : kInvalidIdU16;
+  final_ms_prob_ = spec.scene->ms_.back().prob_;
   filter_built_ = true;
 }
 
@@ -4399,10 +4275,7 @@ void CudaTraceBackend::Impl::PrepareRandomStreams(const SessionSpec& spec) {
     gen_seeded_ = true;
   }
 
-  if (!drain_seeded_) {
-    drain_rng_.seed(spec.seed ^ kCudaDrainNonce);
-    drain_seeded_ = true;
-  }
+
 }
 
 void CudaTraceBackend::Impl::PrepareExitBindings(const SessionSpec& spec, const Crystal& crystal_for_geom,
@@ -4616,9 +4489,7 @@ CudaTraceBackend::Impl::LayerExecution CudaTraceBackend::Impl::PrepareLayer(size
   emitted_ray_equivalent_delta_this_batch_ += deal.emitted_equivalent_delta;
 
   // Zero the layer's accumulators ONCE before the ci-loop: each ci's trace
-  // dispatch APPENDS to d_exit_ / cont[out_slot] via atomic counters.
   cudaEventRecord(ev_start_h2d_, stream_);
-  CheckLayerCuda(cudaMemset(d_exit_count_, 0, sizeof(uint32_t)), "cudaMemset d_exit_count");
   CheckLayerCuda(cudaMemset(d_cont_count_[out_slot], 0, sizeof(uint32_t)), "cudaMemset d_cont_count_[out_slot]");
   // Tally resets are stream-ordered after readback (see h_alloc_tally_prev_).
 
@@ -4913,8 +4784,7 @@ TransmissionPlan CudaTraceBackend::Impl::LaunchCrystalTrace(const LayerExecution
   const uint32_t grid = (cin + 255u) / 256u;
   const uint32_t max_hits = static_cast<uint32_t>(scene_->max_hits_);
   // ── Trace this ci's ci_n root rays through ci_crystal geometry ──────────
-  // Exits APPEND to d_exit_ (crystal_id=ci tag); continuations APPEND to
-  // cont[out_slot] (atomic counters, zeroed once before the loop). The kernel
+  // Continuations append to cont[out_slot] (counters zeroed before the loop). The kernel
   // computes its filter-desc slot as ms_layer_idx*max_ci + crystal_id, so
   // passing crystal_id=ci selects this ci's per-(layer,ci) filter descriptor.
   // S2: record ev_end_h2d_ right BEFORE the kernel launch and ev_end_kernel_
@@ -5010,7 +4880,7 @@ TransmissionPlan CudaTraceBackend::Impl::LaunchCrystalTrace(const LayerExecution
                                    (layer.lamp ? trace_single_ms_kernel<true> : trace_single_ms_kernel<false>);
   trace<<<grid, kTraceBlockSize, 0, stream_>>>(
       d_dirs_, d_pos_, d_ws_, d_from_poly_, cin, crystal.geom_poly_n, crystal.geom_poly_d, d_root_pool_shape_,
-      d_rot_c2w_, d_wl_pool_, d_root_wl_idx_, max_hits, d_exit_, static_cast<uint32_t>(exit_cap_), d_exit_count_,
+      d_rot_c2w_, d_wl_pool_, d_root_wl_idx_, max_hits,
       /*crystal_id=*/static_cast<uint32_t>(crystal.ci), /*ms_layer_idx=*/ms_layer_idx_, layer.is_final_layer,
       layer.ms_prob, layer.ms_mode == 1u ? d_cont_d_[layer.out_slot] : nullptr,
       layer.ms_mode == 1u ? d_cont_w_[layer.out_slot] : nullptr,
@@ -5158,7 +5028,7 @@ float CudaTraceBackend::Impl::LayerElapsedMs(cudaEvent_t begin, cudaEvent_t end,
 
 LayerHandlePtr CudaTraceBackend::Impl::CompleteLayer(LayerExecution& layer) {
   // Online ray-allocation tally readback: an ASYNC D2H into pinned memory
-  // enqueued ahead of the synchronous 4B readback below, so it completes under
+  // enqueued ahead of the completion event below, so it completes under
   // that same wait — no new sync point, no synchronous copy of its own (a second
   // cudaMemcpy here measured ~20µs per layer).
   const size_t tally_floats = layer.deal.allocation.adaptive ? 2 * alloc_tally_cap_ * kAllocTallySlots : 0;
@@ -5168,11 +5038,8 @@ LayerHandlePtr CudaTraceBackend::Impl::CompleteLayer(LayerExecution& layer) {
         "alloc tally readback");
   }
 
-  // 4B readback (synchronous on the default stream — also the first sync
-  // point that surfaces async kernel errors: check the return value).
-  CheckLayerCuda(cudaMemcpy(&h_exit_count_, d_exit_count_, sizeof(uint32_t), cudaMemcpyDeviceToHost), "4B readback");
-  cudaEventRecord(ev_end_d2h_, stream_);
-  cudaEventSynchronize(ev_end_d2h_);
+  CheckLayerCuda(cudaEventRecord(ev_end_d2h_, stream_), "record layer readback end");
+  CheckLayerCuda(cudaEventSynchronize(ev_end_d2h_), "wait layer readback end");
 
   FoldLayerAllocation(layer, tally_floats);
 
@@ -5185,17 +5052,11 @@ LayerHandlePtr CudaTraceBackend::Impl::CompleteLayer(LayerExecution& layer) {
   if (logger != nullptr) {
     ILOG_DEBUG(*logger,
                "CudaTraceBackend::TraceLayer: n={} ms_layer={} ms_mode={} ms_prob={:.3f} "
-               "exit_count={} H2D={:.2f}ms kernel={:.2f}ms D2H={:.2f}ms",
-               layer.n, ms_layer_idx_, layer.ms_mode, layer.ms_prob, h_exit_count_, h2d_ms, kernel_ms, d2h_ms);
+               "H2D={:.2f}ms kernel={:.2f}ms D2H={:.2f}ms",
+               layer.n, ms_layer_idx_, layer.ms_mode, layer.ms_prob, h2d_ms, kernel_ms, d2h_ms);
   }
 
-  if (h_exit_count_ >= exit_cap_) {
-    if (logger != nullptr) {
-      ILOG_WARN(*logger, "CudaTraceBackend::TraceLayer: exit buffer overflow (count={} cap={}); tail dropped",
-                h_exit_count_, exit_cap_);
-    }
-    h_exit_count_ = static_cast<uint32_t>(exit_cap_);
-  }
+
 
   // gate PCG counter was advanced per-ci inside the loop (monotone), so no
   // layer-level advance here.
@@ -5227,7 +5088,6 @@ LayerHandlePtr CudaTraceBackend::Impl::CompleteLayer(LayerExecution& layer) {
   // hands out the doubles. The synchronous cudaMemcpy on the NULL stream orders
   // after the kernels on `stream_` (created blocking), and the memset that
   // follows it orders before the next layer's launch the same way.
-  layer.stats.exit_count += h_exit_count_;
   if (d_landed_weight_ != nullptr) {
     const size_t n_slots = planes_.size();
     std::vector<float> layer_lws(n_slots, 0.0f);
@@ -5240,7 +5100,6 @@ LayerHandlePtr CudaTraceBackend::Impl::CompleteLayer(LayerExecution& layer) {
     layer.stats.exit_w_sum += n_slots > 0 ? layer_lws[0] : 0.0f;
   }
   // Direct samples count before projection, as on Metal. They never
-  // occupy d_exit_ records or alter the device count used by DrainExits.
   return std::make_unique<CudaLayerHandle>(cont_count_for_handle, layer.stats);
 }
 
@@ -5435,115 +5294,9 @@ RootRaySource CudaTraceBackend::Recombine(LayerHandlePtr handle, const Recombine
   return RootRaySource::FromDevice(batch);
 }
 
-size_t CudaTraceBackend::ReadbackExitRays(std::vector<ExitRayRecord>& out) {
-  return DrainExits(out);
-}
 
-size_t CudaTraceBackend::DrainExits(std::vector<ExitRayRecord>& out) {
-  if (!impl_->in_session_) {
-    throw BackendUnavailableError("CudaTraceBackend::DrainExits called outside session");
-  }
-  out.clear();
-  if (impl_->h_exit_count_ == 0u) {
-    return 0u;
-  }
-  auto t0 = std::chrono::steady_clock::now();
-  size_t count = impl_->h_exit_count_;
-  cudaError_t err_d2h =
-      cudaMemcpy(impl_->pinned_exit_, impl_->d_exit_, count * sizeof(ExitRayRecord), cudaMemcpyDeviceToHost);
-  if (err_d2h != cudaSuccess) {
-    out.clear();
-    impl_->Reset();
-    throw BackendUnavailableError(std::string{"CudaTraceBackend::DrainExits: D2H cudaMemcpy: "} +
-                                  cudaGetErrorString(err_d2h));
-  }
 
-  // Apply final-layer host filter + prob gate (296.5). Mirrors Metal
-  // ReadbackExitRays:2447-2578: mid-layer exits (ms_layer_idx_idx != final)
-  // already passed kernel-side filter+prob and are emitted verbatim; final-
-  // layer records run FilterSpec::Check + a host RNG prob draw to enforce the
-  // legacy CollectData per-layer semantics (simulator.cpp:425).
-  const uint8_t final_layer = impl_->final_ms_layer_idx_;
-  // Per-ci FilterSpec cache for the final layer (mirrors Metal spec_per_ci,
-  // metal:2403-2409). The same crystal_id repeats across many exits; build once.
-  const size_t final_ci_cnt = impl_->final_layer_crystals_.size();
-  std::vector<std::unique_ptr<FilterSpec>> spec_per_ci(final_ci_cnt);
-  for (size_t k = 0; k < final_ci_cnt; ++k) {
-    spec_per_ci[k] = FilterSpec::Create(impl_->final_layer_filter_configs_[k],
-                                        impl_->final_layer_crystals_[k],
-                                        impl_->final_layer_axis_dists_[k]);
-  }
-  std::uniform_real_distribution<float> prob_dist(0.0f, 1.0f);
 
-  out.reserve(count);
-  for (size_t i = 0; i < count; ++i) {
-    const ExitRayRecord& src = impl_->pinned_exit_[i];
-    if (src.ms_layer_idx != final_layer) {
-      // Mid-layer exits already filtered+prob-gated in the kernel; emit verbatim.
-      out.push_back(src);
-      continue;
-    }
-
-    // Resolve this exit's final-layer crystal by its per-ci tag (multi-CI).
-    const uint16_t cid = src.crystal_id;
-    if (cid >= final_ci_cnt) {
-      continue;  // safety: stray record from a malformed kernel run
-    }
-    const Crystal& final_crystal = impl_->final_layer_crystals_[cid];
-
-    // Reconstruct {RaySeg, RaypathRecorder} for FilterSpec::Check.
-    RaySeg r{};
-    r.d_[0] = src.dir[0];
-    r.d_[1] = src.dir[1];
-    r.d_[2] = src.dir[2];
-    r.w_ = src.weight;
-    r.to_face_ = kInvalidId;
-    r.is_continue_ = false;
-    r.crystal_config_id_ = final_crystal.config_id_;
-
-    // GetFn remap: raw kernel path[] carries poly-face indices; FilterSpec
-    // expects post-GetFn ids (mirrors Metal ReadbackExitRays:2539-2545). The
-    // recorder holds the whole sequence, up to kMaxHits, in one value.
-    RaypathRecorder rec{};
-    const uint8_t seq_len = static_cast<uint8_t>(std::min<size_t>(src.path.size_, kMaxHits));
-    rec.size_ = seq_len;
-    for (uint8_t k = 0; k < seq_len; ++k) {
-      rec.data_[k] = static_cast<uint8_t>(final_crystal.GetFn(static_cast<IdType>(src.path.data_[k])));
-    }
-    if (spec_per_ci[cid] && !spec_per_ci[cid]->Check(r, rec)) {
-      continue;  // filter-fail → drop (Design A termination on final layer)
-    }
-    // Legacy mirror: rng<prob means "would have continued"; since there is no
-    // next layer, drop. final_ms_prob_=0 → never drops (drain_rng_ value
-    // always >= 0). Mirrors Metal ReadbackExitRays:2556 / simulator.cpp:444.
-    if (prob_dist(impl_->drain_rng_) < impl_->final_ms_prob_) {
-      continue;
-    }
-
-    ExitRayRecord emitted = src;
-    // Replace the raw-poly path with the GetFn-remapped face-number path so
-    // downstream raw-XYZ / raypath consumers see the same canonical face ids
-    // the legacy + Metal paths produce. Mirrors Metal `path_src` selection
-    // (ReadbackExitRays:2570-2573).
-    emitted.path.size_ = seq_len;
-    std::memcpy(emitted.path.data_, rec.data_, seq_len);
-    out.push_back(emitted);
-  }
-
-  auto t1 = std::chrono::steady_clock::now();
-  double drain_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-
-  if (impl_->logger != nullptr) {
-    ILOG_DEBUG(*impl_->logger,
-               "CudaTraceBackend::DrainExits: read={} kept={} D2H+filter={:.2f}ms",
-               count, out.size(), drain_ms);
-  }
-
-  // Reset counter for the next TraceLayer call.
-  cudaMemset(impl_->d_exit_count_, 0, sizeof(uint32_t));
-  impl_->h_exit_count_ = 0u;
-  return out.size();
-}
 
 void CudaTraceBackend::EndSession() {
   if (!impl_->in_session_) {

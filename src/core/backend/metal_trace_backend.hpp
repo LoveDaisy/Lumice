@@ -117,17 +117,6 @@ class MetalTraceBackend : public TraceBackend {
   // weight) pairs for CPU parity comparison.
   void SetCaptureRayMask(bool enable);
   void ReadbackRayMask(std::vector<uint64_t>& masks, std::vector<float>& weights) const;
-  // [PARITY-ONLY] Exit seam buffer-egress contract — see base class.
-  // Returns rich `ExitRayRecord` (96B each, size single-sourced by the
-  // static_assert in core/exit_seam.hpp) — see core/exit_seam.hpp.
-  // Not invoked on the production path; DrainExits is the production exit
-  // seam. Retained as a parity testing contract — virtual override stays
-  // for the parity harness.
-  size_t ReadbackExitRays(std::vector<ExitRayRecord>& out) override;
-  // task-268.4: per-layer destructive drain. Reads back the current exit
-  // buffer contents AND resets the device slot counter so the buffer can
-  // be recycled across MS layers. See base class doc for the contract.
-  size_t DrainExits(std::vector<ExitRayRecord>& out) override;
   // task-metal-device-fused-consumer (S1): device-fused XYZ accumulation.
   // SupportsDeviceXyzAccum() = true for this backend — the trace kernel emits
   // directly into a session-resident W*H*3 atomic_float buffer, and the

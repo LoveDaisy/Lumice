@@ -651,11 +651,9 @@ set(lumice_core_src
 # for the AC2 regression test).
 if(APPLE)
   list(APPEND lumice_core_src
-    "${PROJ_SRC_DIR}/core/metal_filter_match_src.mm"
     "${PROJ_SRC_DIR}/core/backend/metal_trace_backend.mm")
   set_source_files_properties(
     "${PROJ_SRC_DIR}/core/backend/metal_trace_backend.mm"
-    "${PROJ_SRC_DIR}/core/metal_filter_match_src.mm"
     PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 
   # --- Build-time MSL → metallib → embedded C headers --------------------------
@@ -679,6 +677,7 @@ if(APPLE)
   # Listed in DEPENDS so any change re-triggers metallib compile + embed.
   set(LUMICE_METAL_SHARED_HDRS
       "${PROJ_SRC_DIR}/core/shared/lm_shims.h"
+      "${PROJ_SRC_DIR}/core/shared/filter_shared.h"
       "${PROJ_SRC_DIR}/core/shared/projection_shared.h"
       "${PROJ_SRC_DIR}/core/shared/color_assignment.h"
       "${PROJ_SRC_DIR}/util/projection_domain.h"

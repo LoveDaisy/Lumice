@@ -18,43 +18,9 @@
 #include "core/def.hpp"
 #include "core/math.hpp"
 #include "core/raypath.hpp"
+#include "core/shared/filter_shared.h"
 
 namespace lumice {
-
-namespace {
-
-// In-place P-canonical shift on the recorder buffer, rotating only by multiples of p_step.
-// Must match crystal.cpp PCanonicalShiftByPeriod (the vector form Crystal::ReduceRaypath uses).
-void PCanonicalShiftInPlace(uint8_t* data, size_t size, int fn_period, int p_step) {
-  if (p_step <= 0 || p_step >= fn_period) {
-    return;
-  }
-  int shift = -1;
-  for (size_t i = 0; i < size; i++) {
-    uint8_t x = data[i];
-    if (x < 3) {
-      continue;
-    }
-    uint8_t pyr = x / 10;
-    int pri0 = static_cast<int>(x % 10) - 3;
-    if (shift < 0) {
-      shift = pri0 - pri0 % p_step;
-    }
-    pri0 = (pri0 - shift + fn_period) % fn_period;
-    data[i] = static_cast<uint8_t>(pyr * 10 + pri0 + 3);
-  }
-}
-
-bool LexLessRecorder(const uint8_t* a, const uint8_t* b, size_t size) {
-  for (size_t i = 0; i < size; i++) {
-    if (a[i] != b[i]) {
-      return a[i] < b[i];
-    }
-  }
-  return false;
-}
-
-}  // namespace
 
 namespace detail {
 
@@ -66,56 +32,16 @@ void ReduceBuffer(uint8_t* data, size_t size, uint8_t symmetry, int sigma_a, boo
   if (symmetry == FilterConfig::kSymNone || fn_period < 0) {
     return;
   }
-
-  const bool p_active = (symmetry & FilterConfig::kSymP) && p_retained.NonTrivial();
-  const int p_stride = p_retained.GeneratorStep();
-  if (p_active) {
-    PCanonicalShiftInPlace(data, size, fn_period, p_stride);
-  }
-
-  if ((symmetry & FilterConfig::kSymD) && DMirrorActive(d_applicable, sigma_a, geom)) {
-    uint8_t scratch[kMaxHits]{};
-    for (size_t i = 0; i < size; i++) {
-      uint8_t x = data[i];
-      if (x < 3) {
-        scratch[i] = x;
-        continue;
-      }
-      uint8_t pyr = x / 10;
-      int pri0 = static_cast<int>(x % 10) - 3;
-      int new_pri0 = MirrorFaceIndex(pri0, sigma_a, fn_period);
-      scratch[i] = static_cast<uint8_t>(pyr * 10 + new_pri0 + 3);
-    }
-    if (p_active) {
-      PCanonicalShiftInPlace(scratch, size, fn_period, p_stride);
-    }
-    if (LexLessRecorder(scratch, data, size)) {
-      std::memcpy(data, scratch, size);
-    }
-  }
-
-  if ((symmetry & FilterConfig::kSymB) && b_applicable && geom.b_applicable) {
-    uint8_t scratch[kMaxHits]{};
-    bool changed = false;
-    for (size_t i = 0; i < size; i++) {
-      uint8_t x = data[i];
-      if (x <= 2) {
-        scratch[i] = static_cast<uint8_t>(3 - x);
-        changed = true;
-      } else if (x >= 13 && x <= 18) {
-        scratch[i] = static_cast<uint8_t>(x + 10);
-        changed = true;
-      } else if (x >= 23 && x <= 28) {
-        scratch[i] = static_cast<uint8_t>(x - 10);
-        changed = true;
-      } else {
-        scratch[i] = x;
-      }
-    }
-    if (changed && LexLessRecorder(scratch, data, size)) {
-      std::memcpy(data, scratch, size);
-    }
-  }
+  DeviceFilterDesc desc{};
+  desc.symmetry = symmetry;
+  desc.sigma_a = sigma_a;
+  desc.d_applicable = d_applicable;
+  desc.p_applicable = p_retained.NonTrivial();
+  desc.b_applicable = b_applicable;
+  desc.shape_p_step = p_retained.GeneratorStep();
+  desc.shape_d_mirror_mask = geom.d_valid_sigma_mask;
+  desc.shape_b_applicable = geom.b_applicable;
+  lm_filter::ReduceBuffer_dev(data, static_cast<uint32_t>(size), desc, fn_period);
 }
 
 }  // namespace detail

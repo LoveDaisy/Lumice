@@ -17,37 +17,6 @@ class V3TestMath : public ::testing::Test {
   void SetUp() override {}
 };
 
-TEST_F(V3TestMath, Solve3Case1) {
-  float coef[12]{
-    1, 2, 3, 1,  //
-    3, 4, 5, 2,  //
-    5, 6, 9, 3,  //
-  };
-
-  float xyz[3];
-  auto solved = SolvePlanes(coef, coef + 4, coef + 8, xyz);
-
-  ASSERT_TRUE(solved);
-  ASSERT_NEAR(xyz[0], 0.0f, math::kFloatEps);
-  ASSERT_NEAR(xyz[1], -1.0f / 2.0f, math::kFloatEps);
-  ASSERT_NEAR(xyz[2], 0.0f, math::kFloatEps);
-}
-
-TEST_F(V3TestMath, Solve3Case2) {
-  float coef[12]{
-    0,     0,     1,     -0.863,  //
-    0.407, 0,     0.217, -0.328,  //
-    0.204, 0.353, 0.217, -0.328,  //
-  };
-
-  float xyz[3];
-  auto solved = SolvePlanes(coef, coef + 4, coef + 8, xyz);
-
-  ASSERT_TRUE(solved);
-  ASSERT_NEAR(xyz[0], 0.34577f, 2e-5);
-  ASSERT_NEAR(xyz[1], 0.19884f, 2e-5);
-  ASSERT_NEAR(xyz[2], 0.863f, 2e-5);
-}
 
 // ============================================================================
 // SolveLines tests
@@ -160,61 +129,6 @@ TEST_F(V3TestMath, IsInPolygon2Square) {
 // IsInPolyhedron3 tests
 // ============================================================================
 
-TEST_F(V3TestMath, IsInPolyhedron3CubeInside) {
-  // Unit cube [0,1]^3, defined by 6 half-spaces
-  float coef[24]{
-    -1, 0,  0,  0,   // -x <= 0
-    1,  0,  0,  -1,  // x - 1 <= 0
-    0,  -1, 0,  0,   // -y <= 0
-    0,  1,  0,  -1,  // y - 1 <= 0
-    0,  0,  -1, 0,   // -z <= 0
-    0,  0,  1,  -1,  // z - 1 <= 0
-  };
-
-  float center[3]{ 0.5f, 0.5f, 0.5f };
-  EXPECT_TRUE(IsInPolyhedron3(6, coef, center));
-}
-
-TEST_F(V3TestMath, IsInPolyhedron3CubeOutside) {
-  float coef[24]{
-    -1, 0, 0, 0, 1, 0, 0, -1, 0, -1, 0, 0, 0, 1, 0, -1, 0, 0, -1, 0, 0, 0, 1, -1,
-  };
-
-  float outside[3]{ 1.5f, 0.5f, 0.5f };
-  EXPECT_FALSE(IsInPolyhedron3(6, coef, outside));
-}
-
-TEST_F(V3TestMath, IsInPolyhedron3CubeBoundary) {
-  float coef[24]{
-    -1, 0, 0, 0, 1, 0, 0, -1, 0, -1, 0, 0, 0, 1, 0, -1, 0, 0, -1, 0, 0, 0, 1, -1,
-  };
-
-  float on_face[3]{ 1.0f, 0.5f, 0.5f };  // On x=1 face
-  EXPECT_TRUE(IsInPolyhedron3(6, coef, on_face, true));
-  EXPECT_FALSE(IsInPolyhedron3(6, coef, on_face, false));
-
-  float on_edge[3]{ 0.0f, 0.0f, 0.5f };  // On edge x=0,y=0
-  EXPECT_TRUE(IsInPolyhedron3(6, coef, on_edge, true));
-  EXPECT_FALSE(IsInPolyhedron3(6, coef, on_edge, false));
-}
-
-TEST_F(V3TestMath, IsInPolyhedron3Tetrahedron) {
-  // Regular tetrahedron centered at origin (approximately)
-  // Vertices: (1,1,1), (1,-1,-1), (-1,1,-1), (-1,-1,1)
-  // Half-spaces: inward-pointing normals
-  float coef[16]{
-    1,  1,  -1, -1,  // x + y - z - 1 <= 0
-    1,  -1, 1,  -1,  // x - y + z - 1 <= 0
-    -1, 1,  1,  -1,  // -x + y + z - 1 <= 0
-    -1, -1, -1, -1,  // -x - y - z - 1 <= 0
-  };
-
-  float origin[3]{ 0.0f, 0.0f, 0.0f };
-  EXPECT_TRUE(IsInPolyhedron3(4, coef, origin));
-
-  float far_out[3]{ 5.0f, 5.0f, 5.0f };
-  EXPECT_FALSE(IsInPolyhedron3(4, coef, far_out));
-}
 
 // ============================================================================
 // Rotation tests

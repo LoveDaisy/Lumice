@@ -11,6 +11,7 @@
 #include "core/anchor_buffer.hpp"
 #include "core/axis_density_cache.hpp"
 #include "core/backend/wl_pool.hpp"
+#include "core/device_filter_desc.hpp"
 #include "core/lat_lut.hpp"
 #include "core/prism_path_geometry.hpp"
 #include "core/prism_transmission.hpp"
