@@ -26,6 +26,7 @@ using namespace metal;
 #include "../shared/color_assignment.h"
 using namespace lm_pcg;
 #include "../shared/filter_shared.h"
+#include "../shared/gpu_pack_layout.h"
 using lumice::DeviceFilterDesc;
 using lumice::lm_filter::DeviceFilterCheck;
 using lumice::lm_filter::DeviceFilterSummandMask;
@@ -77,12 +78,8 @@ struct WlEntry {
   float cmf_z;
 };
 
-// Merged exit-stats accumulator for trace_layer_kernel. One 20-byte struct
-// bound at buffer(14); buffer(15) carries the per-ray pool-shape offset
-// (`r_pool_shape`) that the K-shape geometry pool feeds in.
-// Field order MUST match the host mirror `struct ExitStats` in
-// metal_trace_backend.mm (see the static_assert there). All fields sit at
-// natural 4-byte alignment. Lamp moments use the shared power-of-two bands.
+// Exit statistics occupy a region of the packed stats buffer. Field order
+// matches the host ExitStats; command-buffer completion orders host readback.
 //   count / w_sum     : diagnostic tally of EVERY filter-pass polygon exit —
 //                       continuation writes included (parity harness). count is
 //                       atomic per exit; w_sum is accumulated per ray and added
@@ -112,20 +109,18 @@ struct ExitStats {
 // accumulation targets:
 //   proj      : lm_proj::ProjParams — lens / view pose / resolution
 //               (proj.img_w / img_h ARE the plane dims; there is no second copy).
-//   xyz_off   : float index into `image` (buffer 7) where this renderer's
+//   xyz_off   : float index into `image` (buffer 6) where this renderer's
 //               W*H*3 XYZ plane starts. Planes are packed back-to-back in
 //               renderer order.
-//   lane_off  : float index into `class_lane_buf` (buffer 29) where this
+//   lane_off  : float index into `class_lane_buf` (buffer 19) where this
 //               renderer’s color region starts (see SimData::lane_pixel_data_).
-//   far_off   : float index into `image` (buffer 7) where this renderer's
+//   far_off   : float index into `image` (buffer 6) where this renderer's
 //               FAR-SIDE-ONLY W*H*3 plane starts — the globe back-side hits'
 //               share of its XYZ plane, kept apart so the host can clip a
 //               pixel's near and far directions independently. Packed after
-//               every renderer's XYZ plane (no extra buffer binding: the stage
-//               is at Metal's buffer-index cap). kNoFarPlaneMsl when the host's
+//               every renderer's XYZ plane (no extra buffer binding). kNoFarPlaneMsl when the host's
 //               lm_proj::NeedsFarXyzShadow is false for this renderer.
-// The landed-weight scalar needs no offset: `landed_weight` (buffer 17) is
-// simply indexed by renderer position.
+// Landed weights are a region of the stats buffer, indexed by renderer position.
 // MUST mirror the host struct of the same name field-for-field.
 struct RendererPlaneDesc {
   lm_proj::ProjParams proj;
@@ -187,49 +182,16 @@ struct KernelParams {
   // the append branch is skipped; carried-mask cross-layer flow stays on.
   // Test-only.
   uint capture_ray_mask;
-  // task-358.1 (metal-color-parity, Design-2 ColorGateTable migration):
-  //   has_color_groups        : 0 → skip color pass entirely (AC4 zero-cost).
-  //                             1 → run the color pass (production path when
-  //                             raypath_color is configured).
-  //   color_desc_offset       : gate_filter_desc index where the color region
-  //                             starts (= physical n_slot). Access:
-  //                               color_desc[color_slot] =
-  //                                 gate_filter_desc[color_desc_offset +
-  //                                                  gate_slot * color_max_groups_per_slot + g]
-  //   color_bits_offset       : gate_component_bits index where the color
-  //                             bit-map region starts (= n_slot * K, where K =
-  //                             kDeviceFilterMaxOrClauses).
-  //   color_max_groups_per_slot: per-slot group budget (host kColorMaxGroupsPer
-  //                             Slot; MUST match `kColorMaxGroupsPerSlot`
-  //                             sibling below).
   uint has_color_groups;
-  uint color_desc_offset;
-  uint color_bits_offset;
   uint color_max_groups_per_slot;
-  // task-358.1 Step 4 (AC3 device-side Y-lane accumulation):
-  //   color_class_count   : N painted classes, excluding natural XYZ.
-  //   color_class_bits[]  : per-class OR-union of member component bits (matches
-  //                         host ColorClass.member_bits_; ulong for MSL uint64).
-  //   color_class_combine[]: per-class combinator; 0 = kAny ((mask & bits) != 0),
-  //                         1 = kAll ((mask & bits) == bits).
-  // See host kMaxColorClassesDevice; MUST match kMaxColorClassesDeviceMsl above.
   uint  color_class_count;
   ulong color_class_bits[kMaxColorClassesDeviceMsl];
   uchar color_class_combine[kMaxColorClassesDeviceMsl];
   lumice::ColorProgram assignment;
-  // task-device-flat-and-terms: byte offset (in bytes) into the
-  // complex_sub_desc_buf allocation where the AND-term counts region begins.
-  // The kernel reinterprets `gate_sub_desc_buf + and_term_counts_base_offset`
-  // as a `device const uchar*` (both regions share buffer 27 to stay within
-  // Metal's 30-buffer per-stage cap). Zero when no Complex filter is present.
-  uint  and_term_counts_base_offset;
-  // The EXPOSURE ANCHOR's projection — a fixed full-sky dual equal-area view whose geometry
-  // comes from core/anchor_buffer.hpp and NOT from the user's renderer. The exit tails run
-  // ProjectExitToPixel a SECOND time against this and add the hit's Y into anchor_buf
-  // (buffer 24), so the session publishes one sky-level exposure anchor that no lens, fov,
-  // view pose or output resolution can move.
-  // MUST mirror the host KernelParams field of the same name (see the host-side static_assert
-  // on sizeof(KernelParams)).
+  lumice::GpuSceneOffsets scene_offsets;
+  lumice::GpuGeometryOffsets geometry_offsets;
+  lumice::GpuCaptureOffsets capture_offsets;
+  lumice::GpuStatsOffsets stats_offsets;
   lm_proj::ProjParams anchor_proj;
   // 1 when this dispatch's layer is dealt by q (scene.ray_allocation = adaptive with a
   // snapshot delivered) and the two exit tails must add into exit_stats->tally_w /
@@ -357,14 +319,14 @@ inline void AccumRendererPlanes(constant KernelParams& prm,
 }
 
 inline void EmitLamp(constant KernelParams& prm, lumice::divergent::Event event,
-                     thread PcgStream& placement_stream, device float* rec_sink, WlEntry wl,
+                     thread PcgStream& placement_stream, device const float* lat_lut, WlEntry wl,
                      device atomic_float* anchor_buf, device atomic_float* image, thread float* landed_acc,
                      device atomic_float* class_lane_buf, ulong mask, device ExitStats* exit_stats,
                      thread float& exit_weight_acc, thread lumice::divergent::PlacementMoments& tally) {
   lm_proj::ProjParams anchor_proj_local = prm.anchor_proj;
   const auto samples = lumice::divergent::SampleEvent(prm.divergent, event, placement_stream,
-      rec_sink, rec_sink + prm.divergent.proposal.lat_lut_n,
-      rec_sink + 2u * prm.divergent.proposal.lat_lut_n);
+      lat_lut, lat_lut + prm.divergent.proposal.lat_lut_n,
+      lat_lut + 2u * prm.divergent.proposal.lat_lut_n);
   for (int i = 0; i < samples.count; ++i) {
     const auto p = samples.placements[i];
     AccumAnchorY(anchor_buf, anchor_proj_local, -p.sky.x, -p.sky.y, -p.sky.z, wl.cmf_y * p.weight);
@@ -379,102 +341,41 @@ inline void EmitLamp(constant KernelParams& prm, lumice::divergent::Event event,
 constant bool kDivergent [[function_constant(0)]];
 constant bool kSingleExit [[function_constant(1)]];
 
+// Resolve region addresses at use sites to keep derived pointers out of the
+// traversal loop's live register set.
+template <typename T>
+inline device T* PackedRegion(device uchar* bytes, uint offset) {
+  return reinterpret_cast<device T*>(bytes + offset);
+}
+template <typename T>
+inline device const T* PackedRegion(device const uchar* bytes, uint offset) {
+  return reinterpret_cast<device const T*>(bytes + offset);
+}
+// Twenty direct bindings; scene and auxiliary regions use aligned byte offsets.
 kernel void trace_layer_kernel(
-    device const float*    root_d   [[buffer(0)]],
-    device const float*    root_p   [[buffer(1)]],
-    device const float*    root_w   [[buffer(2)]],
-    device const uint*     root_tf  [[buffer(3)]],  // Absolute polygon or packed directed lamp literal.
-    device const float*    poly_n   [[buffer(4)]],
-    device const float*    poly_d   [[buffer(5)]],
-    constant KernelParams& prm      [[buffer(6)]],
-    // Every renderer's W*H*3 XYZ plane, packed back-to-back in renderer order;
-    // prm.renderers[r].xyz_off says where plane r starts.
-    device atomic_float*   image    [[buffer(7)]],
-    device float*          out_d    [[buffer(8)]],
-    // scrum-268.8 (DR-3): slots 10 and 12 reclaimed from the retired out_p /
-    // out_tf writes (dead data — transit_root_kernel resamples entry point +
-    // face on the next-layer crystal; ReadbackExitRays never read cont_p /
-    // cont_tf). slot 10 now binds the wavelength pool, 12 binds the per-ray
-    // root wavelength index that the trace kernel reads at entry.
-    // scrum-268.8 (DR-3): wl_pool routes through the `constant` address space
-    // so per-thread divergent WlEntry reads hit the shader-side cache rather
-    // than the slower device-memory gather path. Pool size ≤ 255 × 20B = 5100B
-    // fits well below Metal's 64KB constant buffer ceiling.
-    constant WlEntry*      wl_pool       [[buffer(9)]],
-    device float*          out_w         [[buffer(10)]],
-    device const uint*     root_wl_idx   [[buffer(11)]],
-    device atomic_uint*    counter  [[buffer(12)]],
-    device float*          rec_sink [[buffer(13)]],
-    // Merged {count, w_sum} atomics (see `struct ExitStats` above).
-    device ExitStats*      exit_stats [[buffer(14)]],
-    // K-shape geometry pool: per-ray {poly_off, poly_cnt} written by the
-    // preceding gen_root / transit_root pass. The ray's polygon slice in
-    // the shared poly_n / poly_d buffers is
-    // [poly_off, poly_off + poly_cnt). At P_ci == 1 this reduces to
-    // (0, full_poly_cnt) — the historical single-shape layout.
-    device const uint2*    r_pool_shape [[buffer(15)]],
-    device const float*    root_rot [[buffer(16)]],
-    // S1 device-fused: slot 17 is the landed-weight accumulator — one float
-    // PER RENDERER, indexed by renderer position (total weight of in-bounds
-    // filter-pass emitted rays that hit renderer r's primary pixel, used for
-    // normalisation). Slots 17-22, 27, 29 previously held exit-record
-    // buffers; those are replaced by on-device projection + XYZ accumulation
-    // into `image` (AccumXyzToPixel from accum_shared.h).
-    device atomic_float*   landed_weight [[buffer(17)]],
-    // Device-side emit gate state. The ms_mode==1 path calls DeviceFilterCheck
-    // and draws a PCG prob to decide continuation vs mid-exit on-device.
-    //   23 : filter desc array, indexed by ms_layer_idx * filter_desc_max_ci + ci
-    //   25 : per-instance GetFn table `gate_poly_fn`, one uchar per ABSOLUTE
-    //        pool polygon (parallel to poly_n/poly_d at buffer 4/5). Indexed by
-    //        the ray's own shape_poly_off + LOCAL path index — see
-    //        ApplyGetFn_dev. (Buffer 24 once held a per-(layer,ci) prototype
-    //        prefix-sum table; that was retired because the shared-prototype
-    //        getfn table mis-mapped degenerate pool instances under strong
-    //        shape randomization. The slot now carries the exposure-anchor
-    //        plane — see anchor_buf below.)
-    //   26 : Complex filter sub-spec flat buffer
-    device const DeviceFilterDesc* gate_filter_desc    [[buffer(23)]],
-    device const uchar*            gate_poly_fn        [[buffer(25)]],
-    device const DeviceFilterDesc* gate_sub_desc_buf   [[buffer(26)]],
-    // scrum-268.8 (DR-3): cont_wl_idx propagates the photon's lifetime
-    // wavelength tag into the continuation ring for the next layer.
-    device uint*                   cont_wl_idx         [[buffer(28)]],
-    // task-331.5 (raypath-color foundation): per-ray uint64 component mask.
-    //   root_component  (18, read)  : mask carried INTO this layer (0 on layer
-    //                                 0; transit copies cont→root for layer≥1).
-    //   cont_component  (19, write) : mask carried OUT to the continuation ring
-    //                                 (lock-stepped with cont_d/cont_w/cont_wl_idx).
-    //   gate_component_bits (20,read): summand→component-bit table, keyed by
-    //                                 gate_slot * kDevComponentStride + summand.
-    //   exit_comp_mask/w (21/22,write) + exit_comp_cnt (27,atomic): capture ring
-    //                                 for emitted (mid-exit + final) rays; drained
-    //                                 host-side for CPU parity (test-only).
-    device const ulong*            root_component      [[buffer(18)]],
-    device ulong*                  cont_component      [[buffer(19)]],
-    device const uchar*            gate_component_bits [[buffer(20)]],
-    device ulong*                  exit_comp_mask      [[buffer(21)]],
-    device float*                  exit_comp_w         [[buffer(22)]],
-    device atomic_uint*            exit_comp_cnt       [[buffer(27)]],
-    // One atomic-float region per renderer at prm.renderers[r].lane_off.
-    // Exclusive regions append natural XYZ and tie flags to the class Y planes.
-    device atomic_float*           class_lane_buf      [[buffer(29)]],
-    // The exposure-anchor plane: atomic_float[anchor_proj.img_w * anchor_proj.img_h] of Y.
-    // Fixed size (a build constant, not a function of the session), so unlike class_lane_buf
-    // it never needs a dummy allocation — the host always has one to bind.
-    device atomic_float*           anchor_buf          [[buffer(24)]],
+    device const float* root_d [[buffer(0)]],
+    device const float* root_p [[buffer(1)]],
+    device const float* root_w [[buffer(2)]],
+    device const uint* root_tf [[buffer(3)]],
+    device const uchar* geometry_buf [[buffer(4)]],
+    constant KernelParams& prm [[buffer(5)]],
+    device atomic_float* image [[buffer(6)]],
+    device float* out_d [[buffer(7)]],
+    constant WlEntry* wl_pool [[buffer(8)]],
+    device float* out_w [[buffer(9)]],
+    device const uint* root_wl_idx [[buffer(10)]],
+    device uchar* stats_buf [[buffer(11)]],
+    device const uint2* r_pool_shape [[buffer(12)]],
+    device const float* root_rot [[buffer(13)]],
+    device const ulong* root_component [[buffer(14)]],
+    device ulong* cont_component [[buffer(15)]],
+    device const uchar* scene_ro_buf [[buffer(16)]],
+    device uchar* test_capture_buf [[buffer(17)]],
+    device uint* cont_wl_idx [[buffer(18)]],
+    device atomic_float* class_lane_buf [[buffer(19)]],
     uint tid [[thread_position_in_grid]]) {
   if (tid >= prm.num_rays) { return; }
-  // task-331.5: load the carried component mask once (constant for the whole
-  // in-crystal path, exactly like the wl_idx lifetime tag below).
   ulong carried_component = root_component[tid];
-
-  // task-device-flat-and-terms: the AND-term counts region shares buffer 27
-  // with the Complex sub-desc region (Metal's per-stage 30-buffer cap left no
-  // room for a separate binding). Host `EnsureFilterBuffers` packs
-  // `[DeviceFilterDesc...][uint8 and_term_counts...]` into one allocation and
-  // supplies the byte offset via `KernelParams::and_term_counts_base_offset`.
-  device const uchar* gate_and_term_counts =
-      reinterpret_cast<device const uchar*>(gate_sub_desc_buf) + prm.and_term_counts_base_offset;
 
   float dx = root_d[tid * 3u + 0u];
   float dy = root_d[tid * 3u + 1u];
@@ -599,9 +500,9 @@ kernel void trace_layer_kernel(
       rec_len += 1u;
     }
 
-    float nx = poly_n[to_face * 3u + 0u];
-    float ny = poly_n[to_face * 3u + 1u];
-    float nz = poly_n[to_face * 3u + 2u];
+    float nx = PackedRegion<float>(geometry_buf, prm.geometry_offsets.normals)[to_face * 3u + 0u];
+    float ny = PackedRegion<float>(geometry_buf, prm.geometry_offsets.normals)[to_face * 3u + 1u];
+    float nz = PackedRegion<float>(geometry_buf, prm.geometry_offsets.normals)[to_face * 3u + 2u];
     float cos_theta = dx * nx + dy * ny + dz * nz;
     float rr = (cos_theta > 0.0f) ? n_idx : (1.0f / n_idx);
     float dd = (1.0f - rr * rr) / (cos_theta * cos_theta) + rr * rr;
@@ -676,10 +577,10 @@ kernel void trace_layer_kernel(
         // loop variable `fi`), so cont_face → next-hit's to_face stays a
         // valid direct index into poly_n / poly_d.
         for (uint fi = shape_poly_off; fi < shape_poly_end; fi++) {
-          float fnx = poly_n[fi * 3u + 0u];
-          float fny = poly_n[fi * 3u + 1u];
-          float fnz = poly_n[fi * 3u + 2u];
-          float fd  = poly_d[fi];
+          float fnx = PackedRegion<float>(geometry_buf, prm.geometry_offsets.normals)[fi * 3u + 0u];
+          float fny = PackedRegion<float>(geometry_buf, prm.geometry_offsets.normals)[fi * 3u + 1u];
+          float fnz = PackedRegion<float>(geometry_buf, prm.geometry_offsets.normals)[fi * 3u + 2u];
+          float fd  = PackedRegion<float>(geometry_buf, prm.geometry_offsets.distances)[fi];
           float t = lm_traversal::SlabFaceT(cdx, cdy, cdz, ox, oy, oz, fnx, fny, fnz, fd);
           if (t < t_far) {
             t_far = t; far_face = int(fi);
@@ -724,9 +625,9 @@ kernel void trace_layer_kernel(
           // DeviceFilterCheck takes gate_poly_fn + this ray's shape_poly_off and
           // indexes gate_poly_fn[shape_poly_off + path_local[i]].
           bool filter_pass = DeviceFilterCheck(
-              gate_filter_desc[gate_slot], gate_sub_desc_buf, gate_and_term_counts,
+              PackedRegion<DeviceFilterDesc>(scene_ro_buf, prm.scene_offsets.filters)[gate_slot], PackedRegion<DeviceFilterDesc>(scene_ro_buf, prm.scene_offsets.sub_descs), PackedRegion<uchar>(scene_ro_buf, prm.scene_offsets.and_terms),
               path_local, gate_len,
-              gate_poly_fn, shape_poly_off,
+              PackedRegion<uchar>(geometry_buf, prm.geometry_offsets.face_numbers), shape_poly_off,
               ray_dir_w, prm.crystal_config_id);
           if (filter_pass) {
             // task-358.3: Fork-C physical-bits produce branch removed. `this_mask`
@@ -751,14 +652,14 @@ kernel void trace_layer_kernel(
                 // needed here.
                 bool matched_col = false;
                 uint c_smask = DeviceFilterSummandMask(
-                    gate_filter_desc[prm.color_desc_offset + color_slot_idx],
-                    gate_sub_desc_buf, gate_and_term_counts,
-                    path_local, gate_len, gate_poly_fn, shape_poly_off,
+                    PackedRegion<DeviceFilterDesc>(scene_ro_buf, prm.scene_offsets.colors)[color_slot_idx],
+                    PackedRegion<DeviceFilterDesc>(scene_ro_buf, prm.scene_offsets.sub_descs), PackedRegion<uchar>(scene_ro_buf, prm.scene_offsets.and_terms),
+                    path_local, gate_len, PackedRegion<uchar>(geometry_buf, prm.geometry_offsets.face_numbers), shape_poly_off,
                     ray_dir_w, prm.crystal_config_id, &matched_col);
                 for (uint k = 0u; k < kDevComponentStride; k++) {
                   if ((c_smask & (1u << k)) != 0u) {
-                    uchar bit = gate_component_bits[
-                        prm.color_bits_offset +
+                    uchar bit = PackedRegion<uchar>(scene_ro_buf, prm.scene_offsets.component_bits)[
+
                         color_slot_idx * kDevComponentStride + k];
                     if (bit < 64u) { this_mask |= (1ul << (ulong)bit); }
                   }
@@ -778,7 +679,7 @@ kernel void trace_layer_kernel(
               // the photon's lifetime wavelength tag into the continuation
               // ring; transit_root_kernel reads it back into root_wl_idx_out
               // for the next layer's trace kernel to consume.
-              uint slot = atomic_fetch_add_explicit(counter, 1u, memory_order_relaxed);
+              uint slot = atomic_fetch_add_explicit(PackedRegion<atomic_uint>(stats_buf, prm.stats_offsets.counter), 1u, memory_order_relaxed);
               if (slot < prm.out_cap) {
                 out_d[slot * 3u + 0u] = wcx;
                 out_d[slot * 3u + 1u] = wcy;
@@ -793,7 +694,7 @@ kernel void trace_layer_kernel(
               // Post-gate semantics: count / w_sum tally filter-pass polygon
               // exits, not all polygon exits; filter-fail rays were dropped above.
               // Parity exit statistics include continuation writes.
-              atomic_fetch_add_explicit(&exit_stats->count, 1u, memory_order_relaxed);
+              atomic_fetch_add_explicit(&PackedRegion<ExitStats>(stats_buf, prm.stats_offsets.exits)->count, 1u, memory_order_relaxed);
               exit_weight_acc += cw;
             } else {
               // Mid-exit: filter_pass && !do_continue → device-fused XYZ accumulation.
@@ -807,7 +708,7 @@ kernel void trace_layer_kernel(
               // lens does not image at all — that is the whole point of anchoring to the sky
               // rather than to the frame. Hence OUTSIDE the render hit loop below, which
               // only runs for rays that landed in-bounds.
-              AccumAnchorY(anchor_buf, anchor_proj_local, wcx, wcy, wcz, cmf_y * cw);
+              AccumAnchorY(PackedRegion<atomic_float>(stats_buf, prm.stats_offsets.anchor), anchor_proj_local, wcx, wcy, wcz, cmf_y * cw);
               // Then every renderer's plane — the per-renderer half of the exit work.
               AccumRendererPlanes(prm, image, landed_acc, class_lane_buf, this_mask,
                                   wcx, wcy, wcz, cmf_x, cmf_y, cmf_z, cw);
@@ -815,14 +716,14 @@ kernel void trace_layer_kernel(
               // emitted ray's (this_mask, weight) to the capture ring for the
               // host-side CPU parity harness.
               if (prm.capture_ray_mask != 0u) {
-                uint cslot = atomic_fetch_add_explicit(exit_comp_cnt, 1u, memory_order_relaxed);
+                uint cslot = atomic_fetch_add_explicit(PackedRegion<atomic_uint>(test_capture_buf, prm.capture_offsets.count), 1u, memory_order_relaxed);
                 if (cslot < prm.out_cap) {
-                  exit_comp_mask[cslot] = this_mask;
-                  exit_comp_w[cslot]    = cw;
+                  PackedRegion<ulong>(test_capture_buf, prm.capture_offsets.masks)[cslot] = this_mask;
+                  PackedRegion<float>(test_capture_buf, prm.capture_offsets.weights)[cslot]    = cw;
                 }
               }
               // Parity exit statistics also include image-bound exits.
-              atomic_fetch_add_explicit(&exit_stats->count, 1u, memory_order_relaxed);
+              atomic_fetch_add_explicit(&PackedRegion<ExitStats>(stats_buf, prm.stats_offsets.exits)->count, 1u, memory_order_relaxed);
               exit_weight_acc += cw;
               // Online ray-allocation tally: this ray reached the image.
               lumice::divergent::TallyBand<0>(tally, cw);
@@ -852,9 +753,9 @@ kernel void trace_layer_kernel(
           uint  gate_slot_f = prm.ms_layer_idx * prm.filter_desc_max_ci + prm.crystal_id;
           float ray_dir_w_f[3] = { wx, wy, wz };
           bool filter_pass_f = DeviceFilterCheck(
-              gate_filter_desc[gate_slot_f], gate_sub_desc_buf, gate_and_term_counts,
+              PackedRegion<DeviceFilterDesc>(scene_ro_buf, prm.scene_offsets.filters)[gate_slot_f], PackedRegion<DeviceFilterDesc>(scene_ro_buf, prm.scene_offsets.sub_descs), PackedRegion<uchar>(scene_ro_buf, prm.scene_offsets.and_terms),
               path_local_f, gate_len_f,
-              gate_poly_fn, shape_poly_off,
+              PackedRegion<uchar>(geometry_buf, prm.geometry_offsets.face_numbers), shape_poly_off,
               ray_dir_w_f, prm.crystal_config_id);
           // Final-layer prob draw — reuse the persistent gate_stream hoisted
           // above the hit loop (same one the ms_mode==1 branch consumes; only
@@ -864,9 +765,9 @@ kernel void trace_layer_kernel(
           bool prob_drop_f = (pcg_uniform(gate_stream) < prm.ms_prob);
           const bool owned = kDivergent && prm.divergent.transmission_mask && gate_len_f <= 3u &&
               (prm.divergent.transmission_mask & lumice::divergent::LampExitBit(gate_len_f,
-                  gate_poly_fn[shape_poly_off + path_local_f[0]],
-                  gate_len_f >= 2u ? gate_poly_fn[shape_poly_off + path_local_f[1]] : 0u,
-                  gate_len_f == 3u ? gate_poly_fn[shape_poly_off + path_local_f[2]] : 0u));
+                  PackedRegion<uchar>(geometry_buf, prm.geometry_offsets.face_numbers)[shape_poly_off + path_local_f[0]],
+                  gate_len_f >= 2u ? PackedRegion<uchar>(geometry_buf, prm.geometry_offsets.face_numbers)[shape_poly_off + path_local_f[1]] : 0u,
+                  gate_len_f == 3u ? PackedRegion<uchar>(geometry_buf, prm.geometry_offsets.face_numbers)[shape_poly_off + path_local_f[2]] : 0u));
           if (filter_pass_f && !prob_drop_f && !owned) {
             // task-358.3: Fork-C physical-bits produce branch removed (see
             // ms_mode==1 mirror above). `this_mask_f` starts from the carried
@@ -883,14 +784,14 @@ kernel void trace_layer_kernel(
                 uint color_slot_idx_f = gate_slot_f * prm.color_max_groups_per_slot + g;
                 bool matched_col_f = false;
                 uint c_smask_f = DeviceFilterSummandMask(
-                    gate_filter_desc[prm.color_desc_offset + color_slot_idx_f],
-                    gate_sub_desc_buf, gate_and_term_counts,
-                    path_local_f, gate_len_f, gate_poly_fn, shape_poly_off,
+                    PackedRegion<DeviceFilterDesc>(scene_ro_buf, prm.scene_offsets.colors)[color_slot_idx_f],
+                    PackedRegion<DeviceFilterDesc>(scene_ro_buf, prm.scene_offsets.sub_descs), PackedRegion<uchar>(scene_ro_buf, prm.scene_offsets.and_terms),
+                    path_local_f, gate_len_f, PackedRegion<uchar>(geometry_buf, prm.geometry_offsets.face_numbers), shape_poly_off,
                     ray_dir_w_f, prm.crystal_config_id, &matched_col_f);
                 for (uint k = 0u; k < kDevComponentStride; k++) {
                   if ((c_smask_f & (1u << k)) != 0u) {
-                    uchar bit = gate_component_bits[
-                        prm.color_bits_offset +
+                    uchar bit = PackedRegion<uchar>(scene_ro_buf, prm.scene_offsets.component_bits)[
+
                         color_slot_idx_f * kDevComponentStride + k];
                     if (bit < 64u) { this_mask_f |= (1ul << (ulong)bit); }
                   }
@@ -902,10 +803,10 @@ kernel void trace_layer_kernel(
             // (Fork-C physical-bit branch retired); the append itself is still
             // gated on capture_ray_mask so production dispatches skip it.
             if (prm.capture_ray_mask != 0u) {
-              uint cslot = atomic_fetch_add_explicit(exit_comp_cnt, 1u, memory_order_relaxed);
+              uint cslot = atomic_fetch_add_explicit(PackedRegion<atomic_uint>(test_capture_buf, prm.capture_offsets.count), 1u, memory_order_relaxed);
               if (cslot < prm.out_cap) {
-                exit_comp_mask[cslot] = this_mask_f;
-                exit_comp_w[cslot]    = cw;
+                PackedRegion<ulong>(test_capture_buf, prm.capture_offsets.masks)[cslot] = this_mask_f;
+                PackedRegion<float>(test_capture_buf, prm.capture_offsets.weights)[cslot]    = cw;
               }
             }
             // 315.3: single-source projection via lm_proj::ProjectExitToPixel
@@ -922,14 +823,14 @@ kernel void trace_layer_kernel(
                 lumice::divergent::OfferExit(selected, { cdx, cdy, cdz }, cw, selection);
               } else {
                 const lumice::divergent::Event event = { incident, { cdx, cdy, cdz }, cw };
-                EmitLamp(prm, event, placement_stream, rec_sink, wle, anchor_buf, image, landed_acc,
-                         class_lane_buf, this_mask_f, exit_stats, exit_weight_acc, tally);
+                EmitLamp(prm, event, placement_stream, PackedRegion<float>(scene_ro_buf, prm.scene_offsets.lat_lut), wle, PackedRegion<atomic_float>(stats_buf, prm.stats_offsets.anchor), image, landed_acc,
+                         class_lane_buf, this_mask_f, PackedRegion<ExitStats>(stats_buf, prm.stats_offsets.exits), exit_weight_acc, tally);
               }
             } else {
-              AccumAnchorY(anchor_buf, anchor_proj_local, wx, wy, wz, cmf_y * cw);
+              AccumAnchorY(PackedRegion<atomic_float>(stats_buf, prm.stats_offsets.anchor), anchor_proj_local, wx, wy, wz, cmf_y * cw);
               AccumRendererPlanes(prm, image, landed_acc, class_lane_buf, this_mask_f,
                                   wx, wy, wz, cmf_x, cmf_y, cmf_z, cw);
-              atomic_fetch_add_explicit(&exit_stats->count, 1u, memory_order_relaxed);
+              atomic_fetch_add_explicit(&PackedRegion<ExitStats>(stats_buf, prm.stats_offsets.exits)->count, 1u, memory_order_relaxed);
               exit_weight_acc += cw;
               lumice::divergent::TallyBand<0>(tally, cw);
             }
@@ -951,22 +852,22 @@ kernel void trace_layer_kernel(
 
   if (kSingleExit && selected.mass > 0.f) {
     const lumice::divergent::Event event = { incident, selected.dir, selected.weight };
-    EmitLamp(prm, event, placement_stream, rec_sink, wle, anchor_buf, image, landed_acc,
-             class_lane_buf, 0ul, exit_stats, exit_weight_acc, tally);
+    EmitLamp(prm, event, placement_stream, PackedRegion<float>(scene_ro_buf, prm.scene_offsets.lat_lut), wle, PackedRegion<atomic_float>(stats_buf, prm.stats_offsets.anchor), image, landed_acc,
+             class_lane_buf, 0ul, PackedRegion<ExitStats>(stats_buf, prm.stats_offsets.exits), exit_weight_acc, tally);
   }
 
   float rec_csum = 0.0f;
   for (uint k = 0u; k < rec_len; k++) {
     rec_csum += float(path[k]);
   }
-  if (!kDivergent) { rec_sink[tid] = rec_csum; }
+  if (!kDivergent) { PackedRegion<float>(test_capture_buf, prm.capture_offsets.recorder)[tid] = rec_csum; }
 
   // Every valid lane reaches the epilogue, including zero-exit rays and the
   // active lanes of a partial SIMD-group: the hit loop only breaks, never
   // returns. Exit weight is independent of alloc_tally and renderer count.
   float exit_weight_sum = simd_sum(exit_weight_acc);
   if (simd_is_first()) {
-    atomic_fetch_add_explicit(&exit_stats->w_sum, exit_weight_sum, memory_order_relaxed);
+    atomic_fetch_add_explicit(&PackedRegion<ExitStats>(stats_buf, prm.stats_offsets.exits)->w_sum, exit_weight_sum, memory_order_relaxed);
   }
 
   // Online ray-allocation tally epilogue: a SIMD-group reduction and an
@@ -981,19 +882,19 @@ kernel void trace_layer_kernel(
       float group_w = simd_sum(tally.w[b]);
       float group_w2 = simd_sum(tally.w2[b]);
       if (simd_is_first() && group_w != 0.0f) {
-        atomic_fetch_add_explicit(&exit_stats->tally_w[b], group_w, memory_order_relaxed);
-        atomic_fetch_add_explicit(&exit_stats->tally_w2[b], group_w2, memory_order_relaxed);
+        atomic_fetch_add_explicit(&PackedRegion<ExitStats>(stats_buf, prm.stats_offsets.exits)->tally_w[b], group_w, memory_order_relaxed);
+        atomic_fetch_add_explicit(&PackedRegion<ExitStats>(stats_buf, prm.stats_offsets.exits)->tally_w2[b], group_w2, memory_order_relaxed);
       }
     }
   }
   // Count before spatial reuse, including equivalent ordinary positive
   // controls. Read the uniform gate once here, outside the hit loop.
   if (kDivergent) {
-    device const auto& f = gate_filter_desc[prm.ms_layer_idx * prm.filter_desc_max_ci + prm.crystal_id];
+    device const auto& f = PackedRegion<DeviceFilterDesc>(scene_ro_buf, prm.scene_offsets.filters)[prm.ms_layer_idx * prm.filter_desc_max_ci + prm.crystal_id];
     if (f.action == 0 && (f.type == lumice::kDeviceFilterTypeRaypath || f.type == lumice::kDeviceFilterTypeComplex)) {
       uint exits = simd_sum(lamp_exit_acc);
       if (exits && simd_is_first()) {
-        atomic_fetch_add_explicit(&exit_stats->lamp_exits, exits, memory_order_relaxed);
+        atomic_fetch_add_explicit(&PackedRegion<ExitStats>(stats_buf, prm.stats_offsets.exits)->lamp_exits, exits, memory_order_relaxed);
       }
     }
   }
@@ -1003,7 +904,7 @@ kernel void trace_layer_kernel(
   for (uint r = 0u; r < prm.num_renderers; r++) {
     float group_landed = simd_sum(landed_acc[r]);
     if (simd_is_first()) {
-      atomic_fetch_add_explicit(&landed_weight[r], group_landed, memory_order_relaxed);
+      atomic_fetch_add_explicit(&PackedRegion<atomic_float>(stats_buf, prm.stats_offsets.landed)[r], group_landed, memory_order_relaxed);
     }
   }
 }

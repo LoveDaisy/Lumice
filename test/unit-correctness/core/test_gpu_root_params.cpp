@@ -4,9 +4,13 @@
 #include <cstring>
 
 #include "config/light_config.hpp"
+#include "config/raypath_color_config.hpp"
 #include "core/axis_density_cache.hpp"
 #include "core/backend/divergent_params.hpp"
 #include "core/backend/gpu_root_params.hpp"
+#include "core/backend/gpu_scene_pack.hpp"
+#include "core/backend/lamp_sampling.hpp"
+#include "core/trace_ops.hpp"
 
 namespace lumice {
 namespace {
@@ -149,6 +153,150 @@ TEST(GpuRootParams, DensityHighLowIndependentOfIncidentProposal) {
   gp.gen_ray_base_hi = 123u;
   const auto b = MakeDeviceDivergentParams(LampParam{}, axis, gp);
   EXPECT_EQ(std::memcmp(&a.density, &b.density, sizeof(a.density)), 0);
+}
+
+TEST(GpuScenePack, ByteRegionsRemainAlignedAndStableIncludingEmptyTables) {
+  GpuPackedBytes bytes;
+  const auto empty = bytes.Reserve(0);
+  const auto odd = bytes.Append(std::vector<uint8_t>{ 1, 2, 3 });
+  const std::vector<uint64_t> values{ 0x123456789abcdef0ull, 0xfedcba9876543210ull };
+  const auto words = bytes.Append(values);
+  const auto tail = bytes.Reserve(17);
+  for (auto offset : { empty, odd, words, tail }) {
+    EXPECT_EQ(offset % 16, 0u);
+  }
+  EXPECT_GE(odd, empty + 16u);
+  EXPECT_GE(words, odd + 3u);
+  EXPECT_GE(tail, words + values.size() * sizeof(uint64_t));
+  EXPECT_EQ(bytes.data[odd + 2], 3u);
+  std::vector<uint64_t> decoded(2);
+  std::memcpy(decoded.data(), bytes.data.data() + words, values.size() * sizeof(uint64_t));
+  EXPECT_EQ(decoded, values);
+  EXPECT_THROW(bytes.Reserve(size_t{ UINT32_MAX } + 1u), std::length_error);
+}
+
+TEST(GpuScenePack, CrystalPoolKeepsPerInstanceGeometryAndLocalFaceNumbers) {
+  const std::vector<Crystal> crystals{ Crystal::CreatePrism(.2f), Crystal::CreatePrism(1.7f) };
+  GpuCrystalPack pack;
+  for (const auto& crystal : crystals) {
+    pack.Append(crystal, nullptr, 8);
+  }
+  ASSERT_EQ(pack.shapes.size(), 2u);
+  EXPECT_GT(pack.shapes[1][0], 0u);
+  EXPECT_GT(pack.shapes[1][2], 0u);
+  for (size_t i = 0; i < crystals.size(); ++i) {
+    const auto& crystal = crystals[i];
+    const auto& shape = pack.shapes[i];
+    EXPECT_EQ(shape[1], crystal.PolygonFaceCount());
+    EXPECT_EQ(shape[3], detail::CountEntrySubTris(crystal.CfGeom()));
+    for (size_t f = 0; f < shape[1]; ++f) {
+      EXPECT_EQ(pack.poly_d[shape[0] + f], crystal.GetPolygonFaceDist()[f]);
+      EXPECT_EQ(pack.poly_fn[shape[0] + f], crystal.GetFn(f));
+      for (size_t axis = 0; axis < 3; ++axis) {
+        EXPECT_EQ(pack.poly_n[3 * (shape[0] + f) + axis], crystal.GetPolygonFaceNormal()[3 * f + axis]);
+      }
+    }
+    std::vector<detail::EntrySubTri> sub(shape[3]);
+    detail::BuildEntrySubTris(crystal.CfGeom(), sub.data());
+    for (size_t t = 0; t < shape[3]; ++t) {
+      EXPECT_EQ(pack.tri_to_poly[shape[2] + t], sub[t].face_id);
+      EXPECT_LT(pack.tri_to_poly[shape[2] + t], shape[1]);
+      EXPECT_EQ(pack.tri_area[shape[2] + t], sub[t].area);
+      for (size_t v = 0; v < 9; ++v) {
+        EXPECT_EQ(pack.tri_vtx[9 * (shape[2] + t) + v], sub[t].v[v]);
+      }
+    }
+  }
+}
+
+TEST(GpuScenePack, ComplexAndColorTablesShareFinalSubDescriptorIndices) {
+  SceneConfig scene;
+  auto& setting = scene.ms_.emplace_back().setting_.emplace_back();
+  setting.crystal_.id_ = 7;
+  for (auto& d : std::get<PrismCrystalParam>(setting.crystal_.param_).d_) {
+    d.center = 1;
+  }
+  ComplexFilterParam complex;
+  for (size_t i = 0; i < 11; ++i) {
+    complex.filters_.push_back({ { kInvalidId, RaypathFilterParam{ { 3, 5 } } } });
+    if (i % 2) {
+      complex.filters_.back().push_back({ kInvalidId, RaypathFilterParam{ { 3, 6 } } });
+    }
+  }
+  setting.filter_.param_ = complex;
+  RaypathColorConfig color;
+  ColorClassConfig cls;
+  RaypathColorRef ref;
+  ref.crystal_ = 7;
+  cls.match_.push_back(ref);
+  color.classes_.push_back(cls);
+  const auto pack = BuildGpuFilterColorPack(&scene, &color, GetGlobalLogger());
+  ASSERT_EQ(pack.filters.size(), 1u);
+  EXPECT_EQ(pack.max_ci, 1u);
+  EXPECT_EQ(pack.class_count, 1u);
+  EXPECT_TRUE(pack.has_color_groups);
+  const auto& physical = pack.filters[0];
+  EXPECT_EQ(physical.type, kDeviceFilterTypeComplex);
+  EXPECT_EQ(physical.or_clause_count, 11u);
+  EXPECT_EQ(physical.sub_desc_start, 0u);
+  EXPECT_EQ(physical.and_terms_start, 0u);
+  ASSERT_GE(pack.and_term_counts.size(), 11u);
+  for (size_t i = 0; i < 11; ++i) {
+    EXPECT_EQ(pack.and_term_counts[i], 1 + i % 2);
+  }
+  const auto& painted = pack.colors[0];
+  EXPECT_EQ(painted.type, kDeviceFilterTypeComplex);
+  EXPECT_EQ(painted.sub_desc_start, 16u);
+  EXPECT_EQ(painted.and_terms_start, 11u);
+  EXPECT_LT(painted.sub_desc_start, pack.sub_descs.size());
+  EXPECT_LT(painted.and_terms_start, pack.and_term_counts.size());
+  EXPECT_LT(pack.component_bits[0], 64u);
+  const auto empty = BuildGpuFilterColorPack(nullptr, nullptr, GetGlobalLogger());
+  EXPECT_TRUE(empty.filters.empty());
+  EXPECT_FALSE(empty.has_color_groups);
+  EXPECT_EQ(empty.class_count, 0u);
+}
+
+TEST(LampPlanningGuards, OutputCompatibilityAndWavelengthProposalDomains) {
+  SceneConfig scene;
+  scene.light_source_.lamp_.emplace();
+  scene.light_source_.spectrum_ = IlluminantType::kD65;
+  scene.max_hits_ = 8;
+  auto& setting = scene.ms_.emplace_back().setting_.emplace_back();
+  setting.crystal_proportion_ = 1;
+  for (auto& d : std::get<PrismCrystalParam>(setting.crystal_.param_).d_) {
+    d.center = 1;
+  }
+  setting.filter_.param_ = SimpleFilterParam{ NoneFilterParam{} };
+  setting.filter_.action_ = FilterConfig::kFilterIn;
+  setting.crystal_.axis_.azimuth_dist = { DistributionType::kUniform, 0, 360 };
+  setting.crystal_.axis_.roll_dist = { DistributionType::kUniform, 0, 360 };
+  setting.crystal_.axis_.latitude_dist = { DistributionType::kGaussian, 0, 1 };
+  for (uint32_t bits = 0; bits < 64; ++bits) {
+    const LampOutputContext output{ bits & 1u ? 2u : 1u, !(bits & 2u),         bool(bits & 4u),
+                                    bool(bits & 8u),     bits & 16u ? 1u : 0u, bool(bits & 32u) };
+    EXPECT_EQ(AllowsLampTransmission(scene, output), bits == 0);
+    EXPECT_EQ(AllowsLampSingleExit(scene, output, false, false, divergent::Sampler::kPose), bits == 0);
+    EXPECT_FALSE(AllowsLampSingleExit(scene, output, true, false, divergent::Sampler::kPose));
+  }
+  DeviceFilterDesc desc{};
+  desc.type = kDeviceFilterTypeNone;
+  desc.action = FilterConfig::kFilterIn;
+  EXPECT_TRUE(UseOrdinaryLampCdf(scene, desc, true));
+  EXPECT_TRUE(UseOrdinaryLampCdf(scene, desc, true, LampWavelengthProposal::kContinuousCpu));
+  EXPECT_FALSE(UseOrdinaryLampCdf(scene, desc, false));
+  desc.action = FilterConfig::kFilterOut;
+  EXPECT_FALSE(UseOrdinaryLampCdf(scene, desc, true));
+  desc.action = FilterConfig::kFilterIn;
+  desc.type = kDeviceFilterTypeRaypath;
+  EXPECT_FALSE(UseOrdinaryLampCdf(scene, desc, true));
+  desc.type = kDeviceFilterTypeNone;
+  scene.ms_.emplace_back();
+  EXPECT_TRUE(UseOrdinaryLampCdf(scene, desc, true));
+  EXPECT_FALSE(UseOrdinaryLampCdf(scene, desc, true, LampWavelengthProposal::kContinuousCpu));
+  scene.light_source_.lamp_.reset();
+  EXPECT_FALSE(UseOrdinaryLampCdf(scene, desc, true));
+  EXPECT_FALSE(AllowsLampTransmission(scene, LampOutputContext{ 1, true }));
 }
 }  // namespace
 }  // namespace lumice

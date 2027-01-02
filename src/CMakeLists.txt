@@ -88,3 +88,6 @@ if(WIN32 AND BUILD_SHARED_LIBS)
 endif()
 install(TARGETS Lumice
     DESTINATION "${CMAKE_INSTALL_PREFIX}")
+
+# Shared host scene preparation for native GPU backends.
+target_sources(lumice_obj PRIVATE "${PROJ_SRC_DIR}/core/backend/gpu_scene_pack.cpp")

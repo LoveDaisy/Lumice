@@ -1105,10 +1105,15 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
           const bool raypath = simple && std::holds_alternative<RaypathFilterParam>(*simple);
           // A lamp traces only layer zero, but even dormant layers put the
           // configured scene outside the single-population D65 optimization.
-          const bool ordinary_d65 = simple && std::holds_alternative<NoneFilterParam>(*simple) &&
-                                    s.filter_.action_ == FilterConfig::kFilterIn && config.ms_.size() == 1 &&
-                                    ms_crystal_cnt == 1 && illuminant_unit &&
-                                    std::get<IlluminantType>(config.light_source_.spectrum_) == IlluminantType::kD65;
+          const auto lamp_desc = detail::BuildDeviceFilterDesc(s.filter_, curr_crystal, s.crystal_.axis_);
+          const bool ordinary_d65 = UseOrdinaryLampCdf(config, lamp_desc, illuminant_unit.has_value(),
+                                                       LampWavelengthProposal::kContinuousCpu);
+          const LampOutputContext lamp_output{ renders.size(),
+                                               true,
+                                               chain_ids_on || selected_lamp_ != nullptr,
+                                               !color_gate_table.entries_.empty(),
+                                               color_cfg.classes_.size(),
+                                               color_cfg.exclusive_ };
 
           auto candidate = wl_param;
           if (illuminant_unit && (raypath || ordinary_d65)) {
@@ -1131,9 +1136,8 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
             wl_param = candidate;
             // Residual selection excludes grouped output in both allocation modes;
             // independent transmission retains its existing compatibility rules below.
-            single = SupportsCpuSingleExit(config, divergent_sampler->HasBeam(), divergent_sampler->Kind()) &&
-                     renders.size() == 1 && !chain_ids_on && !color_cfg.exclusive_ && color_cfg.classes_.empty() &&
-                     color_gate_table.entries_.empty();
+            single = AllowsLampSingleExit(config, lamp_output, false, divergent_sampler->HasBeam(),
+                                          divergent_sampler->Kind(), true);
           } else if (raypath) {
             // Validate the proposed index before adopting it. A rejected
             // orbit keeps the original stratified wavelength and weight.
@@ -1175,8 +1179,13 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
           }
         }
         const float refractive_index = curr_crystal.GetRefractiveIndex(wl_param.wl_);
-        if (divergent_mode && cn == 0 && renders.size() == 1 && !chain_ids_on && !selected_lamp_ &&
-            (!alloc.adaptive || !color_cfg.exclusive_) && color_cfg.classes_.empty()) {
+        const LampOutputContext transmission_output{ renders.size(),
+                                                     cn == 0,
+                                                     chain_ids_on || selected_lamp_ != nullptr,
+                                                     !color_gate_table.entries_.empty(),
+                                                     color_cfg.classes_.size(),
+                                                     color_cfg.exclusive_ };
+        if (divergent_mode && AllowsLampTransmission(config, transmission_output)) {
           const auto desc = detail::BuildDeviceFilterDesc(s.filter_, curr_crystal, s.crystal_.axis_);
           const bool initial = !workspace.transmission_stream;
           const std::vector<WlEntry> pool{ { refractive_index, wl_param.weight_, 0, 0, 0 } };
