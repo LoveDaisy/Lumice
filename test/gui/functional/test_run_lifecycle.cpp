@@ -165,20 +165,12 @@ bool ReachedDoneAndLatched(ImGuiTestContext* ctx) {
       20);
 }
 
-bool CaptureLampFrame(ImGuiTestContext* ctx, const char* filename, bool keep_hover = false) {
-  if (!keep_hover)
-    ctx->MouseMoveToPos({ -100, -100 });
-  ctx->Yield(2);
+// Read actual rendered pixels for the lamp-visibility assertions below.
+bool ReadLampPixels(ImGuiTestContext* ctx) {
   g_fullframe_capture.Reset();
   g_fullframe_capture.requested.store(true);
-  if (!DriveUntil(ctx, [] { return g_fullframe_capture.done.load(); }, 5))
-    return false;
-  const auto rgb = lumice::test::StripAlpha(g_fullframe_capture.pixels.data(), g_fullframe_capture.width,
-                                            g_fullframe_capture.height);
-  return lumice::test::SavePng(GuiTestTempPath(filename).string().c_str(), rgb.data(), g_fullframe_capture.width,
-                               g_fullframe_capture.height, 3);
+  return DriveUntil(ctx, [] { return g_fullframe_capture.done.load(); }, 5);
 }
-
 
 // Keep keystrokes on separate frames: whole-value paste cannot expose a model-feedback reload.
 bool TypeLampCoordinate(ImGuiTestContext* ctx, const ImGuiWindow* host, const char* key, const char* text, bool blur) {
@@ -203,9 +195,7 @@ bool TypeLampCoordinate(ImGuiTestContext* ctx, const ImGuiWindow* host, const ch
   const float submitted = std::strtof(text, nullptr);
   const auto* field = gui::FindFieldSchema(key);
   kept &= std::abs(field->ReadFloat(gui::g_state) - submitted) < 1e-4f;
-  const std::string capture =
-      std::string("keyboard_") + std::to_string(host->ID) + (blur ? "_blur_" : "_enter_") + key + "_" + text + ".png";
-  kept &= CaptureLampFrame(ctx, capture.c_str());
+
   if (blur)
     ctx->ItemClick(ImHashStr("###scalar_input", 0, ImHashStr("lamp.radius", 0, host->ID)));
   else
@@ -292,9 +282,7 @@ bool LampCrossWindowSlider(ImGuiTestContext* ctx, const ImGuiWindow* source, con
   ctx->MouseUp(ImGuiMouseButton_Left);
   log_frame("first-release");
   ok &= gui::g_state.lamp.distance == expected.distance && gui::g_state.lamp.altitude == expected.altitude;
-  const std::string capture = std::string("cross_window_") + std::to_string(source->ID) + "_" +
-                              std::to_string(target->ID) + "_" + key + (stacked ? "_stacked.png" : "_wide.png");
-  ok &= CaptureLampFrame(ctx, capture.c_str(), true);
+
   ctx->Yield(30);
   log_frame("settled");
   ok &= gui::g_state.lamp.distance == expected.distance && gui::g_state.lamp.altitude == expected.altitude;
@@ -322,8 +310,7 @@ bool LampCoordinateIdleFrames(ImGuiTestContext* ctx, const ImGuiWindow* host, co
   ok &= lumice::test::DrawnAscii(*host->DrawList, ctx->ItemInfo(input).RectFull) == "128";
   ctx->LogInfo("%s idle 128: distance %.9g -> %.9g, altitude %.9g -> %.9g", key, first.distance,
                gui::g_state.lamp.distance, first.altitude, gui::g_state.lamp.altitude);
-  const std::string capture = std::string("idle_") + std::to_string(host->ID) + "_" + key + ".png";
-  ok &= CaptureLampFrame(ctx, capture.c_str());
+
   if (blur)
     ctx->ItemClick(ImHashStr("###scalar_input", 0, ImHashStr("lamp.radius", 0, host->ID)));
   else
@@ -493,9 +480,10 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
         ctx->ItemClick(command.c_str());
         ctx->ItemClick("**/scene_view/fit/###command");
         ctx->Yield(3);
-        const std::string capture = "geometry_" + std::to_string(static_cast<int>(distance)) +
-                                    (compact ? "_compact_" : "_default_") + view + ".png";
-        IM_CHECK(CaptureLampFrame(ctx, capture.c_str()));
+
+        ctx->MouseMoveToPos({ -100, -100 });
+        ctx->Yield(2);
+        IM_CHECK(ReadLampPixels(ctx));
         const auto* window = ImGui::FindWindowByName("Lamp Scene (3D)###lamp_scene");
         IM_CHECK(window);
         const auto text = lumice::test::DrawnAscii(*window->DrawList, window->InnerClipRect);
@@ -569,7 +557,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK(gui::LampSceneCoordinates() == gui::LampCoordinateMode::kEye);
       IM_CHECK_EQ(gui::SerializeGuiStateJson(gui::g_state), physical);
-      IM_CHECK(CaptureLampFrame(ctx, "km_shared_first_open.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       const auto* form = ctx->ItemInfo("**/lamp.eye_height/###scalar_input").Window;
       IM_CHECK(form);
       auto& tool = gui::views::LampSceneSession();
@@ -601,12 +590,6 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
             return false;
           if (std::string(key) == "lamp.distance" && gui::g_state.lamp.altitude != altitude)
             return false;
-          if (d == 0 || d == 20 || d == 2000 || d > 2000) {
-            const auto name = std::string(host == main ? "km_main_" : "km_scene_") + key + "_" +
-                              std::to_string(static_cast<int>(d)) + ".png";
-            if (!CaptureLampFrame(ctx, name.c_str()))
-              return false;
-          }
         }
         const auto track = ctx->ItemInfo(id(host, key, "###scalar_slider")).RectFull;
         const float start = track.Min.x + 2 + ImGui::GetStyle().GrabMinSize * 0.5f;
@@ -644,7 +627,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       // Numerical edits retain the camera until the user explicitly requests a fit.
       IM_CHECK(stable_camera());
       IM_CHECK(!ls::Visible(tool.camera, viewport(), ls::Lamp(gui::views::LampSceneSnapshot(gui::g_state.lamp))));
-      IM_CHECK(CaptureLampFrame(ctx, "km_before_fit.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       const auto handles = ls::Handles(gui::views::LampSceneSnapshot(gui::g_state.lamp), tool.camera, viewport());
       const auto eye =
           std::find_if(handles.begin(), handles.end(), [](const auto& h) { return h.object == ls::Object::kEye; });
@@ -657,13 +641,14 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK(window);
       const ImRect footer({ tool.canvas.min.x, tool.canvas.max.y }, window->InnerRect.Max);
       IM_CHECK(lumice::test::DrawnAscii(*window->DrawList, footer).find("Eyeheight/") != std::string::npos);
-      IM_CHECK(CaptureLampFrame(ctx, "km_far_visible_eye_hover.png", true));
+      ctx->Yield(2);
       ctx->ItemClick("**/scene_view/fit/###command");
       ctx->Yield(3);
       const auto fitted = gui::views::LampSceneSnapshot(gui::g_state.lamp);
       IM_CHECK(ls::Visible(tool.camera, viewport(), ls::Lamp(fitted)));
       IM_CHECK(ls::Visible(tool.camera, viewport(), ls::Eye(fitted)));
-      IM_CHECK(CaptureLampFrame(ctx, "km_far_3d_fit.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       const auto lamp_pixel = ls::Project(tool.camera, viewport(), ls::Lamp(fitted));
       const ImVec2 focus{ tool.canvas.min.x + static_cast<float>(lamp_pixel.x),
                           tool.canvas.min.y + static_cast<float>(lamp_pixel.y) };
@@ -674,13 +659,15 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       const auto zoomed = ls::Project(tool.camera, viewport(), ls::Lamp(fitted));
       IM_CHECK_LT(tool.camera.vertical_span, span);
       IM_CHECK(std::hypot(zoomed.x - lamp_pixel.x, zoomed.y - lamp_pixel.y) < 1);
-      IM_CHECK(CaptureLampFrame(ctx, "km_far_pointer_zoom.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       ctx->MouseMoveToPos(focus);
       ctx->MouseDown(ImGuiMouseButton_Right);
       ctx->MouseMoveToPos({ focus.x + 25, focus.y + 15 });
       ctx->MouseUp(ImGuiMouseButton_Right);
       ctx->Yield(3);
-      IM_CHECK(CaptureLampFrame(ctx, "km_far_pan.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       ctx->MouseMoveToPos({ tool.canvas.min.x + 20, tool.canvas.min.y + 20 });
       ctx->KeyPress(ImGuiKey_F);
       ctx->Yield(3);
@@ -689,8 +676,9 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/scene_view/side/###command");
       ctx->ItemClick("**/scene_view/fit/###command");
       ctx->Yield(3);
-      IM_CHECK(CaptureLampFrame(ctx, "km_far_side_fit.png"));
-      const auto drag = [&](ls::Object object, const char* name) {
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
+      const auto drag = [&](ls::Object object) {
         const auto before = gui::g_state.lamp;
         const auto scene = gui::views::LampSceneSnapshot(before);
         const auto handles = ls::Handles(scene, tool.camera, viewport());
@@ -711,20 +699,21 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
         const auto delta = ImGui::GetIO().MousePos;
         const bool follows = std::abs((moved.x - anchor.x) - (delta.x - start.x)) < 1 &&
                              std::abs((moved.y - anchor.y) - (delta.y - start.y)) < 1;
-        const bool saved = CaptureLampFrame(ctx, name, true);
+
         ctx->KeyPress(ImGuiKey_Escape);
         ctx->MouseUp(ImGuiMouseButton_Left);
         ctx->Yield(2);
-        return picked && follows && saved && gui::g_state.lamp == before;
+        return picked && follows && gui::g_state.lamp == before;
       };
-      IM_CHECK(drag(ls::Object::kLampX, "km_far_constrained_drag.png"));
-      IM_CHECK(drag(ls::Object::kLamp, "km_far_free_drag.png"));
+      IM_CHECK(drag(ls::Object::kLampX));
+      IM_CHECK(drag(ls::Object::kLamp));
       ctx->ItemInputValue(id(form, "lamp.ground_distance", "###scalar_input"), 20.0f);
       ctx->ItemClick("**/scene_view/fit/###command");
       ctx->Yield(3);
-      IM_CHECK(CaptureLampFrame(ctx, "km_near_side_fit.png"));
-      IM_CHECK(drag(ls::Object::kLampX, "km_near_constrained_drag.png"));
-      IM_CHECK(drag(ls::Object::kLamp, "km_near_free_drag.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
+      IM_CHECK(drag(ls::Object::kLampX));
+      IM_CHECK(drag(ls::Object::kLamp));
     };
   }
   {
@@ -747,7 +736,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       const auto field = [&](const char* key, const char* part = "###scalar_input") {
         return ImHashStr(part, 0, ImHashStr(key, 0, form->ID));
       };
-      const auto check = [&](bool expected, const char* capture, bool invalid = false) {
+      const auto check = [&](bool expected, bool invalid = false) {
         ctx->MouseMoveToPos({ -100, -100 });
         ctx->Yield(3);
         const auto before = gui::SerializeGuiStateJson(gui::g_state);
@@ -762,19 +751,19 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
           ctx->LogInfo("host=%s advice=%d invalid=%d expected=%d/%d", window->Name, found, error, expected, invalid);
           if (found != expected || error != invalid) {
             ctx->LogInfo("drawn=%s", drawn.c_str());
-            CaptureLampFrame(ctx, capture);
+
             return false;
           }
         }
-        return CaptureLampFrame(ctx, capture) && gui::SerializeGuiStateJson(gui::g_state) == before;
+        return gui::SerializeGuiStateJson(gui::g_state) == before;
       };
-      IM_CHECK(check(false, "reach_fresh.png"));
+      IM_CHECK(check(false));
       ctx->ItemInputValue(field("lamp.extinction_per_km"), "0");
-      IM_CHECK(check(true, "reach_open_above.png"));
+      IM_CHECK(check(true));
       ImGui::SetWindowSize("Lamp Scene (3D)###lamp_scene", { 720, 400 });
       ctx->Yield(3);
       ctx->ScrollToBottom(form->ID);
-      IM_CHECK(check(true, "reach_compact_scrolled.png"));
+      IM_CHECK(check(true));
       ImGui::SetWindowSize("Lamp Scene (3D)###lamp_scene", { 1120, 880 });
       ctx->Yield(3);
       ctx->ScrollToTop(form->ID);
@@ -785,43 +774,43 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->KeyChars("1");
       ctx->Yield(3);
       IM_CHECK_EQ(gui::g_state.lamp.extinction_per_km, 1);
-      IM_CHECK(check(false, "reach_attenuation_draft.png"));
+      IM_CHECK(check(false));
       ctx->KeyPress(ImGuiKey_Escape);
       IM_CHECK_EQ(gui::g_state.lamp.extinction_per_km, 0);
-      IM_CHECK(check(true, "reach_attenuation_cancelled.png"));
+      IM_CHECK(check(true));
       ctx->ItemClick(field("lamp.has_z_min", "###boolean"));
-      IM_CHECK(check(true, "reach_both_open.png"));
+      IM_CHECK(check(true));
       ctx->ItemClick(field("lamp.has_z_max", "###boolean"));
-      IM_CHECK(check(true, "reach_open_below.png"));
+      IM_CHECK(check(true));
       ctx->ItemClick(field("lamp.has_z_min", "###boolean"));
-      IM_CHECK(check(false, "reach_both_bounded.png"));
+      IM_CHECK(check(false));
       ctx->ItemInputValue(field("lamp.z_min"), "40");
-      IM_CHECK(check(false, "reach_invalid_order.png", true));
+      IM_CHECK(check(false, true));
       ctx->ItemClick(field("lamp.has_z_min", "###boolean"));
       ctx->ItemInputValue(field("lamp.range"), "100");
-      IM_CHECK(check(false, "reach_finite_range.png"));
+      IM_CHECK(check(false));
       ctx->ItemInputValue(field("lamp.range"), "0");
       ctx->ItemInputValue(field("lamp.extinction_per_km"), "0.000001");
       IM_CHECK_EQ(gui::g_state.lamp.extinction_per_km, 0.000001f);
-      IM_CHECK(check(false, "reach_tiny_attenuation.png"));
+      IM_CHECK(check(false));
       ctx->ItemInputValue(field("lamp.extinction_per_km"), "0");
       ctx->ItemClick(field("lamp.beam_enabled", "###boolean"));
       ctx->ItemClick("**/beam_presets/up/###command");
       ctx->ItemInputValue(field("lamp.beam_half_angle"), "70");
-      IM_CHECK(check(false, "reach_up_bounded.png"));
+      IM_CHECK(check(false));
       ctx->ItemClick("**/beam_presets/down/###command");
       ctx->ItemInputValue(field("lamp.beam_half_angle"), "70");
-      IM_CHECK(check(true, "reach_down_open.png"));
+      IM_CHECK(check(true));
       ctx->ItemClick(field("lamp.has_z_max", "###boolean"));
       ctx->ItemClick(field("lamp.has_z_min", "###boolean"));
       ctx->ItemInputValue(field("lamp.z_min"), "0");
-      IM_CHECK(check(false, "reach_down_bounded.png"));
+      IM_CHECK(check(false));
       ctx->ItemInputValue(field("lamp.beam_half_angle"), "90");
-      IM_CHECK(check(true, "reach_down_tangent.png"));
+      IM_CHECK(check(true));
       ctx->ItemClick(field("lamp.has_z_min", "###boolean"));
-      IM_CHECK(check(true, "reach_beam_unbounded.png"));
+      IM_CHECK(check(true));
       ctx->ItemClick(field("lamp.beam_enabled", "###boolean"));
-      IM_CHECK(check(true, "reach_omni_unbounded.png"));
+      IM_CHECK(check(true));
       // The advisory must not block the real Run adapter or rewrite the physical scene.
       gui::views::LampSceneSession().open = false;
       const auto lamp = gui::g_state.lamp;
@@ -837,7 +826,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK(
           lumice::test::DrawnAscii(*main->DrawList, main->InnerClipRect).find("Unlimitedreachwithoutextinction:") ==
           std::string::npos);
-      IM_CHECK(CaptureLampFrame(ctx, "reach_sun.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       const auto example = std::filesystem::path(LUMICE_E2E_CONFIG_DIR).parent_path().parent_path().parent_path() /
                            "examples" / "street_lamp_halo.json";
       gui::DoOpen(example);
@@ -851,7 +841,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       ImGui::SetWindowPos("Lamp Scene (3D)###lamp_scene", { 10, 60 });
       ImGui::SetWindowSize("Lamp Scene (3D)###lamp_scene", { 1120, 880 });
-      IM_CHECK(check(false, "reach_loaded_street_example.png"));
+      IM_CHECK(check(false));
     };
   }
 
@@ -981,7 +971,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       auto* window = ImGui::FindWindowByName("Lamp Scene (3D)###lamp_scene");
       IM_CHECK(window);
       const auto before = gui::SerializeGuiStateJson(gui::g_state);
-      const auto observe = [&](ls::View view, double yaw, double elevation, double span, const char* name, int detail) {
+      const auto observe = [&](ls::View view, double yaw, double elevation, double span, int detail) {
         tool.camera.view = view;
         tool.camera.top_orbit = false;
         tool.camera.yaw = yaw;
@@ -1028,9 +1018,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
         // AddLine snaps its center by half a pixel before rasterizing; the ground ruler stays world-derived.
         const ImVec2 foot_ink{ foot.x + 0.5f, foot.y + 0.5f };
         if (!covers(eye) || (detail > 0 && !covers(foot_ink))) {
-          CaptureLampFrame(ctx, name);
-          ctx->LogError("Observer %s: eye (%g,%g) ink=%d; ground (%g,%g) ink=%d", name, eye.x, eye.y, covers(eye),
-                        foot.x, foot.y, covers(foot));
+          ctx->LogError("Observer view=%d: eye (%g,%g) ink=%d; ground (%g,%g) ink=%d", static_cast<int>(view), eye.x,
+                        eye.y, covers(eye), foot.x, foot.y, covers(foot));
           return false;
         }
         int vertices = 0;
@@ -1043,14 +1032,14 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
           if (detail == 1 && std::abs(vertex.pos.x - eye.x) > gui::UiPx(3))
             return false;
         }
-        return vertices > 0 && CaptureLampFrame(ctx, name) && gui::SerializeGuiStateJson(gui::g_state) == before;
+        return vertices > 0 && gui::SerializeGuiStateJson(gui::g_state) == before;
       };
-      IM_CHECK(observe(ls::View::kOblique, -60, 25, 12, "e1_observer_3d_low.png", 2));
-      IM_CHECK(observe(ls::View::kOblique, 45, 65, 12, "e1_observer_3d_high.png", 2));
-      IM_CHECK(observe(ls::View::kSide, 0, 0, 12, "e1_observer_side.png", 2));
-      IM_CHECK(observe(ls::View::kSide, 0, 0, 100, "e1_observer_line.png", 1));
-      IM_CHECK(observe(ls::View::kSide, 0, 0, 1000, "e1_observer_eye_only.png", 0));
-      IM_CHECK(observe(ls::View::kTop, 0, 0, 12, "e1_observer_top.png", 0));
+      IM_CHECK(observe(ls::View::kOblique, -60, 25, 12, 2));
+      IM_CHECK(observe(ls::View::kOblique, 45, 65, 12, 2));
+      IM_CHECK(observe(ls::View::kSide, 0, 0, 12, 2));
+      IM_CHECK(observe(ls::View::kSide, 0, 0, 100, 1));
+      IM_CHECK(observe(ls::View::kSide, 0, 0, 1000, 0));
+      IM_CHECK(observe(ls::View::kTop, 0, 0, 12, 0));
     };
   }
   {
@@ -1066,7 +1055,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::g_state.lamp.extinction_per_km, 1);
       const auto* main = ctx->ItemInfo("**/lamp.radius/###scalar_input").Window;
       IM_CHECK(main);
-      IM_CHECK(CaptureLampFrame(ctx, "e1_main_normal.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       const auto exercise = [&](const ImGuiWindow* host, const char* name) {
         const auto id = ImHashStr("lamp.radius", 0, host->ID);
         const auto input = ImHashStr("###scalar_input", 0, id);
@@ -1082,9 +1072,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
             ctx->LogError("%s radius %s rendered '%s'", name, text, shown.c_str());
             return false;
           }
-          const std::string capture = std::string("e1_") + name + "_radius_" + text + ".png";
-          if (!CaptureLampFrame(ctx, capture.c_str()))
-            return false;
+
           ctx->MouseMove(input);
           ctx->Yield(2);
           char exact[32];
@@ -1141,18 +1129,21 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       gui::g_state.lamp.z_min = 5;
       gui::g_state.lamp.z_max = 2;
       ctx->Yield(2);
-      IM_CHECK(CaptureLampFrame(ctx, "e1_main_error.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       ctx->ItemClick("**/Lamp Scene (3D)...");
       ctx->Yield(3);
       const auto* form = ctx->ItemInfo("**/lamp.eye_height/###scalar_input").Window;
       IM_CHECK(form);
       IM_CHECK(exercise(form, "scene"));
       ctx->ScrollToBottom(form->ID);
-      IM_CHECK(CaptureLampFrame(ctx, "e1_scene_error.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       gui::g_state.lamp.z_min = -1.6f;
       gui::g_state.lamp.z_max = 28.4f;
       ctx->ScrollToTop(form->ID);
-      IM_CHECK(CaptureLampFrame(ctx, "e1_scene_normal.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
     };
   }
   {
@@ -1213,12 +1204,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
             if (text.find(perspective ? "30-degreeperspective" : "orthographic") == std::string::npos)
               return false;
           }
-          const auto name = std::string("d3_") + key + "_hover.png";
-          if (tips != 1 || !CaptureLampFrame(ctx, name.c_str(), true) ||
-              gui::SerializeGuiStateJson(gui::g_state) != physical)
-            return false;
-          const auto idle = std::string("d3_") + key + "_scene.png";
-          if (!CaptureLampFrame(ctx, idle.c_str()))
+
+          if (tips != 1 || gui::SerializeGuiStateJson(gui::g_state) != physical)
             return false;
         }
         return true;
@@ -1331,9 +1318,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
             if (std::hypot(q.x - a.x - dx, q.y - a.y - dy) > 0.002)
               return false;
           }
-          const auto capture = "d3_drag_" + std::to_string(static_cast<int>(id)) + ".png";
-          if (!CaptureLampFrame(ctx, capture.c_str(), true))
-            return false;
+
           ctx->KeyPress(ImGuiKey_Escape);
           ctx->MouseUp(ImGuiMouseButton_Left);
           ctx->Yield(2);
@@ -1353,12 +1338,14 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       const auto zoomed = pinhole(anchor);
       IM_CHECK(std::abs(zoomed.x - actual_cursor.x) < 0.02 && std::abs(zoomed.y - actual_cursor.y) < 0.02);
       IM_CHECK_EQ(gui::SerializeGuiStateJson(gui::g_state), physical);
-      IM_CHECK(CaptureLampFrame(ctx, "d3_zoom.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       ImGui::SetWindowSize("Lamp Scene (3D)###lamp_scene", { 720, 440 });
       ctx->Yield(3);
       ctx->ItemClick("**/scene_view/fit/###command");
       ctx->Yield(2);
-      IM_CHECK(CaptureLampFrame(ctx, "d3_compact.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       tool.camera.vertical_span = 5;
       const auto scene = gui::views::LampSceneSnapshot(gui::g_state.lamp);
       tool.camera.target =
@@ -1372,7 +1359,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
           std::all_of(window->DrawList->VtxBuffer.begin(), window->DrawList->VtxBuffer.end(),
                       [](const auto& vertex) { return std::isfinite(vertex.pos.x) && std::isfinite(vertex.pos.y); }));
       IM_CHECK_EQ(gui::SerializeGuiStateJson(gui::g_state), physical);
-      IM_CHECK(CaptureLampFrame(ctx, "d3_camera_plane.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
 
       const auto saved_lamp = gui::g_state.lamp;
       gui::g_state.lamp.radius = 3;
@@ -1386,7 +1374,9 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       const auto edge_scene = gui::views::LampSceneSnapshot(edge_lamp);
       tool.camera.target = ls::Lamp(edge_scene) + ls::Vec3{ (viewport().width / 2 + 1) / 10, 0, 0 };
       ctx->Yield(2);
-      IM_CHECK(CaptureLampFrame(ctx, "d3_partial_lamp.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
+      IM_CHECK(ReadLampPixels(ctx));
       const auto yellow_at = [&](ls::Vec2 local) {
         const auto p = screen(local), origin = ImGui::GetMainViewport()->Pos;
         const auto scale = ImGui::GetIO().DisplayFramebufferScale;
@@ -1420,7 +1410,9 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       const auto large_scene = gui::views::LampSceneSnapshot(gui::g_state.lamp);
       tool.camera.target = ls::Lamp(large_scene) + ls::Vec3{ (viewport().width / 2 + 1200) / 10, 0, 0 };
       ctx->Yield(2);
-      IM_CHECK(CaptureLampFrame(ctx, "d3_partial_large_lamp.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
+      IM_CHECK(ReadLampPixels(ctx));
       IM_CHECK(yellow_at({ 250, edge_pick.y }));
       IM_CHECK(!yellow_at({ 350, edge_pick.y }));
       IM_CHECK(ls::Pick(large_scene, tool.camera, viewport(), { 250, edge_pick.y }, 0) == ls::Object::kLamp);
@@ -1434,7 +1426,9 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       const auto enormous = gui::views::LampSceneSnapshot(gui::g_state.lamp);
       tool.camera.target = ls::Lamp(enormous) + ls::Vec3{ enormous.lamp_radius, 0, 0 };
       ctx->Yield(2);
-      IM_CHECK(CaptureLampFrame(ctx, "d3_partial_extreme_lamp.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
+      IM_CHECK(ReadLampPixels(ctx));
       IM_CHECK(yellow_at({ viewport().width * 0.25, edge_pick.y }));
       IM_CHECK(!yellow_at({ viewport().width * 0.75, edge_pick.y }));
       const auto extreme_handles = ls::Handles(enormous, tool.camera, viewport());
@@ -1550,9 +1544,10 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
         }
         return true;
       };
-      IM_CHECK(CaptureLampFrame(ctx, "d2_side_handles_idle.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       IM_CHECK(sweep());
-      IM_CHECK(CaptureLampFrame(ctx, "d2_height_handle_hover.png", true));
+      ctx->Yield(2);
       gui::g_state.lamp.has_z_min = gui::g_state.lamp.has_z_max = true;
       gui::EditLampCoordinate(gui::g_state.lamp, gui::LampCoordinate::kLowerHeight, ground.eye_height);
       gui::EditLampCoordinate(gui::g_state.lamp, gui::LampCoordinate::kUpperHeight, ground.eye_height);
@@ -1587,9 +1582,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
           for (auto* window : ImGui::GetCurrentContext()->Windows)
             if (window->Active && !window->Hidden && (window->Flags & ImGuiWindowFlags_Tooltip))
               return false;
-          const auto capture = "d2_coincident_drag_" + std::to_string(static_cast<int>(id)) + ".png";
-          if (!CaptureLampFrame(ctx, capture.c_str(), true))
-            return false;
+
           ctx->KeyPress(ImGuiKey_Escape);
           ctx->MouseUp(ImGuiMouseButton_Left);
           ctx->Yield(2);
@@ -1598,9 +1591,11 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
         }
         return true;
       };
-      IM_CHECK(CaptureLampFrame(ctx, "d2_coincident_idle.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       IM_CHECK(coincident());
-      IM_CHECK(CaptureLampFrame(ctx, "d2_lamp_world_compass.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
     };
   }
   {
@@ -1628,7 +1623,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK(ground.Window->InnerClipRect.Contains(eye));
       const ImRect label(ground.Window->InnerClipRect.Min.x, ground.RectFull.Min.y, ground.RectFull.Min.x, eye.Max.y);
       IM_CHECK_EQ(lumice::test::DrawnAscii(*ground.Window->DrawList, label), "Position");
-      IM_CHECK(CaptureLampFrame(ctx, "position_narrow.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
     };
   }
   {
@@ -1641,7 +1637,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
         ~RestoreScale() { gui::SetUiScaleMultiplierImmediate(1); }
       } restore;
       ctx->Yield(2);
-      IM_CHECK(CaptureLampFrame(ctx, "d1_sun.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       IM_CHECK(!ctx->ItemExists("**/main_position/ground/###command"));
       ctx->ItemClick("**/light_source/lamp/###command");
       ctx->Yield(2);
@@ -1657,7 +1654,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
         return std::abs(slider.Min.y - input.Min.y) <= 1 && std::abs(slider.Min.y - label.Min.y) <= 1 &&
                slider.Max.x < input.Min.x && input.Max.x < label.Min.x && host->InnerClipRect.Contains(label);
       };
-      const auto hover = [&](ImGuiID id, const char* expected, const char* capture) {
+      const auto hover = [&](ImGuiID id, const char* expected) {
         ctx->MouseMoveToPos({ -100, -100 });
         ctx->Yield(2);
         for (const auto* window : ImGui::GetCurrentContext()->Windows)
@@ -1675,7 +1672,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
           if (window->Size.x > gui::UiPx(400) + 2 * window->WindowPadding.x + 1)
             return false;
         }
-        return count == 1 && found && (!capture || CaptureLampFrame(ctx, capture, true));
+        return count == 1 && found;
       };
       const auto position_fits = [&](ImGuiWindow* host, bool beside_source) {
         const auto ground =
@@ -1696,17 +1693,15 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
                host->InnerClipRect.Contains(eye) && lumice::test::DrawnAscii(*host->DrawList, label) == "Position";
       };
       IM_CHECK(position_fits(main, true));
-      IM_CHECK(hover(ctx->ItemInfo("**/main_position/ground/###command").ID, "Grounddistance&height",
-                     "main_ground_selected.png"));
-      IM_CHECK(hover(ctx->ItemInfo("**/main_position/eye/###command").ID, "Eyedistance&altitude", "main_eye.png"));
+      IM_CHECK(hover(ctx->ItemInfo("**/main_position/ground/###command").ID, "Grounddistance&height"));
+      IM_CHECK(hover(ctx->ItemInfo("**/main_position/eye/###command").ID, "Eyedistance&altitude"));
       IM_CHECK(row_fits(main, "lamp.ground_distance"));
       IM_CHECK(row_fits(main, "lamp.height"));
       IM_CHECK(row_fits(main, "lamp.radius"));
-      IM_CHECK(hover(field_id(main, "lamp.ground_distance", "###scalar_label"), "keeplampheightfixed",
-                     "d2_main_ground_hover.png"));
-      IM_CHECK(hover(field_id(main, "lamp.radius", "###scalar_label"), "0isapointsource", "d1_main_radius_hover.png"));
-      IM_CHECK(hover(field_id(main, "lamp.radius", "###scalar_slider"), "exactvalue", nullptr));
-      IM_CHECK(hover(field_id(main, "lamp.radius", "###scalar_input"), "eye", nullptr));
+      IM_CHECK(hover(field_id(main, "lamp.ground_distance", "###scalar_label"), "keeplampheightfixed"));
+      IM_CHECK(hover(field_id(main, "lamp.radius", "###scalar_label"), "0isapointsource"));
+      IM_CHECK(hover(field_id(main, "lamp.radius", "###scalar_slider"), "exactvalue"));
+      IM_CHECK(hover(field_id(main, "lamp.radius", "###scalar_input"), "eye"));
       const auto radius = field_id(main, "lamp.radius", "###scalar_input");
       ctx->ItemInputValue(radius, "0.001234567");
       ctx->MouseMoveToPos({ -100, -100 });
@@ -1723,14 +1718,14 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->MouseUp(ImGuiMouseButton_Left);
       IM_CHECK(std::abs(gui::g_state.lamp.radius - 0.25f) < 0.02f);
       ctx->ItemInputValue(radius, 0.001f);
-      IM_CHECK(CaptureLampFrame(ctx, "d1_lamp_main.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       ctx->ItemClick("**/main_position/eye/###command");
       ctx->Yield(2);
-      IM_CHECK(
-          hover(ctx->ItemInfo("**/main_position/eye/###command").ID, "Eyedistance&altitude", "main_eye_selected.png"));
+      IM_CHECK(hover(ctx->ItemInfo("**/main_position/eye/###command").ID, "Eyedistance&altitude"));
       IM_CHECK(row_fits(main, "lamp.distance"));
       IM_CHECK(row_fits(main, "lamp.altitude"));
-      IM_CHECK(hover(field_id(main, "lamp.distance", "###scalar_label"), "keepaltitudefixed", "d1_main_eye_hover.png"));
+      IM_CHECK(hover(field_id(main, "lamp.distance", "###scalar_label"), "keepaltitudefixed"));
       ctx->ItemInputValue(field_id(main, "lamp.distance", "###scalar_input"), 2000.0f);
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.lamp.distance, 2000);
@@ -1748,8 +1743,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK(form);
       IM_CHECK(row_fits(form, "lamp.radius"));
       ctx->ItemClick("**/scene_position/ground/###command");
-      IM_CHECK(hover(field_id(form, "lamp.ground_distance", "###scalar_slider"), "keeplampheightfixed",
-                     "d2_scene_ground_hover.png"));
+      IM_CHECK(hover(field_id(form, "lamp.ground_distance", "###scalar_slider"), "keeplampheightfixed"));
       const auto sub_radius = field_id(form, "lamp.radius", "###scalar_input");
       ctx->ItemInputValue(sub_radius, "0.001234567");
       ctx->MouseMoveToPos({ -100, -100 });
@@ -1761,9 +1755,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->MouseUp(ImGuiMouseButton_Left);
       IM_CHECK(std::abs(gui::g_state.lamp.radius - 0.25f) < 0.02f);
       ctx->ItemInputValue(sub_radius, "0.001");
-      IM_CHECK(hover(field_id(form, "lamp.radius", "###scalar_label"), "0isapointsource", "d1_scene_radius_hover.png"));
-      IM_CHECK(
-          hover(field_id(form, "lamp.aim_at_observer", "###boolean"), "Enablethisbeam", "d1_omni_disabled_hover.png"));
+      IM_CHECK(hover(field_id(form, "lamp.radius", "###scalar_label"), "0isapointsource"));
+      IM_CHECK(hover(field_id(form, "lamp.aim_at_observer", "###boolean"), "Enablethisbeam"));
       ctx->MouseMove(field_id(form, "lamp.aim_at_observer", "###boolean"), ImGuiTestOpFlags_NoCheckHoveredId);
       ctx->MouseClick(ImGuiMouseButton_Left);
       IM_CHECK(!gui::g_state.lamp.aim_at_observer);
@@ -1774,19 +1767,17 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
                form->InnerClipRect.Contains(a) && form->InnerClipRect.Contains(b);
       };
       IM_CHECK(presets_fit());
-      IM_CHECK(CaptureLampFrame(ctx, "d1_scene_normal.png"));
-      IM_CHECK(hover(ctx->ItemInfo("**/beam_presets/spot/###command").ID, "keepitsdirection", "d1_preset_hover.png"));
-      IM_CHECK(
-          hover(ctx->ItemInfo("**/scene_view/fit/###command").ID, "withoutchangingphysicalvalues", "d1_fit_hover.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
+      IM_CHECK(hover(ctx->ItemInfo("**/beam_presets/spot/###command").ID, "keepitsdirection"));
+      IM_CHECK(hover(ctx->ItemInfo("**/scene_view/fit/###command").ID, "withoutchangingphysicalvalues"));
       ctx->ItemClick("**/beam_presets/spot/###command");
       ctx->ItemClick("**/lamp.aim_at_observer/###boolean");
       ctx->ItemClick("**/scene_position/eye/###command");
       ctx->Yield(2);
       IM_CHECK(position_fits(form, false));
-      IM_CHECK(hover(ctx->ItemInfo("**/scene_position/eye/###command").ID, "Eyedistance&altitude",
-                     "scene_eye_selected.png"));
-      IM_CHECK(
-          hover(ctx->ItemInfo("**/scene_position/ground/###command").ID, "Grounddistance&height", "scene_ground.png"));
+      IM_CHECK(hover(ctx->ItemInfo("**/scene_position/eye/###command").ID, "Eyedistance&altitude"));
+      IM_CHECK(hover(ctx->ItemInfo("**/scene_position/ground/###command").ID, "Grounddistance&height"));
       IM_CHECK(row_fits(form, "lamp.distance"));
       IM_CHECK(row_fits(form, "lamp.altitude"));
       ctx->ItemInputValue(field_id(form, "lamp.altitude", "###scalar_input"), 30.0f);
@@ -1800,16 +1791,16 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::g_state.lamp.beam_half_angle, 20);
       ctx->ScrollToBottom(form->ID);
       ctx->Yield(2);
-      IM_CHECK(hover(field_id(form, "lamp.range", "###scalar_input"), "eye-centeredradiusb", "d1_range_hover.png"));
-      IM_CHECK(hover(field_id(form, "lamp.extinction_per_km", "###scalar_label"), "totallamp-crystal-eyepath",
-                     "d1_extinction_hover.png"));
+      IM_CHECK(hover(field_id(form, "lamp.range", "###scalar_input"), "eye-centeredradiusb"));
+      IM_CHECK(hover(field_id(form, "lamp.extinction_per_km", "###scalar_label"), "totallamp-crystal-eyepath"));
       ctx->ScrollToTop(form->ID);
       ImGui::SetWindowSize("Lamp Scene (3D)###lamp_scene", { 720, 540 });
       ctx->Yield(3);
       ctx->ScrollToItemY("**/beam_presets/spot/###command");
       ctx->Yield(2);
       IM_CHECK(presets_fit());
-      IM_CHECK(CaptureLampFrame(ctx, "d1_scene_minimum.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       gui::SetUiScaleMultiplierImmediate(1.5f);
       ctx->Yield(5);
       // Scale changes restore the shell's default size; keep this single-viewport probe at the scaled minimum.
@@ -1818,7 +1809,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->ScrollToItemY("**/beam_presets/spot/###command");
       ctx->Yield(2);
       IM_CHECK(presets_fit());
-      IM_CHECK(CaptureLampFrame(ctx, "d1_scene_scaled.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       IM_CHECK(row_fits(main, "lamp.distance"));
       IM_CHECK(row_fits(main, "lamp.radius"));
       ctx->ScrollToTop(form->ID);
@@ -1826,12 +1818,14 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK(row_fits(form, "lamp.radius"));
       ctx->ItemInputValue(sub_radius, "0.001234567");
       IM_CHECK_EQ(gui::g_state.lamp.radius, 0.001234567f);
-      IM_CHECK(CaptureLampFrame(ctx, "d1_precision_scaled.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       IM_CHECK(position_fits(form, false));
       gui::views::LampSceneSession().open = false;
       ctx->Yield(2);
       IM_CHECK(position_fits(main, true));
-      IM_CHECK(CaptureLampFrame(ctx, "position_scaled.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
     };
   }
   {
@@ -1844,16 +1838,17 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       gui::EditLampCoordinate(gui::g_state.lamp, gui::LampCoordinate::kHeight, 6);
       gui::EditLampCoordinate(gui::g_state.lamp, gui::LampCoordinate::kGroundDistance, 20);
       gui::g_state.lamp.has_z_max = true;
-      const auto archive = [&](const char* filename) { return CaptureLampFrame(ctx, filename); };
       ctx->Yield(2);
       ctx->ItemClick("**/Lamp Scene (3D)...");
       ctx->Yield(3);
       auto& tool = gui::views::LampSceneSession();
       IM_CHECK(tool.open);
-      IM_CHECK(archive("lamp_scene_3d.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       ctx->ItemClick("**/scene_view/side/###command");
       ctx->Yield(2);
-      IM_CHECK(archive("lamp_scene_side.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       const auto screen = [&](lumice::lamp_scene::Vec3 world) {
         const auto local = lumice::lamp_scene::Project(
             tool.camera, { tool.canvas.max.x - tool.canvas.min.x, tool.canvas.max.y - tool.canvas.min.y }, world);
@@ -1890,13 +1885,15 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK(std::abs(gui::ReadLampGroundCoordinates(gui::g_state.lamp).distance - 10) <
                tool.camera.vertical_span / (tool.canvas.max.y - tool.canvas.min.y));
       IM_CHECK(std::abs(gui::ReadLampGroundCoordinates(gui::g_state.lamp).height - 6) < 1e-4);
-      IM_CHECK(archive("lamp_scene_linked.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       const auto epoch = gui::g_state.committed_epoch;
       const auto physical = gui::SerializeGuiStateJson(gui::g_state);
       const auto renderer = gui::g_state.renderer;
       ctx->ItemClick("**/scene_view/top/###command");
       ctx->Yield(2);
-      IM_CHECK(archive("lamp_scene_top.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       const auto blank = ImVec2(tool.canvas.min.x + 30, tool.canvas.min.y + 30);
       ctx->MouseMoveToPos(blank);
       ctx->Yield(2);
@@ -1927,7 +1924,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/scene_view/3d/###command");
       ctx->ItemClick("**/scene_view/fit/###command");
       ctx->Yield(2);
-      IM_CHECK(archive("lamp_scene_beam.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       // Saving the shared startup default leaves the live coordinate choice unchanged.
       gui::OpenDefaultsPanel(gui::g_state, gui::DefaultsPanelSection::kSettings);
       ctx->Yield(3);
@@ -1967,7 +1965,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
         ctx->MouseMoveToPos(pos);
         ctx->Yield(3);
         const auto prefix = "d2_handle_" + std::to_string(static_cast<int>(object));
-        if (tool.hover != object || !CaptureLampFrame(ctx, (prefix + "_hover.png").c_str(), true))
+        if (tool.hover != object)
           return false;
         ctx->MouseDown(ImGuiMouseButton_Left);
         ctx->Yield(2);
@@ -1984,8 +1982,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
         const auto* window = ImGui::FindWindowByName("Lamp Scene (3D)###lamp_scene");
         const ImRect status({ tool.canvas.min.x, tool.canvas.max.y }, window->InnerRect.Max);
         const auto text = lumice::test::DrawnAscii(*window->DrawList, status);
-        if (text.find(reading) == std::string::npos || text.find("Esc:cancel") == std::string::npos ||
-            !CaptureLampFrame(ctx, (prefix + "_drag.png").c_str(), true))
+        if (text.find(reading) == std::string::npos || text.find("Esc:cancel") == std::string::npos)
           return false;
         const bool changed = gui::SerializeGuiStateJson(gui::g_state) != original;
         ctx->KeyPress(ImGuiKey_Escape);
@@ -2005,7 +2002,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->ItemInputValue("**/lamp.range/###scalar_input", 40.0f);
       ctx->ItemInputValue("**/lamp.extinction_per_km/###scalar_input", 0.25f);
       IM_CHECK_EQ(gui::g_state.lamp.extinction_per_km, 0.25f);
-      IM_CHECK(archive("lamp_scene_atmosphere.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       ctx->ItemClick("**/scene_view/fit/###command");
       ctx->Yield(2);
       IM_CHECK(drag_handle(lumice::lamp_scene::Object::kRange));
@@ -2038,7 +2036,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::g_state.lamp, saved_lamp);
       ImGui::SetWindowSize("Lamp Scene (3D)###lamp_scene", { 760, 440 });
       ctx->Yield(3);
-      IM_CHECK(archive("lamp_scene_compact.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       ctx->ItemClick("**/light_source/sun/###command");
       ctx->Yield(2);
       IM_CHECK(!tool.open);
@@ -2138,23 +2137,14 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK(std::abs(moved_eye.upper_height - 30) < 3e-6);
       ctx->ItemInputValue("**/lamp.eye_height/###scalar_input", 1.6f);
       gui::views::LampSceneSession().open = false;
-      const auto archive = [&](const char* filename) {
-        g_fullframe_capture.Reset();
-        g_fullframe_capture.requested.store(true);
-        if (!DriveUntil(ctx, [] { return g_fullframe_capture.done.load(); }, 5))
-          return false;
-        const auto rgb = lumice::test::StripAlpha(g_fullframe_capture.pixels.data(), g_fullframe_capture.width,
-                                                  g_fullframe_capture.height);
-        return lumice::test::SavePng(GuiTestTempPath(filename).string().c_str(), rgb.data(), g_fullframe_capture.width,
-                                     g_fullframe_capture.height, 3);
-      };
       ctx->ItemClick(kRunBtn);
       IM_CHECK(ReachedDoneAndLatched(ctx));
       IM_CHECK(gui::g_state.last_committed_state.has_value());
       IM_CHECK(gui::g_state.last_committed_state->use_lamp);
       IM_CHECK_GT(gui::g_state.snapshot_intensity, 0.0f);
       IM_CHECK(gui::g_preview.HasTexture());
-      IM_CHECK(archive("lamp_initial.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       const auto first_epoch = gui::g_state.committed_epoch;
       const auto physical_before = gui::SerializeGuiStateJson(gui::g_state);
       const bool dirty_before = gui::g_state.dirty;
@@ -2168,7 +2158,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::LampMainCoordinates() == gui::LampCoordinateMode::kGround);
       IM_CHECK(gui::ReadLampMainCoordinatesFromDoc(gui::ReadActiveOverlayDoc()) == gui::LampCoordinateMode::kEye);
       IM_CHECK(gui::LampSceneCoordinates() == gui::LampCoordinateMode::kGround);
-      IM_CHECK(archive("lamp_coordinate_settings.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       ctx->ItemClick("**/defaults_close/###command");
       ctx->Yield(3);
       ctx->ItemClick("**/main_position/eye/###command");
@@ -2176,7 +2167,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::SerializeGuiStateJson(gui::g_state), physical_before);
       IM_CHECK_EQ(gui::g_state.committed_epoch, first_epoch);
       IM_CHECK_EQ(gui::g_state.dirty, dirty_before);
-      IM_CHECK(CaptureLampFrame(ctx, "lamp_eye_coordinates.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       const auto readout = [&](const char* path) {
         const auto item = ctx->ItemInfo(path);
         return lumice::test::DrawnAscii(*item.Window->DrawList, item.RectFull);
@@ -2196,7 +2188,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/main_position/eye/###command");
       ctx->Yield(3);
       IM_CHECK_EQ(gui::g_state.lamp.distance, 2000.0f);
-      IM_CHECK(archive("lamp_beyond_slider.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       ctx->ItemInputValue("**/lamp.distance/###scalar_input", 20.478281f);
       ctx->ItemInputValue("**/lamp.altitude/###scalar_input", 25.0f);
       ctx->Yield(2);
@@ -2209,7 +2202,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK_GT(gui::g_state.committed_epoch, first_epoch);
       IM_CHECK_EQ(gui::g_state.last_committed_state->lamp.altitude, 25.0f);
       IM_CHECK_GT(gui::g_state.snapshot_intensity, 0.0f);
-      IM_CHECK(archive("lamp_edited.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       const auto path = GuiTestTempPath("lamp_roundtrip.lmc");
       IM_CHECK(gui::SaveLmcFile(path, gui::g_state, gui::g_preview, false));
       ctx->ItemClick("**/main_position/ground/###command");
@@ -2248,7 +2242,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/main_position/ground/###command");
       IM_CHECK(gui::LampSceneCoordinates() == gui::LampCoordinateMode::kGround);
       IM_CHECK(gui::LampMainCoordinates() == gui::LampCoordinateMode::kGround);
-      IM_CHECK(CaptureLampFrame(ctx, "position_shared.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       ctx->ItemClick("**/scene_position/ground/###command");
       ctx->ItemClick("**/main_position/eye/###command");
       IM_CHECK(gui::LampSceneCoordinates() == gui::LampCoordinateMode::kEye);
@@ -2278,7 +2273,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK(!gui::g_state.last_committed_state->lamp.has_z_min);
       IM_CHECK(!gui::g_state.last_committed_state->lamp.has_z_max);
       IM_CHECK(DriveUntil(ctx, [] { return gui::g_state.snapshot_intensity > 0; }, 20));
-      IM_CHECK(archive("lamp_running_point_unbounded.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       gui::views::LampSceneSession().open = false;
       ctx->ItemClick(kStopBtn);
       gui::JoinPendingStop();
@@ -2294,7 +2290,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->ItemClick(kRunBtn);
       IM_CHECK(DriveUntil(ctx, [] { return gui::g_state.run_intent == RunIntent::kRunCompleted; }, 20));
       IM_CHECK_GT(gui::g_state.snapshot_intensity, 0.0f);
-      IM_CHECK(archive("lamp_back_to_sun.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       ctx->ItemClick("**/light_source/lamp/###command");
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.lamp.altitude, 25.0f);
@@ -2311,7 +2308,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       gui::DoRun(true);  // Its bool reports throttling, not commit success.
       IM_CHECK_EQ(gui::g_state.committed_epoch, rejected_epoch);
       IM_CHECK(gui::PeekGuiWarning().find("Lamp geometry or spectrum is invalid") != std::string::npos);
-      IM_CHECK(archive("lamp_conflicts_folded.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       ctx->LogInfo(
           "Lamp positive-radius plate: ground edits X20/H6, saved eye-coordinate preference without scene effects, "
           "altitude edit to25, nonempty engine previews, LMC reopen and Sun render verified.");
@@ -2324,30 +2322,14 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK(scene.ok());
       SeedInfiniteRun();  // infinite, so the run is still going when Stop is pressed
       ctx->Yield(2);
-      const auto archive_run_frame = [&](const char* filename) {
-        ctx->MouseMoveToPos(ImVec2(-100.0f, -100.0f));
-        g_fullframe_capture.Reset();
-        g_fullframe_capture.requested.store(true);
-        for (int i = 0; i < 10 && !g_fullframe_capture.done.load(); ++i) {
-          ctx->Yield(1);
-        }
-        IM_CHECK(g_fullframe_capture.done.load());
-        const auto rgb = lumice::test::StripAlpha(g_fullframe_capture.pixels.data(), g_fullframe_capture.width,
-                                                  g_fullframe_capture.height);
-        const std::string path = GuiTestTempPath(filename).string();
-        IM_CHECK(
-            lumice::test::SavePng(path.c_str(), rgb.data(), g_fullframe_capture.width, g_fullframe_capture.height, 3));
-        ctx->LogInfo("[run process] %s actual=%.0fx%.0f capture=%dx%d intent=%d", filename,
-                     ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y, g_fullframe_capture.width,
-                     g_fullframe_capture.height, static_cast<int>(gui::g_state.run_intent));
-      };
       ctx->ItemClick(kRunBtn);
       ctx->Yield(2);
       IM_CHECK_EQ(static_cast<int>(gui::g_state.run_intent), static_cast<int>(RunIntent::kRunning));
       IM_CHECK(DriveUntil(ctx, [] { return gui::g_state.sim_state == SimState::kSimulating; }, 10));
       IM_CHECK(ctx->ItemExists(kStopBtn));
       IM_CHECK(!ctx->ItemExists(kRunBtn));
-      archive_run_frame("toolbar_real_running.png");
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       IM_CHECK(!ctx->IsError());
       ctx->ItemClick(kStopBtn);
       {
@@ -2358,7 +2340,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK(DriveUntil(ctx, [] { return gui::g_state.run_intent == RunIntent::kStopped; }, 10));
       ctx->Yield(2);
       IM_CHECK(ctx->ItemExists(kRunBtn));  // the slot is offering to run again
-      archive_run_frame("toolbar_real_stopped.png");
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       {
         gui::ClearGuiWarning();
         ctx->Yield(2);

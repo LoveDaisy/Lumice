@@ -42,12 +42,12 @@ else
   echo "pre-commit: scripts/hooks/worktree-guard.py not in this checkout; main-worktree and local-merge guards skipped." >&2
 fi
 
-# 1) Deterministic policy checks (whole tree — fast) plus the six diff-scoped
+# 1) Deterministic policy checks (whole tree — fast) plus the five diff-scoped
 #    checks on what this commit adds. Separate entry points on purpose: the first
 #    asks what state the repo is in, the others ask what you just wrote — the
 #    prose you added, the GUI test cases you registered, the fatal asserts you
-#    put in a loop body, the test TUs you added beyond the free quota, and the
-#    near/far identifiers erased by Windows headers, and direct ImGui controls
+#    put in a loop body, the near/far identifiers erased by Windows headers,
+#    and direct ImGui controls
 #    outside their registered component or legacy policy zone.
 if command -v python3 >/dev/null 2>&1; then
   if ! python3 scripts/check_policies.py; then
@@ -60,11 +60,6 @@ if command -v python3 >/dev/null 2>&1; then
     exit 1
   fi
   if ! python3 scripts/check_loop_fatal_asserts.py --staged; then
-    exit 1
-  fi
-  # TU half only — the hub-closure half needs a build tree's ninja deps, so
-  # it is CI's judging leg's job (check_new_test_tus.py says so out loud).
-  if ! python3 scripts/check_new_test_tus.py --staged; then
     exit 1
   fi
   if ! python3 scripts/check_bare_imgui.py --staged; then

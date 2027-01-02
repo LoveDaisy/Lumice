@@ -43,7 +43,7 @@ def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(
         check_policies,
         "PYTEST_INVOCATION_MARKER_ALLOWED",
-        frozenset({tmp_path / "scripts" / "verify_crash_sentinel_detection_power.sh"}),
+        frozenset({tmp_path / "scripts" / "marker_exempt_fixture.sh"}),
     )
     return tmp_path
 
@@ -265,7 +265,7 @@ def test_allowlisted_script_bare_invocation_is_clean(tree: Path) -> None:
         _shell(
             tree,
             'pytest -v "test/regression-sentinel/test_face_distance_crash.py" --tb=short\n',
-            name="verify_crash_sentinel_detection_power.sh",
+            name="marker_exempt_fixture.sh",
         )
         == []
     )
