@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798855564895,
+  "lastUpdate": 1798855570841,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,48 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "d8ae853c7b87595842b3c78d41e5884b01a61f80",
-          "message": "Merge pull request #865 from LoveDaisy/goal/publish-lumice-pages-and-incremental-history-fro\n\nPublish Lumice Pages and incremental history from main CI",
-          "timestamp": "2026-12-23T19:16:54+08:00",
-          "tree_id": "d4632ba73bf1928f012e605a25fb89926b629667",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/d8ae853c7b87595842b3c78d41e5884b01a61f80"
-        },
-        "date": 1798024748030,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "Ubuntu ARM64",
-            "value": 997150.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1033392.7,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 900237.4,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "91a05cadea47302ef586decacee8aa2fde297403",
           "message": "Merge pull request #866 from LoveDaisy/goal/separate-layer-ray-allocation-and-feedback-from\n\nSeparate layer ray allocation and feedback from simulator orchestration",
           "timestamp": "2026-12-23T20:03:51+08:00",
@@ -9596,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 953718.5,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9f39ce10612bc82d484b99ca8ad427eaa5e177d7",
+          "message": "Merge pull request #975 from LoveDaisy/goal/polish-lamp-inspector-layout-sample-pane-and-out\n\nPolish Lamp Inspector layout, sample pane, and outline clarity",
+          "timestamp": "2027-01-02T10:02:40+08:00",
+          "tree_id": "25aac72e1961fbf66b52349585551112d2e9a198",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/9f39ce10612bc82d484b99ca8ad427eaa5e177d7"
+        },
+        "date": 1798855570345,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 2173533.9,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1369670.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1107250.8,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 737504.3,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
         ]
       }
