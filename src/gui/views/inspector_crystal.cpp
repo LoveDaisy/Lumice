@@ -1,4 +1,5 @@
 #include "gui/analyze_region_wheel.hpp"
+#include "gui/components/form_layout.hpp"
 #include "gui/crystal_renderer.hpp"
 #include "gui/inspector_overlay_commands.hpp"
 #include "gui/views/inspector_drawing.hpp"
@@ -26,77 +27,82 @@ struct Projection3D {
   }
 };
 
+void LampToolbar(const InspectorFrame& frame, InspectorEdits& edits) {
+  const bool world = frame.display.crystal_frame == 0;
+  const comp::Command frames[]{ { "world", "World", nullptr, true, nullptr, comp::Command::Role::kChoice, world },
+                                { "crystal", "Crystal", nullptr, true, nullptr, comp::Command::Role::kChoice,
+                                  !world } };
+  const comp::Command overlays[]{
+    inspector_overlays::Describe(InspectorEdit::Kind::kCrystalFaceLabels, frame.display, frame.model),
+    inspector_overlays::Describe(InspectorEdit::Kind::kCrystalEnergy, frame.display, frame.model)
+  };
+  const auto samples = [&] {
+    if (comp::DrawMenuAction("Pick Strongest")) {
+      edits.push_back(ModeEdit(InspectorEdit::Kind::kLampPick, 0));
+    }
+    if (comp::DrawMenuAction("Next Sample")) {
+      edits.push_back(ModeEdit(InspectorEdit::Kind::kLampNext, 0));
+    }
+    if (comp::DrawMenuAction("Clear Sample")) {
+      edits.push_back(ModeEdit(InspectorEdit::Kind::kLampClear, 0));
+    }
+  };
+  const float full_width = ImGui::CalcTextSize("WorldCrystalReset").x + 6 * ImGui::GetStyle().FramePadding.x +
+                           comp::PopupMenuButtonWidth("Overlays") + comp::PopupMenuButtonWidth("Sample") +
+                           4 * ImGui::GetStyle().ItemSpacing.x;
+  if (ImGui::GetContentRegionAvail().x >= full_width) {
+    if (const auto key = comp::DrawCommands("crystal_frame", { frames, 2 })) {
+      edits.push_back(ModeEdit(InspectorEdit::Kind::kCrystalFrame, *key == "world" ? 0 : 1));
+    }
+    ImGui::SameLine();
+    const comp::Command reset{ "reset", "Reset" };
+    if (comp::DrawCommands("crystal_reset", { &reset, 1 })) {
+      edits.push_back(ModeEdit(InspectorEdit::Kind::kResetCamera, 0));
+    }
+    ImGui::SameLine();
+    if (const auto key = comp::DrawOverlayMenu("crystal_layers", { overlays, std::size(overlays) })) {
+      if (const auto edit = inspector_overlays::Edit(*key, { overlays, std::size(overlays) })) {
+        edits.push_back(*edit);
+      }
+    }
+    ImGui::SameLine();
+    comp::DrawPopupMenu("crystal_samples", "Sample", samples);
+  } else {
+    // Keep a single row even at the splitter's minimum width; all actions remain reachable.
+    if (const auto choice =
+            comp::DrawSelector("crystal_frame_select", world ? "World" : "Crystal", { frames, 2 }, UiPx(76))) {
+      edits.push_back(ModeEdit(InspectorEdit::Kind::kCrystalFrame, *choice));
+    }
+    ImGui::SameLine();
+    comp::DrawPopupMenu("crystal_controls", "Controls", [&] {
+      if (comp::DrawMenuAction("Reset")) {
+        edits.push_back(ModeEdit(InspectorEdit::Kind::kResetCamera, 0));
+      }
+      components::DrawSectionHeading("Overlays");
+      for (const auto& overlay : overlays) {
+        if (comp::DrawMenuAction(overlay.caption, nullptr, overlay.selected)) {
+          if (const auto edit = inspector_overlays::Edit(overlay.key, { overlays, std::size(overlays) })) {
+            edits.push_back(*edit);
+          }
+        }
+      }
+      components::DrawSectionHeading("Sample");
+      samples();
+    });
+  }
+}
+
 }  // namespace
 
 void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits) {
   const bool lamp = frame.input.lamp.has_value();
   const auto sample = frame.lamp_sample;
   const bool ready_sample = sample && sample->status == LUMICE_LAMP_REPLAY_READY && sample->valid;
-  const bool compact = ImGui::GetContentRegionAvail().x < UiPx(300);
   if (lamp) {
-    ImGui::TextUnformatted("3D Crystal & Raypath");
-    if (compact && ready_sample) {
-      comp::DrawPopupMenu("crystal_samples", "Single real sample", [&] {
-        if (comp::DrawMenuAction("Pick Strongest")) {
-          edits.push_back(ModeEdit(InspectorEdit::Kind::kLampPick, 0));
-        }
-        if (comp::DrawMenuAction("Next Sample")) {
-          edits.push_back(ModeEdit(InspectorEdit::Kind::kLampNext, 0));
-        }
-        if (comp::DrawMenuAction("Clear Sample")) {
-          edits.push_back(ModeEdit(InspectorEdit::Kind::kLampClear, 0));
-        }
-      });
-      comp::ItemTooltip(
-          "Single real sample, not a mean pose. Illustrative scale: 1 world unit per normalized body unit.");
-    } else {
-      if (comp::DrawAction("Pick Strongest Sample")) {
-        edits.push_back(ModeEdit(InspectorEdit::Kind::kLampPick, 0));
-      }
-      if (comp::DrawAction("Next Sample##crystal_next")) {
-        edits.push_back(ModeEdit(InspectorEdit::Kind::kLampNext, 0));
-      }
-      ImGui::SameLine();
-      if (comp::DrawAction("Clear Sample##crystal_clear")) {
-        edits.push_back(ModeEdit(InspectorEdit::Kind::kLampClear, 0));
-      }
-    }
-    if (!sample || sample->status != LUMICE_LAMP_REPLAY_READY || !sample->valid) {
-      ImGui::TextWrapped("Click a bright spot in 3D Density or press Pick Sample to inspect a real crystal");
-      if (frame.lamp_sample_busy) {
-        ImGui::TextDisabled("Inspecting saved event...");
-      } else if (sample) {
-        ImGui::TextWrapped("Sample unavailable (replay status %d).", static_cast<int>(sample->status));
-      }
-      return;
-    }
-    std::string literal;
-    for (std::size_t i = 0; i < sample->count; ++i) {
-      literal += (i ? "-" : "") + std::to_string(sample->literal[i]);
-    }
-    const auto norm = [](const double* p) { return std::hypot(p[0], std::hypot(p[1], p[2])); };
-    double incident[3];
-    for (int j = 0; j < 3; ++j) {
-      incident[j] = sample->crystal_position[j] - sample->source[j];
-    }
-    if (!compact) {
-      ImGui::TextWrapped("Single real sample | scale 1 (illustrative)");
-      InfoIcon("sample_scale",
-               "Not a mean pose. Illustrative drawing scale: 1 world unit per normalized body unit.\nNot a finite-size "
-               "source-to-observer optical path.");
-    }
-    const bool roomy = ImGui::GetContentRegionAvail().x >= UiPx(300);
-    ImGui::PushID(compact ? "compact_sample_info" : "wide_sample_info");
-    if (comp::DrawDisclosure("Sample Information", roomy ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_None)) {
-      ImGui::TextWrapped("Literal %s | %.2f nm", literal.c_str(), sample->wavelength);
-      ImGui::TextWrapped("a %.6g m | b %.6g m | optical weight %.6g", norm(incident), norm(sample->crystal_position),
-                         sample->optical_weight);
-      ImGui::TextWrapped("Illustrative scale: 1 world unit / normalized body unit.");
-    }
-    ImGui::PopID();
+    LampToolbar(frame, edits);
   }
   const bool world_frame = frame.display.crystal_frame == 0;
-  if (!lamp || ImGui::GetContentRegionAvail().x >= UiPx(300)) {
+  if (!lamp) {
     const float header_width = ToolbarGroupButtonWidth({ "World" }) + ToolbarGroupButtonWidth({ "Crystal" }) +
                                ToolbarGroupButtonWidth({ "Reset" }) + ToolbarGroupButtonWidth({ "Overlays" }) +
                                3 * ImGui::GetStyle().ItemSpacing.x + UiPx(24);
@@ -135,6 +141,20 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
                                Plus(origin, { std::max(UiPx(32), available.x), std::max(UiPx(32), available.y) }) } :
              Canvas("3D Crystal & Ray Trace");
   CanvasBackground(rect);
+  if (lamp) {
+    ImGui::GetWindowDrawList()->AddText(Plus(rect.min, { UiPx(6), UiPx(4) }), ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                                        "3D Crystal & Raypath");
+    if (!ready_sample) {
+      const std::string message =
+          frame.lamp_sample_busy ? "Inspecting saved event..." :
+          sample                 ? "Sample unavailable (replay status " + std::to_string(sample->status) + ")." :
+                                   "Click a bright spot in 3D Density or use Sample / Pick Strongest.";
+      CanvasText(rect, message, 30);
+      ReserveCanvas(rect);
+      return;
+    }
+  }
+
   const auto orbit = comp::RouteObjectOrbitInput("crystal_orbit", rect, press, AnalyzeRay3DWheelOwnerId());
   if (orbit.kind != comp::ObjectOrbitEdit::Kind::kNone) {
     auto edit = ModeEdit(orbit.kind == comp::ObjectOrbitEdit::Kind::kReset ? InspectorEdit::Kind::kResetCamera :

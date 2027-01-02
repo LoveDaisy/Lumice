@@ -657,13 +657,28 @@ retain the engine's original uncertainty diagnostics.
 
 A frozen Lamp Inspector uses the shared splitters: Distance Profile above, 3D Density
 below left, 3D Crystal & Raypath below right, and collapsible Text Information at right.
-The crystal pane starts empty and offers Pick Strongest Sample. No mean pose is drawn.
+The crystal pane starts empty and offers Sample → Pick Strongest. No mean pose is drawn.
 Click a density spot to select the highest original linear-Y active event within ten
 screen pixels; ties keep stream order. A click without a drag picks in Side, Top, 3D
 and Eye views; drags retain box/orbit behavior. Pick Strongest ranks the active selection,
 Next Sample cycles positive contributors in stable stream order, and Clear Sample withdraws it.
-The density toolbar exposes these actions in its Sample menu. Narrow panes use a
-camera selector and collapsible Sample Information to preserve viewport space.
+The crystal toolbar is the sole home for sample actions. It keeps World / Crystal,
+Reset, Overlays and Sample on one row; narrow panes use a frame selector and a Controls
+menu containing Reset, Overlays and Sample actions. Detailed sample readouts live in
+Text Information under Sample, leaving the crystal canvas free of expanding readouts.
+The density toolbar's (i) explains gestures. Active box status names its originating
+Side/Top view even when another view cannot draw the rectangle. The status strip is
+outside the density canvas so ground and layer labels remain separate.
+
+Lamp first-use geometry targets 1040 × 600 at the lower left, bounded by 75% of the
+work-area width and 65% of its height. The default left split gives Distance Profile
+40% and the two 3D panes 60%; manual window/split adjustments persist, independently
+of Sun's proportions. The profile right axis is Box % / m while a spatial box is active.
+Routine finite-grid unresolved / placement-continuum coverage shows a muted Outline
+(partial) indicator, rather than a failure banner. Outline (i) and Text Information's
+Outline diagnostics preserve status, C API error, unresolved, placement_continua,
+collapsed and evaluation counts. Genuine refusals, errors, interruptions and unsupported
+states still warn; available MC estimates remain independent.
 
 Inspection uses the saved `(run,event)` through `LUMICE_SelectedLampInspectEvent`.
 Only a valid READY result draws the saved mesh, pose and body contacts; the macro overlay

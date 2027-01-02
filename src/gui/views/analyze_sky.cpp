@@ -64,12 +64,12 @@ struct LampStyle {
 };
 // Scientific outline colors adapted from GalliumBoride's 8b322c72d5.
 constexpr LampStyle kLampStyles[]{
-  { LUMICE_ANALYZE_LAMP_FOLD, "Lamp Fold", viz::kLampFold },
-  { LUMICE_ANALYZE_LAMP_CORRIDOR_WALL, "Lamp Aperture", viz::kLampWall },
-  { LUMICE_ANALYZE_LAMP_INTERNAL_TIR, "Lamp TIR", viz::kTirArc },
-  { LUMICE_ANALYZE_LAMP_ENTRY_GRAZING, "Lamp Entry Grazing", viz::kEntryGrazing },
-  { LUMICE_ANALYZE_LAMP_EXIT_GRAZING, "Lamp Exit Grazing", viz::kExitGrazing },
-  { LUMICE_ANALYZE_LAMP_CORNER, "Lamp Corner", viz::kLampCorner },
+  { LUMICE_ANALYZE_LAMP_FOLD, "Fold", viz::kLampFold },
+  { LUMICE_ANALYZE_LAMP_CORRIDOR_WALL, "Aperture", viz::kLampWall },
+  { LUMICE_ANALYZE_LAMP_INTERNAL_TIR, "TIR", viz::kTirArc },
+  { LUMICE_ANALYZE_LAMP_ENTRY_GRAZING, "Entry Grazing", viz::kEntryGrazing },
+  { LUMICE_ANALYZE_LAMP_EXIT_GRAZING, "Exit Grazing", viz::kExitGrazing },
+  { LUMICE_ANALYZE_LAMP_CORNER, "Corner", viz::kLampCorner },
 };
 
 // No hit identities: Lamp Outline can describe a distance without taking a sky pick.
@@ -690,7 +690,12 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
     if (capabilities.has_lamp_outline || frame.data.lamp) {
       const auto saved_cursor = ImGui::GetCursorScreenPos();
       ImGui::SetCursorScreenPos(position);
-      ImGui::TextUnformatted(frame.display.lamp_outline ? "Lamp Outline" : "Lamp Outline (hidden)");
+      const bool partial = frame.data.lamp && frame.data.lamp->PartialCoverage();
+      if (frame.display.lamp_outline && partial && !frame.data.lamp->incomplete) {
+        ImGui::TextDisabled("Outline (partial)");
+      } else {
+        ImGui::TextUnformatted(frame.display.lamp_outline ? "Outline" : "Outline (hidden)");
+      }
       std::string explanation;
       for (const auto& note : presenter::InspectorSkyNotices(frame.input)) {
         explanation += note + "\n";
@@ -700,6 +705,9 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
           "Clipped to frozen layer and observer-centered range. "
           "Sampled boundaries, not a completeness proof. Collapsed optics have no area. "
           "Hover a boundary for sampled observer-distance endpoints. Read-only.";
+      if (frame.data.lamp) {
+        explanation += "\n" + frame.data.lamp->Diagnostics();
+      }
       InfoIcon("lamp_outline_model", "%s", explanation.c_str());
       ImGui::SetCursorScreenPos(saved_cursor);
       position.y += ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
@@ -713,18 +721,18 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
       if (lamp) {
         const auto reason = presenter::InspectorLampUnavailable(frame.input, frame.model);
         if (reason) {
-          warning(std::string("Lamp Outline unavailable: ") + reason);
+          warning(std::string("Outline unavailable: ") + reason);
         } else if (!frame.data.lamp) {
-          warning(frame.busy ? "Lamp Outline pending" : "Lamp Outline unsearched / stopped");
+          warning(frame.busy ? "Outline pending" : "Outline unsearched / stopped");
         } else {
           if (frame.data.lamp->incomplete) {
-            warning("Lamp Outline incomplete / refused; MC sample independent");
+            warning("Outline incomplete / refused; MC sample independent");
           } else if (frame.data.lamp->lines.empty()) {
-            warning("Lamp Outline: none sampled in layer / range");
+            warning("Outline: none sampled in layer / range");
           }
           for (const auto& report : frame.data.lamp->reports) {
             if (report.error != LUMICE_OK) {
-              warning("Lamp Outline member " + std::to_string(report.member + 1) + " / C API error " +
+              warning("Outline member " + std::to_string(report.member + 1) + " / C API error " +
                       std::to_string(report.error));
             } else if (report.info.collapsed) {
               warning("Collapsed optics (no area)");

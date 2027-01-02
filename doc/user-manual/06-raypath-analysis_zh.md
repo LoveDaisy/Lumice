@@ -49,22 +49,22 @@
 
 | 工具 | 回答什么 |
 | --- | --- |
-| **Lamp Outline**（支持的光路默认开启） | 理想化光路边界可能出现在何处？悬停线段可查看两端的观察者距离，单位米。 |
+| **Outline**（支持的光路默认开启） | 理想化光路边界可能出现在何处？悬停线段可查看两端的观察者距离，单位米。 |
 | **MC Path Preview** | 对该选中光路独立进行 CPU 采样后，光到达了何处？打开 Inspector 会开始采样，并开启其天空叠加层。 |
 
-Lamp Outline 假设理想全向点灯和折射率为 1.31 的名义晶体，忽略灯半径、取向展宽和光束裁剪。它支持 Plate、Column 等受约束取向；随机三轴取向和某些退化几何不可用。有限搜索不证明已找到所有边界。与 Render 比较前，先看信息图标和警告。
+Outline 假设理想全向点灯和折射率为 1.31 的名义晶体，忽略灯半径、取向展宽和光束裁剪。它支持 Plate、Column 等受约束取向；随机三轴取向和某些退化几何不可用。有限搜索不证明已找到所有边界。与 Render 比较前，先看信息图标和警告。
 
-在 **Layers** 独立切换 **MC Image**、**Lamp Outline** 和 **MC Path Preview**。预览是相对热图。**Fixed** 在选择距离时保留全天距离范围的共同亮度参考；**Auto** 把当前选择拉伸到自身峰值。判断所选贡献减弱了多少时，使用 Fixed。关闭预览不会停止已打开 Inspector 的距离和空间检视。即便该行来自 Point 发现，Inspector 的采样也覆盖 **Whole Sky**。
+在 **Layers** 独立切换 **MC Image**、**Outline** 和 **MC Path Preview**。预览是相对热图。**Fixed** 在选择距离时保留全天距离范围的共同亮度参考；**Auto** 把当前选择拉伸到自身峰值。判断所选贡献减弱了多少时，使用 Fixed。关闭预览不会停止已打开 Inspector 的距离和空间检视。即便该行来自 Point 发现，Inspector 的采样也覆盖 **Whole Sky**。
 
-![保留天空图上的 Lamp Outline 与 MC Path Preview](../figs/analyze-lamp-sky.jpg)
+![保留天空图上的 Outline 与 MC Path Preview](../figs/analyze-lamp-sky.jpg)
 
 ![Lamp Inspector 中的距离区间与空间贡献点云](../figs/analyze-lamp-distance.jpg)
 
 ## 4. Distance Profile：分离近处与远处贡献
 
-Lamp Inspector 上方是 **Distance Profile**，下方为 **3D Density** 和 **3D Crystal & Raypath**，右侧为 **Text Information**。首次在左下角紧凑打开，为天空保留空间。详细研究时放大窗口、调整分隔线；更换光路和重复 Lamp 发现会保留布局。
+Lamp Inspector 上方是 **Distance Profile**，下方为 **3D Density** 和 **3D Crystal & Raypath**，右侧为 **Text Information**。首次在左下角以宽松的 1040 × 600 打开，限制在工作区宽度的 75%、高度的 65% 以内，为上方天空保留空间。Distance Profile 默认占左侧高度的 40%，下方两个 3D 窗格占 60%。可调整分隔线；更换光路和重复 Lamp 发现会保留布局。
 
-蓝色曲线显示按**晶体到眼睛距离、每米**计算的贡献。右轴为整条光路的 **%/m**。悬停可查看每个分箱的百分比和可用的标准误差；所选占比与样本数帮助把刷选区间联系到整条光路。远距离尾部可以有能量，却没有绘出的密度。Text Information 下可查看采样详情。标准误差描述有限次 CPU 重复采样，并非收敛保证。
+蓝色曲线显示按**晶体到眼睛距离、每米**计算的贡献。右轴为整条光路的 **Path % / m**；空间框选生效时改为 **Box % / m**。悬停可查看每个分箱的百分比和可用的标准误差；所选占比与样本数帮助把刷选区间联系到整条光路。远距离尾部可以有能量，却没有绘出的密度。Text Information 下可查看采样详情。标准误差描述有限次 CPU 重复采样，并非收敛保证。
 
 - 在曲线空白处左拖创建以米为单位的 **Distance Range** `[lower, upper)`；右拖也可创建区间。
 - 拖动轮廓区间内部移动它，拖动任一边缘调整大小。在对数轴上移动保持端点比值，而非米数宽度。
@@ -90,21 +90,23 @@ Lamp Inspector 上方是 **Distance Profile**，下方为 **3D Density** 和 **3
 
 在 **Side** 或 **Top** 拖出方框，限制贡献位置。框会贯穿未显示的深度，并非有限大小的三维长方体。新框替换旧框，切换相机视图后仍保留，并同时限制天空预览和全距离曲线。按 **Clear** 或 **Esc** 清除框。距离刷选和 Invert 在框内生效；组合使用可回答“这条分支的近处贡献，哪些来自这个高度带？”等问题。
 
+底部状态标明框选来源，例如 **Spatial box (Side) | Clear / Esc**，切换到 Top、3D 或 Eye 后仍可辨认。密度工具栏的 **(i)** 提供手势说明。
+
 **Dim outside / Selected only** 改变未选点的绘制方式，不改变选择。**Fixed / Auto** 控制投影的相对亮度。切换相机、刷选或调整这些显示选项都会复用捕获的点。
 
 ## 6. 选一个真实样本：3D Crystal & Raypath
 
-Lamp 晶体窗格起初为空。单击一个明亮密度点而不拖动，或选择 **Sample → Pick Strongest Sample**。Side、Top、3D 和 Eye 都支持拾取。光点重叠时，会选择拾取邻域内最强的有效贡献样本，不一定是空间中最近的晶体。**Next Sample** 依次切换贡献样本；**Clear Sample** 清除选择。
+Lamp 晶体窗格起初为空。单击一个明亮密度点而不拖动，或选择 **Sample → Pick Strongest**。Side、Top、3D 和 Eye 都支持拾取。光点重叠时，会选择拾取邻域内最强的有效贡献样本，不一定是空间中最近的晶体。**Next Sample** 依次切换贡献样本；**Clear Sample** 清除选择。
 
 ![一个选中的 Lamp 样本：空间光源–晶体–观察者三角形及其晶体内光路](../figs/analyze-lamp-sample.jpg)
 
-晶体窗格现在显示**一条真实捕获事件**，包括保存的晶体形状、姿态和晶面接触点。Sample Information 给出实际面序列、波长、灯到晶体距离 **a**、晶体到观察者距离 **b** 和光学权重。空间窗格标出实际 **S → X → O** 三角形：采样光源点、晶体和观察者。晶体为检视而放大；其绘图比例不是三角形中的物理大小。
+晶体窗格现在显示**一条真实捕获事件**，包括保存的晶体形状、姿态和晶面接触点。**Text Information → Sample** 给出实际面序列、波长、灯到晶体距离 **a**、晶体到观察者距离 **b**、光学权重和示意比例。晶体工具栏保持单行 **World / Crystal**、**Reset**、**Overlays**、**Sample**；窄窗格改用坐标系选择器和 **Controls** 菜单，仍可重置、切换覆盖层和控制样本。空间窗格标出实际 **S → X → O** 三角形：采样光源点、晶体和观察者。晶体为检视而放大；其绘图比例不是三角形中的物理大小。
 
 该样本只解释一个贡献者，不是平均晶体姿态，也不代表整片点云。改变距离或空间选择会清除它，需在新选择中重新拾取；仅改变相机则保留它。更换光路、重试或重新捕获也需要重新选样本。恢复失败会显示不可用状态，不会猜测光线。Sun 专有的解析 Profile、Fiber、Blur 和 u-Sphere 不用于 Lamp。
 
 ## 7. 刷新结果与理解状态
 
-区分三种活动：**Discovery** 建立表格，**Path query / Lamp Outline** 计算几何，**MC sample** 提供 Lamp 预览和空间/距离读数。底栏的 **MC done** 指 Render 模拟；悬停 **Background**，或阅读列表下方状态和 Inspector 页脚，了解正在进行的分析任务。轮廓警告不会使独立可用的距离估计失效。
+区分三种活动：**Discovery** 建立表格，**Path query / Outline** 计算几何，**MC sample** 提供 Lamp 预览和空间/距离读数。底栏的 **MC done** 指 Render 模拟；悬停 **Background**，或阅读列表下方状态和 Inspector 页脚，了解正在进行的分析任务。常规有限网格部分覆盖显示柔和的 **Outline (partial)**，精确 status、unresolved、placement_continua、collapsed 计数保留在 **Outline (i)** 与 **Text Information → Outline diagnostics**。真实错误、拒绝、取消和不支持状态仍显示警告。轮廓警告不会使独立可用的距离估计失效。
 
 改变晶体、过滤器或光源几何后，重新 Run 得到匹配图像，按 **Run Analyze** 得到匹配表格。既有 Lamp 检视可能继续显示，并明确标记为旧数据，不会被静默解释成编辑后的场景。移动 Point 标记或切换 Whole sky/Point，会标记发现区域待刷新，同时保留选中光路的 Whole Sky 检视。重复 Lamp 分析只会在能唯一匹配时跟随同一条光路，否则需要重新选行。切换光源类型或打开另一文档会重置 Inspector。
 

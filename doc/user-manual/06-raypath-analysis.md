@@ -48,22 +48,22 @@ Select a single-crystal row such as **3-5**. Two different tools help interpret 
 
 | Tool | What it answers |
 | --- | --- |
-| **Lamp Outline** (on by default for supported paths) | Where could idealised path boundaries appear? Hover a line for its observer-distance endpoint values in metres. |
+| **Outline** (on by default for supported paths) | Where could idealised path boundaries appear? Hover a line for its observer-distance endpoint values in metres. |
 | **MC Path Preview** | Where did light from an independent CPU sample of this selected path arrive? Opening the Inspector starts this sample and enables its sky overlay. |
 
-Lamp Outline assumes an ideal omnidirectional point lamp and a nominal crystal at refractive index 1.31. It ignores lamp radius, orientation spread and beam clipping. It supports selected constrained orientations such as Plate and Column; random three-axis orientations and some degenerate geometries are unavailable. A finite search is not proof that all boundaries were found. Read its information icon and warnings before comparing it with the Render.
+Outline assumes an ideal omnidirectional point lamp and a nominal crystal at refractive index 1.31. It ignores lamp radius, orientation spread and beam clipping. It supports selected constrained orientations such as Plate and Column; random three-axis orientations and some degenerate geometries are unavailable. A finite search is not proof that all boundaries were found. Read its information icon and warnings before comparing it with the Render.
 
-In **Layers**, toggle **MC Image**, **Lamp Outline** and **MC Path Preview** separately. The preview is a relative heatmap. **Fixed** keeps a common full-distance brightness reference while you select distances; **Auto** stretches the current selection to its own peak. Use Fixed when judging how much the selected contribution weakens. Turning off the preview does not stop an open Inspector's distance and spatial inspection. Even if the row was discovered with Point, the Inspector's sample covers **Whole Sky**.
+In **Layers**, toggle **MC Image**, **Outline** and **MC Path Preview** separately. The preview is a relative heatmap. **Fixed** keeps a common full-distance brightness reference while you select distances; **Auto** stretches the current selection to its own peak. Use Fixed when judging how much the selected contribution weakens. Turning off the preview does not stop an open Inspector's distance and spatial inspection. Even if the row was discovered with Point, the Inspector's sample covers **Whole Sky**.
 
-![Lamp Outline and MC Path Preview on the retained sky picture](../figs/analyze-lamp-sky.jpg)
+![Outline and MC Path Preview on the retained sky picture](../figs/analyze-lamp-sky.jpg)
 
 ![Lamp Inspector with a distance interval and spatial contribution cloud](../figs/analyze-lamp-distance.jpg)
 
 ## 4. Distance Profile: isolate near and far contributions
 
-The Lamp Inspector places **Distance Profile** above **3D Density** and **3D Crystal & Raypath**, with **Text Information** at the right. It first opens compactly at the lower left so the sky remains visible. Enlarge it and move the dividers for detailed work; path changes and repeated Lamp discovery preserve your layout.
+The Lamp Inspector places **Distance Profile** above **3D Density** and **3D Crystal & Raypath**, with **Text Information** at the right. It first opens generously at the lower left (1040 × 600, clamped to 75% of the work-area width and 65% of its height), keeping the upper sky visible. Distance Profile starts at 40% of the left height and the two 3D panes at 60%. Move the dividers for detailed work; path changes and repeated Lamp discovery preserve your layout.
 
-The blue curve shows contribution **per metre of crystal-to-eye distance**. The right axis gives full-path **%/m**. Hover for the bin's percentage and available standard error; the selected percentage and sample counts help relate a brushed interval to the full path. Long-distance tails can carry energy without a plotted density. Sampling details are available under Text Information. Standard error describes finite CPU replications, not a convergence guarantee.
+The blue curve shows contribution **per metre of crystal-to-eye distance**. The right axis gives full-path **Path % / m**, or **Box % / m** while a spatial box is active. Hover for the bin's percentage and available standard error; the selected percentage and sample counts help relate a brushed interval to the full path. Long-distance tails can carry energy without a plotted density. Sampling details are available under Text Information. Standard error describes finite CPU replications, not a convergence guarantee.
 
 - Left-drag empty plot space to create a **Distance Range** `[lower, upper)` in metres. Right-drag also creates a range.
 - Drag inside the outlined interval to move it; drag either edge to resize. On a log axis, moving preserves the endpoint ratio rather than metre width.
@@ -89,21 +89,23 @@ This pane plots the actual sampled crystal positions, weighted by their light co
 
 In **Side** or **Top**, drag a box to restrict the contributing positions. The box extends through the unshown depth: it is not a finite 3D cuboid. A new box replaces the old one. It persists when you switch camera views and restricts both the sky preview and the full-distance profile. **Clear** or **Esc** removes the box. Distance brushing and Invert act within the box; combining them answers questions such as “which nearby part of this branch comes from this height band?”
 
+The bottom status names the box origin, for example **Spatial box (Side) | Clear / Esc**, even after switching to Top, 3D or Eye. Gesture help lives in the density toolbar’s **(i)**.
+
 **Dim outside / Selected only** changes how unselected points are drawn, without changing the selection. **Fixed / Auto** controls relative projection brightness. Switching cameras, brushing, or changing these display choices reuses the captured points.
 
 ## 6. Pick one real sample: 3D Crystal & Raypath
 
-The Lamp crystal pane starts empty. Click a bright density spot without dragging, or choose **Sample → Pick Strongest Sample**. Picking works in Side, Top, 3D and Eye. Where spots overlap, the strongest active contributor within the pick neighbourhood is selected; it is not necessarily the nearest crystal in space. **Next Sample** cycles through contributing samples; **Clear Sample** removes the selection.
+The Lamp crystal pane starts empty. Click a bright density spot without dragging, or choose **Sample → Pick Strongest**. Picking works in Side, Top, 3D and Eye. Where spots overlap, the strongest active contributor within the pick neighbourhood is selected; it is not necessarily the nearest crystal in space. **Next Sample** cycles through contributing samples; **Clear Sample** removes the selection.
 
 ![One picked Lamp sample: spatial source–crystal–observer triangle and its crystal raypath](../figs/analyze-lamp-sample.jpg)
 
-The crystal pane now shows **one real captured event**, with its saved crystal shape, orientation and face contacts. Read the actual face sequence, wavelength, lamp-to-crystal distance **a**, crystal-to-observer distance **b**, and optical weight in Sample Information. The spatial pane marks the actual **S → X → O** triangle: sampled source, crystal and observer. The crystal is enlarged for inspection; its drawing scale is not its physical size in that triangle.
+The crystal pane now shows **one real captured event**, with its saved crystal shape, orientation and face contacts. Read the actual face sequence, wavelength, lamp-to-crystal distance **a**, crystal-to-observer distance **b**, and optical weight under **Text Information → Sample**. The crystal toolbar keeps **World / Crystal**, **Reset**, **Overlays** and **Sample** on one row. At narrow widths, use the frame selector and **Controls** menu for Reset, overlays and sample actions. The spatial pane marks the actual **S → X → O** triangle: sampled source, crystal and observer. The crystal is enlarged for inspection; its drawing scale is not its physical size in that triangle.
 
 This sample illustrates one contributor, not the average crystal orientation or the whole cloud. Changing the distance or spatial selection clears it, so pick again within the new selection. Changing only the camera preserves it. A new path, retry or capture also requires a new sample. Failed recovery displays an unavailable state rather than a guessed ray. Sun-only analytic Profile, Fiber, Blur and u-Sphere are not Lamp tools.
 
 ## 7. Refresh results and interpret status
 
-Keep three activities separate: **Discovery** builds the table, **Path query / Lamp Outline** computes geometry, and **MC sample** supplies the Lamp preview and spatial/distance readouts. The bottom bar's **MC done** refers to the Render simulation; hover **Background** or read the status below the list and the Inspector footer for the active analysis task. An outline warning does not invalidate a separately available distance estimate.
+Keep three activities separate: **Discovery** builds the table, **Path query / Outline** computes geometry, and **MC sample** supplies the Lamp preview and spatial/distance readouts. The bottom bar's **MC done** refers to the Render simulation; hover **Background** or read the status below the list and the Inspector footer for the active analysis task. Routine finite-grid partial coverage appears as muted **Outline (partial)**. Exact status, unresolved, placement_continua and collapsed counts remain in **Outline (i)** and **Text Information → Outline diagnostics**. Genuine errors, refusals, cancellations and unsupported states still warn. An outline warning does not invalidate a separately available distance estimate.
 
 After changing crystals, filters or light geometry, Run again for a matching picture and **Run Analyze** for a matching table. Existing Lamp inspection can remain visible as explicitly labelled old data; it is never silently reinterpreted as the edited scene. Moving the Point marker or switching Whole sky/Point marks the discovery region as needing refresh while preserving the selected path's Whole Sky inspection. A repeat Lamp analysis follows the same path only if it can match it unambiguously; otherwise select a new row. Changing source type or opening another document resets the Inspector.
 

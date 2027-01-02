@@ -65,7 +65,9 @@ TEST(InspectorRuntimeChain, LampReferenceSurvivesAxisBrushResetEmptyAndRapidSele
   auto input = fixture::InspectorPrism();
   input.lamp.emplace();
   gui::AnalyzeRuntime runtime;
+  EXPECT_DOUBLE_EQ(runtime.Display().splits[1], 0.32);
   runtime.Open(input, 1, frozen);
+  EXPECT_DOUBLE_EQ(runtime.Display().splits[1], 0.40);
   runtime.SetInspectorOpen(true);
   runtime.SetLampPreviewEnabled(false);
   EXPECT_NE(runtime.LampPreviewStatus().find("MC Path Preview hidden"), std::string::npos);
@@ -179,6 +181,11 @@ TEST(InspectorRuntimeChain, LampReferenceSurvivesAxisBrushResetEmptyAndRapidSele
   ASSERT_TRUE(runtime.LampReferenceResult());
   EXPECT_NE(runtime.LampReferenceResult()->summary.run, reference->summary.run);
   EXPECT_NE(runtime.LampReferenceResult(), reference);
+  runtime.Apply({ Kind::kSplit, 0, 0, false, { .74, .42, .5 } });
+  runtime.Reset(true);
+  EXPECT_DOUBLE_EQ(runtime.Display().splits[1], .32);
+  runtime.Open(input, 2, frozen);
+  EXPECT_DOUBLE_EQ(runtime.Display().splits[1], .42);
 }
 
 TEST(InspectorRuntimeChain, LampReferenceDistinguishesZeroPhotometryFromUnavailableAndCancelled) {
@@ -480,6 +487,20 @@ TEST(InspectorRuntimeChain, LampOutlineUsesFrozenMetricBoundsWithoutSunDerivedPa
     ASSERT_TRUE(runtime.Snapshot().lamp);
     const auto overlay = runtime.Snapshot().lamp;
     ASSERT_FALSE(overlay->lines.empty());
+    EXPECT_FALSE(overlay->incomplete);
+    EXPECT_EQ(runtime.LampGeometryStatus().find("refused"), std::string::npos);
+    if (overlay->PartialCoverage()) {
+      EXPECT_NE(runtime.LampGeometryStatus().find("Outline (partial)"), std::string::npos);
+    }
+    bool warning = true;
+    const gui::views::InspectorFrame frame{
+      runtime.Model(), runtime.Input(), runtime.Snapshot(), runtime.Display(), runtime.LampGeometryStatus(),
+      runtime.Busy()
+    };
+    gui::views::InspectorStatusText(frame, warning);
+    EXPECT_FALSE(warning);
+    EXPECT_NE(overlay->Diagnostics().find("unresolved"), std::string::npos);
+    EXPECT_NE(overlay->Diagnostics().find("placement_continua"), std::string::npos);
     EXPECT_EQ(runtime.Model().Curves().dimension, column ? 2 : 1);
     ASSERT_FALSE(overlay->reports.empty());
     for (const auto& report : overlay->reports) {

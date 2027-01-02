@@ -94,7 +94,9 @@ struct LampReport {
 struct LampOverlay {
   std::vector<LampLine> lines;
   std::vector<LampReport> reports;
-  bool incomplete = false;
+  bool incomplete = false;  // Failure, refusal or interruption; finite-grid coverage is separate.
+  bool PartialCoverage() const;
+  std::string Diagnostics() const;
 };
 LampOverlay QueryInspectorLamp(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold,
                                const CurveSet& curves, QueryTicket* ticket = nullptr);

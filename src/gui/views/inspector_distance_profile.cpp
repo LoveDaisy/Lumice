@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "gui/components/form_layout.hpp"
 #include "gui/theme.hpp"
 #include "gui/views/inspector_spatial_density.hpp"
 #include "implot.h"
@@ -95,11 +96,12 @@ void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::Pre
     return;
   }
   const double first = (*range)[0], last = (*range)[1];
+  ImGui::Dummy(ImVec2(0, UiPx(4)));
   if (ImPlot::BeginPlot("##lamp_distance", ImVec2(-1, std::max(UiPx(80), ImGui::GetContentRegionAvail().y)),
                         ImPlotFlags_NoLegend | ImPlotFlags_NoMenus | ImPlotFlags_NoInputs)) {
     const double maximum =
         presenter::LampDistancePlotMaximum(*profile, presenter::LampDistanceMetric::kContributionPerMeter);
-    ImPlot::SetupAxes("Distance (m)", "Contribution / m", ImPlotAxisFlags_Lock, ImPlotAxisFlags_Lock);
+    ImPlot::SetupAxes("Distance (m)", "Contrib. / m", ImPlotAxisFlags_Lock, ImPlotAxisFlags_Lock);
     ImPlot::SetupAxisScale(ImAxis_X1, log_axis ? ImPlotScale_Log10 : ImPlotScale_Linear);
     ImPlot::SetupAxisLimits(ImAxis_X1, first, last, ImGuiCond_Always);
     ImPlot::SetupAxisLimits(ImAxis_Y1, 0, maximum, ImGuiCond_Always);
@@ -226,7 +228,8 @@ void DrawInspectorDistanceProfile(const AnalyzeRuntime& runtime, components::Pre
         if (mouse_m >= bin.lower_m && mouse_m < bin.upper_m) {
           components::DrawValueTooltip(
               Number(mouse_m) + " m | bin [" + Number(bin.lower_m) + ", " + Number(bin.upper_m) + ") m\n" +
-              "Contribution / m " + Number(bin.contribution_per_m) + " | Path % / m " +
+              "Contribution / m " + Number(bin.contribution_per_m) +
+              (runtime.LampSlice().planes.empty() ? " | Path % / m " : " | Box % / m ") +
               Number(100 * bin.fraction_per_m) + "\nBin " + Number(100 * bin.mass.fraction.value) + "% | Raw Y " +
               Number(bin.mass.y) + "\nSE / m " + Number(bin.standard_error_per_m) + " (estimate)\n" +
               (edge           ? "Drag to resize" :
@@ -256,6 +259,36 @@ void DrawInspectorDistanceReadouts(const AnalyzeRuntime& runtime) {
     ImGui::TextWrapped(runtime.SelectedLampBusy() || runtime.LampQueryBusy() ?
                            "Current range updating from the Whole Sky sample." :
                            "No current distance estimate.");
+  }
+  components::DrawSectionHeading("Sample");
+  const auto sample = runtime.LampSample();
+  if (sample && sample->valid && sample->status == LUMICE_LAMP_REPLAY_READY) {
+    std::string literal;
+    for (std::size_t i = 0; i < sample->count; ++i) {
+      literal += (i ? "-" : "") + std::to_string(sample->literal[i]);
+    }
+    const auto norm = [](const double* p) { return std::hypot(p[0], std::hypot(p[1], p[2])); };
+    double incident[3];
+    for (int j = 0; j < 3; ++j) {
+      incident[j] = sample->crystal_position[j] - sample->source[j];
+    }
+    ImGui::TextWrapped("Single real sample; not a mean pose.");
+    ImGui::TextWrapped("Literal %s | %.2f nm", literal.c_str(), sample->wavelength);
+    ImGui::TextWrapped("a %.6g m | b %.6g m", norm(incident), norm(sample->crystal_position));
+    ImGui::TextWrapped("Optical weight %.6g", sample->optical_weight);
+    ImGui::TextWrapped("Illustrative scale: 1 world unit / normalized body unit; not a finite-size optical path.");
+  } else {
+    ImGui::TextWrapped("%s", runtime.LampSampleBusy() ? "Inspecting saved event..." :
+                                                        "Pick a real event in 3D Density or the crystal Sample menu.");
+    if (sample) {
+      ImGui::TextWrapped("Sample unavailable (replay status %d).", static_cast<int>(sample->status));
+    }
+  }
+  if (components::DrawDisclosure("Outline diagnostics")) {
+    ImGui::TextWrapped("%s", runtime.LampGeometryStatus().c_str());
+    if (runtime.Snapshot().lamp) {
+      ImGui::TextWrapped("%s", runtime.Snapshot().lamp->Diagnostics().c_str());
+    }
   }
   if (result && components::DrawDisclosure("Sampling details")) {
     for (const auto& line : presenter::LampDistanceReadouts(result->summary)) {

@@ -306,7 +306,7 @@ void SetDensityVisible(bool visible) {
 
 void DrawPathControls(bool quick_toggles) {
   if (AnalysisCapabilities(g_state).has_lamp_outline) {
-    const char* reason = g_path_scene_invalidated ? "Scene changed. Run Analyze to refresh the Lamp Outline." :
+    const char* reason = g_path_scene_invalidated ? "Scene changed. Run Analyze to refresh the Outline." :
                                                     "Select a single-crystal path first.";
     const auto lamp = inspector_overlays::Lamp(g_inspector.Display(), g_inspector.Model(), g_inspector.Input(),
                                                g_path_active, reason);
@@ -367,7 +367,7 @@ void DrawPathControls(bool quick_toggles) {
       }
     }
     InfoIcon("analyze_picture_gestures", "%s",
-             "Read-only Lamp Outline: hover for observer distance in meters. Drag to orbit; wheel to zoom. "
+             "Read-only Outline: hover for observer distance in meters. Drag to orbit; wheel to zoom. "
              "Drag the Point marker or Alt/Option+click to move it. No Lamp sky path picking. "
              "MC Image is the original Render; MC Path Preview is an independent CPU path sample. "
              "Fixed compares all slices against this path's full-distance sky peak; Auto stretches each slice. "
@@ -685,7 +685,7 @@ void DrawAnalysisList(GuiState& state) {
                "Only first-layer entries contribute; entries sharing a crystal are aggregated, not separated. "
                "Discovery retains no distance/placement samples. Radius, beam, medium and spectrum are frozen at "
                "submission. "
-               "Select for Lamp Outline; double-click a frozen single-crystal row for Distance Profile." :
+               "Select for Outline; double-click a frozen single-crystal row for Distance Profile." :
                "Click a raypath to preview on sky; double-click to open Path Inspector.");
   // All asynchronous and selection-dependent prose lives below the table. Its fixed
   // viewport keeps both row origins and the scrollable table extent stable.
@@ -885,7 +885,7 @@ void DrawAnalysisList(GuiState& state) {
                 if (row.Select("path", label.c_str(), list.Selection() && *list.Selection() == entry.display,
                                &activated,
                                !AnalysisCapabilities(state).HasInspectorPanes() ?
-                                   "Select for Lamp Outline; a frozen single-crystal row enables Distance Profile." :
+                                   "Select for Outline; a frozen single-crystal row enables Distance Profile." :
                                    "Click to preview on sky; double-click to open Path Inspector.")) {
                   list.Select(std::string(entry.display));
                   if (activated) {
@@ -1581,7 +1581,7 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
     return;
   }
   if (LampAnalysis(state)) {
-    components::PreparePictureCompanionWindow(ImVec2(UiPx(780), UiPx(500)), g_inspector_scale);
+    components::PreparePictureCompanionWindow(ImVec2(UiPx(1040), UiPx(600)), g_inspector_scale);
   } else {
     components::PrepareFloatingWindow(ImVec2(UiPx(1100), UiPx(740)), g_inspector_scale);
   }

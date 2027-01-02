@@ -122,7 +122,10 @@ inline bool CurrentDetails(const InspectorFrame& frame) {
 inline std::string InspectorStatusText(const InspectorFrame& frame, bool& warning) {
   std::string notice;
   warning = frame.status.find("failed") != std::string::npos || frame.status.find("Stopped") != std::string::npos ||
-            frame.status.find("stopped") != std::string::npos || frame.status.find("partial") != std::string::npos ||
+            frame.status.find("stopped") != std::string::npos ||
+            (!frame.input.lamp && frame.status.find("partial") != std::string::npos) ||
+            (frame.input.lamp && (frame.status.find("incomplete") != std::string::npos ||
+                                  frame.status.find("not available") != std::string::npos)) ||
             frame.status.find("unavailable") != std::string::npos;
   if (frame.model.Selection().arc) {
     if (!CurrentDetails(frame)) {

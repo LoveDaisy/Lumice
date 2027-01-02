@@ -107,15 +107,15 @@ GUI 需要 display server 和支持 OpenGL 3.3 Core Profile 的 GPU。
 
 切换 **Render | Analyze**，选择 **Whole sky** 或 **Point**，再按 **Run Analyze**。拖动 Point 标记或 Alt/Option 单击天空可移动中心；普通拖动仍旋转相机。单击列表行预览，再双击或按 **Inspect Path** 打开共享 Inspector。搜索和 CSV 沿用捕获表格的能量分母。
 
-对 **Sun**，曲线、Sky Map/u-Sphere、3D Crystal & Ray Trace 和 Text Information 共享一个选中点。对 **Lamp**，上方改为 **Distance Profile**，下方为 **3D Density** 和 **3D Crystal & Raypath**。拖动分隔线或折叠信息侧栏腾出空间。打开符合条件的 Lamp 行会独立进行 CPU 采样，并开启 **MC Path Preview**；即使发现使用 Point，样本仍覆盖 Whole Sky。
+对 **Sun**，曲线、Sky Map/u-Sphere、3D Crystal & Ray Trace 和 Text Information 共享一个选中点。对 **Lamp**，上方改为 **Distance Profile**，下方为 **3D Density** 和 **3D Crystal & Raypath**。左下角默认窗口更宽松，左侧高度按上方 40%、下方 60% 分配。样本读数移到 **Text Information → Sample**，晶体工具栏保持紧凑单行。拖动分隔线或折叠信息侧栏腾出空间。空间框选时右轴为 **Box % / m**，密度状态标明 Side/Top 来源；手势说明位于 (i)。常规部分覆盖显示柔和的 **Outline (partial)**，完整诊断保留在 **Outline (i)** 和 **Text Information → Outline diagnostics**；真实失败仍显示警告。打开符合条件的 Lamp 行会独立进行 CPU 采样，并开启 **MC Path Preview**；即使发现使用 Point，样本仍覆盖 Whole Sky。
 
 以米为单位刷选距离区间，可移动/调整边缘或 **Invert**。**Reset** 恢复所有距离，但保留空间框。Spatial Density 的 **Side / Top** 是支持框选的正交视图；框贯穿隐藏的深度。**3D** 支持旋转/缩放/平移/Fit，**Eye** 使用主天空投影。框限制天空预览和全距离曲线，切换相机仍保留；Clear 或 Esc 清除。**Dim outside / Selected only** 只影响显示，**Fixed / Auto** 控制相对亮度。
 
-Lamp 晶体窗格初始为空。单击密度点而不拖动，或选择 **Sample → Pick Strongest Sample**。**Next Sample / Clear Sample** 依次切换/清除事件。有效拾取绘制实际保存的晶体姿态和光线接触点，并提供波长、距离和权重；空间窗格标出 S → X → O。晶体为检视而放大，不是平均姿态。改变选择会清除样本，改变相机则保留。这些视图复用捕获样本，不会每次刷选都重新追迹。
+Lamp 晶体窗格初始为空。单击密度点而不拖动，或选择 **Sample → Pick Strongest**。**Next Sample / Clear Sample** 依次切换/清除事件。有效拾取绘制实际保存的晶体姿态和光线接触点，并提供波长、距离和权重；空间窗格标出 S → X → O。晶体为检视而放大，不是平均姿态。改变选择会清除样本，改变相机则保留。这些视图复用捕获样本，不会每次刷选都重新追迹。
 
 ![Lamp 空间密度与一条真实样本的晶体光路](../figs/analyze-lamp-sample.jpg)
 
-**Lamp Outline** 是理想化几何，不是采样亮度：它忽略有限灯半径、取向展宽和光束裁剪。Lamp 发现只用第一散射层，直通光路和有限采样的限制仍适用。在列表下方和页脚分别查看发现、轮廓及 MC 采样的具名状态。场景变化会标记冻结旧结果；Point ROI 变化要求刷新表格，而不改变 Whole Sky 检视。手势、解释与刷新规则见[完整 Analyze 操作章](../user-manual/06-raypath-analysis_zh.md)。
+**Outline** 是理想化几何，不是采样亮度：它忽略有限灯半径、取向展宽和光束裁剪。Lamp 发现只用第一散射层，直通光路和有限采样的限制仍适用。在列表下方和页脚分别查看发现、轮廓及 MC 采样的具名状态。场景变化会标记冻结旧结果；Point ROI 变化要求刷新表格，而不改变 Whole Sky 检视。手势、解释与刷新规则见[完整 Analyze 操作章](../user-manual/06-raypath-analysis_zh.md)。
 
 ## Colors（整组与光路配色）
 
@@ -212,7 +212,7 @@ Popup Editor 预览中的 **Axes** 复选框控制坐标轴显隐。缩略图支
   - **Lamp 的无限范围**：Range 与 Extinction 都为 0 且高度有一侧开放时，两处编辑器会以非模态提示说明远处可能出现稀疏而明亮的贡献。可在 **Lamp Scene** 选择符合物理场景的 **Range**（如 100 m）、**Extinction**（如 1 /km），或调整晶层高度界和光束。严格向下的锥束配合下界、严格向上的锥束配合上界已能限定照明区域，不显示这条提示。光束本身不是距离限制，两个高度界也仍允许水平方向延伸。提示是保守提醒，不预言能量发散或彩色亮点必然出现；晶体取向和接受光路同样影响结果。更多光线可能降低采样噪声；修改范围或消光会改变物理场景，也可能改变晕的亮度。极小正消光仍可能保留很长光程的贡献，无提示不保证低噪声。提示不修写已有工程或导入 JSON，**Run** 仍可使用；高度顺序错误优先显示。米与千米的换算见[路灯配方](../user-manual/04-recipes_zh.md#配方-4--路灯光晕)。
   - 坐标试用：眼高 1.6 m、水平距 20 m、灯高 6 m、晶层 0–30 m，对应眼距约 20.4783 m、仰角约 12.4074°。把水平距改为 10 m，灯高仍为 6 m。模拟和 JSON 保持相对眼高，因此初始晶层导出 −1.6/28.4 m。眼高存入 `.lmc`，旧工程及物理 JSON 导入补 1.6 m、不改原物理场景；工厂默认仍为仰角 12°、斜距 20 m，并非试用例。
   - Save `.lmc`（v8 起）并重开会保留两种光源及未启用的备选值；旧 Sun 工程仍可读取，旧版程序会拒绝 v8，避免把 Lamp 静默读成 Sun。导出 JSON 只写当前光源的物理值。导入非零灯方位时，相机和晶体世界方位统一减去灯方位，局部光束方位不变。
-  - 目前 Lamp 只用首散射层、忽略续传概率。**+ Layer**、所有层删除按钮及全部 **Prob.** 禁用；后续层保留显示、置灰且不可操作（包括卡片手势和链接）。悬停禁用控件或后续层标题可读当前限制及切回 Sun 恢复编辑的说明。切到 Lamp 时，指向后续层的 Edit Entry 会关闭，首层晶体仍可编辑。跨层共享晶体/过滤器不拆开：从首层修改共享晶体仍会更新其存储的关联条目。Sun → Lamp → Sun、保存重开 `.lmc` 和 JSON 往返均保留全部层、链接及概率。结构完整性仍全工程检查，Lamp 专属取向和过滤器兼容性只检查参与的首层；CLI 可保留后续层的方向过滤器，GUI 仍拒绝编辑器无法表示的过滤器，不会静默删除规则。Lamp 的 Analyze 发现与只读 **Lamp Outline** 用法见[使用手册](../user-manual/06-raypath-analysis_zh.md#lamp-光路发现)，选择与可用条件见[交互合同](analyze-interaction-contract.md#1-workspace-discover-and-select)。等高点灯有已知采样退化，直通漏光也可能压过晕形；先用全向和示例中的未过滤预览确认有光，需要隔离折射晕时再添加 3–5 过滤（接受光线会更少），黑图不一定意味着物理零光。完整边界、光束方向和坐标说明见[英文版 Scene](gui-guide.md#scene)。
+  - 目前 Lamp 只用首散射层、忽略续传概率。**+ Layer**、所有层删除按钮及全部 **Prob.** 禁用；后续层保留显示、置灰且不可操作（包括卡片手势和链接）。悬停禁用控件或后续层标题可读当前限制及切回 Sun 恢复编辑的说明。切到 Lamp 时，指向后续层的 Edit Entry 会关闭，首层晶体仍可编辑。跨层共享晶体/过滤器不拆开：从首层修改共享晶体仍会更新其存储的关联条目。Sun → Lamp → Sun、保存重开 `.lmc` 和 JSON 往返均保留全部层、链接及概率。结构完整性仍全工程检查，Lamp 专属取向和过滤器兼容性只检查参与的首层；CLI 可保留后续层的方向过滤器，GUI 仍拒绝编辑器无法表示的过滤器，不会静默删除规则。Lamp 的 Analyze 发现与只读 **Outline** 用法见[使用手册](../user-manual/06-raypath-analysis_zh.md#lamp-光路发现)，选择与可用条件见[交互合同](analyze-interaction-contract.md#1-workspace-discover-and-select)。等高点灯有已知采样退化，直通漏光也可能压过晕形；先用全向和示例中的未过滤预览确认有光，需要隔离折射晕时再添加 3–5 过滤（接受光线会更少），黑图不一定意味着物理零光。完整边界、光束方向和坐标说明见[英文版 Scene](gui-guide.md#scene)。
 - **Simulation**：`Infinite rays` 复选框（让模拟器持续累计直到手动停止）、有限模式下的 `Rays(M)`（单位：百万，范围 0.1 – 100 000 M 即 1e5 – 1e11 条光线，滑杆按对数刻度，两端都能用手拖到；旁边的输入框接受直接键入）、以及 `Max hits`（每条光线在一次晶体追迹中的最多面碰撞次数，1 – 64）。Settings 里的 `sim.ray_allocation`——默认 `adaptive`，可切到 `proportional`——按各晶体实测的逐光线能量方差而非人口占比分配光线（对应 `configuration.md` 的 `scene.ray_allocation`）：期望画面不变，噪声在晶体之间更均匀，弱晕的边缘不再比其余部分显得更粗糙。同一个设置也管光路分析窗口自己的运行（`06-raypath-analysis.md`）：落在低占比晶体上的稀有光路会得到噪声小得多的一行。这个选择会保存进 `.lmc`，也会写进导出的 config；这个设置出现之前保存的文档打开后视为 `adaptive`。
 
   **Use GPU** 仅在 Metal 或 CUDA 后端可用时显示，模拟或 Stop 排空期间禁用。切换后，下次应用配置/Run 会重建后端并清空累计图像；配置不兼容时回退 CPU。
@@ -277,7 +277,7 @@ Settings 中该开关的字段名为 **Show As**。
 
 ![当前 Render Preview：examples/sun-dogs.json，100 万条光线](../figs/gui_screenshot_example_04.jpg)
 
-Analyze 的主图、Inspector、Lamp Outline 与 Sun Entry/Exit Grazing 用法见[用户手册 — 光路分析](../user-manual/06-raypath-analysis_zh.md)；手势优先级和可用条件由[交互合同](analyze-interaction-contract.md)说明。
+Analyze 的主图、Inspector、Outline 与 Sun Entry/Exit Grazing 用法见[用户手册 — 光路分析](../user-manual/06-raypath-analysis_zh.md)；手势优先级和可用条件由[交互合同](analyze-interaction-contract.md)说明。
 
 ## Popup Editor（编辑弹窗）
 

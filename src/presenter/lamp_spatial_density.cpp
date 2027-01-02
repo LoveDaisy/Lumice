@@ -68,6 +68,26 @@ std::optional<std::size_t> PickLampDensity(const LampSpatialDensity& data, const
   }
   return best;
 }
+const char* LampDensityBoxView(const std::vector<LUMICE_LampSelectionPlane>& planes) {
+  if (planes.size() != 4) {
+    return "custom";
+  }
+  for (const auto view : { LampDensityView::kSide, LampDensityView::kTop }) {
+    LampDensityCamera camera;
+    SetLampDensityView(camera, view);
+    const auto basis = lamp_scene::CameraFrame(camera.spatial);
+    const auto matches = [](const double* normal, lamp_scene::Vec3 expected) {
+      return std::abs(normal[0] - expected.x) < 1e-9 && std::abs(normal[1] - expected.y) < 1e-9 &&
+             std::abs(normal[2] - expected.z) < 1e-9;
+    };
+    if (matches(planes[0].normal, basis.right) && matches(planes[1].normal, basis.right * -1) &&
+        matches(planes[2].normal, basis.up) && matches(planes[3].normal, basis.up * -1)) {
+      return view == LampDensityView::kSide ? "Side" : "Top";
+    }
+  }
+  return "custom";
+}
+
 bool SameLampPlanes(const std::vector<LUMICE_LampSelectionPlane>& a, const std::vector<LUMICE_LampSelectionPlane>& b) {
   return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const auto& x, const auto& y) {
            return std::equal(std::begin(x.normal), std::end(x.normal), y.normal) && x.offset == y.offset;

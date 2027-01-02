@@ -1593,6 +1593,24 @@ LUMICE_ErrorCode PrepareInspectorLampPaths(const InspectorInput& input, const LU
   return LUMICE_OK;
 }
 
+bool LampOverlay::PartialCoverage() const {
+  return std::any_of(reports.begin(), reports.end(), [](const auto& report) {
+    return report.info.unresolved > 0 || report.info.placement_continua > 0;
+  });
+}
+std::string LampOverlay::Diagnostics() const {
+  std::string text;
+  for (const auto& report : reports) {
+    const auto& info = report.info;
+    text += "Member " + std::to_string(report.member + 1) + ": status " + BoundaryStatusName(info.status) + " (" +
+            std::to_string(info.status) + "); C API error " + std::to_string(report.error) + "; unresolved " +
+            std::to_string(info.unresolved) + "; placement_continua " + std::to_string(info.placement_continua) +
+            "; collapsed " + std::to_string(info.collapsed) + "; evaluations " + std::to_string(info.evaluations) +
+            "; globally_complete " + std::to_string(info.globally_complete) + "\n";
+  }
+  return text;
+}
+
 LampOverlay QueryInspectorLamp(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold,
                                const CurveSet& curves, QueryTicket* ticket) {
   LampOverlay overlay;
@@ -1629,8 +1647,7 @@ LampOverlay QueryInspectorLamp(const InspectorInput& input, const LUMICE_Analyze
         AppendClippedLampLine(line, m, *input.lamp, overlay.lines);
       }
     }
-    overlay.incomplete |= report.error != LUMICE_OK || report.info.status != LUMICE_ANALYZE_BOUNDARY_SAMPLED ||
-                          report.info.unresolved > 0 || report.info.placement_continua > 0;
+    overlay.incomplete |= report.error != LUMICE_OK || report.info.status != LUMICE_ANALYZE_BOUNDARY_SAMPLED;
   }
   return overlay;
 }

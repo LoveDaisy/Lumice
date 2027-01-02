@@ -3783,11 +3783,19 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
           }
           ctx->SetRef(kList);
           ctx->ItemDoubleClick(RowRef(row->display).c_str());
+          // First-use window geometry is independent of a prior case's manual pane split.
+          runtime.Apply({ gui::InspectorEdit::Kind::kSplit, 0, 0, false, { .77, .40, .5 } });
           IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
           auto* window = ActiveWindow("Path Inspector");
           IM_CHECK(window && runtime.DistanceProfile());
           const auto position = window->Pos, extent = window->Size;
           const auto* viewport = ImGui::GetMainViewport();
+          IM_CHECK(std::abs(extent.x - std::min(gui::UiPx(1040), viewport->WorkSize.x * .75f)) <= 1);
+          IM_CHECK(std::abs(extent.y - std::min(gui::UiPx(600), viewport->WorkSize.y * .65f)) <= 1);
+          if (size.x == 1600) {
+            IM_CHECK(std::abs(runtime.Display().splits[1] - .40) < .02);
+          }
+
           const ImRect work_area{ viewport->WorkPos, ImVec2(viewport->WorkPos.x + viewport->WorkSize.x,
                                                             viewport->WorkPos.y + viewport->WorkSize.y) };
           IM_CHECK(work_area.Contains(window->Rect()));
@@ -3797,7 +3805,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
           const ImVec2 upper_sky{ sky->Rect().GetCenter().x, sky->Rect().Min.y + sky->Rect().GetHeight() * .2f };
           IM_CHECK(!window->Rect().Contains(upper_sky));
           const auto* list_window = ActiveWindow("##AnalyzeShareList");
-          IM_CHECK(list_window && window->Rect().Max.x <= list_window->Rect().Min.x);
+          // The larger companion may cover the list's left edge on small screens;
+          // retain the row centers for selection while keeping the upper sky exposed.
+          IM_CHECK(list_window && window->Rect().Max.x < list_window->Rect().GetCenter().x);
           IM_CHECK(FullyVisible(ctx, "//Path Inspector/**/distance_brush"));
           IM_CHECK(FullyVisible(ctx, "//Path Inspector/**/spatial_density_canvas"));
           IM_CHECK(ctx->ItemInfo("//Path Inspector/**/spatial_density_canvas").RectFull.GetHeight() >= gui::UiPx(40));

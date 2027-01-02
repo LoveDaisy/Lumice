@@ -276,6 +276,8 @@ class AnalyzeRuntime {
   presenter::InspectorInput input_;
   presenter::AnalyzeViewModel model_;
   InspectorDisplay display_;
+  // Swap on source changes so each source retains its own manually adjusted layout.
+  std::array<double, 3> other_source_splits_{ 0.77, 0.40, 0.5 };
   std::optional<presenter::NodeSelection> arc_context_;  // Return address within this path/skeleton epoch.
   std::shared_ptr<InspectorSnapshot> snapshot_ = std::make_shared<InspectorSnapshot>();
   // Cache the assembled analytic session once, with the original eight-entry LRU.
