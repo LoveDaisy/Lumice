@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798867070206,
+  "lastUpdate": 1798867072643,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -15144,6 +15144,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 7465063.2,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "15fd6762b658d91207b2048c8b8756449eb6bb99",
+          "message": "Merge pull request #979 from LoveDaisy/goal/allow-bundled-examples-and-quickstart-in-windows\n\nAllow bundled examples and QUICKSTART in Windows package check",
+          "timestamp": "2027-01-02T13:14:58+08:00",
+          "tree_id": "87996bc60843209ca5b140a18fb2e6f5a77375ae",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/15fd6762b658d91207b2048c8b8756449eb6bb99"
+        },
+        "date": 1798867071942,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 8115828.2,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
