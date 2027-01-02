@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798863487586,
+  "lastUpdate": 1798863490068,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -15084,6 +15084,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 8361013.3,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8211e487c24a47ecbdf22de0e71905fb9fe33a0f",
+          "message": "Merge pull request #977 from LoveDaisy/goal/refresh-five-lamp-analyze-documentation-figures\n\ndocs: refresh five Lamp Analyze figures for polished UI",
+          "timestamp": "2027-01-02T12:14:49+08:00",
+          "tree_id": "23e3ff2a7f94b354dfba5922843f6e08d858382a",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/8211e487c24a47ecbdf22de0e71905fb9fe33a0f"
+        },
+        "date": 1798863489466,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 7305480.4,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
