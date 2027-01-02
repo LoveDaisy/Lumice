@@ -132,9 +132,6 @@ jobs:
     name: ${{ matrix.name }}
 
     steps:
-      # The judging leg for the test-TU hub-closure notice computes a
-      # merge-base, which needs full history; the other legs never read git
-      # history and stay on the default shallow clone.
       - uses: actions/checkout@v7
         with:
           fetch-depth: ${{ matrix.name == 'Ubuntu x86_64' && '0' || '1' }}

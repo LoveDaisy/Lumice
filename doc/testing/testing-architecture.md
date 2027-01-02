@@ -2406,8 +2406,6 @@ was back-filled for them.
 
 The per-test part of this question is also asked mechanically: a PR-layer test over 60 s has to be
 registered, with a reason, or CI goes red. See §7.7; it reinforces this rule and does not replace it.
-The compile-mass half is asked mechanically too: a PR adding more than the free quota of test
-translation units must declare them, with a reason, in an append-only ledger. See §7.9.
 
 ### §7.4 Independent re-verification is a fixed-cost multiplier
 
