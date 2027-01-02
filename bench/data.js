@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798882421345,
+  "lastUpdate": 1798882427257,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "dc760b2de4f97f424e41e3ef91a561cf38ed184e",
-          "message": "Merge pull request #870 from LoveDaisy/goal/separate-regular-prism-path-geometry-from-direct\n\nSeparate regular prism geometry from directed Lamp sampling",
-          "timestamp": "2026-12-24T06:13:42+08:00",
-          "tree_id": "51ff904fa44ec8035a2bcece6b0e6ad7cf220db3",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/dc760b2de4f97f424e41e3ef91a561cf38ed184e"
-        },
-        "date": 1798064185672,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 887061.2,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1001824.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1050841.6,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 737375.7,
-            "unit": "rays/sec",
-            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "01a55b7aaeddfe56b60293a6baf2e4d6aad41aa5",
           "message": "Merge pull request #871 from LoveDaisy/goal/separate-prism-transmission-optics-from-finite-d\n\nSeparate prism transmission optics from finite-distance placement",
           "timestamp": "2026-12-24T08:06:44+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 800988.9,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "97956004f12baaf26f60a798ea638246989a551e",
+          "message": "Merge pull request #981 from LoveDaisy/goal/prune-obsolete-scripts-unasserted-gui-captures-a\n\nPrune obsolete scripts, unasserted GUI captures, and add anti-bloat rules",
+          "timestamp": "2027-01-02T17:30:54+08:00",
+          "tree_id": "cdc587a9a55ba30551b9a97d5bc2732736060c62",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/97956004f12baaf26f60a798ea638246989a551e"
+        },
+        "date": 1798882426688,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1964006.1,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1474397,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1413777.2,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 888229.9,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
           }
         ]
       }
