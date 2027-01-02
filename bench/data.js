@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798886227807,
+  "lastUpdate": 1798886230319,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -15234,6 +15234,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 9480046.2,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e83a3486186f30d13c0cd083d437654c3d869b25",
+          "message": "Merge pull request #982 from LoveDaisy/goal/consolidate-lumice-scene-c-abi-onto-canonical-co\n\nConsolidate LUMICE_Scene C ABI onto canonical Core JSON",
+          "timestamp": "2027-01-02T18:33:17+08:00",
+          "tree_id": "df8e8f8b34d04d938a5de2c11c2e86121947f697",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/e83a3486186f30d13c0cd083d437654c3d869b25"
+        },
+        "date": 1798886229702,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 9238049.6,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
