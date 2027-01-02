@@ -19,6 +19,10 @@
 
 `render` 可省略：`./Lumice render -f examples/quickstart.json --rays 50K -o output --backend cpu` 效果相同。CLI 会创建输出目录及缺失的父目录。打开 **`output/img_01.jpg`**。提高到 `--rays 5M` 可减少噪声。覆盖不修改文件；省略则使用 `scene.ray_num`。正整数可带 K/M/G 后缀。
 
+![quickstart.json、5 万条光线的 CLI 输出记录；保留原文，仅为可读性折行](../figs/cli_screenshot_01.jpg)
+
+![该 5 万条光线命令的直接输出](../figs/quickstart-50k.jpg)
+
 ## 2. 读取结果
 
 检查 `Saved:` 消息与最终的 `Stats: sim_rays=..., crystals=..., orientations=..., backend=..., fell_back=...` 行。长运行可能保存中间图。确认退出状态为 0，再将输出视为完成。`backend` 表示实际追踪后端，包括 CPU 回退。
@@ -39,6 +43,14 @@
 | `img_04.jpg` | 等面积鱼眼，FOV 120° |
 
 修改视图时对照[示例文件](../../examples/config_example.json)的 ID 与设置。较小的配方文件各用一个视图。
+
+![目录示例第 1 视图：examples/config_example.json 的完整 4.5 亿条光线预算，CPU seed 7](../figs/example_img_01.jpg)
+
+![同一次运行的目录示例第 2 视图](../figs/example_img_02.jpg)
+
+![目录示例第 3 视图：40° 线性镜头，同次 4.5 亿条光线运行](../figs/example_img_03.jpg)
+
+![目录示例第 4 视图：120° 等面积鱼眼，同次运行](../figs/example_img_04.jpg)
 
 ## 3. 重复运行、导出与比较
 

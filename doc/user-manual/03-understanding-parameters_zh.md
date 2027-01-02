@@ -16,6 +16,14 @@
 
 在 **Edit Entry → Axis** 中，**Random** 表示各向翻滚的晶体（可形成环），**Plate** 表示 c 轴近乎竖直、底面水平（幻日），**Column** 表示 c 轴近乎水平（切弧）。**Parry** 与 **Lowitz** 进一步约束旋转，用于特定弧。预设选择取向参数，形状需另设。个人保存的预设可能不同于出厂值；应查看三个分布，而非只看标签。详见 [GUI Axis 页](../gui/gui-guide_zh.md#axis-tab)与[取向采样](../geometry/crystal-orientation-sampling_zh.md)。
 
+
+下列三图使用相同的 20° 太阳、D65 光谱和 100° 等距投影，每图 500 万条光线（CPU seed 7）。形状和取向按标签共同变化；这是形态示例，并非绝对亮度比较。可用链接的插图配置复现。
+
+| 随机棱柱，h/a = 1.2 | 水平片晶，h/a = 0.1 | 水平柱晶，h/a = 2 |
+| --- | --- | --- |
+| ![随机取向：环](../figs/orientation-random.jpg) | ![片晶取向：幻日](../figs/orientation-plate.jpg) | ![柱晶取向：切弧](../figs/orientation-column.jpg) |
+| [配置](../figs/configs/orientation-random.json) | [配置](../figs/configs/orientation-plate.json) | [配置](../figs/configs/orientation-column.json) |
+
 ## 3. 缺省取向是固定的
 
 手写 JSON 省略 `axis` 时，固定为 **zenith=0, azimuth=0, roll=0**，不会生成随机群体。单独省略的角度也固定为零。这会让预期的环变成斑点或弧。GUI 新文档采用出厂或个人默认值，属于另一条路径。
@@ -75,6 +83,17 @@ GUI 的 **Rays(M)** 以百万计，**Continue** 在已有数据上追加一份�
 | `globe` | 将天空映到球体，适合观察空间关系，并用 Back fade 查看远侧。 |
 
 双鱼眼与 rectangular 始终覆盖全天，忽略 FOV。Globe 有自己的相机控制。正交圆盘边缘会挤压结构；像素距离通常不等于角距，应使用角度辅助线。FOV 上限与各镜头控件见[镜头参考](../configuration_zh.md#lens镜头配置)。
+
+
+用五种镜头比较相同柱晶场景，均为 100° FOV、600×600。这些是 [lens-comparison.json](../figs/configs/lens-comparison.json) 和 [lens-orthographic.json](../figs/configs/lens-orthographic.json) 的 CLI 直接输出，500 万条光线，CPU seed 7。光学结构相同，但像素位置和曲率随投影变化。
+
+| 线性 | 等距 | 等面积 |
+| --- | --- | --- |
+| ![线性投影](../figs/lens-linear.jpg) | ![等距投影](../figs/lens-equidistant.jpg) | ![等面积投影](../figs/lens-equal-area.jpg) |
+
+| 立体 | 正交 |
+| --- | --- |
+| ![立体投影](../figs/lens-stereographic.jpg) | ![正交投影](../figs/lens-orthographic.jpg) |
 
 ## 9. 可见性与半球
 

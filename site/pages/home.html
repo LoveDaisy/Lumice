@@ -83,14 +83,14 @@
 
         <figure class="hero-plate">
           <button type="button" class="plate-trigger hero-plate-frame" data-lightbox-src="{{ASSET_PREFIX}}/figs/example_img_01.jpg" data-lightbox-id="home.hero.figId" data-lightbox-cap="home.hero.figCaption">
-            <img src="{{ASSET_PREFIX}}/figs/example_img_01.jpg" data-i18n-alt="home.hero.figCaption" alt="Horizontal hexagonal columns with uniform roll at 20° solar altitude, rendered across 9 wavelengths (450–770 nm)." width="1920" height="1080" fetchpriority="high">
+            <img src="{{ASSET_PREFIX}}/figs/example_img_01.jpg" data-i18n-alt="home.hero.figCaption" alt="Horizontal hexagonal columns at 20° solar altitude; examples/config_example.json, view 1, 450M rays, CPU seed 7." width="1920" height="1080" fetchpriority="high">
           </button>
           <figcaption class="plate-caption">
             <div>
               <span class="plate-fig-id" data-i18n="home.hero.figId">Fig. 1</span>
-              <span data-i18n="home.hero.figCaption">Horizontal hexagonal columns with uniform roll at 20° solar altitude, rendered across 9 wavelengths (450–770 nm).</span>
+              <span data-i18n="home.hero.figCaption">Horizontal hexagonal columns at 20° solar altitude; examples/config_example.json, view 1, 450M rays, CPU seed 7.</span>
             </div>
-            <span class="plate-meta" data-i18n="home.hero.figMeta">examples/config_example.json · Linear f=14 mm · 450M rays</span>
+            <span class="plate-meta" data-i18n="home.hero.figMeta">examples/config_example.json · Linear f=14 mm · 450M rays · CPU seed 7</span>
           </figcaption>
         </figure>
 
@@ -128,58 +128,58 @@
         </div>
 
         <div class="plates-grid">
-          <figure class="plate-card is-square">
+          <figure class="plate-card">
             <button type="button" class="plate-trigger" data-lightbox-src="{{ASSET_PREFIX}}/figs/sim05E_50M.jpg" data-lightbox-id="home.plate.1.id" data-lightbox-cap="home.plate.1.desc">
-              <img src="{{ASSET_PREFIX}}/figs/sim05E_50M.jpg" data-i18n-alt="home.plate.1.desc" alt="Full-sky composite rendered with 50M rays in a fisheye projection." width="800" height="800" loading="lazy">
+              <img src="{{ASSET_PREFIX}}/figs/sim05E_50M.jpg" data-i18n-alt="home.plate.1.desc" alt="examples/config_example.json, view 1: 450M rays, linear projection, CPU seed 7." width="1920" height="1080" loading="lazy">
             </button>
             <figcaption>
               <span class="plate-fig-id" data-i18n="home.plate.1.id">Fig. 2</span>
-              <strong data-i18n="home.plate.1.title">Full-sky fisheye composite.</strong>
-              <span data-i18n="home.plate.1.desc">Full-sky composite rendered with 50M rays in a fisheye projection.</span>
+              <strong data-i18n="home.plate.1.title">Column-crystal halo showcase.</strong>
+              <span data-i18n="home.plate.1.desc">examples/config_example.json, view 1: 450M rays, linear projection, CPU seed 7.</span>
             </figcaption>
           </figure>
 
           <figure class="plate-card is-companion">
             <button type="button" class="plate-trigger" data-lightbox-src="{{ASSET_PREFIX}}/figs/example_img_02.jpg" data-lightbox-id="home.plate.2.id" data-lightbox-cap="home.plate.2.desc">
-              <img src="{{ASSET_PREFIX}}/figs/example_img_02.jpg" data-i18n-alt="home.plate.2.desc" alt="Full-sky dual equal-area fisheye views from examples/config_example.json." width="2048" height="1024" loading="lazy">
+              <img src="{{ASSET_PREFIX}}/figs/example_img_02.jpg" data-i18n-alt="home.plate.2.desc" alt="examples/config_example.json, view 2: full-sky dual equal-area fisheye, 450M rays, CPU seed 7." width="2048" height="1024" loading="lazy">
             </button>
             <figcaption>
               <span class="plate-fig-id" data-i18n="home.plate.2.id">Fig. 3</span>
               <strong data-i18n="home.plate.2.title">Dual equal-area fisheye views.</strong>
-              <span data-i18n="home.plate.2.desc">Full-sky dual equal-area fisheye views from examples/config_example.json.</span>
+              <span data-i18n="home.plate.2.desc">examples/config_example.json, view 2: full-sky dual equal-area fisheye, 450M rays, CPU seed 7.</span>
             </figcaption>
           </figure>
 
           <figure class="plate-card">
             <button type="button" class="plate-trigger" data-lightbox-src="{{ASSET_PREFIX}}/figs/44-degree-parhelia.jpg" data-lightbox-id="home.plate.3.id" data-lightbox-cap="home.plate.3.desc">
-              <img src="{{ASSET_PREFIX}}/figs/44-degree-parhelia.jpg" data-i18n-alt="home.plate.3.desc" alt="Two-layer multi-scattering example: compare the secondary 44° parhelia with the inner 22° parhelia." width="800" height="456" loading="lazy">
+              <img src="{{ASSET_PREFIX}}/figs/44-degree-parhelia.jpg" data-i18n-alt="home.plate.3.desc" alt="examples/44-parhelia.json, unchanged: 5M rays, CPU seed 7. Two filtered 3-5 plate refractions isolate 44° parhelia; this run does not mix in the single-scattering pair." width="1000" height="700" loading="lazy">
             </button>
             <figcaption>
               <span class="plate-fig-id" data-i18n="home.plate.3.id">Fig. 4</span>
               <strong data-i18n="home.plate.3.title">44° parhelia via two-layer multi-scattering.</strong>
-              <span data-i18n="home.plate.3.desc">Two-layer multi-scattering example: compare the secondary 44° parhelia with the inner 22° parhelia.</span>
+              <span data-i18n="home.plate.3.desc">examples/44-parhelia.json, unchanged: 5M rays, CPU seed 7. Two filtered 3-5 plate refractions isolate 44° parhelia; this run does not mix in the single-scattering pair.</span>
             </figcaption>
           </figure>
 
           <figure class="plate-card">
             <button type="button" class="plate-trigger" data-lightbox-src="{{ASSET_PREFIX}}/figs/gui_scattering_combined.jpg" data-lightbox-id="home.plate.5.id" data-lightbox-cap="home.plate.5.desc">
-              <img src="{{ASSET_PREFIX}}/figs/gui_scattering_combined.jpg" data-i18n-alt="home.plate.5.desc" alt="Side-by-side GUI views comparing single scattering with two-layer multi-scattering." width="3616" height="1228" loading="lazy">
+              <img src="{{ASSET_PREFIX}}/figs/gui_scattering_combined.jpg" data-i18n-alt="home.plate.5.desc" alt="Current GUI with examples/44-parhelia.json, 5M rays: the first layer continues with probability 1, the second exits with probability 0." width="3200" height="1960" loading="lazy">
             </button>
             <figcaption>
               <span class="plate-fig-id" data-i18n="home.plate.5.id">Fig. 5</span>
-              <strong data-i18n="home.plate.5.title">Single scattering vs. two-layer multi-scattering.</strong>
-              <span data-i18n="home.plate.5.desc">Side-by-side GUI views comparing single scattering with two-layer multi-scattering.</span>
+              <strong data-i18n="home.plate.5.title">Authoring a two-layer scene.</strong>
+              <span data-i18n="home.plate.5.desc">Current GUI with examples/44-parhelia.json, 5M rays: the first layer continues with probability 1, the second exits with probability 0.</span>
             </figcaption>
           </figure>
 
           <figure class="plate-card is-wide">
             <button type="button" class="plate-trigger" data-lightbox-src="{{ASSET_PREFIX}}/figs/gui_lens_projections_combined.jpg" data-lightbox-id="home.plate.4.id" data-lightbox-cap="home.plate.4.desc">
-              <img src="{{ASSET_PREFIX}}/figs/gui_lens_projections_combined.jpg" data-i18n-alt="home.plate.4.desc" alt="Eleven projections share the same accumulated sky: Linear, Globe, Rectangular, and four fisheye types (Equidistant, Equal Area, Stereographic, Orthographic), each with a dual variant. A selection is shown here." width="3219" height="668" loading="lazy">
+              <img src="{{ASSET_PREFIX}}/figs/gui_lens_projections_combined.jpg" data-i18n-alt="home.plate.4.desc" alt="quickstart.json at 5M rays, switched to a 180° equal-area fisheye using the live lens controls. The manual compares five direct CLI projections of one scene." width="3200" height="1960" loading="lazy">
             </button>
             <figcaption>
               <span class="plate-fig-id" data-i18n="home.plate.4.id">Fig. 6</span>
-              <strong data-i18n="home.plate.4.title">Eleven real-time lens projections.</strong>
-              <span data-i18n="home.plate.4.desc">Eleven projections share the same accumulated sky: Linear, Globe, Rectangular, and four fisheye types (Equidistant, Equal Area, Stereographic, Orthographic), each with a dual variant. A selection is shown here.</span>
+              <strong data-i18n="home.plate.4.title">Lens controls in the current GUI.</strong>
+              <span data-i18n="home.plate.4.desc">quickstart.json at 5M rays, switched to a 180° equal-area fisheye using the live lens controls. The manual compares five direct CLI projections of one scene.</span>
             </figcaption>
           </figure>
         </div>
@@ -197,7 +197,7 @@
         </div>
 
         <div class="tab-bar" role="tablist" aria-label="GUI views" data-tablist="gui">
-          <button type="button" class="tab-btn" role="tab" aria-selected="true" data-gui-tab="annotated" data-i18n="home.gui.tab.annotated">Annotated Layout</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="true" data-gui-tab="annotated" data-i18n="home.gui.tab.annotated">Main Window</button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-gui-tab="live" data-i18n="home.gui.tab.live">Live Preview</button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-gui-tab="editor" data-i18n="home.gui.tab.editor">Crystal, Axis &amp; Filter Editor</button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-gui-tab="styles" data-i18n="home.gui.tab.styles">3D Crystal Inspection</button>
@@ -205,10 +205,10 @@
 
         <figure class="gui-stage" data-asset-prefix="{{ASSET_PREFIX}}">
           <button type="button" class="plate-trigger gui-stage-frame" id="gui-stage-trigger">
-            <img id="gui-stage-img" src="{{ASSET_PREFIX}}/figs/gui_screenshot_example_06.jpg" alt="LumiceGUI annotated main window layout" width="3278" height="2028" loading="lazy">
+            <img id="gui-stage-img" src="{{ASSET_PREFIX}}/figs/gui_screenshot_example_06.jpg" alt="Current LumiceGUI main window with config_example.json, 30M rays" width="3200" height="1960" loading="lazy">
           </button>
           <figcaption class="plate-caption">
-            <span id="gui-stage-caption" data-i18n="home.gui.cap.annotated">Main window layout: Top Bar (Run / Stop / Continue / Revert, Render | Analyze switch), Left Panel (scattering layers &amp; crystal cards), Render Preview, Right Panel (Scene / View / Display / Overlay), and Status Bar.</span>
+            <span id="gui-stage-caption" data-i18n="home.gui.cap.annotated">Current main window with examples/config_example.json at 30M rays: Top Bar, crystal layers, Render Preview, Scene/View/Display/Overlay controls and Status Bar.</span>
           </figcaption>
         </figure>
 

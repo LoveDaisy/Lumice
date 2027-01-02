@@ -6,7 +6,7 @@
 
 # GUI 快速上手
 
-先完成[获取与安装 Lumice](01-install_zh.md)。本章使用解压后的发布包与内置 `examples/`，无需源码构建。截图展示早期布局；当前应用以以下控件名称为准。
+先完成[获取与安装 Lumice](01-install_zh.md)。本章使用解压后的发布包与内置 `examples/`，无需源码构建。截图展示当前应用与内置示例。
 
 ## 1. 启动
 
@@ -20,13 +20,13 @@ open ./LumiceGUI.app
 
 新文档采用出厂或个人默认值。**现在直接按 Run 即可渲染**，不必先打开文件。
 
-![早期默认文档布局](../figs/gui_screenshot_default.jpg)
+![quickstart.json 已载入，尚未第一次 Run](../figs/gui_screenshot_example_01.jpg)
 
 ## 2. 主窗口结构
 
-下图标注了主窗口的五个区域；各区域的用途见表格。
+下图是 `config_example.json` 完成 3000 万条光线后的预览；第一次运行请使用第 3 步较小的 `quickstart.json`。
 
-![GUI 布局标注图（中文）](../figs/gui_screenshot_example_07.jpg)
+![当前 GUI 布局：config_example.json，3000 万条光线](../figs/gui_screenshot_example_06.jpg)
 
 | 编号 | 区域 | 用途 |
 |------|------|------|
@@ -44,13 +44,13 @@ open ./LumiceGUI.app
 
 `config_example.json` 是更大的晶体与渲染设置目录，含四个 CLI 输出视图。GUI 只有一个预览，可能报告忽略网格等导入差异。将它用于往返格式前，先看 [GUI 与 JSON](05-faq_zh.md#3-gui-与-json-能力差异)。
 
-![早期示例文档布局](../figs/gui_screenshot_example_01.jpg)
+![当前 GUI 中的 sun-dogs.json，100 万条光线](../figs/gui_screenshot_example_04.jpg)
 
 ## 4. 跑模拟、读预览
 
 中央画面是天空方向的投影，不是逐颗晶体的照片。在 `quickstart.json` 中，寻找距**太阳约 22°**、内缘清晰、内侧偏红外侧偏蓝的环。随机颗粒是采样噪声；随着光线增加仍保留的平滑弧或斑点，才可能是晕结构。太阳标记可定位光源，即使画面没有绘制照片般的太阳圆盘。
 
-![早期预览与辅助线布局](../figs/gui_screenshot_example_02.jpg)
+![quickstart.json，500 万条光线，切换为 180° 等积鱼眼](../figs/gui_lens_projections_combined.jpg)
 
 - **Status Bar**：追踪时光线数增长。更多光线通常会平滑颗粒；仅提高曝光不能降噪。
 - **View → Lens Type / FOV**：复用已有光线数据改变构图。像素距离通常不是角度；以太阳为圆心的 22° 圆可帮助区分物理结构与投影畸变。
@@ -65,7 +65,7 @@ open ./LumiceGUI.app
 
 1. 按 **New**，点击晶体卡片打开 **Edit Entry**。
 
-   ![早期 Edit Entry 布局](../figs/gui_edit_crystal.jpg)
+   ![当前展开式 Edit Entry：Crystal、Axis 和 Filter](../figs/gui_edit_modal_combined.jpg)
 
 2. 在 **Crystal** 选择 Prism 或 Pyramid、调整 Height。在 **Axis** 选 **Random** 尝试环、**Plate** 尝试幻日，或 **Column** 尝试切弧。取向与形状独立：片晶还可将 Height 设为 `0.1`。合法编辑立即应用，关窗保留。
 3. 用层内 **+ Crystal** 为本次相遇增加另一种群体，**Weight** 控制相对晶体比例。确认修改的卡片确实被该层使用；单独定义而未引用的晶体不影响输出。

@@ -1,6 +1,6 @@
 /* ==========================================================================
    Lumice Homepage Interactive Module
-   - Bilingual GUI screenshot switcher (EN 06 / ZH 07 + clean views)
+   - Bilingual GUI screenshot switcher (current application captures)
    - Keyboard-accessible tablists (GUI detail & First Run)
    - Full-scale scientific plate lightbox
    ========================================================================== */
@@ -13,33 +13,33 @@ initShell("home");
 const GUI_VIEWS = {
   annotated: {
     srcEn: "figs/gui_screenshot_example_06.jpg",
-    srcZh: "figs/gui_screenshot_example_07.jpg",
-    w: 3278,
-    h: 2028,
+    srcZh: "figs/gui_screenshot_example_06.jpg",
+    w: 3200,
+    h: 1960,
     capKey: "home.gui.cap.annotated",
     tabKey: "home.gui.tab.annotated",
   },
   live: {
-    srcEn: "figs/gui_screenshot_example_01.jpg",
-    srcZh: "figs/gui_screenshot_example_01.jpg",
-    w: 3194,
-    h: 2008,
+    srcEn: "figs/gui_screenshot_example_04.jpg",
+    srcZh: "figs/gui_screenshot_example_04.jpg",
+    w: 3200,
+    h: 1960,
     capKey: "home.gui.cap.live",
     tabKey: "home.gui.tab.live",
   },
   editor: {
     srcEn: "figs/gui_edit_modal_combined.jpg",
     srcZh: "figs/gui_edit_modal_combined.jpg",
-    w: 1247,
-    h: 928,
+    w: 1644,
+    h: 1420,
     capKey: "home.gui.cap.editor",
     tabKey: "home.gui.tab.editor",
   },
   styles: {
     srcEn: "figs/gui_crystal_styles_combined.jpg",
     srcZh: "figs/gui_crystal_styles_combined.jpg",
-    w: 1440,
-    h: 1588,
+    w: 1644,
+    h: 1420,
     capKey: "home.gui.cap.styles",
     tabKey: "home.gui.tab.styles",
   },
