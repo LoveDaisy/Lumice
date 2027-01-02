@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798864671841,
+  "lastUpdate": 1798864674325,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -15114,6 +15114,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 7305480.4,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "75882e67c90ae9ac852d6ef162abf0600850cf05",
+          "message": "Merge pull request #978 from LoveDaisy/goal/cut-release-5-3-0\n\nCut release 5.3.0",
+          "timestamp": "2027-01-02T12:33:35+08:00",
+          "tree_id": "371607d11950196a1e271804b67aeadc4a367eec",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/75882e67c90ae9ac852d6ef162abf0600850cf05"
+        },
+        "date": 1798864673616,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 7465063.2,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
