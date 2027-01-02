@@ -158,8 +158,8 @@ void PreparePictureCompanionWindow(ImVec2 size, float& previous_scale) {
   // remain owned by ImGui across path changes and repeated discovery runs.
   const auto* viewport = ImGui::GetMainViewport();
   const auto area = viewport->WorkSize;
-  size.x = std::min(size.x, std::max(1.0f, area.x * 0.65f));
-  size.y = std::min(size.y, std::max(1.0f, area.y * 0.55f));
+  size.x = std::min(size.x, std::max(1.0f, area.x * 0.75f));
+  size.y = std::min(size.y, std::max(1.0f, area.y * 0.65f));
   ImGui::SetNextWindowSize(size, ImGuiCond_FirstUseEver);
   previous_scale = CurrentUiScale();
   ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + std::min(UiPx(12), std::max(0.0f, area.x - size.x)),

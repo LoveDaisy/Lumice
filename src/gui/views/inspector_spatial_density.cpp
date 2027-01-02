@@ -53,14 +53,27 @@ void Context(const AnalyzeRuntime& runtime, comp::CanvasRect rect, spatial::View
       }
     }
   };
+  // Coincident references share one label (e.g. the layer starts at ground).
+  std::vector<std::pair<double, std::string>> levels;
+  const auto add_level = [&](double height, const char* text) {
+    if (!std::isfinite(height)) {
+      return;
+    }
+    for (auto& level : levels) {
+      if (level.first == height) {
+        level.second += std::string(" / ") + text;
+        return;
+      }
+    }
+    levels.emplace_back(height, text);
+  };
   if (const auto ground = runtime.DensityGround()) {
-    plane(*ground, "ground");
+    add_level(*ground, "ground");
   }
-  if (std::isfinite(runtime.Input().lamp->low)) {
-    plane(runtime.Input().lamp->low, "z_min");
-  }
-  if (std::isfinite(runtime.Input().lamp->high)) {
-    plane(runtime.Input().lamp->high, "z_max");
+  add_level(runtime.Input().lamp->low, "z_min");
+  add_level(runtime.Input().lamp->high, "z_max");
+  for (const auto& level : levels) {
+    plane(level.first, level.second.c_str());
   }
   const auto& slice = runtime.LampSlice();
   for (const double radius : { slice.lower_m, slice.upper_m }) {
@@ -113,17 +126,10 @@ void DrawInspectorSpatialDensity(AnalyzeRuntime& runtime, InspectorEdits& edits)
   using View = pres::LampDensityView;
   ImGui::TextUnformatted("3D Density");
   ImGui::SameLine();
-  comp::DrawPopupMenu("density_samples", "Sample", [&] {
-    if (comp::DrawMenuAction("Pick Strongest")) {
-      edits.push_back(ModeEdit(InspectorEdit::Kind::kLampPick, 0));
-    }
-    if (comp::DrawMenuAction("Next Sample")) {
-      edits.push_back(ModeEdit(InspectorEdit::Kind::kLampNext, 0));
-    }
-    if (comp::DrawMenuAction("Clear Sample")) {
-      edits.push_back(ModeEdit(InspectorEdit::Kind::kLampClear, 0));
-    }
-  });
+  InfoIcon("density_gestures",
+           "Click: pick a real sample. Side/Top: drag to box. 3D: drag to orbit.\n"
+           "Right/middle: pan; wheel: zoom; double-click: Fit. Eye follows the main sky.\n"
+           "A spatial box persists across views; Clear / Esc removes it. Sample actions are in the crystal toolbar.");
   auto& camera = runtime.density_camera;
   const auto data = runtime.SpatialDensity();
   const auto lamp = runtime.DensityLamp();
@@ -188,7 +194,13 @@ void DrawInspectorSpatialDensity(AnalyzeRuntime& runtime, InspectorEdits& edits)
   }
   const auto origin = ImGui::GetCursorScreenPos();
   const auto available = ImGui::GetContentRegionAvail();
-  const comp::CanvasRect rect{ origin, Plus(origin, { std::max(1.f, available.x), std::max(1.f, available.y) }) };
+  const comp::CanvasRect rect{
+    origin,
+    Plus(origin, { std::max(1.f, available.x),
+                   std::max(1.f, available.y - (runtime.LampSlice().planes.empty() ?
+                                                    0.f :
+                                                    (ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y))) })
+  };
   const spatial::Viewport viewport{ Width(rect), Height(rect) };
   if (!camera.fitted || fit) {
     pres::FitLampDensity(camera, viewport, *data, lamp);
@@ -276,13 +288,14 @@ void DrawInspectorSpatialDensity(AnalyzeRuntime& runtime, InspectorEdits& edits)
                    Plus(rect.min, { static_cast<float>(b.x), static_cast<float>(b.y) }), IM_COL32(255, 185, 65, 255));
     }
   }
-  const char* hint = runtime.LampSlice().planes.empty() ?
-                         (ortho                       ? "Click: pick | Drag: box | right/middle: pan | wheel: zoom" :
-                          camera.view == View::kOrbit ? "Click: pick | Drag: orbit | right/middle: pan | wheel: zoom" :
-                                                        "Main sky lens / view / visibility") :
-                         "Spatial box active | Clear / Esc resets";
-  ink->AddText({ rect.min.x + UiPx(6), rect.max.y - ImGui::GetTextLineHeight() - UiPx(4) },
-               ImGui::GetColorU32(ImGuiCol_TextDisabled), hint);
   ink->PopClipRect();
+  ReserveCanvas(rect);
+  if (!runtime.LampSlice().planes.empty()) {
+    const std::string label = std::string("Spatial box (") + pres::LampDensityBoxView(runtime.LampSlice().planes) + ")";
+    const auto full = label + " | Clear / Esc";
+    ImGui::TextDisabled(
+        "%s", (ImGui::CalcTextSize(full.c_str()).x <= ImGui::GetContentRegionAvail().x ? full : label).c_str());
+    comp::ItemTooltip("The box persists across camera views. Clear / Esc removes it.");
+  }
 }
 }  // namespace lumice::gui::views

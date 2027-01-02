@@ -16,7 +16,7 @@ struct Definition {
   bool InspectorDisplay::*value;
 };
 inline constexpr Definition kDefinitions[]{
-  { InspectorEdit::Kind::kLampOutline, "lamp_outline", "Lamp Outline", &InspectorDisplay::lamp_outline },
+  { InspectorEdit::Kind::kLampOutline, "lamp_outline", "Outline", &InspectorDisplay::lamp_outline },
   { InspectorEdit::Kind::kEyeAdjacent, "eye_adjacent", "Eye-adjacent Arcs", &InspectorDisplay::eye_adjacent },
   { InspectorEdit::Kind::kBlur, "blur", "Blur Band", &InspectorDisplay::blur },
   { InspectorEdit::Kind::kChromatic, "dispersion", "Dispersion", &InspectorDisplay::chromatic },

@@ -125,28 +125,35 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       };
       ctx->LogInfo("Lamp legend text: %s; no Fold ink=%d", text().c_str(), no_fold_ink());
       IM_CHECK(CaptureWorkspace(ctx, "lamp_legend_aperture_only.png"));
-      IM_CHECK(text().find("LampAperture") != std::string::npos && no_fold_ink());
+      IM_CHECK(text().find("Aperture") != std::string::npos && no_fold_ink());
+      overlay->reports.push_back({ 0, LUMICE_OK, {} });
+      overlay->reports.back().info.unresolved = 7;
+      overlay->reports.back().info.placement_continua = 2;
+      ctx->Yield(2);
+      IM_CHECK(text().find("Outline(partial)") != std::string::npos);
+      IM_CHECK(text().find("incomplete/refused") == std::string::npos);
       ctx->MouseMove(ICON_FA_CIRCLE_INFO "##lamp_outline_model");
       ctx->Yield(3);
       const auto* tooltip = ActiveWindow("##Tooltip_00");
       IM_CHECK(tooltip && DrawnAscii(*tooltip->DrawList).find("Beamconeignored(beamenabled)") != std::string::npos);
+      IM_CHECK(DrawnAscii(*tooltip->DrawList).find("unresolved7;placement_continua2;collapsed0") != std::string::npos);
       ctx->MouseMoveToPos(ImVec2(-100, -100));
       overlay->incomplete = true;
       overlay->reports.push_back({ 0, LUMICE_ERR_INVALID_VALUE, {} });
       ctx->Yield(3);
       IM_CHECK(text().find("incomplete/refused") != std::string::npos);
       IM_CHECK(text().find("CAPIerror") != std::string::npos && no_fold_ink());
-      IM_CHECK(text().find("LampAperture") != std::string::npos);
+      IM_CHECK(text().find("Aperture") != std::string::npos);
       IM_CHECK(CaptureWorkspace(ctx, "lamp_legend_incomplete_error.png"));
       g_inspector.lamp_override.reset();
       g_inspector.status_mode = 1;
       ctx->Yield(3);
-      IM_CHECK(text().find("LampOutlinepending") != std::string::npos && no_fold_ink());
-      IM_CHECK(text().find("LampAperture") == std::string::npos);
+      IM_CHECK(text().find("Outlinepending") != std::string::npos && no_fold_ink());
+      IM_CHECK(text().find("Aperture") == std::string::npos);
       IM_CHECK(CaptureWorkspace(ctx, "lamp_legend_pending.png"));
       g_inspector.status_mode = 2;
       ctx->Yield(3);
-      IM_CHECK(text().find("LampOutlineunavailable") != std::string::npos && no_fold_ink());
+      IM_CHECK(text().find("Outlineunavailable") != std::string::npos && no_fold_ink());
       IM_CHECK(CaptureWorkspace(ctx, "lamp_legend_unavailable.png"));
     };
   }
@@ -175,22 +182,28 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       ctx->SetRef("//Inspector test");
       const auto capture = runtime.SelectedLampResult();
       IM_CHECK(capture && runtime.DistanceProfile());
+      const auto sample_action = [&](const char* caption) {
+        ctx->ItemClick("**/Sample");
+        ctx->SetRef("//$FOCUSED");
+        ctx->ItemClick(caption);
+        ctx->SetRef("//Inspector test");
+      };
       IM_CHECK(!runtime.LampSample());
-      IM_CHECK(InspectorText(ctx).find("Click a bright spot") != std::string::npos);
-      ctx->ItemClick("**/Pick Strongest Sample");
+      IM_CHECK(InspectorText(ctx).find("Pick a real event") != std::string::npos);
+      sample_action("Pick Strongest");
       IM_CHECK(WaitInspector(ctx));
       const auto inspected = runtime.LampSample();
       IM_CHECK(inspected && inspected->valid && inspected->status == LUMICE_LAMP_REPLAY_READY);
       IM_CHECK(inspected->mesh.vertex_count > 0);
       IM_CHECK(InspectorText(ctx).find("Single real sample") != std::string::npos);
       const auto first_sample = runtime.LampSampleIndex();
-      ctx->ItemClick("**/Next Sample##crystal_next");
+      sample_action("Next Sample");
       IM_CHECK(WaitInspector(ctx));
       IM_CHECK(runtime.LampSample() && runtime.LampSampleIndex() != first_sample);
-      ctx->ItemClick("**/Clear Sample##crystal_clear");
+      sample_action("Clear Sample");
       ctx->Yield(2);
       IM_CHECK(!runtime.LampSample());
-      ctx->ItemClick("**/Pick Strongest Sample");
+      sample_action("Pick Strongest");
       IM_CHECK(WaitInspector(ctx));
       auto excluded = runtime.LampSlice();
       excluded.upper_m = 0;
@@ -307,6 +320,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/density_camera/top/###command");
       ctx->Yield(2);
       IM_CHECK(runtime.density_camera.view == pres::LampDensityView::kTop && runtime.LampSlice() == planes);
+      IM_CHECK(InspectorText(ctx).find("Spatial box (Side)") != std::string::npos);
       IM_CHECK(box());
       IM_CHECK_EQ(runtime.LampSlice().planes.size(), 4u);
       IM_CHECK(verify_mass());
@@ -361,6 +375,26 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK(crystal_canvas.Window && crystal_canvas.RectFull.GetHeight() >= gui::UiPx(40));
       IM_CHECK(crystal_canvas.RectFull.Max.y <= crystal_canvas.Window->InnerRect.Max.y + 1);
       IM_CHECK(CaptureInspector(ctx, "lamp_real_sample_compact.png"));
+      ctx->ItemClick("**/Controls");
+      ctx->SetRef("//$FOCUSED");
+      IM_CHECK(ctx->ItemExists("Reset") && ctx->ItemExists("Face labels") && ctx->ItemExists("Next Sample"));
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->SetRef("//Inspector test");
+      const auto check_layout = [&](ImVec2 size, const char* image) {
+        g_inspector.size = { gui::UiPx(size.x), gui::UiPx(size.y) };
+        ctx->Yield(3);
+        const auto crystal = ctx->ItemInfo("**/crystal_orbit");
+        const auto density = ctx->ItemInfo("**/spatial_density_canvas");
+        return crystal.Window && crystal.RectFull.GetHeight() > gui::UiPx(200) &&
+               crystal.RectFull.Max.y <= crystal.Window->InnerRect.Max.y + 1 &&
+               density.RectFull.GetHeight() > gui::UiPx(140) && ctx->ItemExists("**/crystal_frame/world/###command") &&
+               ctx->ItemExists("**/Overlays") && ctx->ItemExists("**/Sample") &&
+               InspectorText(ctx).find("Literal") != std::string::npos &&
+               DrawnAscii(*crystal.Window->DrawList).find("Literal") == std::string::npos &&
+               CaptureInspector(ctx, image);
+      };
+      IM_CHECK(check_layout({ 1040, 600 }, "lamp_layout_1040.png"));
+      IM_CHECK(check_layout({ 1200, 680 }, "lamp_layout_1200.png"));
       runtime.Open(input, 2, fixture::InspectorLampScene());
       IM_CHECK(!runtime.LampSample());
       IM_CHECK(WaitInspector(ctx));

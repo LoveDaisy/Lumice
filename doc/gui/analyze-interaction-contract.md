@@ -48,13 +48,13 @@ and keep any open Lamp host empty; they also revoke pending follow intent.
 User close revokes follow before late completions and releases frozen sampling when
 there is no valid canvas consumer. Source/document isolation and Sun behavior remain
 unchanged. Selecting a supported 1/2-DOF
-single-crystal row activates **Lamp Outline** (default on); hovering its read-only
+single-crystal row activates **Outline** (default on); hovering its read-only
 segments reports observer-distance endpoint values in meters. **Eye-adjacent Arcs**
 is separate and default off, enabled only when the frozen layer contains z = 0,
 including its boundary. Both leave camera/ROI gestures intact and supply no arc-node
-or Fiber picks. The Lamp host first opens compactly at the lower left of the available work area,
-leaving the sky center exposed. Saved/manual geometry takes precedence, and neither
-row replacement nor repeat discovery repositions it.
+or Fiber picks. The Lamp host first opens at a generous lower-left size, leaving
+the upper sky exposed. Saved/manual geometry takes precedence, and neither row
+replacement nor repeat discovery repositions it.
 A frozen single-crystal Lamp row opens the unified Path Inspector
 via double-click or Inspect Path. Its Distance Profile and Text Information panes
 are capability-driven; analytic Profile, Fiber, Blur and u-Sphere remain Sun-only.
@@ -67,7 +67,7 @@ the canvas toggle requests sampling on demand. This is not a full Render decompo
 Both SelectedLamp and LampQuery always cover **Whole Sky**, independent of whether
 Discovery used Whole Sky or Point Cone; there is no Inspector scope toggle.
 The Y/sr equal-solid-angle sky atlas uses **256×128** cells with valid-only bilinear
-interpolation, wrapping longitude and clamping polar rows. Lamp Outline remains independent.
+interpolation, wrapping longitude and clamping polar rows. Outline remains independent.
 Status reports pending, cancellation, memory limits and unsupported scenes; Stop MC sample/Retry MC sample
 is explicit. Row/source replacement fences stale completions. Live scene edits keep the
 frozen Inspector available while suppressing main-canvas overlays until fresh Analyze.
@@ -97,7 +97,7 @@ Range, selected percentage and sample counts remain visible by the plot; tails a
 The 64-bin adaptive linear/log references and the 256×128 sky atlas belong to the same
 Whole Sky capture and survive brushes, inversion and axis switching without retracing.
 
-Existing canvas controls expose MC Image, MC Path Preview and Lamp Outline separately.
+Existing canvas controls expose MC Image, MC Path Preview and Outline separately.
 Lamp preview defaults to Fixed, sharing the selected path's full-distance atlas peak
 across slices. Auto explicitly uses the current slice peak. Switching modes only changes
 the display transfer, never requests a query. Path/capture replacement replaces the anchor.
@@ -111,7 +111,7 @@ Selection, path replacement and preview status changes must preserve table origi
 row positions and scrollable extent. Async status, Stop/Retry and selection details
 occupy a fixed-height scrolling area below the table. Discovery provenance and coverage
 qualifications live in the information tooltip beside AnalysisList.
-The Lamp Outline information marker owns point-source, radius, orientation and beam
+The Outline information marker owns point-source, radius, orientation and beam
 assumptions and sampled-search qualifications. A colored legend sample identifies only
 a boundary type with drawable geometry in the current projection. Pending, stopped,
 incomplete/refused, unavailable, collapsed and C API error messages are independent
@@ -302,13 +302,28 @@ Writing this contract does not certify aesthetic acceptance or a successful test
 
 A frozen Lamp Inspector uses the shared splitters: Distance Profile above, 3D Density
 below left, 3D Crystal & Raypath below right, and collapsible Text Information at right.
-The crystal pane starts empty and offers Pick Strongest Sample. No mean pose is drawn.
+The crystal pane starts empty and offers Sample → Pick Strongest. No mean pose is drawn.
 Click a density spot to select the highest original linear-Y active event within ten
 screen pixels; ties keep stream order. A click without a drag picks in Side, Top, 3D
 and Eye views; drags retain box/orbit behavior. Pick Strongest ranks the active selection,
 Next Sample cycles positive contributors in stable stream order, and Clear Sample withdraws it.
-The density toolbar exposes these actions in its Sample menu. Narrow panes use a
-camera selector and collapsible Sample Information to preserve viewport space.
+The crystal toolbar is the sole home for sample actions. It keeps World / Crystal,
+Reset, Overlays and Sample on one row; narrow panes use a frame selector and a Controls
+menu containing Reset, Overlays and Sample actions. Detailed sample readouts live in
+Text Information under Sample, leaving the crystal canvas free of expanding readouts.
+The density toolbar's (i) explains gestures. Active box status names its originating
+Side/Top view even when another view cannot draw the rectangle. The status strip is
+outside the density canvas so ground and layer labels remain separate.
+
+Lamp first-use geometry targets 1040 × 600 at the lower left, bounded by 75% of the
+work-area width and 65% of its height. The default left split gives Distance Profile
+40% and the two 3D panes 60%; manual window/split adjustments persist, independently
+of Sun's proportions. The profile right axis is Box % / m while a spatial box is active.
+Routine finite-grid unresolved / placement-continuum coverage shows a muted Outline
+(partial) indicator, rather than a failure banner. Outline (i) and Text Information's
+Outline diagnostics preserve status, C API error, unresolved, placement_continua,
+collapsed and evaluation counts. Genuine refusals, errors, interruptions and unsupported
+states still warn; available MC estimates remain independent.
 
 Inspection uses the saved `(run,event)` through `LUMICE_SelectedLampInspectEvent`.
 Only a valid READY result draws the saved mesh, pose and body contacts; the macro overlay

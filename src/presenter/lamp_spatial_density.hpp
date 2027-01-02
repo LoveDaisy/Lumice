@@ -41,5 +41,7 @@ std::optional<std::size_t> PickLampDensity(const LampSpatialDensity& data, const
                                            const LampDensityCamera& camera, lamp_scene::Viewport viewport,
                                            const LUMICE_AnnotationView& eye, std::optional<lamp_scene::Vec2> pixel = {},
                                            double radius = 10, std::optional<std::size_t> after = {});
+// Names the originating orthographic plane even after switching to a different camera.
+const char* LampDensityBoxView(const std::vector<LUMICE_LampSelectionPlane>& planes);
 bool SameLampPlanes(const std::vector<LUMICE_LampSelectionPlane>& a, const std::vector<LUMICE_LampSelectionPlane>& b);
 }  // namespace lumice::presenter

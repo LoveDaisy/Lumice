@@ -157,7 +157,7 @@ void Layout(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits
   if (profile && bottom_panes) {
     const float usable_height = std::max(1.0f, height - divider);
     const float profile_min =
-        (distance ? UiPx(190) : InspectorProfileMinHeight()) + 2 * ImGui::GetStyle().WindowPadding.y;
+        (distance ? UiPx(170) : InspectorProfileMinHeight()) + 2 * ImGui::GetStyle().WindowPadding.y;
     const float minimum = Minimum(usable_height, profile_min, UiPx(160));
     const float maximum = usable_height - Minimum(usable_height, UiPx(160), profile_min);
     top = std::clamp(static_cast<float>(usable_height * ratios[1]), minimum, maximum);

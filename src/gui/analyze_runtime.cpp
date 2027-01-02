@@ -832,6 +832,9 @@ void AnalyzeRuntime::Reset(bool preserve_display) {
   ++revision_;
   opened_ = cancelled_ = ready_ = band_complete_ = terrain_complete_ = false;
   model_ = {};
+  if (input_.lamp) {
+    std::swap(display_.splits, other_source_splits_);
+  }
   input_ = {};
   frozen_lamp_ = {};
   lamp_slice_ = {};
@@ -912,6 +915,7 @@ void AnalyzeRuntime::Open(presenter::InspectorInput input, std::uint64_t generat
   input_ = std::move(input);
   frozen_lamp_ = std::move(frozen_lamp);
   if (source_changed) {
+    std::swap(display_.splits, other_source_splits_);
     display_.eye_adjacent = false;
   }
   if (!presenter::InspectorEyeAdjacentAvailable(input_)) {
@@ -1141,22 +1145,25 @@ std::string AnalyzeRuntime::LampGeometryStatus() const {
   const auto outline_status = [&]() -> std::string {
     const auto reason = presenter::InspectorLampUnavailable(input_, model_);
     if (reason) {
-      return std::string("Lamp Outline unavailable: ") + reason;
+      return std::string("Outline unavailable: ") + reason;
     }
     const auto& outline = snapshot_->lamp;
     if (!outline) {
-      return cancelled_               ? "Lamp Outline unsearched / stopped." :
-             !display_.lamp_outline   ? "Lamp Outline hidden / not requested." :
-             pending_ || WorkerBusy() ? "Lamp Outline pending." :
-                                        "Lamp Outline not available.";
+      return cancelled_               ? "Outline unsearched / stopped." :
+             !display_.lamp_outline   ? "Outline hidden / not requested." :
+             pending_ || WorkerBusy() ? "Outline pending." :
+                                        "Outline not available.";
     }
     const bool error = std::any_of(outline->reports.begin(), outline->reports.end(),
                                    [](const auto& report) { return report.error != LUMICE_OK; });
     if (outline->incomplete || error) {
-      return "Lamp Outline partial / refused; available geometry retained.";
+      return "Outline incomplete / refused; available geometry retained.";
     }
-    return outline->lines.empty() ? "Lamp Outline: none sampled; absence not proved." :
-                                    "Lamp Outline search finished; sampled geometry, not complete coverage.";
+    if (outline->PartialCoverage() && !outline->lines.empty()) {
+      return "Outline (partial); sampled geometry available.";
+    }
+    return outline->lines.empty() ? "Outline: none sampled; absence not proved." :
+                                    "Outline search finished; sampled geometry, not complete coverage.";
   };
   return query + outline_status() + " MC sample is independent.";
 }

@@ -268,6 +268,7 @@ TEST(LampSpatialDensity, OrthogonalBoxIsDepthUnboundedAndCameraInvariant) {
       ADD_FAILURE() << "Orthographic box must produce four planes";
       continue;
     }
+    EXPECT_STREQ(vm::LampDensityBoxView(planes), view == vm::LampDensityView::kSide ? "Side" : "Top");
     vm::LampQuerySlice slice;
     slice.planes = planes;
     const auto frame = spatial::CameraFrame(camera.spatial);
