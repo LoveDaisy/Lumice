@@ -40,8 +40,8 @@ std::shared_ptr<AnalysisListPayload> Payload(unsigned long long generation, cons
   return payload;
 }
 
-LUMICE_CrystalParam Prism(bool parry = false) {
-  LUMICE_CrystalParam crystal{};
+LUMICE_CrystalShape Prism(bool parry = false) {
+  LUMICE_CrystalShape crystal{};
   crystal.height.center = 1;
   for (auto& distance : crystal.face_distance) {
     distance.center = 1;

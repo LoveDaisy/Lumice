@@ -18,7 +18,7 @@ namespace presenter {
 
 // Scene zero-width axes are atoms; Analyze uses explicit pinned types and latitude.
 // Return the canonical law without modifying the captured physical ensemble.
-LUMICE_AnalyzeAxisLaw AxisLawFromScene(const LUMICE_CrystalParam& ensemble);
+LUMICE_AnalyzeAxisLaw AxisLawFromScene(const LUMICE_CrystalShape& ensemble);
 
 // Full-domain reference semantics, shared by Sun hints and Lamp manifolds.
 bool FullTurn(const LUMICE_AnalyzeDistribution& distribution);
@@ -132,7 +132,7 @@ struct CurveSet {
 
 // Typed assembly of the C value view; retains point-image segments and exact events.
 Curve AssembleCurve(const LUMICE_AnalyzeCurve& source, int member_index, int source_curve);
-LUMICE_ErrorCode ExpandPhysicalMembers(const LUMICE_CrystalParam& crystal, const std::vector<int>& faces, int symmetry,
+LUMICE_ErrorCode ExpandPhysicalMembers(const LUMICE_CrystalShape& crystal, const std::vector<int>& faces, int symmetry,
                                        std::vector<std::vector<int>>& members);
 struct SkyDistinctMember {
   std::vector<int> faces;
@@ -140,7 +140,7 @@ struct SkyDistinctMember {
 };
 // Physical C-API class, quotiented only by shape-and-pose-retained PROPER
 // elements (identity sky action), clamped to the requested class; sorted by faces.
-LUMICE_ErrorCode ExpandSkyDistinctMembers(const LUMICE_CrystalParam& crystal, const std::vector<int>& faces,
+LUMICE_ErrorCode ExpandSkyDistinctMembers(const LUMICE_CrystalShape& crystal, const std::vector<int>& faces,
                                           int symmetry, std::vector<SkyDistinctMember>& members);
 // Copies C borrows into draw-ready values and retains their immutable source for
 // later Profile queries. Appends without collapsing coverage or branches.
@@ -149,7 +149,7 @@ LUMICE_ErrorCode AppendTrace(const AnalyzeResult& trace, const std::vector<int>&
 // Sky-distinct representatives retain literal native traces; compatible chiral members
 // reuse a native mirrored result, otherwise trace independently. Only dim=1/2 have a forward
 // curve query; dim=3 deliberately asks for a sky point rather than inventing a locus.
-LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const LUMICE_AnalyzeCrystal& shape,
+LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalShape& ensemble, const LUMICE_AnalyzeCrystal& shape,
                                     const std::vector<int>& faces, int symmetry, double refractive_index,
                                     const double sun[3], const LUMICE_AnalyzeManifold& manifold, CurveSet& out,
                                     const LUMICE_AnalyzeFamilyOptions* family_options = nullptr,

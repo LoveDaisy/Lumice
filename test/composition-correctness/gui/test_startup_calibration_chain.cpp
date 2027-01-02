@@ -31,6 +31,7 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <utility>
 
 #include "gui/app.hpp"
@@ -87,7 +88,10 @@ LUMICE_ServerState QueryState(LUMICE_Server* server) {
 ScenePtr CalibrationSceneWithRays(int rays) {
   ScenePtr scene = BuildScene(g_state, SceneIntent::kSimCommit);
   if (scene) {
-    LUMICE_SceneSetSimParams(scene.get(), /*infinite=*/0, rays, g_state.sim.max_hits, /*geom_clock=*/0);
+    LUMICE_Scene* patched = nullptr;
+    const auto patch = nlohmann::json{ { "scene", { { "ray_num", rays } } } }.dump();
+    EXPECT_EQ(LUMICE_SceneMergePatch(scene.get(), patch.c_str(), &patched, nullptr), LUMICE_OK);
+    scene.reset(patched);
   }
   return scene;
 }

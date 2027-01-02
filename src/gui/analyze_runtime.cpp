@@ -10,8 +10,8 @@
 namespace lumice::gui {
 namespace {
 constexpr double kPi = 3.14159265358979323846;
-LUMICE_CrystalParam MeshShape(const LUMICE_AnalyzeCrystal& shape) {
-  LUMICE_CrystalParam out{};
+LUMICE_CrystalShape MeshShape(const LUMICE_AnalyzeCrystal& shape) {
+  LUMICE_CrystalShape out{};
   out.type = shape.kind;
   out.height.center = out.prism_h.center = static_cast<float>(shape.height);
   out.upper_h.center = static_cast<float>(shape.upper_h);

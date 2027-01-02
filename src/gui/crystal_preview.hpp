@@ -30,7 +30,7 @@ int CrystalParamHash(const CrystalConfig& c);
 
 // Returns true if the crystal has an active shape-field randomization (any consumed ShapeDist with
 // type != kNoRandom), i.e. the preview mesh would vary with sample_seed. Only the shape fields that
-// the current c.type actually feeds into LUMICE_CrystalParam are checked (kPrism → height; kPyramid
+// the current c.type actually feeds into LUMICE_CrystalShape are checked (kPrism → height; kPyramid
 // → prism_h/upper_h/lower_h), plus face_distance[6] which both types consume. This mirrors the
 // branch in BuildCrystalMeshData so the animation gate never spins on a field the mesh ignores.
 bool HasActiveShapeRandomization(const CrystalConfig& c);
@@ -100,7 +100,7 @@ void ApplyTrackballRotation(float dx, float dy);
 // source so the preview animates while a shape distribution is active.
 inline constexpr unsigned long long kPreviewFixedSampleSeed = 0;
 
-// Build crystal mesh data from config: construct a LUMICE_CrystalParam, sample via
+// Build crystal mesh data from config: construct a LUMICE_CrystalShape, sample via
 // LUMICE_GetCrystalMesh, then apply Y-Z swap + AABB normalization. `sample_seed` selects the
 // shape draw (fixed to kPreviewFixedSampleSeed for a stable preview; a randomized shape yields a
 // different but deterministic mesh per seed).

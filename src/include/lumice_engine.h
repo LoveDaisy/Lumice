@@ -539,7 +539,7 @@ LUMICE_API void LUMICE_StopServer(LUMICE_Server* server);
 // continuations traces the same rays.
 //
 // `additional_ray_num` is an INCREMENT, total across wavelengths — "this many more", not a new
-// total (unlike LUMICE_SceneSetSimParams' `ray_num`, which is the whole run's budget). `infinite`
+// total (unlike the scene's `ray_num`, which is the whole run's budget). `infinite`
 // non-zero ignores it and runs until LUMICE_StopServer.
 //
 // Lifecycle: works after a render run COMPLETED (a finite budget ran out) or was stopped (IDLE).
@@ -568,8 +568,8 @@ LUMICE_API LUMICE_ErrorCode LUMICE_ContinueRender(LUMICE_Server* server, int inf
 // structure in, one result kind out of the same LUMICE_ResultFrame.
 //
 // Lifecycle, stated once here:
-//   1. Build the scene to analyse — LUMICE_SceneFromJson / _FromJsonFile, or the ConfigScratch
-//      route — exactly as for LUMICE_CommitScene. No commit is needed first (v4.36): the
+//   1. Load the scene to analyse with LUMICE_SceneFromJson / _FromJsonFile.
+//      No commit is needed first: the
 //      analysis is a submission of its own, and a server that has never committed anything
 //      analyses just the same.
 //   2. If a render is in progress, LUMICE_StopServer or wait for it to complete — an analysis
@@ -673,7 +673,7 @@ typedef struct LUMICE_RaypathAnalysisRequest_ {
   // parameter of the READ — see LUMICE_FrameGetRaypathAnalysis.
 
   // ADDED v4.32: THIS run's own ray budget, independent of the committed scene's ray_num /
-  // infinite (LUMICE_SceneSetSimParams) and in the same representation: `infinite` 1 means
+  // infinite (scene JSON ray_num) and in the same representation: `infinite` 1 means
   // unlimited (the run ends on LUMICE_StopServer), 0 means
   // `ray_num` is the total across every wavelength (distributed per wavelength as the scene's own
   // budget is). LUMICE_RAYPATH_RAY_BUDGET_SCENE_DEFAULT ignores `ray_num` and traces the scene's

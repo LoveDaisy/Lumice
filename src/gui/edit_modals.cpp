@@ -709,7 +709,7 @@ static void RenderAxisModal(GuiState&) {
     }
   }
 }
-static int FirstFaceTheCrystalLacks(const char* row_text, const LUMICE_CrystalParam& crystal, int symmetry) {
+static int FirstFaceTheCrystalLacks(const char* row_text, const LUMICE_CrystalShape& crystal, int symmetry) {
   for (const auto& factor : ParseSummandText(row_text)) {
     for (int face : FactorFaceNumbers(factor)) {
       const bool legal = face == 1 || face == 2 || (face >= 3 && face <= 8) || (face >= 13 && face <= 18) ||
@@ -739,7 +739,7 @@ static void MarkEquivalentJoin(uint64_t uid) {
 // Called under a stable row UID, outside the iteration's mutation boundary. The popup returns
 // proposed strings; its caller inserts them after all borrowed row references have expired.
 static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRow& desc,
-                                    const LUMICE_CrystalParam& crystal, int symmetry,
+                                    const LUMICE_CrystalShape& crystal, int symmetry,
                                     const std::vector<SummandRowBuf>& rows, std::vector<std::string>& additions,
                                     bool& reverse_insert) {
   bool open_picker = false;
@@ -893,7 +893,7 @@ static void DrawRowParticipation(std::vector<SummandRowBuf>& rows, SummandRowBuf
 static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
   const auto kind = CurrentValidationKind();
   const auto filter = CurrentFilter();
-  LUMICE_CrystalParam crystal_param{};
+  LUMICE_CrystalShape crystal_param{};
   FillCrystalParam(CurrentCrystal(), &crystal_param);
   const int filter_symmetry = (filter.sym_p ? LUMICE_RAYPATH_SYMMETRY_P : 0) |
                               (filter.sym_b ? LUMICE_RAYPATH_SYMMETRY_B : 0) |

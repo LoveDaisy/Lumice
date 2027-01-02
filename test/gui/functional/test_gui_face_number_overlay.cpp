@@ -200,7 +200,7 @@ void RegisterFaceNumberOverlayTests(ImGuiTestEngine* engine) {
       lumice::gui::ResetLastCrystalMesh();
 
       LUMICE_CrystalMesh mesh{};
-      LUMICE_CrystalParam prism_param{};
+      LUMICE_CrystalShape prism_param{};
       prism_param.type = 0;  // prism
       prism_param.height = LUMICE_Distribution{ LUMICE_DIST_NO_RANDOM, 1.0f, 0.0f };
       for (auto& fd : prism_param.face_distance) {

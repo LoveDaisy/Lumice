@@ -60,9 +60,7 @@ extern "C" {
 
 // =============== Opaque Types ===============
 typedef struct LUMICE_Server_ LUMICE_Server;
-// Opaque, incrementally-built scene container. See the "Scene (opaque handle)" section of
-// lumice_scene.h for its lifecycle + Add*/Set* build API. Declared here alongside the other opaque
-// handle types; the build functions live after the leaf POD structs they consume.
+// Opaque immutable, validated Core JSON scene; see lumice_scene.h.
 typedef struct LUMICE_Scene_ LUMICE_Scene;
 // Opaque, immutable, reference-counted snapshot of ALL results (mono render, composite,
 // raw XYZ, stats) as of one server-side snapshot. Acquiring one gives the caller a real

@@ -658,9 +658,11 @@ TEST(FilterReconstructChain, TheFilterPathAndTheColourPathAgreeOnWhatAnEmptyRayp
   ASSERT_EQ(committed["filter"].size(), 1u) << committed["filter"].dump();
   const nlohmann::json& jf = committed["filter"][0];
   ASSERT_TRUE(committed.contains("raypath_color")) << "the colour class did not reach the scene at all";
-  ASSERT_EQ(committed["raypath_color"]["classes"].size(), 1u);
-  ASSERT_EQ(committed["raypath_color"]["classes"][0]["match"].size(), 1u);
-  const nlohmann::json& jref = committed["raypath_color"]["classes"][0]["match"][0];
+  const auto& colors = committed["raypath_color"];
+  const auto& classes = colors.is_array() ? colors : colors.at("classes");
+  ASSERT_EQ(classes.size(), 1u);
+  ASSERT_EQ(classes[0]["match"].size(), 1u);
+  const nlohmann::json& jref = classes[0]["match"][0];
 
   // Core reads a filter of type "none" and a predicate with no `type` key as the same thing: every
   // ray. Neither may be the raypath-with-an-empty-array shape, which is the one core reads as no

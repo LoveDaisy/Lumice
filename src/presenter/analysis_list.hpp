@@ -79,7 +79,7 @@ struct AnalysisDocumentEntry {
   std::optional<int> filter_slot;
 };
 struct AnalysisDocumentValue {
-  std::vector<LUMICE_CrystalParam> crystals;
+  std::vector<LUMICE_CrystalShape> crystals;
   std::vector<std::vector<AnalysisDocumentEntry>> layers;
   std::vector<AnalysisFilterValue> filters;
 };

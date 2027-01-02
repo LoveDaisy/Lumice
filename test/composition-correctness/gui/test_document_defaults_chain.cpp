@@ -35,6 +35,7 @@
 #include "gui/gui_state.hpp"
 #include "gui/user_defaults.hpp"
 #include "lumice_scene.h"
+#include "support/scene_json_helpers.hpp"
 
 namespace lumice::gui {
 namespace {
@@ -334,16 +335,14 @@ ScenePtr ParsePhysicalScene(const std::string& json) {
 
 void CheckSunAndRenderer(const LUMICE_Scene* scene, float diameter, int tone, bool tinted) {
   ASSERT_NE(scene, nullptr);
-  LUMICE_LightGeometry light{};
-  ASSERT_EQ(LUMICE_SceneGetLightGeometry(scene, &light), LUMICE_OK);
-  ASSERT_EQ(light.type, LUMICE_LIGHT_SUN);
-  EXPECT_FLOAT_EQ(light.u.sun.diameter, diameter);
-  LUMICE_RenderParam renderer{};
-  ASSERT_EQ(LUMICE_SceneGetRenderer(scene, 0, &renderer), LUMICE_OK);
-  EXPECT_EQ(renderer.tone, tone);
-  EXPECT_EQ(renderer.ray_color[0], tinted ? 1 : -1);
-  EXPECT_EQ(renderer.ray_color[1], tinted ? 0 : -1);
-  EXPECT_EQ(renderer.ray_color[2], tinted ? 0 : -1);
+  const auto root = lumice::test::SceneJson(scene);
+  EXPECT_EQ(root["scene"]["light_source"]["type"], "sun");
+  EXPECT_FLOAT_EQ(root["scene"]["light_source"]["diameter"].get<float>(), diameter);
+  const auto& renderer = root["render"][0];
+  EXPECT_EQ(renderer["tone"], tone == 1 ? "print" : "screen");
+  EXPECT_EQ(renderer["ray_color"][0], tinted ? 1 : -1);
+  EXPECT_EQ(renderer["ray_color"][1], tinted ? 0 : -1);
+  EXPECT_EQ(renderer["ray_color"][2], tinted ? 0 : -1);
 }
 
 void CheckGuiOutputs(const GuiState& state, float diameter, int tone) {

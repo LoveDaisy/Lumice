@@ -219,43 +219,21 @@ LUMICE_ErrorCode LUMICE_GetColorClassSignal(LUMICE_Server* server, int* out_flag
 }
 
 
-// Single source for the "hand an already-encoded scene JSON to the core and report reuse" tail.
-// LUMICE_CommitScene is its only caller today (v4.12 removed the three legacy entry points that
-// shared it); it stays a separate function because the core commit call, the error log, the
-// error-code mapping and the out_reused write-back are one unit that a future second producer of
-// an already-encoded document must reuse verbatim rather than re-derive. Callers are responsible
-// for their own NULL checks before calling. `source` only tags the error log with the
-// originating entry point, so a failed commit stays attributable.
-static LUMICE_ErrorCode CommitJsonToServer(LUMICE_Server* server, const nlohmann::json& root, int* out_reused,
-                                           const char* source) {
+// Scene construction already validated the configuration. Commit only performs the
+// runtime colour-table checks and the existing reuse/worker lifecycle transition.
+LUMICE_ErrorCode LUMICE_CommitScene(LUMICE_Server* server, const LUMICE_Scene* scene, int* out_reused) {
+  if (!server || !scene)
+    return LUMICE_ERR_NULL_ARG;
   bool reused = false;
-  auto err = server->server_->CommitConfig(root, &reused);
-  if (err) {
-    LOG_ERROR("Failed to commit configuration ({}): {}", source, err.message);
-    return ns::capi::ToCApiErrorCode(err.code);
+  const auto error = server->server_->CommitValidatedConfig(scene->config, &reused);
+  if (error) {
+    LOG_ERROR("Failed to commit configuration (scene): {}", error.message);
+    return ns::capi::ToCApiErrorCode(error.code);
   }
-  if (out_reused) {
-    *out_reused = reused ? 1 : 0;
-  }
+  if (out_reused)
+    *out_reused = reused;
   return LUMICE_OK;
 }
-
-
-// =============== Scene commit ===============
-// Handle->core commit, and since v4.12 the only commit entry point in the API. It carries no
-// bounds-check prologue on purpose: the removed struct path needed one because a caller could
-// hand-fill the wide C struct with arbitrary counts/pointers, a state a Scene cannot reach —
-// every Add*/Set* validated its own input at call time, so re-checking here would be dead code.
-// scene->root and ConfigToJson's output are the same encoding (they share the per-section encode
-// helpers), which is what lets JsonToScene hand this function a document it produced by the
-// ConfigScratch route without any behavioral difference.
-LUMICE_ErrorCode LUMICE_CommitScene(LUMICE_Server* server, const LUMICE_Scene* scene, int* out_reused) {
-  if (!server || !scene) {
-    return LUMICE_ERR_NULL_ARG;
-  }
-  return CommitJsonToServer(server, scene->root, out_reused, "scene");
-}
-
 
 // =============== Results ===============
 // LUMICE_ResultFrame_ wraps a share of one published, immutable server-side snapshot.

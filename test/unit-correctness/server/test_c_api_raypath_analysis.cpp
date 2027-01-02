@@ -261,41 +261,7 @@ TEST_F(CApiRaypathAnalysis, RequestValidation) {
 // validates what it parses, so the scene is built through the scratch route: a scattering
 // entry naming a crystal the scene does not have is a config error the server's parse
 // reports, not one the scene builder sees.
-TEST_F(CApiRaypathAnalysis, ARejectedSceneIsTheCommitsCodeAndChangesNothing) {
-  LUMICE_Scene* dangling = LUMICE_SceneCreate();
-  ASSERT_NE(dangling, nullptr);
-  ASSERT_EQ(LUMICE_SceneSetLightSource(dangling, 20.0f, 0.0f, 0.5f, "D65"), LUMICE_OK);
-  LUMICE_ScatterLayer layer{};
-  layer.probability = 0.0f;
-  layer.entry_count = 1;
-  layer.entries[0].crystal_id = 99;
-  layer.entries[0].proportion = 10.0f;
-  layer.entries[0].filter_id = -1;
-  int layer_id = -1;
-  ASSERT_EQ(LUMICE_SceneAddScatterLayer(dangling, &layer, &layer_id), LUMICE_OK);
 
-  // Positive control for the code: the commit says the same.
-  EXPECT_EQ(LUMICE_CommitScene(server_, dangling, nullptr), LUMICE_ERR_INVALID_CONFIG);
-  LUMICE_RaypathAnalysisRequest req = FullSky();
-  EXPECT_EQ(LUMICE_StartRaypathAnalysis(server_, dangling, &req), LUMICE_ERR_INVALID_CONFIG);
-  // The request is validated first: a bad request over a bad scene is the request's code.
-  req.roi_mode = 7;
-  EXPECT_EQ(LUMICE_StartRaypathAnalysis(server_, dangling, &req), LUMICE_ERR_INVALID_VALUE);
-  EXPECT_EQ(Lifecycle(server_), LUMICE_LIFECYCLE_IDLE);
-
-  // Over an analysis in flight: the rejection leaves it in flight, at its own epoch.
-  req = FullSky();
-  ASSERT_EQ(StartAnalysis(server_, Halo22Json("\"infinite\""), &req), LUMICE_OK);
-  ASSERT_TRUE(WaitForFirstRays(server_, 5000));
-  LUMICE_SimLifecycleResult before{};
-  ASSERT_EQ(LUMICE_GetSimLifecycle(server_, &before), LUMICE_OK);
-  EXPECT_EQ(LUMICE_StartRaypathAnalysis(server_, dangling, &req), LUMICE_ERR_INVALID_CONFIG);
-  LUMICE_SimLifecycleResult after{};
-  ASSERT_EQ(LUMICE_GetSimLifecycle(server_, &after), LUMICE_OK);
-  EXPECT_EQ(after.lifecycle, LUMICE_LIFECYCLE_RUNNING) << "the analysis in flight was not stopped";
-  EXPECT_EQ(after.epoch, before.epoch) << "a rejected scene must not mint an epoch";
-  LUMICE_SceneDestroy(dangling);
-}
 
 // ---------------------------------------------------------------------------
 // AC4: the scene is the call's own. No LUMICE_CommitScene before the analysis; the commit

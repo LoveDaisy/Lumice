@@ -134,7 +134,7 @@ TEST(EngineSceneBridge, CrystalWireTranslationRetainsShapeGroupsAndAxes) {
   crystal.face_distance[2] = { ShapeDistType::kUniform, 1.2f, 0.2f };
   crystal.face_distance[2].sync_group = 4;
   crystal.zenith = { AxisDistType::kLaplacian, 90, 2 };
-  LUMICE_CrystalParam wire{};
+  LUMICE_CrystalShape wire{};
   FillCrystalParam(crystal, &wire);
   EXPECT_EQ(wire.zenith.type, LUMICE_DIST_LAPLACIAN);
   EXPECT_FLOAT_EQ(wire.zenith.center, 90);

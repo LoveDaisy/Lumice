@@ -107,11 +107,21 @@ static bool ReadColorPredicate(const json& jr, ColorClassRefConfig& ref) {
 }
 
 bool ReadExclusiveColors(SceneDocument& state, const json& colors) {
-  // Parse the wire vocabulary with the engine before projecting it to editable fields.
-  // This empty scene has no entries; RestoreColorBindings checks the actual document bindings.
-  const ScenePtr syntax(LUMICE_SceneCreate());
-  if (!syntax || LUMICE_SceneSetExclusiveColors(syntax.get(), colors.dump().c_str(), nullptr, 0) != LUMICE_OK)
+  // Project files also use this reader; validate the color vocabulary through Core.
+  const json probe = { { "crystal", json::array() },
+                       { "filter", json::array() },
+                       { "render", json::array() },
+                       { "scene",
+                         { { "ray_num", 1 },
+                           { "max_hits", 8 },
+                           { "scattering", json::array() },
+                           { "light_source", { { "type", "sun" }, { "altitude", 0 }, { "spectrum", "D65" } } } } },
+                       { "raypath_color", colors } };
+  LUMICE_Scene* parsed = nullptr;
+  LUMICE_SceneDiagnostic diagnostic{};
+  if (LUMICE_SceneFromJsonWithDiagnostic(probe.dump().c_str(), &parsed, &diagnostic) != LUMICE_OK)
     return false;
+  const ScenePtr checked(parsed);
   state.exclusive_colors = true;
   state.natural_visible = colors.value("natural", true);
   const auto mode = colors.value("mode", std::string("painter"));
@@ -416,6 +426,79 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
     }
   }
 
+  LUMICE_Scene* canonical = nullptr;
+  LUMICE_SceneDiagnostic diagnostic{};
+  if (root.contains("crystal") && root.contains("filter") && root.contains("render") && root.contains("scene") &&
+      LUMICE_SceneFromJsonWithDiagnostic(root.dump().c_str(), &canonical, &diagnostic) == LUMICE_OK) {
+    const ScenePtr owner(canonical);
+    size_t size = 0;
+    LUMICE_SceneToJson(canonical, nullptr, 0, &size);
+    std::string text(size + 1, '\0');
+    if (LUMICE_SceneToJson(canonical, text.data(), text.size(), nullptr) != LUMICE_OK)
+      return false;
+    // Preserve editor notices for explicitly authored grid/tint fields, rather than default fields.
+    auto normalized = json::parse(text.c_str());
+    for (size_t i = 0; i < normalized["render"].size(); ++i) {
+      for (const char* key : { "grid", "ray_color", "lens_shift" }) {
+        if (i >= root["render"].size() || !root["render"][i].contains(key))
+          normalized["render"][i].erase(key);
+      }
+    }
+    for (size_t i = 0; i < normalized["render"].size() && i < root["render"].size(); ++i) {
+      const auto& authored = root["render"][i];
+      if (authored.contains("lens") && !authored["lens"].contains("fov") && !authored["lens"].contains("f"))
+        normalized["render"][i]["lens"].erase("fov");
+    }
+    // The canonical values drive projection; authored spellings only drive import notices.
+    for (const auto& crystal : root["crystal"]) {
+      if (crystal.value("type", std::string{}) != "pyramid" || !crystal.contains("shape"))
+        continue;
+      const auto& shape = crystal["shape"];
+      for (bool upper : { true, false }) {
+        const char* indices_key = DocumentIndicesKey(upper);
+        const char* angle_key = DocumentWedgeKey(upper);
+        if (shape.contains(angle_key) || !shape.contains(indices_key) || !shape[indices_key].is_array())
+          continue;
+        const auto& indices = shape[indices_key];
+        int hkl[3]{};
+        bool integers = true;
+        for (size_t i = 0; i < std::min(indices.size(), size_t(3)); ++i) {
+          if (!indices[i].is_number_integer()) {
+            integers = false;
+            break;
+          }
+          hkl[i] = indices[i].get<int>();
+        }
+        auto verdict = DocumentMillerState::kInvalid;
+        float angle = 0;
+        int invalid = -1;
+        if (integers)
+          ConvertDocumentMiller(hkl[0], hkl[1], hkl[2], static_cast<int>(indices.size()), &verdict, &angle, &invalid);
+        if (verdict == DocumentMillerState::kValid || verdict == DocumentMillerState::kNoCone)
+          continue;
+        for (const auto& value : normalized["crystal"]) {
+          if (value["id"] != crystal["id"])
+            continue;
+          char kept[32];
+          std::snprintf(kept, sizeof(kept), "%.2f", static_cast<double>(value["shape"][angle_key].get<float>()));
+          AppendDocumentLoadNotice(std::string("shape.") + indices_key + " states " + indices.dump() +
+                                   ", which Core could not convert; keeping " + kept + " degrees.");
+        }
+      }
+    }
+    for (const auto& renderer : root["render"]) {
+      if (renderer.contains("lens") && renderer["lens"].contains("type") && renderer["lens"]["type"].is_string())
+        (void)LensTypeFromString(renderer["lens"]["type"].get<std::string>());
+      if (renderer.contains("tone") && renderer["tone"].is_string())
+        (void)ToneFromString(renderer["tone"].get<std::string>());
+      if (renderer.contains("display_mode") && renderer["display_mode"].is_string())
+        (void)DisplayModeFromString(renderer["display_mode"].get<std::string>());
+    }
+    if (!root["scene"].contains("ray_allocation"))
+      normalized["scene"].erase("ray_allocation");
+    root = std::move(normalized);
+  }
+
   // Parse crystals and filters into temporary ID-indexed maps for scatter entry lookup
   std::map<int, CrystalConfig> crystal_map;
   if (root.contains("crystal") && root["crystal"].is_array()) {
@@ -582,9 +665,10 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
         const auto& sp = jl["spectrum"];
         if (sp.is_string()) {
           if (is_lamp) {
-            ScenePtr check(LUMICE_SceneCreate());
-            if (LUMICE_SceneSetSpectrumPreset(check.get(), sp.get<std::string>().c_str()) != LUMICE_OK) {
-              throw std::invalid_argument("Lamp spectrum preset is unknown");
+            const auto name = sp.get<std::string>();
+            if (std::find(std::begin(kSpectrumNames), std::end(kSpectrumNames), name) == std::end(kSpectrumNames)) {
+              AppendDocumentLoadNotice("Unknown spectrum preset: " + name);
+              return false;
             }
           }
           ActiveSpectrum(state).spectrum_index = SpectrumFromString(sp.get<std::string>());

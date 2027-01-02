@@ -191,8 +191,12 @@ TEST(InspectorRuntimeChain, LampReferenceSurvivesAxisBrushResetEmptyAndRapidSele
 TEST(InspectorRuntimeChain, LampReferenceDistinguishesZeroPhotometryFromUnavailableAndCancelled) {
   auto frozen = fixture::InspectorLampScene();
   ASSERT_TRUE(frozen.scene);
-  const LUMICE_SpectrumEntry infrared{ 850, 1 };
-  ASSERT_EQ(LUMICE_SceneSetCustomSpectrum(const_cast<LUMICE_Scene*>(frozen.scene.get()), &infrared, 1), LUMICE_OK);
+  LUMICE_Scene* infrared = nullptr;
+  ASSERT_EQ(LUMICE_SceneMergePatch(frozen.scene.get(),
+                                   R"({"scene":{"light_source":{"spectrum":[{"wavelength":850,"weight":1}]}}})",
+                                   &infrared, nullptr),
+            LUMICE_OK);
+  frozen.scene.reset(infrared, LUMICE_SceneDestroy);
   const auto capture = vm::CaptureSelectedLamp(frozen, { 3, 5 }, nullptr);
   ASSERT_EQ(capture.error, LUMICE_OK);
   ASSERT_TRUE(capture.summary.has_estimate);

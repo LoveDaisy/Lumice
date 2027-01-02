@@ -486,7 +486,7 @@ TEST(EntryEquivalentRows, ResidualIdentityAndVerbatimReplacementDoNotMergeDiffer
 
 
 TEST(EntryEquivalentRows, ExpansionFlagsAndPbdCoverageComeFromTheEngineOwner) {
-  LUMICE_CrystalParam crystal{};
+  LUMICE_CrystalShape crystal{};
   FillCrystalParam(CrystalConfig{}, &crystal);
   const auto expanded = ExpandEquivalentPaths(crystal, "3-1-4-5", LUMICE_RAYPATH_EXPAND_COMMUTING, 0);
   ASSERT_TRUE(expanded.available);

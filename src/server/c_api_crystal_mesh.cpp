@@ -43,7 +43,7 @@ static uint32_t FoldSampleSeed64(unsigned long long seed) {
   return static_cast<uint32_t>(seed) ^ static_cast<uint32_t>(seed >> 32);
 }
 
-LUMICE_ErrorCode LUMICE_GetCrystalMesh(const LUMICE_CrystalParam* crystal, unsigned long long sample_seed,
+LUMICE_ErrorCode LUMICE_GetCrystalMesh(const LUMICE_CrystalShape* crystal, unsigned long long sample_seed,
                                        LUMICE_CrystalMesh* out) {
   if (!crystal || !out) {
     return LUMICE_ERR_NULL_ARG;
