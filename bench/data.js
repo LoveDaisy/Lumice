@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798882429736,
+  "lastUpdate": 1798882432354,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -15174,6 +15174,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 8115828.2,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "97956004f12baaf26f60a798ea638246989a551e",
+          "message": "Merge pull request #981 from LoveDaisy/goal/prune-obsolete-scripts-unasserted-gui-captures-a\n\nPrune obsolete scripts, unasserted GUI captures, and add anti-bloat rules",
+          "timestamp": "2027-01-02T17:30:54+08:00",
+          "tree_id": "cdc587a9a55ba30551b9a97d5bc2732736060c62",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/97956004f12baaf26f60a798ea638246989a551e"
+        },
+        "date": 1798882431638,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 9085461.7,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
