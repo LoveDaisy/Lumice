@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798855573478,
+  "lastUpdate": 1798855576080,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -15024,6 +15024,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 7367363.9,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9f39ce10612bc82d484b99ca8ad427eaa5e177d7",
+          "message": "Merge pull request #975 from LoveDaisy/goal/polish-lamp-inspector-layout-sample-pane-and-out\n\nPolish Lamp Inspector layout, sample pane, and outline clarity",
+          "timestamp": "2027-01-02T10:02:40+08:00",
+          "tree_id": "25aac72e1961fbf66b52349585551112d2e9a198",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/9f39ce10612bc82d484b99ca8ad427eaa5e177d7"
+        },
+        "date": 1798855575436,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 9633602.8,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
