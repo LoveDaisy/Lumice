@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798850431208,
+  "lastUpdate": 1798850433628,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -14977,6 +14977,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 8207107.7,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1544b4a4d04859a56949e1a84cb2b94a999cf682",
+          "message": "Merge pull request #974 from LoveDaisy/goal/rewrite-analyze-manual-ch-06-and-regenerate-all\n\ndocs: rewrite Analyze manual ch.06 and regenerate v5.3.0 figures",
+          "timestamp": "2027-01-02T08:37:07+08:00",
+          "tree_id": "17cf11ab37103d11602c74b40ecac22d55576fed",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/1544b4a4d04859a56949e1a84cb2b94a999cf682"
+        },
+        "date": 1798850433099,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 7367363.9,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
