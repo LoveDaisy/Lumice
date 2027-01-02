@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798867061729,
+  "lastUpdate": 1798867067575,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "b85f8f6e73b5d6b5d7573c97658264086de91047",
-          "message": "Merge pull request #868 from LoveDaisy/goal/separate-cpu-crystal-tracing-from-worker-and-bac\n\nSeparate CPU crystal tracing from worker orchestration",
-          "timestamp": "2026-12-23T23:05:06+08:00",
-          "tree_id": "c722629eb240727d91a403415349ff7b73fbc72a",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/b85f8f6e73b5d6b5d7573c97658264086de91047"
-        },
-        "date": 1798038516678,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 829292.5,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1002126.7,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1035184.6,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 562528.4,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "dc760b2de4f97f424e41e3ef91a561cf38ed184e",
           "message": "Merge pull request #870 from LoveDaisy/goal/separate-regular-prism-path-geometry-from-direct\n\nSeparate regular prism geometry from directed Lamp sampling",
           "timestamp": "2026-12-24T06:13:42+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 735536.1,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "15fd6762b658d91207b2048c8b8756449eb6bb99",
+          "message": "Merge pull request #979 from LoveDaisy/goal/allow-bundled-examples-and-quickstart-in-windows\n\nAllow bundled examples and QUICKSTART in Windows package check",
+          "timestamp": "2027-01-02T13:14:58+08:00",
+          "tree_id": "87996bc60843209ca5b140a18fb2e6f5a77375ae",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/15fd6762b658d91207b2048c8b8756449eb6bb99"
+        },
+        "date": 1798867067017,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1770092.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1368524.6,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1046155.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 800988.9,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
         ]
       }
