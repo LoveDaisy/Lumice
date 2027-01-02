@@ -162,6 +162,143 @@ it was thinking of and false of the C struct beside it.
 
 </details>
 
+## [5.3.0] - 2027-01-02
+
+### ⚠️ Breaking Changes
+
+- **JSON ray counts now require a positive integer or `"infinite"`** (#943).
+  `scene.ray_num` previously accepted numeric values through integer conversion;
+  zero, negative values (including `-1`) and floating-point literals now fail
+  validation. Replace them with a positive integer literal, or use `"infinite"`
+  for continuous simulation. This applies to JSON scene loading through the CLI
+  and engine C API.
+
+### GUI
+
+- **Added: on-demand MC Path Preview for selected Lamp paths** (#949, #951, #952,
+  #963). Select a frozen single-crystal AnalysisList row to sample that path on
+  the CPU and display its 256×128 sky heatmap independently of the original
+  **MC Image**. The sample covers Whole Sky even after Point discovery. **Fixed**
+  brightness uses the path's full-distance reference for comparing slices;
+  **Auto** stretches each slice. This is an independent first-layer sample,
+  not a full decomposition of Render; cancellation, memory limits and unavailable
+  estimates are reported explicitly.
+
+- **Added: Lamp Distance Profile with linked sky brushing** (#950, #952, #953,
+  #963, #966). The Inspector plots contribution per meter against observer
+  distance, with adaptive linear/log bins and a path-percentage scale. Drag to
+  create, move or resize a distance interval, type its bounds, invert it or reset
+  to all distances. The reference curve and axes remain independent of the brush,
+  while the selected slice updates the sky preview. Selection fill and endpoint
+  handles distinguish the interval from the contribution curve.
+
+- **Added: 3D Spatial Density for contributing Lamp crystals** (#971, #973, #976).
+  **Side**, **Top**, **3D** and **Eye** views show accumulated sampled energy in
+  space. Side/Top box brushing intersects the distance selection and updates the
+  sky and profile; the box persists across view changes. Eye follows the main sky
+  projection, and 3D orbit gestures follow the crystal viewer's direction. These
+  are projections of retained samples, not a complete volume reconstruction.
+
+- **Added: inspect one real Lamp sample in 3D Crystal & Raypath** (#972). Click a
+  density spot, choose **Pick Strongest** or step through **Next Sample** to see
+  the saved crystal mesh, pose and literal face sequence in the bottom-right pane.
+  A linked **S → X → O** overlay connects source, crystal location and observer
+  in the spatial view. The crystal drawing uses an illustrative scale; it is a
+  saved event, not a mean pose or a finite-size source-to-observer optical path.
+
+- **Changed: clearer Lamp Inspector layout and analysis status** (#958, #967,
+  #975, #976). Sun and Lamp Inspectors share a 1100×740 initial window size; Lamp
+  starts with a 40/60 profile-to-bottom-pane split and retains its own adjusted
+  dividers. Concise Outline legends and a calm **Outline (partial)** label keep
+  sampled geometry visible, with diagnostics in Text Information. Discovery,
+  path queries, MC sampling and the original Render report their states separately.
+
+- **Changed: Lamp geometry controls reach kilometer scales** (#959, #968).
+  Distance and Range slider tracks span 0–2000 m with finer control near zero;
+  exact numeric input can exceed the track. **Fit** reframes the scene without
+  changing physical values. Meter labels and local beam sketches distinguish
+  angular guides from a physical light cutoff, including clipping by layer and
+  range bounds.
+
+- **Fixed: AnalysisList rows stay in place while status text changes** (#958).
+  Asynchronous messages live below a fixed table viewport, so clicking a path no
+  longer moves the row or changes the scrollable area under the pointer.
+
+- **Fixed: Lamp inspection survives repeated Analyze runs and ROI edits** (#960,
+  #965). The open Inspector retains its layout and frozen result while discovery
+  reruns, then follows the same physical path when a completed compatible result
+  contains it. Interrupted or missing results are identified explicitly. Point
+  region edits preserve the Whole Sky inspection and no longer interrupt an
+  ongoing ROI drag.
+
+- **Fixed: fully Random Lamp orientations no longer masquerade as fixed-tilt
+  outlines** (#964). Full latitude spread is recognized consistently, and Lamp
+  inspection avoids an unrelated Sun path trace. Unsupported three-angle
+  outlines are explained while sampled sky and distance inspection remain
+  available for a captured row.
+
+- **Fixed: GUI startup no longer truncates an existing log file** (#962).
+  File logging starts disabled and opens in append mode only when **File** is
+  enabled in the Log panel. It follows the active user-configuration directory,
+  uses an isolated temporary destination when needed, and displays the log path
+  or an opening/write failure in the panel.
+
+### CLI
+
+- **Added: `render --rays <N>` overrides the scene's ray budget for one run**
+  (#969). Positive integers accept decimal K/M/G suffixes such as `50K` or `5M`;
+  the override also makes an infinite scene finite without editing its JSON.
+
+- **Fixed: invalid configurations report the field and reason** (#943).
+  Render, Analyze and Benchmark report syntax or field diagnostics alongside
+  named engine errors and numeric codes, instead of an unexplained load failure.
+  Benchmark also propagates failed warm-up or measurement passes as a failing
+  exit status.
+
+### Engine C API
+
+- **Added: scene-backed spatial Lamp queries in `lumice_query.h`** (#947, #951,
+  #972). `LUMICE_SelectedLampRun` captures a selected physical path from a frozen
+  scene; `LUMICE_LampQueryRun` reduces it into distance bins, sky cells and
+  spatial selections without retracing optics. `LUMICE_LampPointStream*` pages
+  retained events, and `LUMICE_SelectedLampInspectEvent` returns their saved
+  mesh, pose, body contacts and directions. Queries support cooperative
+  cancellation, explicit incomplete/coverage states and distance-support and
+  positive-energy quantile summaries. Sky grids accept up to 32768 cells.
+  `LUMICE_API_VERSION` advances from 508 to 511; existing API-508 structures and
+  signatures are unchanged. The new query structures grew during development,
+  so consumers built against intermediate API 509/510 query layouts must rebuild.
+  `LUMICE_ANALYTIC_API_VERSION` remains 8.
+
+### liblumice_analytic
+
+- **Fixed: collapsed-path continuation bounds memory and evaluation work** (#964).
+  Resource exhaustion preserves available fragments and reports truncated
+  coverage rather than exhausting storage or presenting an empty completed
+  result. Single-face entry areas near grazing incidence are also computed
+  stably, avoiding spurious corridor-boundary changes in roll-invariant fibers.
+
+### Release packages
+
+- **Added: runnable examples and `QUICKSTART.md` in every platform archive**
+  (#969). The bundled `examples/` includes a small starter scene, a 22° halo,
+  sun dogs and a two-layer 44° parhelia recipe. The general example removes
+  unused filters so it can be loaded directly.
+
+### Documentation
+
+- **Changed: the user manual starts from prebuilt packages and explains the
+  parameters** (#939, #940, #941, #945, #970). English and Chinese getting-started,
+  configuration and recipe guidance is corrected and reorganized, with a new
+  **Understanding Parameters** chapter covering crystal orientation, scattering,
+  sampling, projections, exposure and Lamp geometry. Recipe 3 uses the verified
+  two-layer 44° parhelia example.
+
+- **Changed: Chapter 06 walks through current Sun and Lamp analysis** (#974,
+  #977). The walkthrough connects discovery, Outline, MC preview, distance
+  brushing, spatial selection and real-sample inspection. Refreshed screenshots
+  and rendered figures across the manual show the current controls and examples.
+
 ## [5.2.3] - 2026-12-29
 
 ### ⚠️ Breaking Changes
@@ -3887,6 +4024,7 @@ it was thinking of and false of the C struct beside it.
 - Basic ice crystal halo simulation
 - Support for common crystal types (hexagonal prism, plate, column)
 
+[5.3.0]: https://github.com/LoveDaisy/Lumice/compare/v5.2.3...v5.3.0
 [5.2.3]: https://github.com/LoveDaisy/Lumice/compare/v5.2.2...v5.2.3
 [5.2.2]: https://github.com/LoveDaisy/Lumice/compare/v5.2.1...v5.2.2
 [5.2.1]: https://github.com/LoveDaisy/Lumice/compare/v5.2.0...v5.2.1
