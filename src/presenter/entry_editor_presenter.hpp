@@ -43,7 +43,7 @@ struct EquivalentExpansion {
   bool available = false;
   bool overflow = false;
 };
-EquivalentExpansion ExpandEquivalentPaths(const LUMICE_CrystalParam& crystal, const std::string& path, unsigned flags,
+EquivalentExpansion ExpandEquivalentPaths(const LUMICE_CrystalShape& crystal, const std::string& path, unsigned flags,
                                           int symmetry);
 const char* EquivalentInsertionRefusal(size_t row_count, const std::vector<std::string>& additions, bool overflow);
 bool HasEquivalentPath(const SumOfProducts& rows, const std::string& path, LUMICE_CrystalKind kind);

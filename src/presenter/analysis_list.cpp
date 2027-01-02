@@ -65,7 +65,7 @@ std::string FacesText(const int* faces, int count) {
   }
   return result;
 }
-std::vector<std::vector<int>> ClassWords(const LUMICE_CrystalParam& crystal, const LUMICE_RaypathChainSegment& segment,
+std::vector<std::vector<int>> ClassWords(const LUMICE_CrystalShape& crystal, const LUMICE_RaypathChainSegment& segment,
                                          std::uint8_t symmetry, int semantics) {
   const int n = segment.segment_len;
   if (n <= 0 || n > LUMICE_MAX_RAYPATH_SEGMENT_LEN) {
@@ -83,7 +83,7 @@ std::vector<std::vector<int>> ClassWords(const LUMICE_CrystalParam& crystal, con
   }
   return result;
 }
-std::vector<std::string> ClassMembers(const LUMICE_CrystalParam& crystal, const LUMICE_RaypathChainSegment& segment,
+std::vector<std::string> ClassMembers(const LUMICE_CrystalShape& crystal, const LUMICE_RaypathChainSegment& segment,
                                       std::uint8_t symmetry, int semantics) {
   std::vector<std::string> result;
   for (const auto& word : ClassWords(crystal, segment, symmetry, semantics)) {

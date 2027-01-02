@@ -84,7 +84,8 @@ class ServerImpl {
   explicit ServerImpl(int num_workers = 0, uint32_t sim_seed = 0, BackendKind preferred_backend = BackendKind::kCpu);
   ~ServerImpl();
 
-  Error CommitConfig(const nlohmann::json& config_json, bool* out_reused = nullptr);
+  Error CommitConfig(const nlohmann::json& config_json, bool* out_reused = nullptr,
+                     const ConfigManager* validated = nullptr);
   // The analysis run (see Server::StartRaypathAnalysis for the contract). Same
   // Stop → rebuild consumers → Start shape as CommitConfig, on the scene `scene_json`
   // carries — its own submission, not the last render commit's.
@@ -1188,7 +1189,7 @@ Error ParseConfigManager(const nlohmann::json& config_json, const char* caller, 
   return Error::Success();
 }
 
-Error ServerImpl::CommitConfig(const nlohmann::json& config_json, bool* out_reused) {
+Error ServerImpl::CommitConfig(const nlohmann::json& config_json, bool* out_reused, const ConfigManager* validated) {
   auto commit_start = std::chrono::steady_clock::now();
   ILOG_DEBUG(logger_, "CommitConfig: entry");
 
@@ -1227,7 +1228,18 @@ Error ServerImpl::CommitConfig(const nlohmann::json& config_json, bool* out_reus
   // were still tracing it made GetSimLifecycle report the run as over until the next Stop()/Start()
   // rewrote it — a lie about a live run, and one the analysis path now reaches on purpose: a
   // rejected scene over an analysis in flight must leave that analysis readable as in flight.)
-  if (const Error err = ParseConfigManager(config_json, "CommitConfig", logger_, build_colour_tables, &new_config)) {
+  if (validated) {
+    try {
+      new_config = *validated;
+      build_colour_tables(new_config);
+    } catch (const std::exception& error) {
+      ILOG_ERROR(logger_, "CommitConfig: Configuration error: {}", error.what());
+      return Error::InvalidConfig(error.what());
+    } catch (...) {
+      return Error::InvalidConfig("Unknown configuration error");
+    }
+  } else if (const Error err =
+                 ParseConfigManager(config_json, "CommitConfig", logger_, build_colour_tables, &new_config)) {
     return err;
   }
 
@@ -3028,6 +3040,12 @@ Error Server::CommitConfig(const nlohmann::json& config_json, bool* out_reused) 
     return Error::ServerNotReady("Server is terminated");
   }
   return impl_->CommitConfig(config_json, out_reused);
+}
+
+Error Server::CommitValidatedConfig(const ConfigManager& config, bool* out_reused) {
+  if (!impl_)
+    return Error::ServerNotReady("Server is terminated");
+  return impl_->CommitConfig(nlohmann::json{}, out_reused, &config);
 }
 
 Error Server::CommitConfig(const std::string& config_str) {

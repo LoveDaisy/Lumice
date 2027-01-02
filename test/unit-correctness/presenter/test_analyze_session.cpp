@@ -596,7 +596,7 @@ TEST(AnalyzeSession, PresenterCancellationControlsFamilyCausticAndPointQueries) 
   vm::QuerySession session;
   auto ticket = session.Begin("class=3-5");
   session.Cancel();
-  LUMICE_CrystalParam ensemble{};
+  LUMICE_CrystalShape ensemble{};
   ensemble.height.center = 1;
   for (auto& face : ensemble.face_distance) {
     face.center = 1;

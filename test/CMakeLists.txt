@@ -119,7 +119,6 @@ add_executable(unit_correctness_test
   # LUMICE_ContinueRender: a continuation adds to the accumulation (count, energy, planes, anchor)
   # and traces a new random stream, also under a fixed seed and on the Metal and CUDA routes.
   "${PROJ_TEST_DIR}/unit-correctness/server/test_c_api_continue_render.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/server/test_json_parser_parity.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/server/test_stats_consumer.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/server/test_raypath_histogram_consumer.cpp"
   # The analysis run as a lifecycle of the live Server: render/analysis mutual exclusion,
@@ -346,7 +345,7 @@ set_target_properties(unit_correctness_test PROPERTIES
 # machine-readable authority the duration collector uses to require one XML report for each gTest
 # CTest case; local CTest calls that do not request reports have no shared output side effect.
 
-# 3rd argv = repository root. test_json_parser_parity.cpp enumerates the on-disk config corpora
+# 3rd argv = repository root for on-disk fixture resolution
 # (examples/, test/e2e/configs/, test/fixtures/) from it, so newly added corpus files are covered
 # automatically without editing a hard-coded file list.
 add_test(NAME "LumiceUnitCorrectnessTest" COMMAND ${Python3_EXECUTABLE}

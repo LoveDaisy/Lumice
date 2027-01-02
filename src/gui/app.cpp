@@ -13,6 +13,7 @@
 #include <fstream>
 #include <future>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <thread>
@@ -2389,7 +2390,11 @@ void CalibrateQualityThreshold() {
   }
   // Override just the two sim scalars for the short calibration run; every Set* is idempotent
   // (last write wins), so re-setting the group is the documented way to amend a built scene.
-  LUMICE_SceneSetSimParams(scene.get(), /*infinite=*/0, kCalibrationRays, g_state.sim.max_hits, /*geom_clock=*/0);
+  LUMICE_Scene* calibrated = nullptr;
+  const auto patch = nlohmann::json{ { "scene", { { "ray_num", kCalibrationRays } } } }.dump();
+  if (LUMICE_SceneMergePatch(scene.get(), patch.c_str(), &calibrated, nullptr) != LUMICE_OK)
+    return;
+  scene.reset(calibrated);
   RunCalibrationInBackground(std::move(scene));
 }
 

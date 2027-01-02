@@ -270,7 +270,11 @@ TEST(RaypathColorDocumentChain, EveryClassShapeEmitsTheSameBlockUnderBothIntents
       ADD_FAILURE() << c.name << ": the class did not reach the exported document at all";
       continue;  // no colour block to check for this row; the rest still get checked
     }
-    c.expect(exported["raypath_color"]);
+    auto colors = exported["raypath_color"];
+    // Core canonicalizes default Painter classes to the compact array form.
+    if (colors.is_array())
+      colors = { { "mode", "painter" }, { "classes", colors } };
+    c.expect(colors);
 
     const nlohmann::json committed = CommitSceneJson(g_state);
     if (committed.is_null()) {
@@ -303,7 +307,12 @@ TEST(RaypathColorDocumentChain, ExclusiveLimitsMatchEngineCommitBoundaries) {
     const auto commit = [&](size_t count, LUMICE_ErrorCode expected) {
       SCOPED_TRACE(count);
       const Json colors = { { "assignment", "exclusive" }, { "classes", make_classes(count) } };
-      ASSERT_EQ(LUMICE_SceneSetExclusiveColors(scene.get(), colors.dump().c_str(), &population, 1), LUMICE_OK);
+      auto root = lumice::test::SceneJson(scene.get());
+      root["raypath_color"] = colors;
+      root["scene"]["scattering"][0]["entries"][0]["population"] = population;
+      LUMICE_Scene* parsed = nullptr;
+      ASSERT_EQ(LUMICE_SceneFromJson(root.dump().c_str(), &parsed), LUMICE_OK);
+      scene.reset(parsed);
       EXPECT_EQ(LUMICE_CommitScene(server.get(), scene.get(), nullptr), expected);
       LUMICE_StopServer(server.get());
     };
@@ -355,13 +364,17 @@ TEST(RaypathColorDocumentChain, ExclusiveLimitsMatchEngineCommitBoundaries) {
           { { { "population", population }, { "type", "raypath" }, { "raypath", std::vector<int>(n, 3) } } });
       return Json{ { "assignment", "exclusive" }, { "classes", Json::array({ cls }) } }.dump();
     };
-    ASSERT_EQ(LUMICE_SceneSetExclusiveColors(scene.get(), make_face_colors(kExclusiveMaxFaces).c_str(), &population, 1),
-              LUMICE_OK);
+    auto root = lumice::test::SceneJson(scene.get());
+    root["scene"]["scattering"][0]["entries"][0]["population"] = population;
+    root["raypath_color"] = Json::parse(make_face_colors(kExclusiveMaxFaces));
+    LUMICE_Scene* parsed = nullptr;
+    ASSERT_EQ(LUMICE_SceneFromJson(root.dump().c_str(), &parsed), LUMICE_OK);
+    scene.reset(parsed);
     EXPECT_EQ(LUMICE_CommitScene(server.get(), scene.get(), nullptr), LUMICE_OK);
     LUMICE_StopServer(server.get());
-    EXPECT_EQ(
-        LUMICE_SceneSetExclusiveColors(scene.get(), make_face_colors(kExclusiveMaxFaces + 1).c_str(), &population, 1),
-        LUMICE_ERR_INVALID_CONFIG);
+    root["raypath_color"] = Json::parse(make_face_colors(kExclusiveMaxFaces + 1));
+    EXPECT_NE(LUMICE_SceneFromJson(root.dump().c_str(), &parsed), LUMICE_OK);
+    EXPECT_EQ(parsed, nullptr);
   }
 }
 

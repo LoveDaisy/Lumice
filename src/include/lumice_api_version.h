@@ -665,6 +665,11 @@
 // and positive-Y 1%/99% empirical quantiles; recompile query clients. Lamp sky
 // grids now accept up to 32768 cells. Standalone analytic ABI unchanged.
 // BREAKING (v5.11): Lamp replay appends saved mesh, pose and body contacts/directions. Recompile callers.
-#define LUMICE_API_VERSION 511
+// v5.12 BREAKING: Scene configuration uses Core JSON exclusively. Removed wide scene
+// value structs, incremental builders and composition allocation APIs. SceneFromJson
+// validates with ConfigManager; SceneToJson exports Core normalization. MergePatch
+// derives immutable scenes; diagnostic variants expose error context. Renderer queries
+// return narrow SceneRendererInfo. Stateless editor queries use CrystalShape (no ID).
+#define LUMICE_API_VERSION 512
 
 #endif  // LUMICE_API_VERSION_H_

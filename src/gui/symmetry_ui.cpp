@@ -66,7 +66,7 @@ bool IsBApplicableGuiAxis(const AxisDist& az, const AxisDist& zenith) {
 }
 
 SymmetryAvailability SymmetryAvailabilityFor(const CrystalConfig& cr) {
-  LUMICE_CrystalParam param{};
+  LUMICE_CrystalShape param{};
   FillCrystalParam(cr, &param);
   LUMICE_CrystalSymmetry sym{};
   SymmetryAvailability out;

@@ -180,6 +180,8 @@ class Server {
    * @return Error object indicating success or failure
    */
   Error CommitConfig(const nlohmann::json& config_json, bool* out_reused = nullptr);
+  // Commit a configuration already validated by the Scene boundary.
+  Error CommitValidatedConfig(const ConfigManager& config, bool* out_reused = nullptr);
 
   /**
    * @brief Start an ANALYSIS run — the other kind of run this server's one lifecycle

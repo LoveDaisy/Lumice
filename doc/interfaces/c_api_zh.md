@@ -99,7 +99,7 @@ GetSummary 的 status/has_estimate。未完成捕获的 estimate_y 为 NaN。
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 510        // ABI 版本，编码为 major*100 + minor（v5.10）
+#define LUMICE_API_VERSION 512        // ABI 版本，编码为 major*100 + minor（v5.10）
 // v5.10 在 SelectedLampSummary 末尾增加距离范围；须重新编译查询客户端。
 // Lamp 天空网格上限增至 32768 格；独立 analytic ABI 不变。
 // v5.09 新增 lumice_query.h 冻结场景 Lamp 查询；独立 analytic ABI 不变。
@@ -158,10 +158,10 @@ Sun 返回全部配置层数，Lamp 至多返回一层，未知光源类型返�
 #define LUMICE_RAYPATH_EXPAND_PARALLEL_SUB 2u
 #define LUMICE_MAX_EQUIVALENT_RAYPATHS 64
 LUMICE_ErrorCode LUMICE_ExpandEquivalentRaypathText(
-    const LUMICE_CrystalParam* crystal, const char* text, unsigned int flags,
+    const LUMICE_CrystalShape* crystal, const char* text, unsigned int flags,
     int filter_symmetry, char* out_json, size_t json_buf_size, size_t* out_required_size);
 LUMICE_ErrorCode LUMICE_GroupEquivalentRaypathTexts(
-    const LUMICE_CrystalParam* crystal, const char* const* texts, int count, int* out_group_ids);
+    const LUMICE_CrystalShape* crystal, const char* const* texts, int count, int* out_group_ids);
 ```
 
 `ExpandEquivalentRaypathText` 保持字面入面、出面、长度与内部 Householder 矩阵乘积。
@@ -605,147 +605,58 @@ void LUMICE_DestroyServer(LUMICE_Server* server);
 void LUMICE_SetLogLevel(LUMICE_Server* server, LUMICE_LogLevel level);
 ```
 
-### 配置
+### Configuration / 场景配置（ABI 5.12）
 
-配置存放在 `LUMICE_Scene` 里——一个不透明、增量构建的句柄。配置 server 只有一条路：先构建或解析出一个场景，再提交它。
-
-```
-   LUMICE_SceneCreate + Add*/Set*  ─┐
-                                    ├─→  LUMICE_Scene  ──→  LUMICE_CommitScene(server, scene)
-   LUMICE_SceneFromJson{,File}     ─┘         │
-                                              └──→  LUMICE_SceneToJson  （保存 / 查看）
-```
-
-编写（JSON 或程序化）与提交是刻意分离的：`SceneFromJson` 从不碰 server，`CommitScene` 也从不接受文档。句柄归调用方所有，可以反复提交，最终必须销毁。
-
-#### 场景生命周期
+`LUMICE_Scene` is an immutable, validated Core Config JSON v1 document. JSON text is the
+sole scene configuration format across the C ABI. Constructing a scene calls Core's
+`ConfigManager::from_json` directly. Defaults, legacy Miller-index conversion, field
+validation and warnings belong to Core. The full configuration structs and incremental
+scene builders have been removed; scene field additions no longer change C struct layout.
 
 ```c
-LUMICE_Scene* LUMICE_SceneCreate(void);
+LUMICE_ErrorCode LUMICE_SceneFromJson(const char* text, LUMICE_Scene** out);
+LUMICE_ErrorCode LUMICE_SceneFromJsonFile(const char* filename, LUMICE_Scene** out);
+LUMICE_ErrorCode LUMICE_SceneFromJsonWithDiagnostic(const char* text, LUMICE_Scene** out,
+                                                 LUMICE_SceneDiagnostic* diagnostic);
+LUMICE_ErrorCode LUMICE_SceneFromJsonFileWithDiagnostic(const char* filename, LUMICE_Scene** out,
+                                                     LUMICE_SceneDiagnostic* diagnostic);
 LUMICE_Scene* LUMICE_SceneClone(const LUMICE_Scene* scene);
-void          LUMICE_SceneDestroy(LUMICE_Scene* scene);
+void LUMICE_SceneDestroy(LUMICE_Scene* scene);
+LUMICE_ErrorCode LUMICE_SceneToJson(const LUMICE_Scene* scene, char* buffer, size_t capacity,
+                                  size_t* length);
+LUMICE_ErrorCode LUMICE_SceneMergePatch(const LUMICE_Scene* scene, const char* patch,
+                                      LUMICE_Scene** out, LUMICE_SceneDiagnostic* diagnostic);
+int LUMICE_SceneRendererCount(const LUMICE_Scene* scene);
+LUMICE_ErrorCode LUMICE_SceneGetRenderer(const LUMICE_Scene* scene, int index,
+                                       LUMICE_SceneRendererInfo* out);
 ```
 
-- `SceneCreate` 返回空句柄，分配失败时返回 `NULL`。所有权归调用方，最终必须传给 `SceneDestroy`。
-- `SceneClone` 深拷贝出一个完全独立的句柄（无别名）。这正是旧的宽值结构体语义真正买到的东西——原子的模态编辑 + Cancel——现在只需一次调用，而不是一次六位数字节的栈拷贝。每个句柄都要各自销毁。`scene` 为 `NULL` 或分配失败时返回 `NULL`。
-- `SceneDestroy` 对 `NULL` 是安全空操作。每个句柄只能销毁一次，重复销毁是未定义行为（与 `LUMICE_DestroyServer` 同一契约）。
+Input strings are UTF-8 and copied during the call. Every failed constructor/derivation sets
+`*out` to NULL. Destroy accepts NULL. Clone returns independent ownership, or NULL on error.
+No STL objects or exceptions cross the C ABI. Existing two-argument constructors log diagnostics;
+the diagnostic variants leave logging to the caller and fill caller-owned `code`, `byte_offset` (1-based for syntax
+errors, otherwise 0), and NUL-terminated `message[2048]` containing Core's field context.
+Diagnostics are cleared on success. Missing-field, syntax, value and file errors have separate codes.
 
-#### 构建场景：`LUMICE_SceneAdd*`
+Export uses Core's `to_json`, including normalized defaults and converted legacy representations.
+Empty required section arrays are retained so exported scenes can be loaded again. Unknown input
+keys are not part of canonical export. `length` excludes NUL. Query size with NULL buffer/zero
+capacity, then allocate `length + 1`; a short nonempty buffer truncates and NUL-terminates.
 
-```c
-LUMICE_ErrorCode LUMICE_SceneAddCrystal(LUMICE_Scene*, const LUMICE_CrystalParam*, int* out_id);
-LUMICE_ErrorCode LUMICE_SceneAddFilter(LUMICE_Scene*, const LUMICE_FilterParam*, int* out_id);
-LUMICE_ErrorCode LUMICE_SceneAddComplexFilter(LUMICE_Scene*, const LUMICE_FilterParam*,
-                                              const LUMICE_ComplexComposition*, int* out_id);
-LUMICE_ErrorCode LUMICE_SceneAddRenderer(LUMICE_Scene*, const LUMICE_RenderParam*, int* out_id);
-LUMICE_ErrorCode LUMICE_SceneAddScatterLayer(LUMICE_Scene*, const LUMICE_ScatterLayer*, int* out_id);
-LUMICE_ErrorCode LUMICE_SceneAddColorClass(LUMICE_Scene*, const LUMICE_ColorClass*, int* out_id);
-```
+Merge patch follows RFC 7396: objects merge recursively, null removes a key, arrays replace whole
+arrays. The derived document is fully validated before publishing a new handle; failure leaves the
+source unchanged. For example, `{"scene":{"ray_num":100000}}` overrides only the ray budget.
+GUI calibration and CLI overrides preserve all other scene semantics.
 
-每个 `Add*` 追加一个条目，并把它的 0 基序号 id（同类条目中按插入顺序的下标）写入 `*out_id`。
+Renderer metadata contains only declared ID, resolution, lens/FOV/shift/overlap, view orientation,
+visible/front and EV mode. Index preserves authored render-array order; invalid indices return
+`LUMICE_ERR_INVALID_VALUE`. This supports CLI `--roi frame` without decoding a full renderer.
+Mesh preview and stateless symmetry queries use the editor capability's `LUMICE_CrystalShape`:
+shape distributions, sync groups and axes, with no scene ID or builder hierarchy.
 
-- **id 由场景分配，传入结构体上的 `.id` 字段一律被忽略。** 之后构造的交叉引用字段（`LUMICE_FilterParam.crystal_id`、`LUMICE_ScatterEntry.crystal_id` / `.filter_id`、composition 的 term id）**必须**使用返回的 `out_id`，不能用自己挑的 id。
-- **所有输入立即深拷贝。** 传入的 leaf 结构体可以是栈上临时量，调用一返回就复用或丢弃——本 API 里没有任何"必须活过 commit"的生命周期推理。`SceneAddComplexFilter` 同样会拷贝 composition 的 `term_ids` / `term_counts` 堆数组，调用返回后即可释放它们。
-- **逐调用校验。** 每个 `Add*` 在写入前校验这一个条目的形状与枚举；失败时场景保持完全不变（不留半写状态）。
-- `SceneAddFilter` 只处理 SIMPLE 分支（`none` / `raypath` / `entry_exit` / `direction` / `crystal`）。`type == LUMICE_FILTER_TYPE_COMPLEX` 的 filter 会被拒绝——请用 `SceneAddComplexFilter`，它同时接收 filter 标识与其 composition，并忽略 `filter->type` / `filter->composition_index`。
-
-**返回值**（全部 `Add*` 相同）：
-- `LUMICE_OK`: 成功，已写入 `*out_id`
-- `LUMICE_ERR_NULL_ARG`: `scene`、输入指针或 `out_id` 为 `NULL`
-- `LUMICE_ERR_INVALID_CONFIG`: 条目非法（枚举错误、计数越界），或该类条目已达对应的 `LUMICE_MAX_CONFIG_*` 容量上限
-
-#### 镜头编号与视图校验
-
-`LUMICE_RenderParam.lens_type` 与 `LUMICE_AnnotationView.lens_type` 使用[镜头表](../configuration_zh.md#lens镜头配置)的稳定编号。
-将 JSON 名称大写后加上 `LUMICE_LENS_TYPE_` 就得到整数宏，场景头与渲染头都通过 `lumice_base.h` 提供它。
-`LUMICE_MaxFov` 接收同编号的 `LUMICE_LensType` 枚举。例如 `fisheye_orthographic` 对应
-`LUMICE_LENS_TYPE_FISHEYE_ORTHOGRAPHIC` 和 `LUMICE_LENS_FISHEYE_ORTHOGRAPHIC`，值均为 8。
-界面展示顺序与编号独立。
-
-- `SceneAddRenderer` 遇到未知编号返回 `LUMICE_ERR_INVALID_CONFIG`。`SceneGetRenderer` 读回编号与换算后的角度。
-- `SceneFromJson` 与文件入口对已给出的 `lens` 要求 `type`，缺失返回 `LUMICE_ERR_MISSING_FIELD`。
-  未知名称、非字符串或镜头角度越界返回 `LUMICE_ERR_INVALID_VALUE`。
-- `ComputeAnnotationAnchors`、`ProjectDirection` 和 `UnprojectPixel` 对未知镜头或可见范围均返回
-  `LUMICE_ERR_INVALID_VALUE`。宽或高非正且其他参数有效时，标注成功返回空结果，仍须释放。
-  正反投影和帧内分析视图要求宽高均为正。
-
-新增镜头时在 `lumice_base.h` 追加编号，在 `lumice_render.h` 声明同值别名。
-`src/util/lens_types.hpp` 一行指定 C++ 名称、JSON 名称和焦距公式族，供两套枚举、读写和校验共用。
-编译检查编号连续性、名称唯一性、渲染别名、投影常量及菜单排列。投影实现、FOV 上限和界面策略需单独审查。
-`SceneRoundTrip` 和 `JsonImportContractChain` 用独立的编号、字符串和角度预期检查映射。
-
-#### 场景设置：`LUMICE_SceneSet*`
-
-```c
-LUMICE_ErrorCode LUMICE_SceneSetLightGeometry(LUMICE_Scene*, const LUMICE_LightGeometry*);
-LUMICE_ErrorCode LUMICE_SceneGetLightGeometry(const LUMICE_Scene*, LUMICE_LightGeometry* out);
-LUMICE_ErrorCode LUMICE_SceneSetSpectrumPreset(LUMICE_Scene*, const char* illuminant);
-LUMICE_ErrorCode LUMICE_SceneSetLightSource(LUMICE_Scene*, float sun_altitude, float sun_azimuth,
-                                            float sun_diameter, const char* spectrum);
-LUMICE_ErrorCode LUMICE_SceneSetCustomSpectrum(LUMICE_Scene*, const LUMICE_SpectrumEntry*, int count);
-LUMICE_ErrorCode LUMICE_SceneSetSimParams(LUMICE_Scene*, int infinite, LUMICE_RayCount ray_num,
-                                          int max_hits, int geom_clock);
-LUMICE_ErrorCode LUMICE_SceneSetRayAllocation(LUMICE_Scene*, int mode);
-LUMICE_ErrorCode LUMICE_SceneSetColorMode(LUMICE_Scene*, int raypath_color_mode);
-```
-
-上述设置后写覆盖先写。下文的 `LUMICE_SceneSetExclusiveColors` 要在添加散射层之后调用。`scene` 为 `NULL` 返回 `LUMICE_ERR_NULL_ARG`，值非法返回 `LUMICE_ERR_INVALID_CONFIG` / `LUMICE_ERR_INVALID_VALUE`。
-
-`LUMICE_SceneSetRayAllocation`（v4.38）设置 `scene.ray_allocation`——`doc/configuration.md` 里的逐晶体光线分配模式。`mode` 取 `LUMICE_RAY_ALLOCATION_PROPORTIONAL`（0，落盘字符串 `"proportional"`：每个晶体按人口占比分到光线）或 `LUMICE_RAY_ALLOCATION_ADAPTIVE`（1，`"adaptive"`：按各晶体实测的逐光线能量方差分配——期望画面不变，噪声在晶体之间更均匀）。它有意不做成位置参数的 `LUMICE_SceneSetSimParams` 的一个参数。从不调用它的句柄不写这个键，commit 时由 core 默认值决定；`LUMICE_SceneFromJson` / `ToJson` 仍逐字保留文档自己的拼写。
-
-**光源几何与光谱（v5.00）正交**：`LUMICE_LightGeometry.type` 取 `LUMICE_LIGHT_SUN = 0`
-或 `LUMICE_LIGHT_LAMP = 1`。带标签联合 `u` 的 `sun` 是 `LUMICE_SunGeometry`
-（altitude/azimuth/diameter）；`lamp` 是 `LUMICE_LampGeometry`
-（altitude/azimuth/distance/radius、`LUMICE_LampBeam beam`、`LUMICE_SpatialMedium medium`）。
-角度用度、长度使用同一单位。Beam 字段为 enabled/half_angle/tilt/azimuth；Medium 字段为
-range/has_z_min/z_min/has_z_max/z_max/extinction。可选标志只能取 0/1；禁用字段不读，getter 清零，
-不使用 NaN 哨兵。须有 `distance > radius >= 0`、`range/extinction >= 0`、有效高度上下界有序。
-有效 beam 的 half_angle 严格在 (0,180)、tilt 在 [0,180]，lamp altitude 在 [-90,90]；有效物理字段均须有限。
-
-```c
-LUMICE_LightGeometry geometry = {0};
-geometry.type = LUMICE_LIGHT_LAMP;
-geometry.u.lamp.distance = 20.0f; /* 全向点灯、无界透明介质 */
-LUMICE_SceneSetLightGeometry(scene, &geometry);
-LUMICE_SceneSetSpectrumPreset(scene, "D65");
-```
-
-`SetLightGeometry` 不改光谱；`SetSpectrumPreset` / `SetCustomSpectrum` 不改几何，与几何设置的调用
-顺序无关，重复写入幂等。显式设置预设会替换离散光谱；未知预设返回 `INVALID_VALUE` 且不修改场景，
-NULL 返回 `NULL_ARG`。`GetLightGeometry` 对 JSON 载入与逐项构造场景都返回规范几何。
-Lamp 的跨场景限制在 commit 校验：拒绝 direction 过滤器/染色谓词及不支持的取向，当前仅 CPU 单散射。
-
-旧 Sun setter 保持兼容。光源与光谱存在交互，且设计上与调用顺序无关：离散光谱（`SetCustomSpectrum` 且 `count > 0`）优先于 `spectrum` 字符串，因此 `SetLightSource` **不会**覆盖已设置的离散光谱，两种调用顺序收敛到同一结果。`SetCustomSpectrum` 传 `count == 0` 清除离散光谱，回退到字符串（默认 `"D65"`）。
-
-`SetSimParams` 接收 `infinite`（1 = 无限跑，0 = 跑满 `ray_num` 条光线后停）、`max_hits`，以及 `geom_clock`（几何重采样时钟 K；0 = 交由 core 推导默认值）。
-
-#### 序列化：`LUMICE_SceneToJson` / `SceneFromJson` / `SceneFromJsonFile`
-
-```c
-LUMICE_ErrorCode LUMICE_SceneToJson(const LUMICE_Scene* scene, char* out_buf, size_t buf_size,
-                                    size_t* out_len);
-LUMICE_ErrorCode LUMICE_SceneFromJson(const char* json_str, LUMICE_Scene** out_scene);
-LUMICE_ErrorCode LUMICE_SceneFromJsonFile(const char* filename, LUMICE_Scene** out_scene);
-```
-
-这是 JSON 编写侧，且完全不碰 `LUMICE_Server`：解析只产出句柄，仅此而已。往返无损——`SceneFromJson(SceneToJson(scene))` 与原场景语义等价。文档格式与 CLI 读取的格式相同，见 [配置文档](../configuration_zh.md)。
-
-`SceneToJson` 使用 snprintf 风格的调用方缓冲区，不跨 ABI 分配内存：
-
-- 传 `out_buf == NULL`（或 `buf_size == 0`）只查询长度、不写入。
-- 缓冲区不足时输出被截断，但**始终**以 NUL 结尾。
-- `out_len` 非 `NULL` 时总是写入完整（未截断）长度，因此 `*out_len >= buf_size` 即表示发生了截断。惯用两段式：先查询、按 `*out_len + 1` 分配、再调一次。
-- `scene` 为 `NULL` 返回 `LUMICE_ERR_NULL_ARG`；场景无法序列化（例如某个 `Set*` 收到了非法 UTF-8 字符串）返回 `LUMICE_ERR_INVALID_CONFIG`。
-
-`SceneFromJson` / `SceneFromJsonFile` 成功时向 `*out_scene` 写入一个全新句柄——所有权归调用方，最终必须 `SceneDestroy`。**任何失败路径上 `*out_scene` 都被置为 `NULL` 且不泄漏句柄**，因此调用方绝不会去销毁一个并未产出的句柄。
-
-**返回值**：
-- `LUMICE_OK`: 成功，`*out_scene` 持有新句柄
-- `LUMICE_ERR_NULL_ARG`: `json_str` / `filename` 或 `out_scene` 为 `NULL`
-- `LUMICE_ERR_INVALID_JSON`: 语法错误
-- `LUMICE_ERR_MISSING_FIELD`: 缺少必需字段
-- `LUMICE_ERR_INVALID_VALUE` / `LUMICE_ERR_INVALID_CONFIG`: 枚举或取值非法，或超出某个 `LUMICE_MAX_CONFIG_*` 软上限
-- `LUMICE_ERR_FILE_NOT_FOUND`（仅 `SceneFromJsonFile`）: 文件无法打开
+场景配置唯一采用 Core JSON。构造与导出分别复用 Core 的解析、规范化逻辑；派生修改通过
+merge patch 生成新句柄，失败时原场景不变。诊断结构可供 CLI、GUI 共同使用。晶体预览继续使用
+独立的 `LUMICE_CrystalShape`，无需场景结构体。
 
 #### LUMICE_CommitScene
 
@@ -769,26 +680,10 @@ LUMICE_ErrorCode LUMICE_CommitScene(LUMICE_Server* server, const LUMICE_Scene* s
 
 任何错误路径上 `*out_reused` 都保持不变。注意这里不做整场景重校验：每个 `Add*`/`Set*` 都已校验过自己的输入，这里还能暴露的是 core 的跨字段 / 语义拒绝（例如 `max_hits` 越界）。
 
-#### LUMICE_SceneSetExclusiveColors（v5.04，`lumice_scene.h`）
+#### 场景颜色配置
 
-```c
-LUMICE_ErrorCode LUMICE_SceneSetExclusiveColors(LUMICE_Scene* scene, const char* colors_json,
-                                                const unsigned* populations, int count);
-```
-
-先添加全部散射层。`colors_json` 是以 NUL 结尾的[示例](../../examples/colors_exclusive.json)中
-`raypath_color` **对象**，不是整份场景；须有 `"assignment":"exclusive"` 和 `classes` 数组。
-`count` 为全部条目数，`populations` 按层、层内按条目顺序每项传一个 ID，包括未启用条目。
-0 表示取消命名，非零 ID 必须唯一。长度正确但顺序错会绑定到错误条目，接口无法代为识别。
-
-成功返回 `LUMICE_OK`，深拷贝并整体替换着色块（含旧格式类）和条目 ID。场景、JSON 或非空数组的
-指针为空返回 `LUMICE_ERR_NULL_ARG`；JSON、格式或条目数错误返回 `LUMICE_ERR_INVALID_CONFIG`，不替换。
-提交场景时再检查引用、创建序号和[容量限制](../gui/colors-design.md)。旧格式用 `LUMICE_SceneAddColorClass`
-追加类，允许重复计色；互斥场景调用它返回 `LUMICE_ERR_INVALID_CONFIG`。要切回旧格式须另建或加载旧场景；
-`LUMICE_SceneSetColorMode` 只改合成方式，清空互斥 `classes` 则保留全部自然色。
-
-每条放行光线只归一处：先自定义规则，再整组 population，最后自然光。同级先淘汰严格超集，再由
-后创建者打破剩余平局。修改绑定、条件、组合或创建序号后须重新 `LUMICE_CommitScene`。
+在 Core JSON 中设置 `raypath_color` 和散射项的 population ID，再构造场景；也可使用
+`LUMICE_SceneMergePatch` 派生新场景。旧颜色与互斥颜色语法均由 Core 校验。
 
 #### LUMICE_SetRaypathColors 与 LUMICE_SetNaturalVisible（后者自 v5.04，`lumice_engine.h`）
 
@@ -1308,8 +1203,8 @@ server 句柄存活期间由多个线程调用。这些调用可以彼此并发�
 - `LUMICE_CommitScene()` / `LUMICE_StartRaypathAnalysis()` / `LUMICE_ContinueRender()` /
   `LUMICE_StopServer()`：由一个 owner 线程串行执行 run 启动与停止操作。
 - `LUMICE_DestroyServer()`：执行上文完整的 server 句柄销毁屏障。
-- 对同一个 `LUMICE_Scene*` 句柄的修改（`LUMICE_SceneAdd*` / `LUMICE_SceneSet*` /
-  `LUMICE_SceneDestroy`）：句柄内部没有加锁。不同句柄互相独立，两个线程各建各的场景是安全的。
+- `LUMICE_SceneDestroy`：销毁前等待使用该句柄的读取、克隆、派生和提交全部结束。
+  存活的不可变场景可并发读取；派生操作生成独立句柄。
 
 ### 多线程使用建议
 

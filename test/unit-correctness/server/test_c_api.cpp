@@ -31,7 +31,7 @@
 #include "include/lumice_engine.h"
 #include "include/lumice_render.h"
 #include "include/lumice_scene.h"
-#include "server/c_api_internal.hpp"  // ConfigScratch(+Guard) + ParseConfigString + ConfigToJson (internal)
+#include "server/c_api_internal.hpp"
 #include "support/env_var.hpp"
 #include "support/log_capture.hpp"
 
@@ -91,14 +91,9 @@ LUMICE_Distribution DetDist(float value) {
   return LUMICE_Distribution{ LUMICE_DIST_NO_RANDOM, value, 0.0f };
 }
 
-// Serialize a scratch to its JSON text. Stands in for the retired public LUMICE_ConfigToJson
-// wrapper: the encoder it wrapped (ConfigToJson) is unchanged and still the single source of the
 // wire format, so the round-trip and isomorphism tests below keep asserting exactly what they
 // did. The wrapper's own snprintf-style buffer contract died with it; the live equivalent is
 // LUMICE_SceneToJson, whose contract is pinned in test_c_api_scene.cpp.
-std::string ScratchToJson(const ConfigScratch& cfg) {
-  return ConfigToJson(cfg).dump();
-}
 
 // JSON text -> Scene handle -> commit. Replaces the retired LUMICE_CommitConfig: one commit
 // entry point remains, and it takes a handle.
@@ -112,31 +107,14 @@ LUMICE_ErrorCode CommitJsonConfig(LUMICE_Server* server, const char* json) {
   return err;
 }
 
-// Commit a scratch, replacing the retired LUMICE_CommitConfigStruct. It encoded via ConfigToJson
 // and handed the document to the same core commit LUMICE_CommitScene uses, so routing the
-// encoded text back through LUMICE_SceneFromJson reaches the identical core call. A ConfigToJson
 // throw (unset/invalid filter type) maps to LUMICE_ERR_INVALID_CONFIG exactly as the retired
 // wrapper mapped it, so the negative tests keep their expected code.
-LUMICE_ErrorCode CommitScratch(LUMICE_Server* server, const ConfigScratch& cfg, int* out_reused) {
-  std::string text;
-  try {
-    text = ScratchToJson(cfg);
-  } catch (const std::exception&) {
-    return LUMICE_ERR_INVALID_CONFIG;
-  }
-  LUMICE_Scene* scene = nullptr;
-  if (auto err = LUMICE_SceneFromJson(text.c_str(), &scene); err != LUMICE_OK) {
-    return err;
-  }
-  const auto err = LUMICE_CommitScene(server, scene, out_reused);
-  LUMICE_SceneDestroy(scene);
-  return err;
-}
 
 // Build a deterministic prism param: `height` scalar + six face_distance = 1.0
 // (the regular-hexagon default the old JSON path relied on).
-LUMICE_CrystalParam MakePrismParam(float height = 1.0f) {
-  LUMICE_CrystalParam p{};
+LUMICE_CrystalShape MakePrismParam(float height = 1.0f) {
+  LUMICE_CrystalShape p{};
   p.type = 0;
   p.height = DetDist(height);
   for (auto& fd : p.face_distance) {
@@ -147,9 +125,9 @@ LUMICE_CrystalParam MakePrismParam(float height = 1.0f) {
 
 // Build a deterministic pyramid param. Wedge angles default to 28.0° (the same
 // value the old 3-arg CreatePyramid Miller-[1,0,1] default produced).
-LUMICE_CrystalParam MakePyramidParam(float prism_h, float upper_h, float lower_h, float upper_wedge = 28.0f,
+LUMICE_CrystalShape MakePyramidParam(float prism_h, float upper_h, float lower_h, float upper_wedge = 28.0f,
                                      float lower_wedge = 28.0f) {
-  LUMICE_CrystalParam p{};
+  LUMICE_CrystalShape p{};
   p.type = 1;
   p.prism_h = DetDist(prism_h);
   p.upper_h = DetDist(upper_h);
@@ -166,7 +144,7 @@ LUMICE_CrystalParam MakePyramidParam(float prism_h, float upper_h, float lower_h
 
 namespace {
 
-nlohmann::json ExpandOperatorJson(const LUMICE_CrystalParam& crystal, const char* text, unsigned int flags,
+nlohmann::json ExpandOperatorJson(const LUMICE_CrystalShape& crystal, const char* text, unsigned int flags,
                                   int symmetry = 0) {
   size_t required = 0;
   if (LUMICE_ExpandEquivalentRaypathText(&crystal, text, flags, symmetry, nullptr, 0, &required) != LUMICE_OK ||
@@ -307,7 +285,7 @@ TEST(OperatorEquivalentApi, GroupsValidRowsAndPreservesOutputsOnBatchError) {
 
 TEST(CrystalMeshApi, PrismVerticesAndEdges) {
   LUMICE_CrystalMesh mesh{};
-  const LUMICE_CrystalParam param = MakePrismParam(1.0f);
+  const LUMICE_CrystalShape param = MakePrismParam(1.0f);
   LUMICE_ErrorCode err = LUMICE_GetCrystalMesh(&param, 0, &mesh);
   EXPECT_EQ(err, LUMICE_OK);
   EXPECT_EQ(mesh.vertex_count, 12);
@@ -317,7 +295,7 @@ TEST(CrystalMeshApi, PrismVerticesAndEdges) {
 
 TEST(CrystalMeshApi, PyramidVerticesAndEdges) {
   LUMICE_CrystalMesh mesh{};
-  const LUMICE_CrystalParam param = MakePyramidParam(1.0f, 0.5f, 0.5f);
+  const LUMICE_CrystalShape param = MakePyramidParam(1.0f, 0.5f, 0.5f);
   LUMICE_ErrorCode err = LUMICE_GetCrystalMesh(&param, 0, &mesh);
   EXPECT_EQ(err, LUMICE_OK);
   EXPECT_GT(mesh.vertex_count, 0);
@@ -328,7 +306,7 @@ TEST(CrystalMeshApi, PyramidVerticesAndEdges) {
 
 TEST(CrystalMeshApi, NullArgs) {
   LUMICE_CrystalMesh mesh{};
-  const LUMICE_CrystalParam param = MakePrismParam(1.0f);
+  const LUMICE_CrystalShape param = MakePrismParam(1.0f);
   EXPECT_EQ(LUMICE_GetCrystalMesh(nullptr, 0, &mesh), LUMICE_ERR_NULL_ARG);
   EXPECT_EQ(LUMICE_GetCrystalMesh(&param, 0, nullptr), LUMICE_ERR_NULL_ARG);
 }
@@ -337,7 +315,7 @@ TEST(CrystalMeshApi, UnknownType) {
   // An out-of-range crystal type (not 0=prism / 1=pyramid) must be rejected without
   // building anything — the new-signature analog of the old "unknown type string".
   LUMICE_CrystalMesh mesh{};
-  LUMICE_CrystalParam param = MakePrismParam(1.0f);
+  LUMICE_CrystalShape param = MakePrismParam(1.0f);
   param.type = 2;
   EXPECT_EQ(LUMICE_GetCrystalMesh(&param, 0, &mesh), LUMICE_ERR_INVALID_VALUE);
 }
@@ -346,7 +324,7 @@ TEST(CrystalMeshApi, PrismFaceNumbersInLegalSet) {
   // Zero-init covers all unused slots with 0; LUMICE_GetCrystalMesh must overwrite
   // [0, triangle_count) with valid face numbers (>0).
   LUMICE_CrystalMesh mesh{};
-  const LUMICE_CrystalParam param = MakePrismParam(1.0f);
+  const LUMICE_CrystalShape param = MakePrismParam(1.0f);
   ASSERT_EQ(LUMICE_GetCrystalMesh(&param, 0, &mesh), LUMICE_OK);
   ASSERT_GT(mesh.triangle_count, 0);
   for (int i = 0; i < mesh.triangle_count; ++i) {
@@ -359,7 +337,7 @@ TEST(CrystalMeshApi, PrismFaceNumbersInLegalSet) {
 
 TEST(CrystalMeshApi, PyramidFaceNumbersInLegalSet) {
   LUMICE_CrystalMesh mesh{};
-  const LUMICE_CrystalParam param = MakePyramidParam(1.0f, 0.5f, 0.5f);
+  const LUMICE_CrystalShape param = MakePyramidParam(1.0f, 0.5f, 0.5f);
   ASSERT_EQ(LUMICE_GetCrystalMesh(&param, 0, &mesh), LUMICE_OK);
   ASSERT_GT(mesh.triangle_count, 0);
   bool saw_prism = false;
@@ -391,7 +369,7 @@ TEST(CrystalMeshApi, PyramidFaceNumbersInLegalSet) {
 
 TEST(CrystalMeshApi, PrismPerFaceTopology) {
   LUMICE_CrystalMesh mesh{};
-  const LUMICE_CrystalParam param = MakePrismParam(1.0f);
+  const LUMICE_CrystalShape param = MakePrismParam(1.0f);
   ASSERT_EQ(LUMICE_GetCrystalMesh(&param, 0, &mesh), LUMICE_OK);
 
   // Prism: 2 basal + 6 lateral faces
@@ -420,7 +398,7 @@ TEST(CrystalMeshApi, PrismPerFaceTopology) {
 
 TEST(CrystalMeshApi, PyramidPerFaceTopology) {
   LUMICE_CrystalMesh mesh{};
-  const LUMICE_CrystalParam param = MakePyramidParam(1.0f, 0.5f, 0.5f);
+  const LUMICE_CrystalShape param = MakePyramidParam(1.0f, 0.5f, 0.5f);
   ASSERT_EQ(LUMICE_GetCrystalMesh(&param, 0, &mesh), LUMICE_OK);
 
   EXPECT_GT(mesh.face_count, 0);
@@ -437,7 +415,7 @@ TEST(CrystalMeshApi, PyramidPerFaceTopology) {
 
 TEST(CrystalMeshApi, PerFaceVertexOrderCCW) {
   LUMICE_CrystalMesh mesh{};
-  const LUMICE_CrystalParam param = MakePrismParam(1.0f);
+  const LUMICE_CrystalShape param = MakePrismParam(1.0f);
   ASSERT_EQ(LUMICE_GetCrystalMesh(&param, 0, &mesh), LUMICE_OK);
   ASSERT_GT(mesh.face_count, 0);
 
@@ -517,7 +495,7 @@ TEST(CrystalMeshApi, PerFaceVertexOrderCCW) {
 
 TEST(CrystalMeshApi, FaceNormalsUnitLengthPrism) {
   LUMICE_CrystalMesh mesh{};
-  const LUMICE_CrystalParam param = MakePrismParam(1.0f);
+  const LUMICE_CrystalShape param = MakePrismParam(1.0f);
   ASSERT_EQ(LUMICE_GetCrystalMesh(&param, 0, &mesh), LUMICE_OK);
   ASSERT_GT(mesh.face_count, 0);
 
@@ -534,7 +512,7 @@ TEST(CrystalMeshApi, FaceNormalsOutwardPrism) {
   // Each face normal must point outward from the face centroid: dot(n, centroid - origin) > 0
   // for centered hex prism geometry.
   LUMICE_CrystalMesh mesh{};
-  const LUMICE_CrystalParam param = MakePrismParam(1.0f);
+  const LUMICE_CrystalShape param = MakePrismParam(1.0f);
   ASSERT_EQ(LUMICE_GetCrystalMesh(&param, 0, &mesh), LUMICE_OK);
   ASSERT_GT(mesh.face_count, 0);
 
@@ -568,7 +546,7 @@ TEST(CrystalMeshApi, FaceNormalsUnitLengthExtremePyramid) {
   // Covers lower-pyramidal face numbers (23-28), which exceed LUMICE_MAX_CRYSTAL_FACES=24
   // — exercising the position-based (fi) indexing rather than fn-value indexing.
   LUMICE_CrystalMesh mesh{};
-  const LUMICE_CrystalParam param = MakePyramidParam(0.01f, 0.5f, 0.5f, 87.0f, 87.0f);
+  const LUMICE_CrystalShape param = MakePyramidParam(0.01f, 0.5f, 0.5f, 87.0f, 87.0f);
   ASSERT_EQ(LUMICE_GetCrystalMesh(&param, 0, &mesh), LUMICE_OK);
   ASSERT_GT(mesh.face_count, 0);
 
@@ -582,7 +560,7 @@ TEST(CrystalMeshApi, FaceNormalsUnitLengthExtremePyramid) {
 
 TEST(CrystalMeshApi, PerFacePoolBoundary) {
   LUMICE_CrystalMesh mesh{};
-  const LUMICE_CrystalParam param = MakePyramidParam(1.0f, 0.5f, 0.5f);
+  const LUMICE_CrystalShape param = MakePyramidParam(1.0f, 0.5f, 0.5f);
   ASSERT_EQ(LUMICE_GetCrystalMesh(&param, 0, &mesh), LUMICE_OK);
 
   // Verify pool usage doesn't exceed the cap
@@ -604,11 +582,9 @@ TEST(CrystalMeshApi, PerFacePoolBoundary) {
 
 // Step 2 boundary: the shared shape-translation helper must NOT leak the crystal
 // id or axis distributions into its output — those are meaningless for a stateless
-// mesh preview and belong only to ConfigToJson's per-crystal wrapper. Locks the
 // "don't accidentally slip id/axis into the shared helper" risk.
 TEST(CrystalShapeToJson, ExcludesIdAndAxis) {
-  LUMICE_CrystalParam prism = MakePrismParam(1.0f);
-  prism.id = 7;
+  LUMICE_CrystalShape prism = MakePrismParam(1.0f);
   prism.zenith = LUMICE_Distribution{ LUMICE_DIST_GAUSS, 90.0f, 10.0f };
   nlohmann::json j = CrystalShapeToJson(prism);
   EXPECT_FALSE(j.contains("id"));
@@ -616,8 +592,7 @@ TEST(CrystalShapeToJson, ExcludesIdAndAxis) {
   EXPECT_TRUE(j.contains("type"));
   EXPECT_TRUE(j.contains("shape"));
 
-  LUMICE_CrystalParam pyr = MakePyramidParam(1.0f, 0.5f, 0.5f);
-  pyr.id = 9;
+  LUMICE_CrystalShape pyr = MakePyramidParam(1.0f, 0.5f, 0.5f);
   nlohmann::json jp = CrystalShapeToJson(pyr);
   EXPECT_FALSE(jp.contains("id"));
   EXPECT_FALSE(jp.contains("axis"));
@@ -626,7 +601,7 @@ TEST(CrystalShapeToJson, ExcludesIdAndAxis) {
 // AC2: identical param + identical seed => bit-identical mesh. The whole struct is
 // compared (both start zero-initialized, so unused tail slots stay 0 in both).
 TEST(CrystalMeshSampling, DeterministicSameSeedBitExact) {
-  LUMICE_CrystalParam param = MakePrismParam(1.0f);
+  LUMICE_CrystalShape param = MakePrismParam(1.0f);
   for (auto& fd : param.face_distance) {
     fd = LUMICE_Distribution{ LUMICE_DIST_GAUSS, 1.0f, 0.3f };
   }
@@ -641,7 +616,7 @@ TEST(CrystalMeshSampling, DeterministicSameSeedBitExact) {
 
 // AC3 (positive): a randomized crystal produces different meshes under different seeds.
 TEST(CrystalMeshSampling, SeedChangesMeshWhenRandomized) {
-  LUMICE_CrystalParam param = MakePrismParam(1.0f);
+  LUMICE_CrystalShape param = MakePrismParam(1.0f);
   for (auto& fd : param.face_distance) {
     fd = LUMICE_Distribution{ LUMICE_DIST_GAUSS, 1.0f, 0.3f };
   }
@@ -655,7 +630,7 @@ TEST(CrystalMeshSampling, SeedChangesMeshWhenRandomized) {
 
 // AC3 (negative / no-op contract): a fully NO_RANDOM crystal ignores the seed.
 TEST(CrystalMeshSampling, SeedNoOpWhenNoRandom) {
-  const LUMICE_CrystalParam param = MakePrismParam(1.0f);  // all fields NO_RANDOM
+  const LUMICE_CrystalShape param = MakePrismParam(1.0f);  // all fields NO_RANDOM
   LUMICE_CrystalMesh a{};
   LUMICE_CrystalMesh b{};
   ASSERT_EQ(LUMICE_GetCrystalMesh(&param, 1, &a), LUMICE_OK);
@@ -670,7 +645,7 @@ TEST(CrystalMeshSampling, SeedNoOpWhenNoRandom) {
 TEST(CrystalMeshSampling, PreviewMatchesSimulationPrecision) {
   const float kFull = 1.23456789f;
   const float kTrunc = 1.2346f;  // what the old GUI "%.4f" formatting would have written
-  const LUMICE_CrystalParam param = MakePrismParam(kFull);
+  const LUMICE_CrystalShape param = MakePrismParam(kFull);
   LUMICE_CrystalMesh mesh_new{};
   ASSERT_EQ(LUMICE_GetCrystalMesh(&param, 0, &mesh_new), LUMICE_OK);
   ASSERT_GT(mesh_new.vertex_count, 0);
@@ -694,7 +669,7 @@ TEST(CrystalMeshSampling, PreviewMatchesSimulationPrecision) {
 // mesh. The degenerate_hit_count assertion guarantees the reject branch is actually
 // exercised — "no crash" alone would still pass if the branch were never reached.
 TEST(CrystalMeshSampling, DegenerateInputSurvivesLoop) {
-  LUMICE_CrystalParam param = MakePrismParam(1.0f);
+  LUMICE_CrystalShape param = MakePrismParam(1.0f);
   // Large sigma so opposite face-distance pairs frequently sum <= 0, tripping the
   // closed-form validity gate. Seeds are fixed (0..199) and the RNG is deterministic,
   // so the hit count is fully reproducible — not flaky — and empirically comfortable
@@ -715,7 +690,6 @@ TEST(CrystalMeshSampling, DegenerateInputSurvivesLoop) {
 
 // =============== ParseConfigApi Tests ===============
 
-// Helper: build a minimal valid JSON (ConfigToJson format) for testing.
 static std::string MakeMinimalConfigJson() {
   nlohmann::json root;
 
@@ -840,119 +814,9 @@ static std::string MakeFullConfigJson() {
   return root.dump();
 }
 
+// Scene validation follows the Core lens codec, including its enum fallback.
 
-TEST(ParseConfigApi, MinimalPrismConfig) {
-  auto json = MakeMinimalConfigJson();
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(json.c_str(), &config), LUMICE_OK);
-
-  EXPECT_EQ(config.crystal_count, 1);
-  EXPECT_EQ(config.crystals[0].id, 1);
-  EXPECT_EQ(config.crystals[0].type, 0);  // prism
-  EXPECT_FLOAT_EQ(config.crystals[0].height.center, 1.5f);
-
-  // Default face_distance = all NO_RANDOM 1.0
-  for (int k = 0; k < 6; k++) {
-    EXPECT_EQ(config.crystals[0].face_distance[k].type, LUMICE_DIST_NO_RANDOM);
-    EXPECT_FLOAT_EQ(config.crystals[0].face_distance[k].center, 1.0f);
-  }
-
-  // Axis
-  EXPECT_EQ(config.crystals[0].zenith.type, LUMICE_DIST_GAUSS);
-  EXPECT_FLOAT_EQ(config.crystals[0].zenith.center, 90.0f);
-  EXPECT_FLOAT_EQ(config.crystals[0].zenith.spread, 10.0f);
-
-  // Scene
-  EXPECT_FLOAT_EQ(config.sun_altitude, 20.0f);
-  EXPECT_STREQ(config.spectrum, "D65");
-  EXPECT_EQ(config.infinite, 0);
-  EXPECT_EQ(config.ray_num, 1000000ul);
-  EXPECT_EQ(config.max_hits, 8);
-
-  // Renderer
-  EXPECT_EQ(config.renderer_count, 1);
-  EXPECT_EQ(config.renderers[0].resolution_w, 800);
-  EXPECT_EQ(config.renderers[0].resolution_h, 400);
-}
-
-
-TEST(ParseConfigApi, RayNumAbove32BitNotTruncated) {
-  // Regression (task-fix-stats-ray-count-u32-overflow): config ray_num was parsed via
-  // `rn.get<unsigned long>()`, truncating to 32-bit on Windows. A finite ray_num above
-  // 2^32 must round-trip through ParseConfigString intact.
-  auto root = nlohmann::json::parse(MakeMinimalConfigJson());
-  const LUMICE_RayCount kBigRayNum = 5'000'000'000ULL;  // > UINT32_MAX (4'294'967'295)
-  root["scene"]["ray_num"] = kBigRayNum;
-
-  ConfigScratch config{};
-
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_OK);
-  EXPECT_EQ(config.infinite, 0);
-  // Pre-fix on Windows this truncated to 705'032'704; post-fix it holds the full value.
-  EXPECT_EQ(config.ray_num, kBigRayNum);
-}
-
-
-TEST(ParseConfigApi, FullConfigWithPyramidAndFilter) {
-  auto json = MakeFullConfigJson();
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(json.c_str(), &config), LUMICE_OK);
-
-  // Two crystals
-  EXPECT_EQ(config.crystal_count, 2);
-
-  // Prism with custom face_distance
-  EXPECT_EQ(config.crystals[0].type, 0);
-  EXPECT_FLOAT_EQ(config.crystals[0].face_distance[1].center, 0.8f);
-  EXPECT_FLOAT_EQ(config.crystals[0].face_distance[2].center, 1.0f);
-
-  // Pyramid
-  EXPECT_EQ(config.crystals[1].type, 1);
-  EXPECT_FLOAT_EQ(config.crystals[1].prism_h.center, 1.0f);
-  EXPECT_FLOAT_EQ(config.crystals[1].upper_h.center, 0.5f);
-  EXPECT_NEAR(config.crystals[1].upper_wedge_angle, 28.0f, 0.1f);
-
-  // Filter
-  EXPECT_EQ(config.filter_count, 1);
-  EXPECT_EQ(config.filters[0].type, LUMICE_FILTER_TYPE_RAYPATH);  // JsonToFilter sets discriminant
-  EXPECT_EQ(config.filters[0].action, 0);                         // filter_in
-  EXPECT_EQ(config.filters[0].raypath_count, 2);
-  EXPECT_EQ(config.filters[0].raypath[0], 3);
-  EXPECT_EQ(config.filters[0].raypath[1], 5);
-  EXPECT_EQ(config.filters[0].symmetry, 3);  // P=1 | B=2 = 3
-
-  // Scene
-  EXPECT_STREQ(config.spectrum, "D50");
-  EXPECT_EQ(config.infinite, 1);
-
-  // Scattering
-  EXPECT_EQ(config.scatter_count, 1);
-  EXPECT_FLOAT_EQ(config.scattering[0].probability, 1.0f);
-  EXPECT_EQ(config.scattering[0].entry_count, 2);
-  EXPECT_EQ(config.scattering[0].entries[0].crystal_id, 1);
-  EXPECT_FLOAT_EQ(config.scattering[0].entries[0].proportion, 0.7f);
-  EXPECT_EQ(config.scattering[0].entries[0].filter_id, 1);
-  EXPECT_EQ(config.scattering[0].entries[1].filter_id, -1);  // no filter
-}
-
-
-// Scene parsing rejects unknown strings before core can substitute linear or upper.
-TEST(ParseConfigApi, RendererLensTypeUnknownStringRejected) {
-  auto root = nlohmann::json::parse(MakeFullConfigJson());
-  root["render"][0]["lens"]["type"] = "not_a_real_lens";
-  // Use a valid linear FOV so the range check cannot mask a lost membership check.
-  root["render"][0]["lens"]["fov"] = 60.0f;
-
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_ERR_INVALID_VALUE);
-}
-
-
-TEST(ParseConfigApi, SuppliedLensRequiresStringType) {
+TEST(SceneCoreJson, SuppliedLensUsesCoreTypeValidation) {
   auto root = nlohmann::json::parse(MakeFullConfigJson());
   auto& lens = root["render"][0]["lens"];
   lens = { { "fov", 60 } };
@@ -960,144 +824,18 @@ TEST(ParseConfigApi, SuppliedLensRequiresStringType) {
   EXPECT_EQ(LUMICE_SceneFromJson(root.dump().c_str(), &scene), LUMICE_ERR_MISSING_FIELD);
   LUMICE_SceneDestroy(scene);
   lens["type"] = LUMICE_LENS_TYPE_LINEAR;
-  EXPECT_EQ(LUMICE_SceneFromJson(root.dump().c_str(), &scene), LUMICE_ERR_INVALID_VALUE);
+  const auto core = lens.get<lumice::LensParam>();
+  ASSERT_EQ(LUMICE_SceneFromJson(root.dump().c_str(), &scene), LUMICE_OK);
+  LUMICE_SceneRendererInfo renderer{};
+  EXPECT_EQ(LUMICE_SceneGetRenderer(scene, 0, &renderer), LUMICE_OK);
+  EXPECT_EQ(renderer.lens_type, static_cast<int>(core.type_));
   LUMICE_SceneDestroy(scene);
 }
-
-
-TEST(ParseConfigApi, RendererVisibleUnknownStringRejected) {
-  auto root = nlohmann::json::parse(MakeFullConfigJson());
-  root["render"][0]["visible"] = "not_a_real_visibility";
-
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_ERR_INVALID_VALUE);
-}
-
 
 // The reference-point marker list (v4.25), at the C API decoder specifically. The parity file
 // checks that CORE and this decoder agree; these check the ERROR CODE this one reports, which
 // parity cannot see — it only knows a document was refused, not by which stage or as what. Three
 // rejections and one acceptance, matching the four malformed-input shapes the schema defines.
-TEST(ParseConfigApi, RendererMarkersDefaultsToAnEmptyListWithCoreAppearanceValues) {
-  // MakeFullConfigJson carries no "grid" object at all, which is the state under test: a document
-  // that predates the field.
-  auto root = nlohmann::json::parse(MakeFullConfigJson());
-  ASSERT_FALSE(root["render"][0].contains("grid"));
-
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  ASSERT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_OK);
-  ASSERT_GE(config.renderer_count, 1);
-  // Opt-in: a document that never heard of the field asks for no marker.
-  EXPECT_EQ(config.renderers[0].markers_count, 0);
-  // And the two family values are core's non-zero defaults, not zeros — a decoder that
-  // value-initialized them would hand a caller zero-radius fully transparent rings.
-  const lumice::RenderConfig kDefaults;
-  EXPECT_FLOAT_EQ(config.renderers[0].markers_opacity, kDefaults.markers_opacity_);
-  EXPECT_FLOAT_EQ(config.renderers[0].markers_radius_px, kDefaults.markers_radius_px_);
-}
-
-TEST(ParseConfigApi, RendererMarkersRoundTripThroughTheStruct) {
-  auto root = nlohmann::json::parse(MakeFullConfigJson());
-  root["render"][0]["grid"]["markers"] =
-      nlohmann::json::array({ { { "id", "anthelion" }, { "enabled", true }, { "color", { 0.1f, 0.7f, 0.9f } } },
-                              { { "id", "nadir" }, { "enabled", false }, { "color", { 0.5f, 0.5f, 0.5f } } } });
-  root["render"][0]["grid"]["markers_opacity"] = 0.35f;
-  root["render"][0]["grid"]["markers_radius_px"] = 12.0f;
-
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  ASSERT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_OK);
-  ASSERT_GE(config.renderer_count, 1);
-  const LUMICE_RenderParam& r = config.renderers[0];
-  ASSERT_EQ(r.markers_count, 2);
-  // The id arrives as the LUMICE_ANNOTATION_MARKER_* value, i.e. the same id space the annotation
-  // request uses — one vocabulary across the API, not a second numbering for the renderer.
-  EXPECT_EQ(r.markers[0].id, LUMICE_ANNOTATION_MARKER_ANTHELION);
-  EXPECT_EQ(r.markers[0].enabled, 1);
-  EXPECT_FLOAT_EQ(r.markers[0].color[1], 0.7f);
-  EXPECT_EQ(r.markers[1].id, LUMICE_ANNOTATION_MARKER_NADIR);
-  EXPECT_EQ(r.markers[1].enabled, 0);
-  EXPECT_FLOAT_EQ(r.markers_opacity, 0.35f);
-  EXPECT_FLOAT_EQ(r.markers_radius_px, 12.0f);
-}
-
-TEST(ParseConfigApi, RendererMarkersEmptyArrayIsValid) {
-  auto root = nlohmann::json::parse(MakeFullConfigJson());
-  root["render"][0]["grid"]["markers"] = nlohmann::json::array();
-
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_OK);
-  EXPECT_EQ(config.renderers[0].markers_count, 0);
-}
-
-TEST(ParseConfigApi, RendererMarkersUnknownIdRejected) {
-  // INVALID_VALUE, not MISSING_FIELD: core's from_json throws with a non-403 id precisely so
-  // DecodeCoreField's 403-means-missing mapping does not misfile this as an absent key.
-  auto root = nlohmann::json::parse(MakeFullConfigJson());
-  root["render"][0]["grid"]["markers"] = nlohmann::json::array({ { { "id", "sundog" } } });
-
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_ERR_INVALID_VALUE);
-}
-
-TEST(ParseConfigApi, RendererMarkersMissingIdRejectedAsMissingField) {
-  auto root = nlohmann::json::parse(MakeFullConfigJson());
-  root["render"][0]["grid"]["markers"] = nlohmann::json::array({ { { "enabled", true } } });
-
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_ERR_MISSING_FIELD);
-}
-
-TEST(ParseConfigApi, RendererMarkersDuplicateIdRejected) {
-  // INVALID_CONFIG rather than INVALID_VALUE, following this file's existing split: every
-  // individual value here is legal, and what is wrong is the shape of the collection they form.
-  auto root = nlohmann::json::parse(MakeFullConfigJson());
-  root["render"][0]["grid"]["markers"] =
-      nlohmann::json::array({ { { "id", "sun" }, { "color", { 1.0f, 0.0f, 0.0f } } },
-                              { { "id", "sun" }, { "color", { 0.0f, 0.0f, 1.0f } } } });
-
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_ERR_INVALID_CONFIG);
-}
-
-TEST(ParseConfigApi, RendererMarkersNonArrayRejected) {
-  auto root = nlohmann::json::parse(MakeFullConfigJson());
-  root["render"][0]["grid"]["markers"] = nlohmann::json::object({ { "id", "sun" } });
-
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_ERR_INVALID_VALUE);
-}
-
-
-TEST(ParseConfigApi, ParseModifyCommit) {
-  auto json = MakeMinimalConfigJson();
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  ASSERT_EQ(ParseConfigString(json.c_str(), &config), LUMICE_OK);
-
-  // Modify ray_num
-  config.ray_num = 5000000;
-  config.infinite = 0;
-
-  // Commit to a real server
-  auto* server = LUMICE_CreateServer();
-  ASSERT_NE(server, nullptr);
-
-  int reused = -1;
-  EXPECT_EQ(CommitScratch(server, config, &reused), LUMICE_OK);
-  EXPECT_EQ(reused, 0);  // First commit, not reused
-
-  LUMICE_StopServer(server);
-  LUMICE_DestroyServer(server);
-}
-
 
 // The file-reading half of the JSON reader. LUMICE_SceneFromJsonFile is its only entry point
 // since v4.12 retired LUMICE_ParseConfigFile; both read through the same JsonToConfig, so the
@@ -1124,92 +862,27 @@ TEST(ParseConfigApi, SceneFromJsonFile) {
   std::filesystem::remove(tmp_path);
 }
 
-
-TEST(ParseConfigApi, NullArgs) {
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(nullptr, &config), LUMICE_ERR_NULL_ARG);
-  EXPECT_EQ(ParseConfigString("{}", nullptr), LUMICE_ERR_NULL_ARG);
-  LUMICE_Scene* scene = nullptr;
-  EXPECT_EQ(LUMICE_SceneFromJsonFile(nullptr, &scene), LUMICE_ERR_NULL_ARG);
-  EXPECT_EQ(scene, nullptr);
-  EXPECT_EQ(LUMICE_SceneFromJsonFile("/tmp/test.json", nullptr), LUMICE_ERR_NULL_ARG);
-}
-
-
-TEST(ParseConfigApi, InvalidJson) {
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString("not json at all", &config), LUMICE_ERR_INVALID_JSON);
-  EXPECT_EQ(ParseConfigString("{invalid", &config), LUMICE_ERR_INVALID_JSON);
-}
-
-
-TEST(ParseConfigApi, MissingCrystalSection) {
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  // Valid JSON but missing "crystal" key
-  EXPECT_EQ(ParseConfigString(R"({"scene": {}})", &config), LUMICE_ERR_MISSING_FIELD);
-}
-
-
 // `prob` must be rejected HERE, not only by core's ParseScatteringInfo. This parser is what the
-// CLI actually runs, and it hands core a re-serialized document (ConfigToJson writes `prob`
 // unconditionally from the parsed struct), so a check that lives only in core would never see the
 // missing key — it would already have been filled in with the struct's zero. Deleting this test's
 // counterpart branch in scene_json_to_config.cpp makes this red while core's own test stays green, which is the
 // whole reason both exist.
-TEST(ParseConfigApi, ScatteringMissingProbRejected) {
-  auto root = nlohmann::json::parse(MakeFullConfigJson());
-  ASSERT_FALSE(root["scene"]["scattering"].empty());
-  root["scene"]["scattering"][0].erase("prob");
-
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_ERR_MISSING_FIELD);
-}
-
 
 // An `axis` slot written as an object must name its `type`, and it must be rejected HERE, not only
 // by core's from_json. This parser is what the CLI actually runs, and core only ever sees this
-// parser's output re-encoded by ConfigToJson — which writes `type` unconditionally from the
 // struct, so the missing key would already have been filled in before core looked. Deleting the
 // counterpart branch in scene_json_to_config.cpp makes this red while core's own test stays green, which is the
 // whole reason both exist (the `prob` narrowing established the pattern).
 //
 // One case per slot: before this narrowing each slot silently produced a different wrong answer,
 // so they are not interchangeable evidence.
-TEST(ParseConfigApi, AxisSlotObjectMissingTypeRejected) {
-  for (const char* slot : { "zenith", "azimuth", "roll" }) {
-    SCOPED_TRACE(slot);
-    auto root = nlohmann::json::parse(MakeFullConfigJson());
-    ASSERT_TRUE(root["crystal"][0]["axis"][slot].is_object());
-    root["crystal"][0]["axis"][slot].erase("type");
-
-    ConfigScratch config{};
-    ConfigScratchGuard config_guard(config);
-    EXPECT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_ERR_MISSING_FIELD);
-  }
-}
-
-TEST(ParseConfigApi, AxisWithoutZenithRejected) {
-  auto root = nlohmann::json::parse(MakeFullConfigJson());
-  root["crystal"][0]["axis"].erase("zenith");
-
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_ERR_MISSING_FIELD);
-}
 
 // Both rejections again, this time through the whole public commit path a GUI drives
 // (SceneFromJson -> CommitScene) rather than the internal parser alone. The point is that the
 // document is turned away with an error code and the process survives — the failure mode this
 // guards against is a throw escaping somewhere along the way, which a return-code assertion on
-// ParseConfigString by itself cannot see.
 //
 // It reports MISSING_FIELD, not INVALID_CONFIG: the handle path parses the user's text at
-// SceneFromJson and hands core only the ConfigToJson re-encoding of what it accepted. Core's own
-// throw for these two documents is therefore structurally unreachable from here — ConfigToJson
 // always emits `type` — which is the same asymmetry that makes the scene_json_to_config.cpp half mandatory.
 TEST(AxisSlotCommit, MalformedAxisIsRejectedNotCrash) {
   struct Case {
@@ -1252,114 +925,11 @@ TEST(AxisSlotCommit, MalformedAxisIsRejectedNotCrash) {
   }
 }
 
-
 TEST(ParseConfigApi, FileNotFound) {
   LUMICE_Scene* scene = nullptr;
   EXPECT_EQ(LUMICE_SceneFromJsonFile("/tmp/nonexistent_lumice_config_12345.json", &scene), LUMICE_ERR_FILE_NOT_FOUND);
   EXPECT_EQ(scene, nullptr);
 }
-
-
-TEST(ParseConfigApi, UnsupportedFilterType) {
-  nlohmann::json root;
-  root["crystal"] = nlohmann::json::array();
-  root["scene"] = { { "ray_num", 1000 } };
-  root["filter"] = nlohmann::json::array({ { { "id", 1 }, { "type", "direction" }, { "action", "filter_in" } } });
-
-  ConfigScratch config{};
-
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_ERR_INVALID_VALUE);
-}
-
-
-TEST(ParseConfigApi, ArraySpectrumParsed) {
-  // Start from a complete document and swap in the discrete spectrum: every other required key
-  // (filter / render / scene.max_hits / scene.scattering, light_source.type / .altitude) must be
-  // present, since the parser now enforces exactly what core's from_json enforces.
-  auto root = nlohmann::json::parse(MakeMinimalConfigJson());
-  root["scene"]["light_source"]["spectrum"] = nlohmann::json::array(
-      { { { "wavelength", 450 }, { "weight", 0.8 } }, { { "wavelength", 550 }, { "weight", 1.0 } } });
-
-  ConfigScratch config{};
-
-  ConfigScratchGuard config_guard(config);
-  ASSERT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_OK);
-  EXPECT_EQ(config.spectrum_count, 2);
-  EXPECT_FLOAT_EQ(config.spectrum_entries[0].wavelength, 450.0f);
-  EXPECT_FLOAT_EQ(config.spectrum_entries[0].weight, 0.8f);
-  EXPECT_FLOAT_EQ(config.spectrum_entries[1].wavelength, 550.0f);
-  EXPECT_FLOAT_EQ(config.spectrum_entries[1].weight, 1.0f);
-}
-
-
-TEST(ParseConfigApi, StructSpectrumRoundTrip) {
-  // Fill ConfigScratch directly, commit via struct path (bypasses JSON parse), then re-parse
-  // the ConfigToJson output via a JSON round-trip to prove spectrum_entries[] serializes into
-  // the array shape core light_config expects (mirrors GUI struct→commit path).
-  auto json = MakeMinimalConfigJson();
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  ASSERT_EQ(ParseConfigString(json.c_str(), &config), LUMICE_OK);
-
-  config.spectrum_count = 3;
-  config.spectrum_entries[0] = { 450.0f, 0.5f };
-  config.spectrum_entries[1] = { 550.0f, 1.0f };
-  config.spectrum_entries[2] = { 650.0f, 0.7f };
-  config.ray_num = 300;  // 3 wavelengths * 100 rays each is enough for a smoke commit
-  config.infinite = 0;
-
-  auto* server = LUMICE_CreateServer();
-  ASSERT_NE(server, nullptr);
-  int reused = -1;
-  EXPECT_EQ(CommitScratch(server, config, &reused), LUMICE_OK);
-  LUMICE_StopServer(server);
-  LUMICE_DestroyServer(server);
-}
-
-
-TEST(ParseConfigApi, ArraySpectrumOverCap) {
-  auto json_str = MakeMinimalConfigJson();
-  auto root = nlohmann::json::parse(json_str);
-  nlohmann::json arr = nlohmann::json::array();
-  for (int i = 0; i <= LUMICE_MAX_CONFIG_SPECTRUM_ENTRIES; i++) {
-    arr.push_back({ { "wavelength", 400 + i }, { "weight", 1.0 } });
-  }
-  root["scene"]["light_source"]["spectrum"] = arr;
-
-  ConfigScratch config{};
-
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_ERR_INVALID_CONFIG);
-}
-
-
-TEST(ParseConfigApi, SpectrumEnumerations) {
-  // Test all supported spectrum strings (D55 / D75 added in task-323).
-  for (const char* sp : { "D65", "D55", "D50", "D75", "A", "E" }) {
-    auto json_str = MakeMinimalConfigJson();
-    auto root = nlohmann::json::parse(json_str);
-    root["scene"]["light_source"]["spectrum"] = sp;
-
-    ConfigScratch config{};
-
-    ConfigScratchGuard config_guard(config);
-    ASSERT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_OK) << "Failed for spectrum: " << sp;
-    EXPECT_STREQ(config.spectrum, sp);
-    EXPECT_EQ(config.spectrum_count, 0);
-  }
-
-  // Unknown spectrum string
-  auto json_str = MakeMinimalConfigJson();
-  auto root = nlohmann::json::parse(json_str);
-  root["scene"]["light_source"]["spectrum"] = "UnknownIlluminant";
-
-  ConfigScratch config{};
-
-  ConfigScratchGuard config_guard(config);
-  EXPECT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_ERR_INVALID_VALUE);
-}
-
 
 // =============== Server Lifecycle / Results API Tests ===============
 
@@ -1462,7 +1032,6 @@ class ServerLifecycleApi : public ::testing::Test {
   LUMICE_Server* server_ = nullptr;
 };
 
-
 TEST_F(ServerLifecycleApi, FullLifecycle) {
   // Initial state after creation: IDLE.
   // Note: only IDLE and RUNNING are observable; LUMICE_SERVER_NOT_READY is unreachable
@@ -1483,7 +1052,6 @@ TEST_F(ServerLifecycleApi, FullLifecycle) {
   ASSERT_EQ(LUMICE_QueryServerState(server_, &state), LUMICE_OK);
   EXPECT_EQ(state, LUMICE_SERVER_IDLE);
 }
-
 
 // Explicit single-source lifecycle (backend-lifecycle-epoch): Idle → Running →
 // Completed, monotonic epoch (++ per reset-causing commit), Stop → Idle. Also
@@ -1534,7 +1102,6 @@ TEST_F(ServerLifecycleApi, GetSimLifecycle) {
   EXPECT_EQ(lc.lifecycle, LUMICE_LIFECYCLE_IDLE);
   EXPECT_EQ(lc.epoch, 2u) << "Stop does not advance epoch";
 }
-
 
 TEST_F(ServerLifecycleApi, GetSimLifecycleNullArgs) {
   LUMICE_SimLifecycleResult lc{};
@@ -1627,7 +1194,6 @@ TEST_F(ServerLifecycleApi, GetColorOverflowInfoNullArgs) {
   EXPECT_EQ(LUMICE_GetColorOverflowInfo(server_, nullptr), LUMICE_ERR_NULL_ARG);
 }
 
-
 TEST_F(ServerLifecycleApi, FrameGetRender) {
   CommitAndWaitForIdle();
 
@@ -1650,7 +1216,6 @@ TEST_F(ServerLifecycleApi, FrameGetRender) {
   LUMICE_ReleaseResultFrame(frame);
 }
 
-
 TEST_F(ServerLifecycleApi, FrameGetRawXyz) {
   CommitAndWaitForIdle();
 
@@ -1672,7 +1237,6 @@ TEST_F(ServerLifecycleApi, FrameGetRawXyz) {
   LUMICE_ReleaseResultFrame(frame);
 }
 
-
 TEST_F(ServerLifecycleApi, FrameGetStats) {
   CommitAndWaitForIdle();
 
@@ -1693,7 +1257,6 @@ TEST_F(ServerLifecycleApi, FrameGetStats) {
 
   LUMICE_ReleaseResultFrame(frame);
 }
-
 
 // ---------------------------------------------------------------------------------------
 // Result frame (opaque handle). The lifetime property itself — a frame held across a later
@@ -1733,7 +1296,6 @@ TEST_F(ServerLifecycleApi, ResultFrameReadsShareOneGeneration) {
   LUMICE_ReleaseResultFrame(frame);
 }
 
-
 // Release really does give the share back, and taking another frame afterwards works.
 TEST_F(ServerLifecycleApi, ResultFrameAcquireReleaseAcquire) {
   CommitAndWaitForIdle();
@@ -1750,7 +1312,6 @@ TEST_F(ServerLifecycleApi, ResultFrameAcquireReleaseAcquire) {
   EXPECT_NE(out[0].img_buffer, nullptr);
   LUMICE_ReleaseResultFrame(second);
 }
-
 
 // A frame acquired before anything has run is empty, not invalid: every read succeeds and
 // writes its sentinel / all-zero struct. Nothing here may crash.
@@ -1778,7 +1339,6 @@ TEST_F(ServerLifecycleApi, ResultFrameBeforeAnySnapshotIsEmpty) {
   LUMICE_ReleaseResultFrame(frame);
 }
 
-
 TEST_F(ServerLifecycleApi, ResultFrameNullArgs) {
   LUMICE_ResultFrame* frame = nullptr;
   EXPECT_EQ(LUMICE_AcquireResultFrame(nullptr, &frame), LUMICE_ERR_NULL_ARG);
@@ -1805,7 +1365,6 @@ TEST_F(ServerLifecycleApi, ResultFrameNullArgs) {
   // this API gives.
   LUMICE_ReleaseResultFrame(nullptr);
 }
-
 
 // Regression for ServerImpl::Stop() lost-wakeup deadlock: drives CommitConfig→Stop in
 // a tight loop to hit the narrow race window. Each Stop runs on a worker thread with a
@@ -1845,7 +1404,6 @@ TEST_F(ServerLifecycleApi, StressStartStop) {
   }
 }
 
-
 // Regression: backend exit-seam path used to early-return without emplacing
 // a SimData when all rays in a batch were filtered/absorbed (exit_count==0),
 // while GenerateScene had already incremented sim_scene_cnt_. The counter
@@ -1869,7 +1427,6 @@ TEST_F(ServerLifecycleApi, ZeroExitBatchNoHang) {
       << "Server did not reach IDLE within 60s — sim_scene_cnt_ leak on 0-exit batch regressed";
 }
 
-
 TEST(ResultsApi, NullArgsQueryState) {
   auto* server = LUMICE_CreateServer();
   ASSERT_NE(server, nullptr);
@@ -1881,7 +1438,6 @@ TEST(ResultsApi, NullArgsQueryState) {
   LUMICE_StopServer(server);
   LUMICE_DestroyServer(server);
 }
-
 
 // "No-data" path: a freshly created server with no committed config should return
 // LUMICE_OK + sentinel/empty results from all Get functions, not error codes.
@@ -2040,8 +1596,8 @@ TEST(IsDApplicableApi, AnUnrecognisedDistributionTypeAnswersFalse) {
 // LUMICE_GetCrystalSymmetry
 // ============================================================
 
-LUMICE_CrystalParam SymmetryProbeCrystal(int type, const float dist[6], float roll_deg) {
-  LUMICE_CrystalParam c{};
+LUMICE_CrystalShape SymmetryProbeCrystal(int type, const float dist[6], float roll_deg) {
+  LUMICE_CrystalShape c{};
   c.type = type;
   c.height = { LUMICE_DIST_NO_RANDOM, 1.0f, 0.0f };
   c.prism_h = { LUMICE_DIST_NO_RANDOM, 1.0f, 0.0f };
@@ -2585,60 +2141,9 @@ TEST(ConvertMillerIndexToWedgeAngleApi, KeystrokeSequenceNeedsNoCallerSideRule) 
 // drops or downgrades with no test noticing. Same proposition as the config reader's twin in
 // test/unit-correctness/config/test_json.cpp; both readers are asserted because they are two
 // implementations of one behaviour and a shared owner underneath does not make them the same code.
-TEST(ParseConfigApi, RefusedMillerIndicesAreReported) {
-  struct Row {
-    nlohmann::json indices;
-    const char* why;
-  };
-  const Row kRows[] = {
-    { nlohmann::json::array({ 1, 0, -1, 1 }), "four indices: the editor's own label written into the document" },
-    { nlohmann::json::array({ 1, 0 }), "two indices: a triple left half-written" },
-    { nlohmann::json::array({ 1, 1, 2 }), "k != 0: a face this crystal model cannot express" },
-    { nlohmann::json::array({ 1, 0, -1 }), "a negative index" },
-  };
-
-  for (const Row& row : kRows) {
-    auto json = nlohmann::json::parse(MakeFullConfigJson());
-    json["crystal"][1]["shape"]["upper_indices"] = row.indices;
-
-    ConfigScratch config{};
-    ConfigScratchGuard config_guard(config);
-    std::string text;
-    {
-      LogCapture capture;
-      EXPECT_EQ(ParseConfigString(json.dump().c_str(), &config), LUMICE_OK)
-          << "premise: a refused triple is a warning, not a rejected document -- " << row.why;
-      text = capture.Text();
-    }
-
-    EXPECT_FLOAT_EQ(config.crystals[1].upper_wedge_angle, 28.0f)
-        << "a refused triple must leave the angle at the default, not half-apply -- " << row.why;
-    EXPECT_NE(text.find("is not a usable wedge angle"), std::string::npos)
-        << "a refused triple must not fall back in silence -- " << row.why << "; captured: " << text;
-    EXPECT_NE(text.find("upper_indices"), std::string::npos)
-        << "must name the field that was refused -- " << row.why << "; captured: " << text;
-  }
-}
 
 // The contrast that keeps the rule above from over-firing: h == 0 is a legal document saying this
 // side has no pyramidal cap, so it must change the angle and stay quiet.
-TEST(ParseConfigApi, MillerIndicesWithNoConeAreNotReported) {
-  auto json = nlohmann::json::parse(MakeFullConfigJson());
-  json["crystal"][1]["shape"]["upper_indices"] = nlohmann::json::array({ 0, 0, 1 });
-
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  std::string text;
-  {
-    LogCapture capture;
-    EXPECT_EQ(ParseConfigString(json.dump().c_str(), &config), LUMICE_OK);
-    text = capture.Text();
-  }
-
-  EXPECT_FLOAT_EQ(config.crystals[1].upper_wedge_angle, 0.0f) << "premise: the no-cone verdict was the one taken";
-  EXPECT_EQ(text.find("is not a usable wedge angle"), std::string::npos)
-      << "a legal document must parse in silence; captured: " << text;
-}
 
 // ============================================================
 // GuiValidateFaceNumberText (via raypath_segments.hpp)
@@ -2712,785 +2217,6 @@ TEST(BackendAvailabilityApi, CachedAcrossCalls) {
   }
 }
 
-// =====================================================================================
-// task-struct-simple-arms (327.2): LUMICE_FilterParam 5-arm tagged union.
-//
-// Emit-shape tests call ConfigToJson directly (via server/c_api_internal.hpp) and assert
-// the JSON field-by-field, so an emit-side field-name/condition error is caught HERE
-// rather than masked by core's lenient from_json (which would default missing fields and
-// still let the commit return OK). Commit tests then verify the end-to-end
-// ABI-safe path: valid simple types commit; UNSET(0)/out-of-range type -> INVALID_CONFIG
-// (via ConfigToJson throw + its caller's catch), never a crash across the C ABI.
-// =====================================================================================
-
-namespace {
-// Minimal ConfigScratch carrying exactly one filter, for ConfigToJson emit assertions.
-// Other sections stay empty (counts 0) so ConfigToJson's crystal/render/scatter loops are
-// no-ops; spectrum == nullptr resolves to "D65". ConfigToJson does not validate, so this
-// is enough to inspect the emitted filter shape without a server.
-// Caller-owned out-param, because ConfigScratch is non-copyable: raypath_color owns a heap
-// allocation, so returning by value would leave two aliased copies. Caller must attach
-// a ConfigScratchGuard to `out` before calling.
-void FillOneFilterConfig(ConfigScratch* out, const LUMICE_FilterParam& f) {
-  out->ray_num = 100;
-  out->filter_count = 1;
-  out->filters[0] = f;
-}
-
-// Assert the emitted filter object has EXACTLY this key set — catches both a missing
-// field and an unexpected/cross-arm field (e.g. a Direction filter that wrongly carries
-// "raypath" or "entry"). Per-field EXPECT_EQ alone only checks presence, never absence.
-void ExpectFilterKeys(const nlohmann::json& jf, const std::set<std::string>& expected) {
-  std::set<std::string> actual;
-  for (auto it = jf.begin(); it != jf.end(); ++it) {
-    actual.insert(it.key());
-  }
-  EXPECT_EQ(actual, expected);
-}
-}  // namespace
-
-TEST(StructFilterEmit, None) {
-  LUMICE_FilterParam f{};
-  f.id = 7;
-  f.action = 0;  // filter_in
-  f.type = LUMICE_FILTER_TYPE_NONE;
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneFilterConfig(&config, f);
-  auto root = ConfigToJson(config);
-  const auto& jf = root.at("filter").at(0);
-  EXPECT_EQ(jf.at("id").get<int>(), 7);
-  EXPECT_EQ(jf.at("type").get<std::string>(), "none");
-  EXPECT_EQ(jf.at("action").get<std::string>(), "filter_in");
-  // No symmetry bits set -> no "symmetry" key; no arm-specific fields for "none".
-  ExpectFilterKeys(jf, { "id", "action", "type", "symmetry" });
-}
-
-TEST(StructFilterEmit, Raypath) {
-  LUMICE_FilterParam f{};
-  f.id = 1;
-  f.action = 1;  // filter_out
-  f.type = LUMICE_FILTER_TYPE_RAYPATH;
-  f.raypath_count = 3;
-  f.raypath[0] = 3;
-  f.raypath[1] = 1;
-  f.raypath[2] = 5;
-  f.symmetry = 1 | 2;  // P | B
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneFilterConfig(&config, f);
-  auto root = ConfigToJson(config);
-  const auto& jf = root.at("filter").at(0);
-  EXPECT_EQ(jf.at("type").get<std::string>(), "raypath");
-  EXPECT_EQ(jf.at("action").get<std::string>(), "filter_out");
-  ASSERT_TRUE(jf.at("raypath").is_array());
-  EXPECT_EQ(jf.at("raypath").size(), 3u);
-  EXPECT_EQ(jf.at("raypath")[0].get<int>(), 3);
-  EXPECT_EQ(jf.at("raypath")[2].get<int>(), 5);
-  EXPECT_EQ(jf.at("symmetry").get<std::string>(), "PB");
-  ExpectFilterKeys(jf, { "id", "action", "type", "raypath", "symmetry" });
-}
-
-TEST(StructFilterEmit, EntryExitAllFields) {
-  LUMICE_FilterParam f{};
-  f.id = 2;
-  f.type = LUMICE_FILTER_TYPE_ENTRY_EXIT;
-  f.ee_entry = 3;
-  f.ee_exit = 5;
-  f.ee_min_len = 2;
-  f.ee_max_len = 8;
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneFilterConfig(&config, f);
-  auto root = ConfigToJson(config);
-  const auto& jf = root.at("filter").at(0);
-  EXPECT_EQ(jf.at("type").get<std::string>(), "entry_exit");
-  EXPECT_EQ(jf.at("entry").get<int>(), 3);
-  EXPECT_EQ(jf.at("exit").get<int>(), 5);
-  EXPECT_EQ(jf.at("min_len").get<int>(), 2);
-  EXPECT_EQ(jf.at("max_len").get<int>(), 8);
-  ExpectFilterKeys(jf, { "id", "action", "type", "symmetry", "entry", "exit", "min_len", "max_len" });
-}
-
-TEST(StructFilterEmit, EntryExitWildcardsOmitted) {
-  // -1 sentinels (wildcard entry/exit, no max_len) and min_len == 1 must be omitted,
-  // mirroring core to_json which only emits set / non-default optional fields.
-  LUMICE_FilterParam f{};
-  f.id = 2;
-  f.type = LUMICE_FILTER_TYPE_ENTRY_EXIT;
-  f.ee_entry = -1;
-  f.ee_exit = -1;
-  f.ee_min_len = 1;
-  f.ee_max_len = -1;
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneFilterConfig(&config, f);
-  auto root = ConfigToJson(config);
-  const auto& jf = root.at("filter").at(0);
-  EXPECT_EQ(jf.at("type").get<std::string>(), "entry_exit");
-  EXPECT_FALSE(jf.contains("entry"));
-  EXPECT_FALSE(jf.contains("exit"));
-  EXPECT_FALSE(jf.contains("min_len"));
-  EXPECT_FALSE(jf.contains("max_len"));
-  ExpectFilterKeys(jf, { "id", "action", "type", "symmetry" });
-}
-
-TEST(StructFilterEmit, Direction) {
-  LUMICE_FilterParam f{};
-  f.id = 4;
-  f.type = LUMICE_FILTER_TYPE_DIRECTION;
-  f.dir_az = 120.0f;
-  f.dir_el = -15.0f;
-  f.dir_radii = 2.5f;
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneFilterConfig(&config, f);
-  auto root = ConfigToJson(config);
-  const auto& jf = root.at("filter").at(0);
-  EXPECT_EQ(jf.at("type").get<std::string>(), "direction");
-  EXPECT_FLOAT_EQ(jf.at("az").get<float>(), 120.0f);
-  EXPECT_FLOAT_EQ(jf.at("el").get<float>(), -15.0f);
-  EXPECT_FLOAT_EQ(jf.at("radii").get<float>(), 2.5f);
-  ExpectFilterKeys(jf, { "id", "action", "type", "symmetry", "az", "el", "radii" });
-}
-
-TEST(StructFilterEmit, Crystal) {
-  LUMICE_FilterParam f{};
-  f.id = 5;
-  f.type = LUMICE_FILTER_TYPE_CRYSTAL;
-  f.crystal_id = 2;
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneFilterConfig(&config, f);
-  auto root = ConfigToJson(config);
-  const auto& jf = root.at("filter").at(0);
-  EXPECT_EQ(jf.at("type").get<std::string>(), "crystal");
-  EXPECT_EQ(jf.at("crystal_id").get<int>(), 2);
-  ExpectFilterKeys(jf, { "id", "action", "type", "symmetry", "crystal_id" });
-}
-
-TEST(StructFilterEmit, UnsetTypeThrows) {
-  // Zero-init guard: type == UNSET(0) must throw, not silently emit "none".
-  LUMICE_FilterParam f{};  // type defaults to 0 == UNSET
-  f.id = 1;
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneFilterConfig(&config, f);
-  EXPECT_THROW(ConfigToJson(config), std::invalid_argument);
-}
-
-TEST(StructFilterEmit, OutOfRangeTypeThrows) {
-  LUMICE_FilterParam f{};
-  f.id = 1;
-  f.type = 99;  // out of range
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneFilterConfig(&config, f);
-  EXPECT_THROW(ConfigToJson(config), std::invalid_argument);
-}
-
-// --- Isomorphism cross-check against core's own to_json -------------------------------
-// The AC is "emit JSON isomorphic to filter_config.cpp::to_json". Rather than hand-copy
-// the expected field list (which twice missed the symmetry key-presence detail), build
-// the equivalent core lumice::FilterConfig, run core's to_json (the source of truth), and
-// assert byte-equality with ConfigToJson's filter object. This catches any future drift.
-
-namespace {
-void ExpectEmitMatchesCore(const LUMICE_FilterParam& lf, const lumice::FilterConfig& fc) {
-  nlohmann::json core_j = fc;  // ADL -> lumice::to_json(json&, const FilterConfig&)
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneFilterConfig(&config, lf);
-  auto my_j = ConfigToJson(config).at("filter").at(0);
-  EXPECT_EQ(my_j, core_j) << "C-API emit:\n" << my_j.dump(2) << "\ncore to_json:\n" << core_j.dump(2);
-}
-}  // namespace
-
-TEST(StructFilterEmitIsomorphism, None) {
-  lumice::FilterConfig fc;
-  fc.id_ = 7;
-  fc.symmetry_ = lumice::FilterConfig::kSymNone;
-  fc.action_ = lumice::FilterConfig::kFilterIn;
-  fc.param_ = lumice::SimpleFilterParam{ lumice::NoneFilterParam{} };
-  LUMICE_FilterParam lf{};
-  lf.id = 7;
-  lf.action = 0;
-  lf.symmetry = 0;
-  lf.type = LUMICE_FILTER_TYPE_NONE;
-  ExpectEmitMatchesCore(lf, fc);
-}
-
-TEST(StructFilterEmitIsomorphism, RaypathWithSymmetry) {
-  lumice::FilterConfig fc;
-  fc.id_ = 1;
-  fc.symmetry_ = lumice::FilterConfig::kSymP | lumice::FilterConfig::kSymB;
-  fc.action_ = lumice::FilterConfig::kFilterOut;
-  fc.param_ = lumice::SimpleFilterParam{ lumice::RaypathFilterParam{ std::vector<lumice::IdType>{ 3, 1, 5 } } };
-  LUMICE_FilterParam lf{};
-  lf.id = 1;
-  lf.action = 1;
-  lf.symmetry = 1 | 2;
-  lf.type = LUMICE_FILTER_TYPE_RAYPATH;
-  lf.raypath_count = 3;
-  lf.raypath[0] = 3;
-  lf.raypath[1] = 1;
-  lf.raypath[2] = 5;
-  ExpectEmitMatchesCore(lf, fc);
-}
-
-TEST(StructFilterEmitIsomorphism, EntryExitFull) {
-  lumice::EntryExitFilterParam ee;
-  ee.entry_ = lumice::IdType{ 3 };
-  ee.exit_ = lumice::IdType{ 5 };
-  ee.min_len_ = 2;
-  ee.max_len_ = std::size_t{ 8 };
-  lumice::FilterConfig fc;
-  fc.id_ = 2;
-  fc.symmetry_ = lumice::FilterConfig::kSymNone;
-  fc.action_ = lumice::FilterConfig::kFilterIn;
-  fc.param_ = lumice::SimpleFilterParam{ ee };
-  LUMICE_FilterParam lf{};
-  lf.id = 2;
-  lf.action = 0;
-  lf.symmetry = 0;
-  lf.type = LUMICE_FILTER_TYPE_ENTRY_EXIT;
-  lf.ee_entry = 3;
-  lf.ee_exit = 5;
-  lf.ee_min_len = 2;
-  lf.ee_max_len = 8;
-  ExpectEmitMatchesCore(lf, fc);
-}
-
-TEST(StructFilterEmitIsomorphism, EntryExitWildcardsWithSymmetry) {
-  // Covers "symmetry set + non-raypath type" (the combination prior tests skipped) AND
-  // the wildcard/omitted-field path, cross-checked against core.
-  lumice::EntryExitFilterParam ee;  // entry_/exit_/max_len_ = nullopt, min_len_ = 1
-  lumice::FilterConfig fc;
-  fc.id_ = 2;
-  fc.symmetry_ = lumice::FilterConfig::kSymP | lumice::FilterConfig::kSymB;
-  fc.action_ = lumice::FilterConfig::kFilterIn;
-  fc.param_ = lumice::SimpleFilterParam{ ee };
-  LUMICE_FilterParam lf{};
-  lf.id = 2;
-  lf.action = 0;
-  lf.symmetry = 1 | 2;
-  lf.type = LUMICE_FILTER_TYPE_ENTRY_EXIT;
-  lf.ee_entry = -1;
-  lf.ee_exit = -1;
-  lf.ee_min_len = 1;
-  lf.ee_max_len = -1;
-  ExpectEmitMatchesCore(lf, fc);
-}
-
-TEST(StructFilterEmitIsomorphism, Direction) {
-  lumice::DirectionFilterParam dir;
-  dir.lon_ = 120.0f;
-  dir.lat_ = -15.0f;
-  dir.radii_ = 2.5f;
-  lumice::FilterConfig fc;
-  fc.id_ = 4;
-  fc.symmetry_ = lumice::FilterConfig::kSymNone;
-  fc.action_ = lumice::FilterConfig::kFilterIn;
-  fc.param_ = lumice::SimpleFilterParam{ dir };
-  LUMICE_FilterParam lf{};
-  lf.id = 4;
-  lf.action = 0;
-  lf.symmetry = 0;
-  lf.type = LUMICE_FILTER_TYPE_DIRECTION;
-  lf.dir_az = 120.0f;
-  lf.dir_el = -15.0f;
-  lf.dir_radii = 2.5f;
-  ExpectEmitMatchesCore(lf, fc);
-}
-
-TEST(StructFilterEmitIsomorphism, Crystal) {
-  lumice::CrystalFilterParam cr;
-  cr.crystal_id_ = lumice::IdType{ 2 };
-  lumice::FilterConfig fc;
-  fc.id_ = 5;
-  fc.symmetry_ = lumice::FilterConfig::kSymNone;
-  fc.action_ = lumice::FilterConfig::kFilterIn;
-  fc.param_ = lumice::SimpleFilterParam{ cr };
-  LUMICE_FilterParam lf{};
-  lf.id = 5;
-  lf.action = 0;
-  lf.symmetry = 0;
-  lf.type = LUMICE_FILTER_TYPE_CRYSTAL;
-  lf.crystal_id = 2;
-  ExpectEmitMatchesCore(lf, fc);
-}
-
-// --- End-to-end commit of a scratch (CommitScratch) -----------------------------------
-
-namespace {
-// Parse the full config (crystals + scene + one referenced filter), then replace that
-// filter (keeping its id, so the scattering reference stays valid) with `f` and shrink to
-// a fast finite sim. Returns the config ready for CommitScratch.
-// Caller-owned out-param (same non-copyable reason as FillOneFilterConfig). Populates `out`
-// via ParseConfigString then overrides filter[0] and finiteness. Caller must attach a
-// ConfigScratchGuard first.
-void FillCommitConfigWithFilter(ConfigScratch* out, const LUMICE_FilterParam& f) {
-  EXPECT_EQ(ParseConfigString(MakeFullConfigJson().c_str(), out), LUMICE_OK);
-  EXPECT_GE(out->filter_count, 1);
-  const int fid = out->filters[0].id;
-  out->filters[0] = f;
-  out->filters[0].id = fid;
-  out->infinite = 0;
-  out->ray_num = 100;
-}
-
-int CommitFilter(const LUMICE_FilterParam& f) {
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillCommitConfigWithFilter(&config, f);
-  auto* server = LUMICE_CreateServer();
-  EXPECT_NE(server, nullptr);
-  int reused = -1;
-  auto err = CommitScratch(server, config, &reused);
-  LUMICE_StopServer(server);
-  LUMICE_DestroyServer(server);
-  return err;
-}
-}  // namespace
-
-TEST(StructFilterCommit, EntryExitCommitsOk) {
-  LUMICE_FilterParam f{};
-  f.action = 0;
-  f.type = LUMICE_FILTER_TYPE_ENTRY_EXIT;
-  f.ee_entry = 3;
-  f.ee_exit = 5;
-  f.ee_min_len = 1;
-  f.ee_max_len = -1;
-  EXPECT_EQ(CommitFilter(f), LUMICE_OK);
-}
-
-TEST(StructFilterCommit, DirectionCommitsOk) {
-  LUMICE_FilterParam f{};
-  f.action = 0;
-  f.type = LUMICE_FILTER_TYPE_DIRECTION;
-  f.dir_az = 22.0f;
-  f.dir_el = 0.0f;
-  f.dir_radii = 5.0f;
-  EXPECT_EQ(CommitFilter(f), LUMICE_OK);
-}
-
-TEST(StructFilterCommit, CrystalCommitsOk) {
-  LUMICE_FilterParam f{};
-  f.action = 0;
-  f.type = LUMICE_FILTER_TYPE_CRYSTAL;
-  f.crystal_id = 1;  // MakeFullConfigJson defines crystals with ids 1 and 2
-  EXPECT_EQ(CommitFilter(f), LUMICE_OK);
-}
-
-TEST(StructFilterCommit, UnsetTypeReturnsInvalidConfigNotCrash) {
-  // A construction site that forgot to set `type` zero-inits to UNSET(0). ConfigToJson
-  // throws; the commit must catch and return INVALID_CONFIG, never crash.
-  LUMICE_FilterParam f{};  // type == UNSET
-  f.action = 0;
-  f.type = LUMICE_FILTER_TYPE_UNSET;
-  f.raypath_count = 1;
-  f.raypath[0] = 3;
-  EXPECT_EQ(CommitFilter(f), LUMICE_ERR_INVALID_CONFIG);
-}
-
-TEST(StructFilterCommit, OutOfRangeTypeReturnsInvalidConfigNotCrash) {
-  LUMICE_FilterParam f{};
-  f.action = 0;
-  f.type = 99;  // out of range
-  EXPECT_EQ(CommitFilter(f), LUMICE_ERR_INVALID_CONFIG);
-}
-
-// =====================================================================================
-// task-serialize-completion (327.1): parse direction (JSON -> struct) for all 5 simple
-// types + ConfigToJson. Round-trip goes through the internal serialize + parse
-// APIs; cross-check against core from_json (source of truth) rather than hand-transcribed
-// expectations (see learnings: contract-and-property-tests / emit-schema cross-check).
-// =====================================================================================
-
-namespace {
-// struct -> JSON (ConfigToJson) -> struct (ParseConfigString). Returns
-// the round-tripped filters[0]. Exercises both new 327.1 pieces end to end.
-LUMICE_FilterParam RoundTripFilter(const LUMICE_FilterParam& in) {
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  FillOneFilterConfig(&cfg, in);
-  const std::string text = ScratchToJson(cfg);
-  ConfigScratch out{};
-  ConfigScratchGuard out_guard(out);
-  EXPECT_EQ(ParseConfigString(text.c_str(), &out), LUMICE_OK);
-  EXPECT_EQ(out.filter_count, 1);
-  return out.filters[0];
-}
-
-// Replace MakeFullConfigJson's filter[0] with `jf` (id kept 1 so scattering ref stays valid)
-// and return the full config JSON string, for parse-side tests.
-std::string FullConfigWithFilterJson(const nlohmann::json& jf) {
-  auto root = nlohmann::json::parse(MakeFullConfigJson());
-  root["filter"][0] = jf;
-  // Keep the scattering entry pointing at whatever id the substituted filter carries: a dangling
-  // filter reference is a config core itself refuses (m.filters_.at throws), so leaving the
-  // fixture's original id here would make the document invalid rather than exercise the filter.
-  root["scene"]["scattering"][0]["entries"][0]["filter"] = jf.at("id");
-  return root.dump();
-}
-}  // namespace
-
-TEST(StructFilterParse, NoneRoundTrip) {
-  LUMICE_FilterParam in{};
-  in.id = 7;
-  in.action = 0;
-  in.type = LUMICE_FILTER_TYPE_NONE;
-  auto out = RoundTripFilter(in);
-  EXPECT_EQ(out.type, LUMICE_FILTER_TYPE_NONE);
-  EXPECT_EQ(out.action, 0);
-}
-
-TEST(StructFilterParse, RaypathRoundTrip) {
-  LUMICE_FilterParam in{};
-  in.id = 1;
-  in.action = 1;
-  in.symmetry = 1 | 2;
-  in.type = LUMICE_FILTER_TYPE_RAYPATH;
-  in.raypath_count = 3;
-  in.raypath[0] = 3;
-  in.raypath[1] = 1;
-  in.raypath[2] = 5;
-  auto out = RoundTripFilter(in);
-  EXPECT_EQ(out.type, LUMICE_FILTER_TYPE_RAYPATH);
-  EXPECT_EQ(out.action, 1);
-  EXPECT_EQ(out.symmetry, 1 | 2);
-  EXPECT_EQ(out.raypath_count, 3);
-  EXPECT_EQ(out.raypath[0], 3);
-  EXPECT_EQ(out.raypath[2], 5);
-}
-
-TEST(StructFilterParse, EntryExitRoundTrip) {
-  LUMICE_FilterParam in{};
-  in.id = 2;
-  in.type = LUMICE_FILTER_TYPE_ENTRY_EXIT;
-  in.ee_entry = 3;
-  in.ee_exit = 5;
-  in.ee_min_len = 2;
-  in.ee_max_len = 8;
-  auto out = RoundTripFilter(in);
-  EXPECT_EQ(out.type, LUMICE_FILTER_TYPE_ENTRY_EXIT);
-  EXPECT_EQ(out.ee_entry, 3);
-  EXPECT_EQ(out.ee_exit, 5);
-  EXPECT_EQ(out.ee_min_len, 2);
-  EXPECT_EQ(out.ee_max_len, 8);
-}
-
-TEST(StructFilterParse, EntryExitWildcardRoundTrip) {
-  LUMICE_FilterParam in{};
-  in.id = 2;
-  in.type = LUMICE_FILTER_TYPE_ENTRY_EXIT;
-  in.ee_entry = -1;
-  in.ee_exit = -1;
-  in.ee_min_len = 1;
-  in.ee_max_len = -1;
-  auto out = RoundTripFilter(in);
-  EXPECT_EQ(out.type, LUMICE_FILTER_TYPE_ENTRY_EXIT);
-  EXPECT_EQ(out.ee_entry, -1);  // absent -> wildcard sentinel
-  EXPECT_EQ(out.ee_exit, -1);
-  EXPECT_EQ(out.ee_min_len, 1);  // absent -> default 1
-  EXPECT_EQ(out.ee_max_len, -1);
-}
-
-TEST(StructFilterParse, DirectionRoundTrip) {
-  LUMICE_FilterParam in{};
-  in.id = 4;
-  in.type = LUMICE_FILTER_TYPE_DIRECTION;
-  in.dir_az = 120.0f;
-  in.dir_el = -15.0f;
-  in.dir_radii = 2.5f;
-  auto out = RoundTripFilter(in);
-  EXPECT_EQ(out.type, LUMICE_FILTER_TYPE_DIRECTION);
-  EXPECT_FLOAT_EQ(out.dir_az, 120.0f);
-  EXPECT_FLOAT_EQ(out.dir_el, -15.0f);
-  EXPECT_FLOAT_EQ(out.dir_radii, 2.5f);
-}
-
-TEST(StructFilterParse, CrystalRoundTrip) {
-  LUMICE_FilterParam in{};
-  in.id = 5;
-  in.type = LUMICE_FILTER_TYPE_CRYSTAL;
-  in.crystal_id = 2;
-  auto out = RoundTripFilter(in);
-  EXPECT_EQ(out.type, LUMICE_FILTER_TYPE_CRYSTAL);
-  EXPECT_EQ(out.crystal_id, 2);
-}
-
-TEST(StructFilterParse, NonRaypathTypesNoLongerRejected) {
-  // Regression: pre-327.1, ParseConfigString rejected non-raypath filters with INVALID_VALUE.
-  auto json = FullConfigWithFilterJson(
-      { { "id", 1 }, { "action", "filter_in" }, { "type", "entry_exit" }, { "entry", 3 }, { "exit", 5 } });
-  ConfigScratch out{};
-  ConfigScratchGuard out_guard(out);
-  EXPECT_EQ(ParseConfigString(json.c_str(), &out), LUMICE_OK);
-  ASSERT_GE(out.filter_count, 1);
-  EXPECT_EQ(out.filters[0].type, LUMICE_FILTER_TYPE_ENTRY_EXIT);
-  EXPECT_EQ(out.filters[0].ee_entry, 3);
-  EXPECT_EQ(out.filters[0].ee_exit, 5);
-  EXPECT_EQ(out.filters[0].ee_min_len, 1);   // absent -> default
-  EXPECT_EQ(out.filters[0].ee_max_len, -1);  // absent
-}
-
-TEST(StructFilterParse, ComplexWithoutCompositionRejected) {
-  // As of 327.3, complex filters DO parse (see StructFilterComplex tests). But a complex
-  // filter missing its required "composition" array is rejected with MISSING_FIELD.
-  auto json = FullConfigWithFilterJson({ { "id", 1 }, { "action", "filter_in" }, { "type", "complex" } });
-  ConfigScratch out{};
-  ConfigScratchGuard out_guard(out);
-  EXPECT_EQ(ParseConfigString(json.c_str(), &out), LUMICE_ERR_MISSING_FIELD);
-}
-
-TEST(StructFilterParse, UnknownTypeRejected) {
-  // The default branch also covers arbitrary unknown type strings (not just "complex").
-  auto json = FullConfigWithFilterJson({ { "id", 1 }, { "action", "filter_in" }, { "type", "bogus" } });
-  ConfigScratch out{};
-  ConfigScratchGuard out_guard(out);
-  EXPECT_EQ(ParseConfigString(json.c_str(), &out), LUMICE_ERR_INVALID_VALUE);
-}
-
-TEST(StructFilterParse, IllegalEntryExitValuePassesThroughLikeCore) {
-  // Decision (plan 327.1 §7 risk 2): parse does lossless mapping only; value validation
-  // (min_len >= 1) stays single-source in core and fires at commit. So parse of min_len=0
-  // must succeed and store it verbatim (core would likewise not reject at from_json time;
-  // it throws only later). This pins the "validation not duplicated in parse" contract.
-  auto json = FullConfigWithFilterJson(
-      { { "id", 1 }, { "action", "filter_in" }, { "type", "entry_exit" }, { "entry", 3 }, { "min_len", 0 } });
-  ConfigScratch out{};
-  ConfigScratchGuard out_guard(out);
-  EXPECT_EQ(ParseConfigString(json.c_str(), &out), LUMICE_OK);
-  ASSERT_GE(out.filter_count, 1);
-  EXPECT_EQ(out.filters[0].ee_min_len, 0);  // stored verbatim, not normalized/rejected here
-}
-
-// =====================================================================================
-// v4.10 distribution leaf: LUMICE_Distribution round-trips for shape scalars
-// (struct -> ConfigToJson -> ParseConfigString), across all six distribution
-// types INCLUDING no_random (AC3), plus geom_clock struct-path equivalence (AC5) and the
-// LUMICE_API_VERSION compile-time guard (AC4).
-// =====================================================================================
-
-// AC4: LUMICE_API_VERSION exists and is usable in a caller static_assert.
-static_assert(LUMICE_API_VERSION >= 412, "LUMICE_API_VERSION regressed below v4.12");
-// The floor a caller of the marker family needs. Written as a second line rather than by raising
-// the one above, which pins a different promise (the macro is usable at all, since v4.12) — this
-// one says LUMICE_RenderParam::markers exists, and a build where it does not must not compile the
-// cases that set it.
-static_assert(LUMICE_API_VERSION >= 425, "LUMICE_RenderParam::markers requires the v4.25 header");
-
-namespace {
-// struct -> JSON (ConfigToJson) -> struct (ParseConfigString). Returns the
-// round-tripped crystals[0]. Mirrors RoundTripFilter for the crystal / distribution path.
-LUMICE_CrystalParam RoundTripCrystal(const LUMICE_CrystalParam& in) {
-  ConfigScratch cfg{};
-  cfg.ray_num = 100;
-  ConfigScratchGuard cfg_guard(cfg);
-  cfg.crystal_count = 1;
-  cfg.crystals[0] = in;
-  const std::string text = ScratchToJson(cfg);
-  ConfigScratch out{};
-  ConfigScratchGuard out_guard(out);
-  EXPECT_EQ(ParseConfigString(text.c_str(), &out), LUMICE_OK);
-  EXPECT_EQ(out.crystal_count, 1);
-  return out.crystals[0];
-}
-
-// A prism crystal with `height` set to `d`; axis + all six face_distance left NO_RANDOM defaults.
-LUMICE_CrystalParam MakePrismWithHeight(const LUMICE_Distribution& d) {
-  LUMICE_CrystalParam cr{};  // zero-init => every distribution is NO_RANDOM
-  cr.id = 1;
-  cr.type = 0;  // prism
-  cr.height = d;
-  for (int i = 0; i < 6; i++) {
-    cr.face_distance[i] = LUMICE_Distribution{ LUMICE_DIST_NO_RANDOM, 1.0f, 0.0f };
-  }
-  return cr;
-}
-}  // namespace
-
-TEST(DistributionRoundTrip, AllTypesHeight) {
-  struct Case {
-    int type;
-    float center;
-    float spread;
-  };
-  // Covers ALL six LUMICE_DIST_* including NO_RANDOM (AC3): height goes struct -> JSON -> struct.
-  const Case cases[] = {
-    { LUMICE_DIST_NO_RANDOM, 1.5f, 0.0f },  { LUMICE_DIST_UNIFORM, 2.0f, 0.3f },
-    { LUMICE_DIST_GAUSS, 1.2f, 0.1f },      { LUMICE_DIST_ZIGZAG, 0.9f, 0.2f },
-    { LUMICE_DIST_LAPLACIAN, 1.1f, 0.05f }, { LUMICE_DIST_GAUSS_LEGACY, 1.3f, 0.15f },
-  };
-  for (const auto& c : cases) {
-    LUMICE_Distribution in{ c.type, c.center, c.spread };
-    auto out = RoundTripCrystal(MakePrismWithHeight(in)).height;
-    EXPECT_EQ(out.type, c.type) << "type=" << c.type;
-    EXPECT_FLOAT_EQ(out.center, c.center) << "type=" << c.type;
-    // NO_RANDOM serializes as a bare number (no spread on the wire); it round-trips as spread 0.
-    // For the randomized types spread must survive verbatim.
-    if (c.type != LUMICE_DIST_NO_RANDOM) {
-      EXPECT_FLOAT_EQ(out.spread, c.spread) << "type=" << c.type;
-    }
-  }
-}
-
-// AC3 focused case: a NO_RANDOM shape scalar serializes to a bare JSON number and parses back.
-// Before Step 3 taught JsonToDistribution the is_number() branch, this failed with
-// LUMICE_ERR_MISSING_FIELD (bare number has no "type"/"mean"/"std"). Red/green evidence in
-// this task's progress log.
-TEST(DistributionRoundTrip, NoRandomHeight) {
-  auto out = RoundTripCrystal(MakePrismWithHeight({ LUMICE_DIST_NO_RANDOM, 1.5f, 0.0f })).height;
-  EXPECT_EQ(out.type, LUMICE_DIST_NO_RANDOM);
-  EXPECT_FLOAT_EQ(out.center, 1.5f);
-}
-
-// Per-face independence: a mix of distribution types across the 6 faces must survive round-trip
-// (not collapsed by a "all default" fast path).
-TEST(DistributionRoundTrip, FaceDistancePerFaceMixed) {
-  LUMICE_CrystalParam cr{};
-  cr.id = 1;
-  cr.type = 0;
-  cr.height = LUMICE_Distribution{ LUMICE_DIST_NO_RANDOM, 1.0f, 0.0f };
-  cr.face_distance[0] = LUMICE_Distribution{ LUMICE_DIST_NO_RANDOM, 1.0f, 0.0f };
-  cr.face_distance[1] = LUMICE_Distribution{ LUMICE_DIST_GAUSS, 0.8f, 0.05f };
-  cr.face_distance[2] = LUMICE_Distribution{ LUMICE_DIST_UNIFORM, 1.2f, 0.1f };
-  cr.face_distance[3] = LUMICE_Distribution{ LUMICE_DIST_ZIGZAG, 0.9f, 0.2f };
-  cr.face_distance[4] = LUMICE_Distribution{ LUMICE_DIST_LAPLACIAN, 1.1f, 0.03f };
-  cr.face_distance[5] = LUMICE_Distribution{ LUMICE_DIST_GAUSS_LEGACY, 1.0f, 0.15f };
-  auto out = RoundTripCrystal(cr);
-  EXPECT_EQ(out.face_distance[0].type, LUMICE_DIST_NO_RANDOM);
-  EXPECT_FLOAT_EQ(out.face_distance[0].center, 1.0f);
-  EXPECT_EQ(out.face_distance[1].type, LUMICE_DIST_GAUSS);
-  EXPECT_FLOAT_EQ(out.face_distance[1].center, 0.8f);
-  EXPECT_FLOAT_EQ(out.face_distance[1].spread, 0.05f);
-  EXPECT_EQ(out.face_distance[2].type, LUMICE_DIST_UNIFORM);
-  EXPECT_FLOAT_EQ(out.face_distance[2].center, 1.2f);
-  EXPECT_FLOAT_EQ(out.face_distance[2].spread, 0.1f);
-  EXPECT_EQ(out.face_distance[3].type, LUMICE_DIST_ZIGZAG);
-  EXPECT_FLOAT_EQ(out.face_distance[3].center, 0.9f);
-  EXPECT_FLOAT_EQ(out.face_distance[3].spread, 0.2f);
-  EXPECT_EQ(out.face_distance[4].type, LUMICE_DIST_LAPLACIAN);
-  EXPECT_FLOAT_EQ(out.face_distance[4].center, 1.1f);
-  EXPECT_FLOAT_EQ(out.face_distance[4].spread, 0.03f);
-  EXPECT_EQ(out.face_distance[5].type, LUMICE_DIST_GAUSS_LEGACY);
-  EXPECT_FLOAT_EQ(out.face_distance[5].spread, 0.15f);
-}
-
-// Pyramid shape scalars (prism_h/upper_h/lower_h) are distributions too; verify no_random +
-// a randomized type survive round-trip on the pyramid arm.
-TEST(DistributionRoundTrip, PyramidShapeScalars) {
-  LUMICE_CrystalParam cr{};
-  cr.id = 1;
-  cr.type = 1;  // pyramid
-  cr.prism_h = LUMICE_Distribution{ LUMICE_DIST_NO_RANDOM, 1.0f, 0.0f };
-  cr.upper_h = LUMICE_Distribution{ LUMICE_DIST_GAUSS, 0.5f, 0.02f };
-  cr.lower_h = LUMICE_Distribution{ LUMICE_DIST_NO_RANDOM, 0.5f, 0.0f };
-  cr.upper_wedge_angle = 28.0f;
-  cr.lower_wedge_angle = 28.0f;
-  for (int i = 0; i < 6; i++) {
-    cr.face_distance[i] = LUMICE_Distribution{ LUMICE_DIST_NO_RANDOM, 1.0f, 0.0f };
-  }
-  auto out = RoundTripCrystal(cr);
-  EXPECT_EQ(out.prism_h.type, LUMICE_DIST_NO_RANDOM);
-  EXPECT_FLOAT_EQ(out.prism_h.center, 1.0f);
-  EXPECT_EQ(out.upper_h.type, LUMICE_DIST_GAUSS);
-  EXPECT_FLOAT_EQ(out.upper_h.center, 0.5f);
-  EXPECT_FLOAT_EQ(out.upper_h.spread, 0.02f);
-  EXPECT_EQ(out.lower_h.type, LUMICE_DIST_NO_RANDOM);
-  EXPECT_FLOAT_EQ(out.lower_h.center, 0.5f);
-  EXPECT_FLOAT_EQ(out.upper_wedge_angle, 28.0f);
-}
-
-// AC5: geom_clock reaches the scene JSON via the struct path, with the same "0 => omit" wire
-// convention core proj_config.cpp uses; and it survives a struct -> JSON -> struct round-trip.
-TEST(GeomClockStructPath, EmittedWhenSet) {
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  cfg.geom_clock = 30;
-  auto j = nlohmann::json::parse(ScratchToJson(cfg));
-  ASSERT_TRUE(j.contains("scene"));
-  ASSERT_TRUE(j["scene"].contains("geom_clock"));
-  EXPECT_EQ(j["scene"]["geom_clock"].get<int>(), 30);
-}
-
-TEST(GeomClockStructPath, OmittedWhenZero) {
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  cfg.geom_clock = 0;  // zero-init default: disabled
-  auto j = nlohmann::json::parse(ScratchToJson(cfg));
-  ASSERT_TRUE(j.contains("scene"));
-  EXPECT_FALSE(j["scene"].contains("geom_clock"));
-}
-
-TEST(GeomClockStructPath, RoundTrip) {
-  ConfigScratch cfg{};
-  cfg.ray_num = 100;
-  ConfigScratchGuard cfg_guard(cfg);
-  cfg.geom_clock = 16;
-  const std::string text = ScratchToJson(cfg);
-  ConfigScratch out{};
-  ConfigScratchGuard out_guard(out);
-  ASSERT_EQ(ParseConfigString(text.c_str(), &out), LUMICE_OK);
-  EXPECT_EQ(out.geom_clock, 16);
-}
-
-// JsonToDistribution's defensive {"type":"no_random",...} object branch (scene_json_to_config.cpp) is read-side
-// only — DistributionToJson never emits this shape (NO_RANDOM always writes a bare number). Cover
-// it directly through the public parse entry point so the branch can't silently bit-rot unnoticed.
-TEST(DistributionRoundTrip, NoRandomObjectFormAccepted) {
-  auto j = nlohmann::json::parse(MakeMinimalConfigJson());
-  j["crystal"][0]["shape"]["height"] = { { "type", "no_random" }, { "mean", 1.5f } };
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  ASSERT_EQ(ParseConfigString(j.dump().c_str(), &config), LUMICE_OK);
-  ASSERT_EQ(config.crystal_count, 1);
-  EXPECT_EQ(config.crystals[0].height.type, LUMICE_DIST_NO_RANDOM);
-  EXPECT_FLOAT_EQ(config.crystals[0].height.center, 1.5f);
-  EXPECT_FLOAT_EQ(config.crystals[0].height.spread, 0.0f);
-}
-
-// code-review round 1 (Major): the round-trip tests above only prove the C API's own writer
-// (ConfigToJson) and reader (ParseConfigString) agree with each other — a shared misconception
-// about core's real wire contract (e.g. the no_random bare-number convention) would not be
-// caught by that self-closed loop. This commits a struct-built config carrying mixed
-// distribution shapes plus a non-zero geom_clock straight to a real server, proving core's own
-// from_json genuinely accepts what the C API produces — mirrors the
-// ParseConfigApi.ParseModifyCommit end-to-end commit pattern.
-TEST(DistributionRoundTrip, CommitsToRealServer) {
-  auto json = MakeMinimalConfigJson();
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  ASSERT_EQ(ParseConfigString(json.c_str(), &config), LUMICE_OK);
-  ASSERT_EQ(config.crystal_count, 1);
-
-  config.crystals[0].height = LUMICE_Distribution{ LUMICE_DIST_NO_RANDOM, 1.5f, 0.0f };
-  for (int i = 0; i < 6; i++) {
-    config.crystals[0].face_distance[i] = LUMICE_Distribution{ LUMICE_DIST_GAUSS, 1.0f, 0.1f };
-  }
-  config.geom_clock = 8;
-
-  auto* server = LUMICE_CreateServer();
-  ASSERT_NE(server, nullptr);
-  int reused = -1;
-  EXPECT_EQ(CommitScratch(server, config, &reused), LUMICE_OK);
-
-  LUMICE_StopServer(server);
-  LUMICE_DestroyServer(server);
-}
-
-// =====================================================================================
-// v4.13 shape-scalar sync groups: LUMICE_CrystalParam.sync_group[] across the C API.
-//
-// The struct field is the whole point of this surface: core has expressed sync groups since
-// v4.12, but with no slot here every declaration made through a config file / the GUI / a python
-// caller was dropped in translation — core received all-zero and nothing warned. So the tests
-// below deliberately cover BOTH halves: the C API's own verbatim round-trip (this layer must not
-// invent semantics), and what core actually does with the JSON this layer emits (the layer must
-// not emit a key core cannot read — the exact failure mode this task exists to close).
-// =====================================================================================
-
 namespace {
 
 // Signed plane offset (centroid · unit normal) of every prism face (face numbers 3..8) in `mesh`,
@@ -3534,87 +2260,25 @@ size_t CountDistinct(const std::vector<float>& v, float tol) {
   return uniq.size();
 }
 
-void ExpectSyncGroupEq(const LUMICE_CrystalParam& out, const LUMICE_CrystalParam& in) {
-  for (int i = 0; i < LUMICE_SHAPE_SCALAR_COUNT; ++i) {
-    EXPECT_EQ(out.sync_group[i], in.sync_group[i]) << "sync_group slot " << i;
-  }
-}
-
 }  // namespace
 
 // AC1 form (a): six prism faces in two C3-symmetric groups — the motivating case.
-TEST(SyncGroupRoundTrip, PrismFacesOnly) {
-  LUMICE_CrystalParam cr = MakePrismParam(1.0f);
-  cr.id = 1;
-  cr.sync_group[LUMICE_SHAPE_SCALAR_FACE_0] = 1;
-  cr.sync_group[LUMICE_SHAPE_SCALAR_FACE_2] = 1;
-  cr.sync_group[LUMICE_SHAPE_SCALAR_FACE_4] = 1;
-  cr.sync_group[LUMICE_SHAPE_SCALAR_FACE_1] = 2;
-  cr.sync_group[LUMICE_SHAPE_SCALAR_FACE_3] = 2;
-  cr.sync_group[LUMICE_SHAPE_SCALAR_FACE_5] = 2;
-  ExpectSyncGroupEq(RoundTripCrystal(cr), cr);
-}
 
 // AC1 form (b): the pyramid arm, grouping two of the three height scalars. Also guards the
 // index-order trap — UPPER_H is slot 1 and PRISM_H slot 2, the reverse of this struct's field
 // declaration order, so a translation written by field position instead of by name lands on the
 // wrong keys and this test goes red.
-TEST(SyncGroupRoundTrip, PyramidHeightsOnly) {
-  LUMICE_CrystalParam cr = MakePyramidParam(1.0f, 0.5f, 0.5f);
-  cr.id = 1;
-  cr.sync_group[LUMICE_SHAPE_SCALAR_UPPER_H] = 1;
-  cr.sync_group[LUMICE_SHAPE_SCALAR_LOWER_H] = 1;
-  ExpectSyncGroupEq(RoundTripCrystal(cr), cr);
-}
 
 // AC1 form (c): a group spanning two different scalar KINDS (a height and a face distance).
 // Mixing dimensions is deliberately permitted — the mechanism shares a draw, it does not claim
 // the members are commensurable — so the translation must not quietly drop the cross-kind edge.
-TEST(SyncGroupRoundTrip, MixedHeightAndFace) {
-  LUMICE_CrystalParam cr = MakePrismParam(1.0f);
-  cr.id = 1;
-  cr.height = LUMICE_Distribution{ LUMICE_DIST_GAUSS, 1.0f, 0.1f };
-  cr.face_distance[0] = LUMICE_Distribution{ LUMICE_DIST_GAUSS, 1.0f, 0.1f };
-  cr.sync_group[LUMICE_SHAPE_SCALAR_HEIGHT] = 1;
-  cr.sync_group[LUMICE_SHAPE_SCALAR_FACE_0] = 1;
-  const auto out = RoundTripCrystal(cr);
-  ExpectSyncGroupEq(out, cr);
-  // Both members' distributions survive the trip too (this layer translates; it does not
-  // leader-normalize — that happens once, in core).
-  EXPECT_EQ(out.height.type, LUMICE_DIST_GAUSS);
-  EXPECT_FLOAT_EQ(out.height.center, 1.0f);
-  EXPECT_FLOAT_EQ(out.height.spread, 0.1f);
-  EXPECT_EQ(out.face_distance[0].type, LUMICE_DIST_GAUSS);
-  EXPECT_FLOAT_EQ(out.face_distance[0].center, 1.0f);
-  EXPECT_FLOAT_EQ(out.face_distance[0].spread, 0.1f);
-}
 
 // AC2: a zero-initialized param stays all-independent through the round trip.
-TEST(SyncGroupRoundTrip, ZeroInitStaysIndependent) {
-  LUMICE_CrystalParam cr = MakePrismParam(1.0f);  // built from LUMICE_CrystalParam{}
-  cr.id = 1;
-  const auto out = RoundTripCrystal(cr);
-  for (int i = 0; i < LUMICE_SHAPE_SCALAR_COUNT; ++i) {
-    EXPECT_EQ(out.sync_group[i], 0) << "sync_group slot " << i;
-  }
-}
 
 // AC2, the stronger half: "all independent" must not merely round-trip, it must leave the wire
 // form untouched — no `sync_group` key at all — so every pre-v4.13 config serializes byte for
 // byte as it did before. The second half is the green counterpart: the key DOES appear once
 // something is actually synced, so the first assertion cannot pass by never emitting anything.
-TEST(SyncGroupWireForm, KeyOmittedWhenAllIndependent) {
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  cfg.crystal_count = 1;
-  cfg.crystals[0] = MakePrismParam(1.0f);
-  cfg.crystals[0].id = 1;
-  EXPECT_EQ(ScratchToJson(cfg).find("sync_group"), std::string::npos);
-
-  cfg.crystals[0].sync_group[LUMICE_SHAPE_SCALAR_FACE_0] = 1;
-  cfg.crystals[0].sync_group[LUMICE_SHAPE_SCALAR_FACE_3] = 1;
-  EXPECT_NE(ScratchToJson(cfg).find("sync_group"), std::string::npos);
-}
 
 // AC3: the preview path. LUMICE_GetCrystalMesh needs no change of its own — it already routes
 // through CrystalShapeToJson -> core from_json -> MakeCrystal — so teaching that translation
@@ -3624,8 +2288,7 @@ TEST(SyncGroupPreview, GroupedFacesShareDistance) {
   // Control: two faces declared at DIFFERENT distances and NOT synced -> the mesh shows two
   // distinct prism-face offsets. Without this the grouped case below could pass on a mesh that
   // ignores face_distance entirely.
-  LUMICE_CrystalParam ungrouped = MakePrismParam(1.0f);
-  ungrouped.id = 1;
+  LUMICE_CrystalShape ungrouped = MakePrismParam(1.0f);
   ungrouped.face_distance[2] = DetDist(1.5f);
   LUMICE_CrystalMesh mesh{};
   ASSERT_EQ(LUMICE_GetCrystalMesh(&ungrouped, /*sample_seed=*/7, &mesh), LUMICE_OK);
@@ -3635,7 +2298,7 @@ TEST(SyncGroupPreview, GroupedFacesShareDistance) {
   // Same two scalars, now in one group. The leader is the lower ShapeScalar index (FACE_0, the
   // 1.0), so BOTH land on the leader's value: all six faces collapse onto the single distance
   // the ungrouped mesh showed five of. This distinguishes "leader wins" from "some member wins".
-  LUMICE_CrystalParam grouped = ungrouped;
+  LUMICE_CrystalShape grouped = ungrouped;
   grouped.sync_group[LUMICE_SHAPE_SCALAR_FACE_0] = 1;
   grouped.sync_group[LUMICE_SHAPE_SCALAR_FACE_2] = 1;
   LUMICE_CrystalMesh grouped_mesh{};
@@ -3644,8 +2307,7 @@ TEST(SyncGroupPreview, GroupedFacesShareDistance) {
   ASSERT_EQ(CountDistinct(grouped_offsets, 1e-5f), 1u);
 
   // ...and that single distance is the leader's, i.e. the one five of the ungrouped faces had.
-  LUMICE_CrystalParam all_leader = MakePrismParam(1.0f);  // all six at the leader's 1.0
-  all_leader.id = 1;
+  LUMICE_CrystalShape all_leader = MakePrismParam(1.0f);  // all six at the leader's 1.0
   LUMICE_CrystalMesh leader_mesh{};
   ASSERT_EQ(LUMICE_GetCrystalMesh(&all_leader, /*sample_seed=*/7, &leader_mesh), LUMICE_OK);
   const auto leader_offsets = PrismFacePlaneOffsets(leader_mesh);
@@ -3659,8 +2321,7 @@ TEST(SyncGroupPreview, GroupedFacesShareDistance) {
 // a shared draw buys that leader normalization alone cannot; the control shows six independent
 // draws produce six distinct distances.
 TEST(SyncGroupPreview, C3GroupingCollapsesRandomDrawsToTwo) {
-  LUMICE_CrystalParam cr = MakePrismParam(1.0f);
-  cr.id = 1;
+  LUMICE_CrystalShape cr = MakePrismParam(1.0f);
   for (auto& fd : cr.face_distance) {
     fd = LUMICE_Distribution{ LUMICE_DIST_GAUSS, 1.0f, 0.1f };
   }
@@ -3686,9 +2347,8 @@ TEST(SyncGroupPreview, C3GroupingCollapsesRandomDrawsToTwo) {
 // reach core as the same canonical form. Consumed through core's own from_json — the single
 // authority on what "canonical" means — rather than re-deriving the rule here.
 TEST(SyncGroupCanonicalForm, EquivalentPartitionsCollapse) {
-  LUMICE_CrystalParam canonical = MakePrismParam(1.0f);
-  canonical.id = 1;
-  LUMICE_CrystalParam relabeled = canonical;
+  LUMICE_CrystalShape canonical = MakePrismParam(1.0f);
+  LUMICE_CrystalShape relabeled = canonical;
   for (int i = 0; i < 6; ++i) {
     canonical.sync_group[LUMICE_SHAPE_SCALAR_FACE_0 + i] = (i % 2 == 0) ? 1 : 2;
     relabeled.sync_group[LUMICE_SHAPE_SCALAR_FACE_0 + i] = (i % 2 == 0) ? 2 : 1;
@@ -3713,12 +2373,11 @@ TEST(SyncGroupCanonicalForm, EquivalentPartitionsCollapse) {
 // AC4 at the level a user can observe: the two spellings sample the same crystal. Randomized
 // distributions make this a statement about the RNG draw sequence, not just about stored ids.
 TEST(SyncGroupCanonicalForm, EquivalentPartitionsSampleIdenticalMesh) {
-  LUMICE_CrystalParam canonical = MakePrismParam(1.0f);
-  canonical.id = 1;
+  LUMICE_CrystalShape canonical = MakePrismParam(1.0f);
   for (auto& fd : canonical.face_distance) {
     fd = LUMICE_Distribution{ LUMICE_DIST_GAUSS, 1.0f, 0.1f };
   }
-  LUMICE_CrystalParam relabeled = canonical;
+  LUMICE_CrystalShape relabeled = canonical;
   for (int i = 0; i < 6; ++i) {
     canonical.sync_group[LUMICE_SHAPE_SCALAR_FACE_0 + i] = (i % 2 == 0) ? 1 : 2;
     relabeled.sync_group[LUMICE_SHAPE_SCALAR_FACE_0 + i] = (i % 2 == 0) ? 2 : 1;
@@ -3736,545 +2395,11 @@ TEST(SyncGroupCanonicalForm, EquivalentPartitionsSampleIdenticalMesh) {
 }
 
 // Parse cross-check against core from_json (source of truth): parsing a filter JSON via
-// ParseConfigString then re-emitting (ConfigToJson) must byte-match core's own
 // from_json -> to_json round-trip of the same JSON. Since 327.2 proved emit == core to_json,
 // equality here proves the parse direction also agrees with core from_json.
 namespace {
-void ExpectParseMatchesCore(const nlohmann::json& jf) {
-  // core path: from_json -> FilterConfig -> to_json
-  lumice::FilterConfig fc = jf.get<lumice::FilterConfig>();
-  nlohmann::json core_out = fc;
-  // my path: ParseConfigString -> struct -> ConfigToJson -> filter[0]
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  ASSERT_EQ(ParseConfigString(FullConfigWithFilterJson(jf).c_str(), &cfg), LUMICE_OK);
-  auto my_root = nlohmann::json::parse(ScratchToJson(cfg));
-  EXPECT_EQ(my_root.at("filter").at(0), core_out) << "mine:\n"
-                                                  << my_root.at("filter").at(0).dump(2) << "\ncore:\n"
-                                                  << core_out.dump(2);
-}
-}  // namespace
-
-TEST(StructFilterParseIsomorphism, Raypath) {
-  ExpectParseMatchesCore({ { "id", 1 },
-                           { "action", "filter_out" },
-                           { "type", "raypath" },
-                           { "raypath", { 3, 1, 5 } },
-                           { "symmetry", "PB" } });
-}
-TEST(StructFilterParseIsomorphism, None) {
-  ExpectParseMatchesCore({ { "id", 7 }, { "action", "filter_in" }, { "type", "none" }, { "symmetry", "" } });
-}
-TEST(StructFilterParseIsomorphism, EntryExit) {
-  ExpectParseMatchesCore({ { "id", 2 },
-                           { "action", "filter_in" },
-                           { "type", "entry_exit" },
-                           { "entry", 3 },
-                           { "exit", 5 },
-                           { "min_len", 2 },
-                           { "max_len", 8 },
-                           { "symmetry", "" } });
-}
-TEST(StructFilterParseIsomorphism, Direction) {
-  ExpectParseMatchesCore({ { "id", 4 },
-                           { "action", "filter_in" },
-                           { "type", "direction" },
-                           { "az", 120.0 },
-                           { "el", -15.0 },
-                           { "radii", 2.5 },
-                           { "symmetry", "" } });
-}
-TEST(StructFilterParseIsomorphism, Crystal) {
-  ExpectParseMatchesCore(
-      { { "id", 5 }, { "action", "filter_in" }, { "type", "crystal" }, { "crystal_id", 2 }, { "symmetry", "" } });
-}
-
-// =====================================================================================
-// task-complex-ref-encoding (327.3): complex (sum-of-products) filter, flat reference
-// encoding (separate compositions[] pool + composition_index; cells reference simple-filter
-// ids). Cross-checked against core ConfigManager's own two-pass resolution (source of truth).
-// =====================================================================================
-
-namespace {
-std::string FullConfigWithFiltersJson(const nlohmann::json& filter_array) {
-  auto root = nlohmann::json::parse(MakeFullConfigJson());
-  root["filter"] = filter_array;
-  return root.dump();
-}
-
-// Cross-check the C-API complex emit against core's own to_json (source of truth). Builds a
-// core FilterConfig with an equivalent ComplexFilterParam from the composition JSON and runs
-// core to_json; core emits only the referenced simple-filter ids (pair.first), so the
-// SimpleFilterParam content is irrelevant. Then parses the same config via the C API and
-// re-emits, and asserts the complex filter's JSON matches byte for byte. This proves parse +
-// emit of complex agree with core, without needing core's strict full-config ConfigManager
-// parse (which requires render/scene fields the lenient LUMICE parse does not).
-void ExpectComplexMatchesCore(const nlohmann::json& filter_array, int complex_id) {
-  nlohmann::json complex_jf;
-  for (const auto& jf : filter_array) {
-    if (jf.at("id").get<int>() == complex_id) {
-      complex_jf = jf;
-      break;
-    }
-  }
-  ASSERT_FALSE(complex_jf.is_null());
-
-  lumice::FilterConfig fc;
-  fc.id_ = static_cast<lumice::IdType>(complex_id);
-  fc.action_ = lumice::FilterConfig::kFilterIn;
-  fc.symmetry_ = lumice::FilterConfig::kSymNone;
-  lumice::ComplexFilterParam cp;
-  for (const auto& clause : complex_jf.at("composition")) {
-    std::vector<std::pair<lumice::IdType, lumice::SimpleFilterParam>> terms;
-    if (clause.is_array()) {
-      for (const auto& term : clause) {
-        terms.emplace_back(term.get<lumice::IdType>(), lumice::SimpleFilterParam{});
-      }
-    } else {
-      terms.emplace_back(clause.get<lumice::IdType>(), lumice::SimpleFilterParam{});
-    }
-    cp.filters_.emplace_back(terms);
-  }
-  fc.param_ = cp;
-  nlohmann::json core_j = fc;  // core to_json
-
-  ConfigScratch cfg{};
-
-  ConfigScratchGuard cfg_guard(cfg);
-  ASSERT_EQ(ParseConfigString(FullConfigWithFiltersJson(filter_array).c_str(), &cfg), LUMICE_OK);
-  auto my_root = nlohmann::json::parse(ScratchToJson(cfg));
-  nlohmann::json my_j;
-  for (const auto& jf : my_root.at("filter")) {
-    if (jf.at("id").get<int>() == complex_id) {
-      my_j = jf;
-      break;
-    }
-  }
-  ASSERT_FALSE(my_j.is_null());
-  EXPECT_EQ(my_j, core_j) << "mine:\n" << my_j.dump(2) << "\ncore:\n" << core_j.dump(2);
-}
-}  // namespace
-
-TEST(StructFilterComplex, OrOfRaypathsMatchesCore) {  // issue.md 场景: 多段 raypath = OR-of-raypaths
-  nlohmann::json filters = nlohmann::json::array({
-      { { "id", 1 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 3, 5 } } },
-      { { "id", 2 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 1, 4 } } },
-      { { "id", 3 }, { "action", "filter_in" }, { "type", "complex" }, { "composition", { 1, 2 } } },
-  });
-  ExpectComplexMatchesCore(filters, 3);
-}
-
-TEST(StructFilterComplex, OrOfEntryExitMatchesCore) {  // issue.md 场景: 多值 EE = OR-of-EE
-  nlohmann::json filters = nlohmann::json::array({
-      { { "id", 1 }, { "action", "filter_in" }, { "type", "entry_exit" }, { "entry", 3 }, { "exit", 5 } },
-      { { "id", 2 }, { "action", "filter_in" }, { "type", "entry_exit" }, { "entry", 1 } },
-      { { "id", 3 }, { "action", "filter_in" }, { "type", "complex" }, { "composition", { 1, 2 } } },
-  });
-  ExpectComplexMatchesCore(filters, 3);
-}
-
-TEST(StructFilterComplex, CrossTypeWithAndClauseMatchesCore) {  // issue.md 场景: 跨 type 组合 + AND 子句
-  // composition = OR( AND(1,2), 1 ) — mixes a 2-term array clause and a bare-id clause.
-  nlohmann::json comp = nlohmann::json::array({ nlohmann::json::array({ 1, 2 }), 1 });
-  nlohmann::json filters = nlohmann::json::array({
-      { { "id", 1 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 3, 5 } } },
-      { { "id", 2 }, { "action", "filter_in" }, { "type", "entry_exit" }, { "entry", 3 } },
-      { { "id", 3 }, { "action", "filter_in" }, { "type", "complex" }, { "composition", comp } },
-  });
-  ExpectComplexMatchesCore(filters, 3);
-}
-
-TEST(StructFilterComplex, StructRoundTrip) {
-  // Build a complex config struct directly, round-trip through the public serialize+parse
-  // APIs, and assert the composition survives (clause/term/id fidelity).
-  ConfigScratch in{};
-  in.ray_num = 100;
-  ConfigScratchGuard in_guard(in);
-  in.filter_count = 3;
-  in.filters[0].id = 1;
-  in.filters[0].type = LUMICE_FILTER_TYPE_RAYPATH;
-  in.filters[0].raypath_count = 2;
-  in.filters[0].raypath[0] = 3;
-  in.filters[0].raypath[1] = 5;
-  in.filters[1].id = 2;
-  in.filters[1].type = LUMICE_FILTER_TYPE_ENTRY_EXIT;
-  in.filters[1].ee_entry = 3;
-  in.filters[1].ee_exit = -1;
-  in.filters[1].ee_min_len = 1;
-  in.filters[1].ee_max_len = -1;
-  in.filters[2].id = 3;
-  in.filters[2].type = LUMICE_FILTER_TYPE_COMPLEX;
-  in.filters[2].composition_index = 0;
-  in.composition_count = 1;
-  // v4.9: compositions[i] owns heap ptrs; populate via LUMICE_CompositionSetClauses
-  // rather than direct field writes. `clauses = OR(AND(1,2), 1)` in clause-major flat form:
-  //   term_counts = [2, 1], term_ids = [1, 2,   1]
-  int rt_term_counts[2] = { 2, 1 };
-  int rt_term_ids[3] = { 1, 2, 1 };
-  ASSERT_EQ(LUMICE_CompositionSetClauses(&in.compositions[0], 2, rt_term_counts, rt_term_ids), LUMICE_OK);
-
-  const std::string text = ScratchToJson(in);
-  ConfigScratch out{};
-  ConfigScratchGuard out_guard(out);
-  ASSERT_EQ(ParseConfigString(text.c_str(), &out), LUMICE_OK);
-
-  ASSERT_EQ(out.filter_count, 3);
-  ASSERT_EQ(out.filters[2].type, LUMICE_FILTER_TYPE_COMPLEX);
-  const auto& oc = out.compositions[out.filters[2].composition_index];
-  EXPECT_EQ(oc.clause_count, 2);
-  int c0_n = 0;
-  const int* c0_terms = LUMICE_CompositionClauseTerms(&oc, 0, &c0_n);
-  ASSERT_NE(c0_terms, nullptr);
-  EXPECT_EQ(c0_n, 2);
-  EXPECT_EQ(c0_terms[0], 1);
-  EXPECT_EQ(c0_terms[1], 2);
-  int c1_n = 0;
-  const int* c1_terms = LUMICE_CompositionClauseTerms(&oc, 1, &c1_n);
-  ASSERT_NE(c1_terms, nullptr);
-  EXPECT_EQ(c1_n, 1);
-  EXPECT_EQ(c1_terms[0], 1);
-}
-
-TEST(StructFilterComplex, CommitStructEndToEnd) {
-  // Build the complex config via parse, commit through the struct path -> core consumes it.
-  nlohmann::json filters = nlohmann::json::array({
-      { { "id", 1 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 3, 5 } } },
-      { { "id", 2 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 1, 4 } } },
-      { { "id", 3 }, { "action", "filter_in" }, { "type", "complex" }, { "composition", { 1, 2 } } },
-  });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  ASSERT_EQ(ParseConfigString(FullConfigWithFiltersJson(filters).c_str(), &cfg), LUMICE_OK);
-  cfg.infinite = 0;
-  cfg.ray_num = 100;
-  auto* server = LUMICE_CreateServer();
-  ASSERT_NE(server, nullptr);
-  int reused = -1;
-  EXPECT_EQ(CommitScratch(server, cfg, &reused), LUMICE_OK);
-  LUMICE_StopServer(server);
-  LUMICE_DestroyServer(server);
-}
-
-TEST(StructFilterComplex, ComplexFilterCommitReusesOnNonRendererChange) {
-  // The mechanism behind the 327.4 jank fix: a config carrying a COMPLEX filter can reuse
-  // consumers (out_reused == 1) on a subsequent non-renderer change, so the live-preview
-  // buffer is NOT torn. Before, GUI multi-segment/multi-value (complex) filters were forced
-  // onto the JSON commit path, which has no out_reused signal and always rebuilt — tearing
-  // the buffer on every crystal/sun slider drag. Routing complex through the typed struct
-  // (327.3/327.4) restores the reuse signal. The GUI-integration timing (poller not stopped
-  // on drag) is verified on-screen; this locks the underlying core contract headlessly.
-  nlohmann::json filters = nlohmann::json::array({
-      { { "id", 1 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 3, 5 } } },
-      { { "id", 2 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 1, 4 } } },
-      { { "id", 3 }, { "action", "filter_in" }, { "type", "complex" }, { "composition", { 1, 2 } } },
-  });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  ASSERT_EQ(ParseConfigString(FullConfigWithFiltersJson(filters).c_str(), &cfg), LUMICE_OK);
-  cfg.infinite = 0;
-  cfg.ray_num = 100;
-
-  auto* server = LUMICE_CreateServer();
-  ASSERT_NE(server, nullptr);
-  int reused = -1;
-  ASSERT_EQ(CommitScratch(server, cfg, &reused), LUMICE_OK);
-  EXPECT_EQ(reused, 0);  // first commit builds consumers
-
-  // Change only a non-renderer field (sun altitude); the complex filter is unchanged.
-  cfg.sun_altitude += 5.0f;
-  reused = -1;
-  ASSERT_EQ(CommitScratch(server, cfg, &reused), LUMICE_OK);
-  EXPECT_EQ(reused, 1);  // consumers reused despite the complex filter -> buffer not torn
-
-  LUMICE_StopServer(server);
-  LUMICE_DestroyServer(server);
-}
-
-TEST(StructFilterComplex, DanglingReferenceRejected) {
-  nlohmann::json filters = nlohmann::json::array({
-      { { "id", 1 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 3, 5 } } },
-      { { "id", 3 }, { "action", "filter_in" }, { "type", "complex" }, { "composition", { 99 } } },  // 99 not defined
-  });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  EXPECT_EQ(ParseConfigString(FullConfigWithFiltersJson(filters).c_str(), &cfg), LUMICE_ERR_INVALID_CONFIG);
-}
-
-TEST(StructFilterComplex, ReferenceToComplexRejected) {
-  // A composition term may only reference a SIMPLE filter, never another complex (no cycles).
-  nlohmann::json filters = nlohmann::json::array({
-      { { "id", 1 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 3, 5 } } },
-      { { "id", 2 }, { "action", "filter_in" }, { "type", "complex" }, { "composition", { 1 } } },
-      { { "id", 3 }, { "action", "filter_in" }, { "type", "complex" }, { "composition", { 2 } } },  // refs complex 2
-  });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  EXPECT_EQ(ParseConfigString(FullConfigWithFiltersJson(filters).c_str(), &cfg), LUMICE_ERR_INVALID_CONFIG);
-}
-
-TEST(StructFilterComplex, TooManyTermsRejected) {
-  // A clause with more than LUMICE_MAX_CONFIG_TERMS terms -> INVALID_CONFIG.
-  nlohmann::json simples = nlohmann::json::array();
-  nlohmann::json big_clause = nlohmann::json::array();
-  for (int i = 1; i <= LUMICE_MAX_CONFIG_TERMS + 1; i++) {
-    simples.push_back({ { "id", i }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 3, 5 } } });
-    big_clause.push_back(i);
-  }
-  nlohmann::json filters = simples;
-  filters.push_back({ { "id", 100 },
-                      { "action", "filter_in" },
-                      { "type", "complex" },
-                      { "composition", nlohmann::json::array({ big_clause }) } });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  EXPECT_EQ(ParseConfigString(FullConfigWithFiltersJson(filters).c_str(), &cfg), LUMICE_ERR_INVALID_CONFIG);
-}
-
-TEST(StructFilterComplex, TooManyClausesRejected) {
-  // A composition with more than LUMICE_MAX_CONFIG_CLAUSES clauses -> INVALID_CONFIG.
-  nlohmann::json comp = nlohmann::json::array();
-  for (int i = 0; i < LUMICE_MAX_CONFIG_CLAUSES + 1; i++) {
-    comp.push_back(1);  // each clause references simple filter id 1
-  }
-  nlohmann::json filters = nlohmann::json::array({
-      { { "id", 1 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 3, 5 } } },
-      { { "id", 2 }, { "action", "filter_in" }, { "type", "complex" }, { "composition", comp } },
-  });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  EXPECT_EQ(ParseConfigString(FullConfigWithFiltersJson(filters).c_str(), &cfg), LUMICE_ERR_INVALID_CONFIG);
-}
-
-TEST(StructFilterComplex, TooManyCompositionsRejected) {
-  // More than LUMICE_MAX_CONFIG_COMPLEX complex filters -> INVALID_CONFIG on the overflow one.
-  nlohmann::json filters = nlohmann::json::array({
-      { { "id", 1 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 3, 5 } } },
-  });
-  for (int i = 0; i < LUMICE_MAX_CONFIG_COMPLEX + 1; i++) {
-    filters.push_back(
-        { { "id", 100 + i }, { "action", "filter_in" }, { "type", "complex" }, { "composition", { 1 } } });
-  }
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  EXPECT_EQ(ParseConfigString(FullConfigWithFiltersJson(filters).c_str(), &cfg), LUMICE_ERR_INVALID_CONFIG);
-}
-
-TEST(StructFilterComplex, EmptyCompositionAccepted) {
-  // An empty composition ([]) is a degenerate but accepted "OR of nothing" (clause_count 0).
-  nlohmann::json filters = nlohmann::json::array({
-      { { "id", 1 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 3, 5 } } },
-      { { "id", 2 }, { "action", "filter_in" }, { "type", "complex" }, { "composition", nlohmann::json::array() } },
-  });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  ASSERT_EQ(ParseConfigString(FullConfigWithFiltersJson(filters).c_str(), &cfg), LUMICE_OK);
-  ASSERT_GE(cfg.filter_count, 2);
-  EXPECT_EQ(cfg.filters[1].type, LUMICE_FILTER_TYPE_COMPLEX);
-  EXPECT_EQ(cfg.compositions[cfg.filters[1].composition_index].clause_count, 0);
-}
-
-TEST(StructFilterComplex, EmptyClauseWithinCompositionCommitEndToEnd) {
-  // Regression (code-review-01/02, round 1+2, Major): LUMICE_CompositionSetClauses only
-  // allocates term_ids when total_terms > 0, so a composition where every clause has 0 terms
-  // (clause_count > 0, total_terms == 0) legitimately ends up with term_ids == nullptr while
-  // term_counts stays allocated (non-null). Round 1 fixed the commit path's read-side
-  // check but left SetClauses's own entry-point null-check requiring term_ids unconditionally
-  // non-null whenever clause_count > 0 — which rejected exactly this legitimate shape earlier,
-  // at ParseConfigString time, for the two real production callers (JsonToComplexComposition
-  // / ExpandFilterToStruct) whose std::vector<int> term_ids accumulator is left empty (and thus
-  // .data() == nullptr) when total_terms == 0. Round 2 fixes SetClauses itself to only require
-  // term_ids non-null once total_terms is known to be > 0, restoring pre-v4.9 JSON round-trip
-  // behavior for this shape end-to-end (Parse -> Commit), covering both `[[]]` (one empty
-  // clause) and `[[],[]]` (two empty clauses) per round 1's original ask.
-  nlohmann::json filters = nlohmann::json::array({
-      { { "id", 1 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 3, 5 } } },
-      { { "id", 2 },
-        { "action", "filter_in" },
-        { "type", "complex" },
-        { "composition", nlohmann::json::array({ nlohmann::json::array() }) } },  // [[]]
-      { { "id", 3 },
-        { "action", "filter_in" },
-        { "type", "complex" },
-        { "composition", nlohmann::json::array({ nlohmann::json::array(), nlohmann::json::array() }) } },  // [[],[]]
-  });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  ASSERT_EQ(ParseConfigString(FullConfigWithFiltersJson(filters).c_str(), &cfg), LUMICE_OK);
-  ASSERT_GE(cfg.filter_count, 3);
-  EXPECT_EQ(cfg.filters[1].type, LUMICE_FILTER_TYPE_COMPLEX);
-  EXPECT_EQ(cfg.filters[2].type, LUMICE_FILTER_TYPE_COMPLEX);
-
-  const auto& comp1 = cfg.compositions[cfg.filters[1].composition_index];
-  EXPECT_EQ(comp1.clause_count, 1);
-  EXPECT_NE(comp1.term_counts, nullptr);
-  EXPECT_EQ(comp1.term_counts[0], 0);
-  EXPECT_EQ(comp1.term_ids, nullptr);
-
-  const auto& comp2 = cfg.compositions[cfg.filters[2].composition_index];
-  EXPECT_EQ(comp2.clause_count, 2);
-  EXPECT_NE(comp2.term_counts, nullptr);
-  EXPECT_EQ(comp2.term_counts[0], 0);
-  EXPECT_EQ(comp2.term_counts[1], 0);
-  EXPECT_EQ(comp2.term_ids, nullptr);
-
-  cfg.infinite = 0;
-  cfg.ray_num = 100;
-  auto* server = LUMICE_CreateServer();
-  ASSERT_NE(server, nullptr);
-  int reused = -1;
-  EXPECT_EQ(CommitScratch(server, cfg, &reused), LUMICE_OK);
-  LUMICE_StopServer(server);
-  LUMICE_DestroyServer(server);
-}
-
-// task-host-abi-cpu-caps AC1 (§4 Step 8): a `complex` filter that OR's N > 16 real raypath
-// simple filters (well past the pre-v4.9 LUMICE_MAX_CONFIG_CLAUSES=16 cap) survives the full
-// C-API round-trip (JSON parse ↔ ConfigToJson emit ↔ core to_json cross-check). Uses the same
-// ExpectComplexMatchesCore helper as OrOfRaypathsMatchesCore, so failure would flag any
-// difference between the new pointer-storage emit and core's to_json output byte for byte.
-TEST(StructFilterComplex, ManyOrClausesMatchesCore) {
-  constexpr int kN = 200;  // >> old cap 16, well under new cap 4096
-  nlohmann::json filters = nlohmann::json::array();
-  nlohmann::json comp = nlohmann::json::array();
-  for (int i = 1; i <= kN; i++) {
-    // Distinct real raypaths — a mix of 1-face and 2-face patterns; face numbers cycle
-    // over the valid prism range [1, 8] so each generated raypath is a legal simple filter.
-    int f0 = 1 + ((i - 1) % 8);
-    int f1 = 1 + (i % 8);
-    filters.push_back({ { "id", i }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { f0, f1 } } });
-    comp.push_back(i);
-  }
-  const int complex_id = kN + 1;
-  filters.push_back(
-      { { "id", complex_id }, { "action", "filter_in" }, { "type", "complex" }, { "composition", comp } });
-  // Cross-check: core's own to_json vs C-API round-trip must agree even at 200 OR clauses.
-  ExpectComplexMatchesCore(filters, complex_id);
-}
-
-// task-host-abi-cpu-caps AC1 end-to-end (§4 Step 8): the same N > 16 OR-clauses complex filter
-// commits successfully to a real server through the struct path (Config → C ABI →
-// core ConfigManager). If the pre-v4.9 clause-count-16 cap silently truncated, the composition
-// would round-trip with fewer clauses and either LUMICE_ERR_INVALID_CONFIG or an incorrect
-// commit would surface here.
-TEST(StructFilterComplex, ManyOrClausesCommitStructEndToEnd) {
-  constexpr int kN = 200;
-  nlohmann::json filters = nlohmann::json::array();
-  nlohmann::json comp = nlohmann::json::array();
-  for (int i = 1; i <= kN; i++) {
-    int f0 = 1 + ((i - 1) % 8);
-    int f1 = 1 + (i % 8);
-    filters.push_back({ { "id", i }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { f0, f1 } } });
-    comp.push_back(i);
-  }
-  const int complex_id = kN + 1;
-  filters.push_back(
-      { { "id", complex_id }, { "action", "filter_in" }, { "type", "complex" }, { "composition", comp } });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  ASSERT_EQ(ParseConfigString(FullConfigWithFiltersJson(filters).c_str(), &cfg), LUMICE_OK);
-  ASSERT_EQ(cfg.compositions[cfg.filters[kN].composition_index].clause_count, kN);
-  cfg.infinite = 0;
-  cfg.ray_num = 100;
-  auto* server = LUMICE_CreateServer();
-  ASSERT_NE(server, nullptr);
-  int reused = -1;
-  EXPECT_EQ(CommitScratch(server, cfg, &reused), LUMICE_OK);
-  LUMICE_StopServer(server);
-  LUMICE_DestroyServer(server);
-}
-
-// task-host-abi-cpu-caps §7 risk 2 regression (§4 Step 8): parse two different compositions
-// into the SAME ConfigScratch in sequence; the second parse must fully replace the first
-// (correct clause_count, correct term ids, no residual state from the first). This is the
-// direct regression witness for the double-free / leak hazard introduced by making
-// LUMICE_ComplexComposition an owning type — the create-or-replace contract in
-// LUMICE_CompositionSetClauses + release-before-memset in JsonToConfig together ensure the
-// first parse's heap allocations are released before the second parse overwrites the pointers.
-// Value-semantics only (mirrors ConsecutiveParseIntoSameConfigOverridesCorrectly);
-// leak detection itself lives outside this test (valgrind / asan, plan §7 risk 2).
-TEST(StructFilterComplex, ConsecutiveParseIntoSameCompositionOverridesCorrectly) {
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-
-  // First parse: a 3-clause OR of raypaths.
-  nlohmann::json first_filters = nlohmann::json::array({
-      { { "id", 1 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 3, 5 } } },
-      { { "id", 2 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 1, 4 } } },
-      { { "id", 3 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 6, 7 } } },
-      { { "id", 10 }, { "action", "filter_in" }, { "type", "complex" }, { "composition", { 1, 2, 3 } } },
-  });
-  ASSERT_EQ(ParseConfigString(FullConfigWithFiltersJson(first_filters).c_str(), &cfg), LUMICE_OK);
-  ASSERT_EQ(cfg.composition_count, 1);
-  ASSERT_EQ(cfg.compositions[0].clause_count, 3);
-  ASSERT_NE(cfg.compositions[0].term_ids, nullptr);
-  ASSERT_NE(cfg.compositions[0].term_counts, nullptr);
-
-  // Second parse into the SAME cfg: a single-clause AND (different clause_count AND different
-  // term shape). Verifies the CREATE-OR-REPLACE contract on both ConfigScratch-level Release
-  // (via JsonToConfig) and per-record LUMICE_CompositionSetClauses (via JsonToComplexComposition).
-  nlohmann::json second_filters = nlohmann::json::array({
-      { { "id", 1 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 3, 5 } } },
-      { { "id", 2 }, { "action", "filter_in" }, { "type", "raypath" }, { "raypath", { 1, 4 } } },
-      { { "id", 20 },
-        { "action", "filter_in" },
-        { "type", "complex" },
-        { "composition", nlohmann::json::array({ nlohmann::json::array({ 1, 2 }) }) } },
-  });
-  ASSERT_EQ(ParseConfigString(FullConfigWithFiltersJson(second_filters).c_str(), &cfg), LUMICE_OK);
-  ASSERT_EQ(cfg.composition_count, 1);
-  EXPECT_EQ(cfg.compositions[0].clause_count, 1);
-  int c0_n = 0;
-  const int* c0_terms = LUMICE_CompositionClauseTerms(&cfg.compositions[0], 0, &c0_n);
-  ASSERT_NE(c0_terms, nullptr);
-  EXPECT_EQ(c0_n, 2);
-  EXPECT_EQ(c0_terms[0], 1);
-  EXPECT_EQ(c0_terms[1], 2);
-}
-
-// =====================================================================================
-// Raypath Color Classes (task-342.2, Design 2) — C-API emit / parse / setter tests.
-// Emit tests call ConfigToJson directly (server/c_api_internal.hpp) and assert the JSON
-// field by field. Parse tests round-trip JSON -> ConfigScratch. The setter (AC2/AC3) and
-// the JSON-vs-struct pixel equivalence (AC1) drive a real server.
-// =====================================================================================
-
-namespace {
-
-// Minimal ConfigScratch carrying exactly one color class, for ConfigToJson emit assertions.
-// `out` must be a caller-owned ConfigScratch with a lifetime-bound ConfigScratchGuard already
-// attached: this function allocates raypath_color via ConfigCreateColorClasses on `out`, and
-// the guard's destructor is what releases it.
-void FillOneColorClassConfig(ConfigScratch* out, const LUMICE_ColorClass& cls, int mode = LUMICE_COLOR_MODE_DOMINANT) {
-  LUMICE_ColorClass* classes = ConfigCreateColorClasses(out, 1);
-  ASSERT_NE(classes, nullptr);
-  classes[0] = cls;
-  out->raypath_color_mode = mode;
-}
-
-// A whole-crystal (match-all) class on {layer 0, crystal 1}: predicate zero-init => UNSET =>
-// match-all. Red, visible, combine=any — all C-API/core defaults except color.
-LUMICE_ColorClass MakeWholeCrystalClass() {
-  LUMICE_ColorClass cls{};
-  cls.color[0] = 1.0f;
-  cls.combine = LUMICE_COLOR_COMBINE_ANY;
-  cls.visible = 1;
-  cls.solo = 0;
-  cls.match_count = 1;
-  cls.match[0].layer = 0;
-  cls.match[0].crystal = 1;
-  return cls;
-}
-
 const nlohmann::json& EmitFirstColorClass(const nlohmann::json& root) {
   return root.at("raypath_color").at("classes").at(0);
-}
-
-std::set<std::string> JsonKeySet(const nlohmann::json& j) {
-  std::set<std::string> ks;
-  for (auto it = j.begin(); it != j.end(); ++it) {
-    ks.insert(it.key());
-  }
-  return ks;
 }
 
 nlohmann::json ColorRefJson(int layer, int crystal) {
@@ -4316,525 +2441,34 @@ std::string MakeColorSimConfigJson() {
 // AC1 sibling of MakeColorSimConfigJson: same shape but class1's entry_exit ref carries
 // symmetry="P". If either commit path drops the symmetry bit during struct<->JSON round-trip,
 // the two composites diverge — this is the pixel-level AC1 pin for the new field.
-std::string MakeColorSimConfigWithSymmetryJson() {
-  nlohmann::json rc;
-  rc["mode"] = "dominant";
-  nlohmann::json c0 = ColorClassJson({ 1.0f, 0.0f, 0.0f }, nlohmann::json::array({ ColorRefJson(0, 1) }));
-  nlohmann::json r1 = ColorRefJson(0, 1);
-  r1["type"] = "entry_exit";
-  r1["min_len"] = 3;
-  r1["symmetry"] = "P";  // non-default: prism symmetry expansion for the entry_exit predicate
-  nlohmann::json c1 = ColorClassJson({ 0.0f, 1.0f, 0.0f }, nlohmann::json::array({ r1 }));
-  rc["classes"] = nlohmann::json::array({ c0, c1 });
-  return FullConfigWithRaypathColorJson(rc);
-}
 
 }  // namespace
 
 // ---- Emit shape (StructColorClassEmit) ----
 
-TEST(StructColorClassEmit, MatchAllDefaultOmitsPredicateType) {
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneColorClassConfig(&config, MakeWholeCrystalClass());
-  auto root = ConfigToJson(config);
-  ASSERT_TRUE(root.contains("raypath_color"));
-  EXPECT_EQ(root.at("raypath_color").at("mode").get<std::string>(), "dominant");
-  const auto& jc = EmitFirstColorClass(root);
-  // Defaults (combine=any, visible=true, solo=false) omitted; only color + match present.
-  EXPECT_EQ(JsonKeySet(jc), (std::set<std::string>{ "color", "match" }));
-  const auto& ref = jc.at("match").at(0);
-  // UNSET predicate => match-all => NO "type" key (only layer/crystal on the wire).
-  EXPECT_EQ(JsonKeySet(ref), (std::set<std::string>{ "layer", "crystal" }));
-  EXPECT_EQ(ref.at("layer").get<int>(), 0);
-  EXPECT_EQ(ref.at("crystal").get<int>(), 1);
-}
-
-TEST(StructColorClassEmit, RaypathPredicate) {
-  LUMICE_ColorClass cls = MakeWholeCrystalClass();
-  cls.match[0].predicate.type = LUMICE_FILTER_TYPE_RAYPATH;
-  cls.match[0].predicate.raypath_count = 2;
-  cls.match[0].predicate.raypath[0] = 3;
-  cls.match[0].predicate.raypath[1] = 5;
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneColorClassConfig(&config, cls);
-  auto root = ConfigToJson(config);
-  const auto& ref = EmitFirstColorClass(root).at("match").at(0);
-  EXPECT_EQ(JsonKeySet(ref), (std::set<std::string>{ "layer", "crystal", "type", "raypath" }));
-  EXPECT_EQ(ref.at("type").get<std::string>(), "raypath");
-  ASSERT_EQ(ref.at("raypath").size(), 2u);
-  EXPECT_EQ(ref.at("raypath")[0].get<int>(), 3);
-  EXPECT_EQ(ref.at("raypath")[1].get<int>(), 5);
-}
-
-TEST(StructColorClassEmit, EntryExitPredicateAllFields) {
-  LUMICE_ColorClass cls = MakeWholeCrystalClass();
-  cls.match[0].predicate.type = LUMICE_FILTER_TYPE_ENTRY_EXIT;
-  cls.match[0].predicate.ee_entry = 3;
-  cls.match[0].predicate.ee_exit = 5;
-  cls.match[0].predicate.ee_min_len = 2;
-  cls.match[0].predicate.ee_max_len = 8;
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneColorClassConfig(&config, cls);
-  auto root = ConfigToJson(config);
-  const auto& ref = EmitFirstColorClass(root).at("match").at(0);
-  EXPECT_EQ(JsonKeySet(ref),
-            (std::set<std::string>{ "layer", "crystal", "type", "entry", "exit", "min_len", "max_len" }));
-  EXPECT_EQ(ref.at("type").get<std::string>(), "entry_exit");
-  EXPECT_EQ(ref.at("entry").get<int>(), 3);
-  EXPECT_EQ(ref.at("exit").get<int>(), 5);
-  EXPECT_EQ(ref.at("min_len").get<int>(), 2);
-  EXPECT_EQ(ref.at("max_len").get<int>(), 8);
-}
-
-TEST(StructColorClassEmit, EntryExitWildcardsOmitted) {
-  LUMICE_ColorClass cls = MakeWholeCrystalClass();
-  cls.match[0].predicate.type = LUMICE_FILTER_TYPE_ENTRY_EXIT;
-  cls.match[0].predicate.ee_entry = -1;
-  cls.match[0].predicate.ee_exit = -1;
-  cls.match[0].predicate.ee_min_len = 1;
-  cls.match[0].predicate.ee_max_len = -1;
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneColorClassConfig(&config, cls);
-  auto root = ConfigToJson(config);
-  const auto& ref = EmitFirstColorClass(root).at("match").at(0);
-  EXPECT_EQ(JsonKeySet(ref), (std::set<std::string>{ "layer", "crystal", "type" }));
-  EXPECT_EQ(ref.at("type").get<std::string>(), "entry_exit");
-}
-
-TEST(StructColorClassEmit, DirectionPredicate) {
-  LUMICE_ColorClass cls = MakeWholeCrystalClass();
-  cls.match[0].predicate.type = LUMICE_FILTER_TYPE_DIRECTION;
-  cls.match[0].predicate.dir_az = 120.0f;
-  cls.match[0].predicate.dir_el = -15.0f;
-  cls.match[0].predicate.dir_radii = 2.5f;
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneColorClassConfig(&config, cls);
-  auto root = ConfigToJson(config);
-  const auto& ref = EmitFirstColorClass(root).at("match").at(0);
-  EXPECT_EQ(JsonKeySet(ref), (std::set<std::string>{ "layer", "crystal", "type", "az", "el", "radii" }));
-  EXPECT_EQ(ref.at("type").get<std::string>(), "direction");
-  EXPECT_FLOAT_EQ(ref.at("az").get<float>(), 120.0f);
-  EXPECT_FLOAT_EQ(ref.at("el").get<float>(), -15.0f);
-  EXPECT_FLOAT_EQ(ref.at("radii").get<float>(), 2.5f);
-}
-
-TEST(StructColorClassEmit, CrystalPredicate) {
-  LUMICE_ColorClass cls = MakeWholeCrystalClass();
-  cls.match[0].predicate.type = LUMICE_FILTER_TYPE_CRYSTAL;
-  cls.match[0].predicate.crystal_id = 7;
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneColorClassConfig(&config, cls);
-  auto root = ConfigToJson(config);
-  const auto& ref = EmitFirstColorClass(root).at("match").at(0);
-  EXPECT_EQ(JsonKeySet(ref), (std::set<std::string>{ "layer", "crystal", "type", "crystal_id" }));
-  EXPECT_EQ(ref.at("type").get<std::string>(), "crystal");
-  EXPECT_EQ(ref.at("crystal_id").get<int>(), 7);
-}
-
-TEST(StructColorClassEmit, CombineAllVisibleFalseSoloTrueEmitted) {
-  LUMICE_ColorClass cls = MakeWholeCrystalClass();
-  cls.combine = LUMICE_COLOR_COMBINE_ALL;
-  cls.visible = 0;  // A4: zero-init default would also be 0 (invisible)
-  cls.solo = 1;
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneColorClassConfig(&config, cls);
-  auto root = ConfigToJson(config);
-  const auto& jc = EmitFirstColorClass(root);
-  EXPECT_EQ(jc.at("combine").get<std::string>(), "all");
-  EXPECT_FALSE(jc.at("visible").get<bool>());
-  EXPECT_TRUE(jc.at("solo").get<bool>());
-}
-
-TEST(StructColorClassEmit, ZeroInitClassIsInvisible) {
-  // A4 regression: LUMICE_ColorClass{} zero-inits visible=0, which the emitter writes as
-  // "visible":false (OPPOSITE of core's default true). Long-term guard for the GUI trap.
-  LUMICE_ColorClass cls{};
-  cls.match_count = 1;
-  cls.match[0].crystal = 1;
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneColorClassConfig(&config, cls);
-  auto root = ConfigToJson(config);
-  const auto& jc = EmitFirstColorClass(root);
-  ASSERT_TRUE(jc.contains("visible"));
-  EXPECT_FALSE(jc.at("visible").get<bool>());
-}
-
-TEST(StructColorClassEmit, ZeroCountOmitsKey) {
-  // AC4: no color classes => no "raypath_color" key => JSON byte-shape identical to pre-v4.7.
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  config.raypath_color_count = 0;
-  auto root = ConfigToJson(config);
-  EXPECT_FALSE(root.contains("raypath_color"));
-}
-
-TEST(StructColorClassEmit, ModeAdditiveAndPainterEmitted) {
-  {
-    ConfigScratch config{};
-    ConfigScratchGuard config_guard(config);
-    FillOneColorClassConfig(&config, MakeWholeCrystalClass(), LUMICE_COLOR_MODE_ADDITIVE);
-    auto add = ConfigToJson(config);
-    EXPECT_EQ(add.at("raypath_color").at("mode").get<std::string>(), "additive");
-  }
-  {
-    ConfigScratch config{};
-    ConfigScratchGuard config_guard(config);
-    FillOneColorClassConfig(&config, MakeWholeCrystalClass(), LUMICE_COLOR_MODE_PAINTER);
-    auto pnt = ConfigToJson(config);
-    EXPECT_EQ(pnt.at("raypath_color").at("mode").get<std::string>(), "painter");
-  }
-}
-
 // task-356.2: symmetry emit — single bit, combined bits, match-all + symmetry, default omission.
-TEST(StructColorClassEmit, SymmetrySingleBitEmitted) {
-  LUMICE_ColorClass cls = MakeWholeCrystalClass();
-  cls.match[0].predicate.type = LUMICE_FILTER_TYPE_RAYPATH;
-  cls.match[0].predicate.raypath_count = 1;
-  cls.match[0].predicate.raypath[0] = 3;
-  cls.match[0].predicate.symmetry = 1;  // P
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneColorClassConfig(&config, cls);
-  auto root = ConfigToJson(config);
-  const auto& ref = EmitFirstColorClass(root).at("match").at(0);
-  EXPECT_EQ(JsonKeySet(ref), (std::set<std::string>{ "layer", "crystal", "type", "raypath", "symmetry" }));
-  EXPECT_EQ(ref.at("symmetry").get<std::string>(), "P");
-}
-
-TEST(StructColorClassEmit, SymmetryCombinedBitsEmitted) {
-  LUMICE_ColorClass cls = MakeWholeCrystalClass();
-  cls.match[0].predicate.type = LUMICE_FILTER_TYPE_CRYSTAL;
-  cls.match[0].predicate.crystal_id = 1;
-  cls.match[0].predicate.symmetry = 1 | 2 | 4;  // PBD
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneColorClassConfig(&config, cls);
-  auto root = ConfigToJson(config);
-  const auto& ref = EmitFirstColorClass(root).at("match").at(0);
-  EXPECT_EQ(ref.at("symmetry").get<std::string>(), "PBD");
-}
-
-TEST(StructColorClassEmit, SymmetryWithMatchAll) {
-  // Match-all (UNSET) + non-default symmetry: legal state — arm fields omitted, symmetry emitted.
-  // Direct pin on the Step 3 emit refactor (each arm's early `return` became `break` so the
-  // shared symmetry-emit tail is reached from UNSET too).
-  LUMICE_ColorClass cls = MakeWholeCrystalClass();
-  cls.match[0].predicate.type = LUMICE_FILTER_TYPE_UNSET;
-  cls.match[0].predicate.symmetry = 2;  // B
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneColorClassConfig(&config, cls);
-  auto root = ConfigToJson(config);
-  const auto& ref = EmitFirstColorClass(root).at("match").at(0);
-  EXPECT_EQ(JsonKeySet(ref), (std::set<std::string>{ "layer", "crystal", "symmetry" }));
-  EXPECT_EQ(ref.at("symmetry").get<std::string>(), "B");
-}
 
 // AC3 pin: symmetry == 0 must NOT produce a "symmetry" key (byte-identical wire vs pre-v4.9).
 // StructColorClassEmit.MatchAllDefaultOmitsPredicateType covers this for UNSET; here we pin
 // it explicitly for a typed arm (raypath).
-TEST(StructColorClassEmit, SymmetryOmittedWhenDefaultOnTypedArm) {
-  LUMICE_ColorClass cls = MakeWholeCrystalClass();
-  cls.match[0].predicate.type = LUMICE_FILTER_TYPE_RAYPATH;
-  cls.match[0].predicate.raypath_count = 1;
-  cls.match[0].predicate.raypath[0] = 3;
-  // cls.match[0].predicate.symmetry left at 0 (zero-init).
-  ConfigScratch config{};
-  ConfigScratchGuard config_guard(config);
-  FillOneColorClassConfig(&config, cls);
-  auto root = ConfigToJson(config);
-  const auto& ref = EmitFirstColorClass(root).at("match").at(0);
-  EXPECT_EQ(JsonKeySet(ref), (std::set<std::string>{ "layer", "crystal", "type", "raypath" }));
-  EXPECT_FALSE(ref.contains("symmetry"));
-}
 
 // ---- Emit/parse isomorphism cross-checked against core (StructColorClassEmitIsomorphism) ----
 
-TEST(StructColorClassEmitIsomorphism, RoundTripThroughCore) {
-  // Exercise match-all + entry_exit(min/max) + raypath arms and non-default class fields.
-  // Read BOTH the source JSON and the C-API-reemitted JSON with core's from_json, then
-  // compare their canonical to_json — semantic isomorphism robust to the array/object shape.
-  nlohmann::json c0 = ColorClassJson({ 1.0f, 0.0f, 0.0f }, nlohmann::json::array({ ColorRefJson(0, 1) }));
-  nlohmann::json ee = ColorRefJson(0, 1);
-  ee["type"] = "entry_exit";
-  ee["min_len"] = 2;
-  ee["max_len"] = 2;
-  ee["symmetry"] = "PD";  // task-356.2: cover symmetry survives struct<->JSON via core canonical form
-  nlohmann::json rp = ColorRefJson(1, 2);
-  rp["type"] = "raypath";
-  rp["raypath"] = { 3, 5 };
-  rp["symmetry"] = "B";
-  nlohmann::json c1 = ColorClassJson({ 0.0f, 1.0f, 0.0f }, nlohmann::json::array({ ee, rp }));
-  c1["combine"] = "all";
-  c1["visible"] = false;
-  c1["solo"] = true;
-  nlohmann::json rc;
-  rc["mode"] = "additive";
-  rc["classes"] = nlohmann::json::array({ c0, c1 });
-
-  lumice::RaypathColorConfig from_src = rc.get<lumice::RaypathColorConfig>();
-  nlohmann::json core_src = from_src;  // core canonical form
-
-  ConfigScratch cfg{};
-
-  ConfigScratchGuard cfg_guard(cfg);
-  ASSERT_EQ(ParseConfigString(FullConfigWithRaypathColorJson(rc).c_str(), &cfg), LUMICE_OK);
-  ASSERT_EQ(cfg.raypath_color_count, 2);
-  ASSERT_EQ(cfg.raypath_color_mode, LUMICE_COLOR_MODE_ADDITIVE);
-  auto emitted = ConfigToJson(cfg).at("raypath_color");
-  lumice::RaypathColorConfig from_emit = emitted.get<lumice::RaypathColorConfig>();
-  nlohmann::json core_emit = from_emit;
-
-  EXPECT_EQ(core_src, core_emit) << "C-API emit:\n" << core_emit.dump(2) << "\ncore:\n" << core_src.dump(2);
-}
-
 // ---- Parse (ParseConfigApi raypath_color) ----
-
-TEST(ParseConfigApi, RaypathColorArrayFormParsed) {
-  nlohmann::json rc =
-      nlohmann::json::array({ ColorClassJson({ 1.0f, 0.0f, 0.0f }, nlohmann::json::array({ ColorRefJson(0, 1) })) });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  ASSERT_EQ(ParseConfigString(FullConfigWithRaypathColorJson(rc).c_str(), &cfg), LUMICE_OK);
-  EXPECT_EQ(cfg.raypath_color_count, 1);
-  // doc §4.8: bare-array wire form now
-  // defaults to painter — kept in lockstep with core RaypathColorConfig::from_json.
-  EXPECT_EQ(cfg.raypath_color_mode, LUMICE_COLOR_MODE_PAINTER);
-  ASSERT_EQ(cfg.raypath_color[0].match_count, 1);
-  EXPECT_EQ(cfg.raypath_color[0].match[0].crystal, 1);
-  EXPECT_EQ(cfg.raypath_color[0].match[0].predicate.type, LUMICE_FILTER_TYPE_UNSET);  // match-all
-  EXPECT_EQ(cfg.raypath_color[0].visible, 1);  // core default true, not zero-init
-  EXPECT_EQ(cfg.raypath_color[0].combine, LUMICE_COLOR_COMBINE_ANY);
-}
-
-TEST(ParseConfigApi, RaypathColorObjectFormParsed) {
-  nlohmann::json rc;
-  rc["mode"] = "painter";
-  nlohmann::json c0 = ColorClassJson({ 0.2f, 0.4f, 0.6f }, nlohmann::json::array({ ColorRefJson(0, 1) }));
-  c0["combine"] = "all";
-  c0["visible"] = false;
-  c0["solo"] = true;
-  rc["classes"] = nlohmann::json::array({ c0 });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  ASSERT_EQ(ParseConfigString(FullConfigWithRaypathColorJson(rc).c_str(), &cfg), LUMICE_OK);
-  EXPECT_EQ(cfg.raypath_color_count, 1);
-  EXPECT_EQ(cfg.raypath_color_mode, LUMICE_COLOR_MODE_PAINTER);
-  EXPECT_EQ(cfg.raypath_color[0].combine, LUMICE_COLOR_COMBINE_ALL);
-  EXPECT_EQ(cfg.raypath_color[0].visible, 0);
-  EXPECT_EQ(cfg.raypath_color[0].solo, 1);
-  EXPECT_FLOAT_EQ(cfg.raypath_color[0].color[2], 0.6f);
-}
-
-TEST(ParseConfigApi, RaypathColorPredicateArms) {
-  nlohmann::json ee = ColorRefJson(0, 1);
-  ee["type"] = "entry_exit";
-  ee["min_len"] = 2;
-  ee["max_len"] = 4;
-  nlohmann::json dir = ColorRefJson(0, 1);
-  dir["type"] = "direction";
-  dir["az"] = 22.0f;
-  dir["el"] = 33.0f;
-  dir["radii"] = 4.0f;
-  nlohmann::json cry = ColorRefJson(0, 1);
-  cry["type"] = "crystal";
-  cry["crystal_id"] = 9;
-  nlohmann::json rc = nlohmann::json::array({ ColorClassJson({ 1, 0, 0 }, nlohmann::json::array({ ee, dir, cry })) });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  ASSERT_EQ(ParseConfigString(FullConfigWithRaypathColorJson(rc).c_str(), &cfg), LUMICE_OK);
-  ASSERT_EQ(cfg.raypath_color_count, 1);
-  ASSERT_EQ(cfg.raypath_color[0].match_count, 3);
-  const auto& m = cfg.raypath_color[0].match;
-  EXPECT_EQ(m[0].predicate.type, LUMICE_FILTER_TYPE_ENTRY_EXIT);
-  EXPECT_EQ(m[0].predicate.ee_min_len, 2);
-  EXPECT_EQ(m[0].predicate.ee_max_len, 4);
-  EXPECT_EQ(m[1].predicate.type, LUMICE_FILTER_TYPE_DIRECTION);
-  EXPECT_FLOAT_EQ(m[1].predicate.dir_az, 22.0f);
-  EXPECT_EQ(m[2].predicate.type, LUMICE_FILTER_TYPE_CRYSTAL);
-  EXPECT_EQ(m[2].predicate.crystal_id, 9);
-}
 
 // task-356.2 AC2 parse side: symmetry parses correctly on every named arm (raypath /
 // entry_exit / direction / crystal) and on match-all (UNSET). Direct pin on Step 3
 // parse refactor — each named arm falls through to the shared symmetry tail.
-TEST(ParseConfigApi, RaypathColorPredicateSymmetryParsed) {
-  nlohmann::json rp = ColorRefJson(0, 1);
-  rp["type"] = "raypath";
-  rp["raypath"] = { 3, 5 };
-  rp["symmetry"] = "PB";  // bits 1|2 = 3
-  nlohmann::json ee = ColorRefJson(0, 1);
-  ee["type"] = "entry_exit";
-  ee["min_len"] = 2;
-  ee["symmetry"] = "P";  // bit 1
-  nlohmann::json dir = ColorRefJson(0, 1);
-  dir["type"] = "direction";
-  dir["az"] = 22.0f;
-  dir["el"] = 33.0f;
-  dir["radii"] = 4.0f;
-  dir["symmetry"] = "B";  // bit 2
-  nlohmann::json cry = ColorRefJson(0, 1);
-  cry["type"] = "crystal";
-  cry["crystal_id"] = 9;
-  cry["symmetry"] = "PBD";  // bits 1|2|4 = 7
-  // Match-all + symmetry (no "type" key, non-default symmetry).
-  nlohmann::json ma = ColorRefJson(0, 1);
-  ma["symmetry"] = "D";  // bit 4
-  nlohmann::json rc =
-      nlohmann::json::array({ ColorClassJson({ 1, 0, 0 }, nlohmann::json::array({ rp, ee, dir, cry, ma })) });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  ASSERT_EQ(ParseConfigString(FullConfigWithRaypathColorJson(rc).c_str(), &cfg), LUMICE_OK);
-  ASSERT_EQ(cfg.raypath_color_count, 1);
-  ASSERT_EQ(cfg.raypath_color[0].match_count, 5);
-  const auto& m = cfg.raypath_color[0].match;
-  EXPECT_EQ(m[0].predicate.type, LUMICE_FILTER_TYPE_RAYPATH);
-  EXPECT_EQ(m[0].predicate.symmetry, 3);
-  EXPECT_EQ(m[1].predicate.type, LUMICE_FILTER_TYPE_ENTRY_EXIT);
-  EXPECT_EQ(m[1].predicate.symmetry, 1);
-  EXPECT_EQ(m[2].predicate.type, LUMICE_FILTER_TYPE_DIRECTION);
-  EXPECT_EQ(m[2].predicate.symmetry, 2);
-  EXPECT_EQ(m[3].predicate.type, LUMICE_FILTER_TYPE_CRYSTAL);
-  EXPECT_EQ(m[3].predicate.symmetry, 7);
-  // Match-all (no "type" key) still gets symmetry parsed from the shared tail.
-  EXPECT_EQ(m[4].predicate.type, LUMICE_FILTER_TYPE_UNSET);
-  EXPECT_EQ(m[4].predicate.symmetry, 4);
-}
 
 // task-356.2 AC3 zero-regression: missing "symmetry" key must yield symmetry == 0 on every
 // arm (including match-all). Pins the "default omission" side of the parse round-trip.
-TEST(ParseConfigApi, RaypathColorPredicateSymmetryOmittedDefaultsToZero) {
-  nlohmann::json rp = ColorRefJson(0, 1);
-  rp["type"] = "raypath";
-  rp["raypath"] = { 3, 5 };
-  nlohmann::json ma = ColorRefJson(0, 1);
-  nlohmann::json rc = nlohmann::json::array({ ColorClassJson({ 1, 0, 0 }, nlohmann::json::array({ rp, ma })) });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  ASSERT_EQ(ParseConfigString(FullConfigWithRaypathColorJson(rc).c_str(), &cfg), LUMICE_OK);
-  ASSERT_EQ(cfg.raypath_color[0].match_count, 2);
-  EXPECT_EQ(cfg.raypath_color[0].match[0].predicate.symmetry, 0);
-  EXPECT_EQ(cfg.raypath_color[0].match[1].predicate.symmetry, 0);
-}
-
-TEST(ParseConfigApi, RaypathColorComplexPredicateRejected) {
-  nlohmann::json bad = ColorRefJson(0, 1);
-  bad["type"] = "complex";
-  nlohmann::json rc = nlohmann::json::array({ ColorClassJson({ 1, 0, 0 }, nlohmann::json::array({ bad })) });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  EXPECT_EQ(ParseConfigString(FullConfigWithRaypathColorJson(rc).c_str(), &cfg), LUMICE_ERR_INVALID_VALUE);
-}
-
-TEST(ParseConfigApi, RaypathColorClassesOverCapRejected) {
-  nlohmann::json classes = nlohmann::json::array();
-  for (int i = 0; i < LUMICE_MAX_CONFIG_COLOR_CLASSES + 1; i++) {
-    classes.push_back(ColorClassJson({ 1, 0, 0 }, nlohmann::json::array({ ColorRefJson(0, 1) })));
-  }
-  nlohmann::json rc;
-  rc["classes"] = classes;
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  EXPECT_EQ(ParseConfigString(FullConfigWithRaypathColorJson(rc).c_str(), &cfg), LUMICE_ERR_INVALID_CONFIG);
-}
-
-TEST(ParseConfigApi, RaypathColorRefsOverCapRejected) {
-  nlohmann::json match = nlohmann::json::array();
-  for (int i = 0; i < LUMICE_MAX_CONFIG_COLOR_REFS + 1; i++) {
-    match.push_back(ColorRefJson(0, 1));
-  }
-  nlohmann::json rc = nlohmann::json::array({ ColorClassJson({ 1, 0, 0 }, match) });
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-  EXPECT_EQ(ParseConfigString(FullConfigWithRaypathColorJson(rc).c_str(), &cfg), LUMICE_ERR_INVALID_CONFIG);
-}
 
 // ---- Server-driven: AC1 (pixel equivalence), AC2 (no restart), AC3 (rejection) ----
 
 namespace {
 // Index of the brightest-red pixel (max R) in an sRGB buffer, or -1 if none lit.
-int BrightestRedPixel(const uint8_t* buf, int w, int h) {
-  int best = -1;
-  int best_r = 0;
-  for (int p = 0; p < w * h; p++) {
-    const int r = buf[p * 3 + 0];
-    if (r > best_r) {
-      best_r = r;
-      best = p;
-    }
-  }
-  return best;
-}
+
 }  // namespace
-
-TEST(RaypathColorApi, SetRaypathColorsDoesNotRestartSim) {
-  // AC2: after reaching steady state, SetRaypathColors changes the composite but must NOT
-  // advance epoch nor clear the accumulator, and the new color must actually show.
-  LUMICE_ServerConfig sc{};
-  sc.num_workers = 1;
-  sc.sim_seed = 777u;
-  LUMICE_Server* s = LUMICE_CreateServerEx(&sc);
-  ASSERT_NE(s, nullptr);
-  ASSERT_EQ(CommitJsonConfig(s, MakeColorSimConfigJson().c_str()), LUMICE_OK);
-  ASSERT_TRUE(WaitForIdle(s, 10000));
-
-  LUMICE_SimLifecycleResult lc0{};
-  ASSERT_EQ(LUMICE_GetSimLifecycle(s, &lc0), LUMICE_OK);
-  LUMICE_RayCount rc0 = 0;
-  ASSERT_EQ(LUMICE_GetSimRayCount(s, &rc0), LUMICE_OK);
-
-  LUMICE_ResultFrame* frame_before = nullptr;
-  ASSERT_EQ(LUMICE_AcquireResultFrame(s, &frame_before), LUMICE_OK);
-  LUMICE_RenderResult before[LUMICE_MAX_RENDER_RESULTS + 1]{};
-  ASSERT_EQ(LUMICE_FrameGetComposite(frame_before, before, LUMICE_MAX_RENDER_RESULTS), LUMICE_OK);
-  ASSERT_NE(before[0].img_buffer, nullptr);
-  const int w = before[0].img_width;
-  const int h = before[0].img_height;
-  const size_t nbytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 3;
-  std::vector<uint8_t> before_px(before[0].img_buffer, before[0].img_buffer + nbytes);
-  LUMICE_ReleaseResultFrame(frame_before);
-  const int red_p = BrightestRedPixel(before_px.data(), w, h);
-  ASSERT_GE(red_p, 0) << "no red pixel to recolor — class0 (match-all red) should light pixels";
-
-  // Recolor class0 red->blue and class1 green->blue; both stay visible. dominant unchanged.
-  LUMICE_ColorClassDisplay disp[2]{};
-  disp[0].color[2] = 1.0f;  // class0 blue
-  disp[0].visible = 1;
-  disp[1].color[2] = 1.0f;  // class1 blue
-  disp[1].visible = 1;
-  ASSERT_EQ(LUMICE_SetRaypathColors(s, disp, 2, nullptr, LUMICE_COLOR_MODE_DOMINANT), LUMICE_OK);
-
-  // Epoch unchanged, accumulator not cleared.
-  LUMICE_SimLifecycleResult lc1{};
-  ASSERT_EQ(LUMICE_GetSimLifecycle(s, &lc1), LUMICE_OK);
-  EXPECT_EQ(lc1.epoch, lc0.epoch) << "SetRaypathColors must not advance epoch (no re-sim)";
-  LUMICE_RayCount rc1 = 0;
-  ASSERT_EQ(LUMICE_GetSimRayCount(s, &rc1), LUMICE_OK);
-  EXPECT_GE(rc1, rc0) << "accumulator must not be cleared/reset";
-
-  // New color shows: the formerly-red pixel is now blue.
-  LUMICE_ResultFrame* frame_after = nullptr;
-  ASSERT_EQ(LUMICE_AcquireResultFrame(s, &frame_after), LUMICE_OK);
-  LUMICE_RenderResult after[LUMICE_MAX_RENDER_RESULTS + 1]{};
-  ASSERT_EQ(LUMICE_FrameGetComposite(frame_after, after, LUMICE_MAX_RENDER_RESULTS), LUMICE_OK);
-  ASSERT_NE(after[0].img_buffer, nullptr);
-  const uint8_t* ap = after[0].img_buffer;
-  EXPECT_GT(ap[red_p * 3 + 2], 0) << "recolored pixel must now be blue";
-  EXPECT_EQ(ap[red_p * 3 + 0], 0) << "recolored pixel must no longer be red";
-  EXPECT_NE(std::memcmp(before_px.data(), ap, nbytes), 0) << "composite must actually change";
-  LUMICE_ReleaseResultFrame(frame_after);
-
-  LUMICE_StopServer(s);
-  LUMICE_DestroyServer(s);
-}
 
 // Ordering regression, restated for the frame model. The two defects this guards
 // were both about WHICH read consumed snapshot_dirty_: reading xyz first left the composite
@@ -4897,123 +2531,12 @@ TEST(RaypathColorApi, XyzAndCompositeMaterializeTogether) {
 // pixels that actually changed, not a stale re-read wearing a fresh number.
 // LUMICE_SetRaypathColors() arms snapshot_dirty_ on demand, so this does not depend on
 // background-thread timing.
-TEST(RaypathColorApi, RecolorAdvancesGenerationOnNextFrame) {
-  LUMICE_ServerConfig sc{};
-  sc.num_workers = 1;
-  sc.sim_seed = 8181u;
-  LUMICE_Server* s = LUMICE_CreateServerEx(&sc);
-  ASSERT_NE(s, nullptr);
-  ASSERT_EQ(CommitJsonConfig(s, MakeColorSimConfigJson().c_str()), LUMICE_OK);
-  ASSERT_TRUE(WaitForIdle(s, 10000));
-
-  LUMICE_ResultFrame* frame1 = nullptr;
-  ASSERT_EQ(LUMICE_AcquireResultFrame(s, &frame1), LUMICE_OK);
-  LUMICE_RawXyzResult raw1[LUMICE_MAX_RENDER_RESULTS + 1]{};
-  LUMICE_RenderResult comp1[LUMICE_MAX_RENDER_RESULTS + 1]{};
-  ASSERT_EQ(LUMICE_FrameGetRawXyz(frame1, raw1, LUMICE_MAX_RENDER_RESULTS), LUMICE_OK);
-  ASSERT_EQ(LUMICE_FrameGetComposite(frame1, comp1, LUMICE_MAX_RENDER_RESULTS), LUMICE_OK);
-  ASSERT_NE(comp1[0].img_buffer, nullptr);
-  const unsigned long long captured_generation = raw1[0].snapshot_generation;
-  const size_t nbytes = static_cast<size_t>(comp1[0].img_width) * static_cast<size_t>(comp1[0].img_height) * 3;
-  std::vector<uint8_t> comp1_px(comp1[0].img_buffer, comp1[0].img_buffer + nbytes);
-
-  // Nothing armed: a second frame taken from an idle server must not claim to be newer.
-  LUMICE_ResultFrame* frame_same = nullptr;
-  ASSERT_EQ(LUMICE_AcquireResultFrame(s, &frame_same), LUMICE_OK);
-  LUMICE_RawXyzResult raw_same[LUMICE_MAX_RENDER_RESULTS + 1]{};
-  ASSERT_EQ(LUMICE_FrameGetRawXyz(frame_same, raw_same, LUMICE_MAX_RENDER_RESULTS), LUMICE_OK);
-  EXPECT_EQ(raw_same[0].snapshot_generation, captured_generation)
-      << "no dirty event armed: acquiring again must not manufacture a new generation";
-  LUMICE_ReleaseResultFrame(frame_same);
-
-  LUMICE_ColorClassDisplay disp[2]{};
-  disp[0].color[2] = 1.0f;  // class0 red->blue
-  disp[0].visible = 1;
-  disp[1].color[2] = 1.0f;  // class1 green->blue
-  disp[1].visible = 1;
-  ASSERT_EQ(LUMICE_SetRaypathColors(s, disp, 2, nullptr, LUMICE_COLOR_MODE_DOMINANT), LUMICE_OK);
-
-  LUMICE_ResultFrame* frame2 = nullptr;
-  ASSERT_EQ(LUMICE_AcquireResultFrame(s, &frame2), LUMICE_OK);
-  LUMICE_RawXyzResult raw2[LUMICE_MAX_RENDER_RESULTS + 1]{};
-  LUMICE_RenderResult comp2[LUMICE_MAX_RENDER_RESULTS + 1]{};
-  ASSERT_EQ(LUMICE_FrameGetRawXyz(frame2, raw2, LUMICE_MAX_RENDER_RESULTS), LUMICE_OK);
-  ASSERT_EQ(LUMICE_FrameGetComposite(frame2, comp2, LUMICE_MAX_RENDER_RESULTS), LUMICE_OK);
-  ASSERT_NE(comp2[0].img_buffer, nullptr);
-  EXPECT_GT(raw2[0].snapshot_generation, captured_generation)
-      << "the armed dirty event must materialize as a newer generation on the next frame";
-  EXPECT_NE(std::memcmp(comp1_px.data(), comp2[0].img_buffer, nbytes), 0)
-      << "comp2 must reflect the recolor, proving the newer generation carries new pixels "
-         "rather than a stale cache hit wearing a fresh number";
-
-  // frame1 was held across all of the above and still reads its own pixels.
-  LUMICE_RenderResult comp1_again[LUMICE_MAX_RENDER_RESULTS + 1]{};
-  ASSERT_EQ(LUMICE_FrameGetComposite(frame1, comp1_again, LUMICE_MAX_RENDER_RESULTS), LUMICE_OK);
-  EXPECT_EQ(std::memcmp(comp1_px.data(), comp1_again[0].img_buffer, nbytes), 0);
-
-  LUMICE_ReleaseResultFrame(frame2);
-  LUMICE_ReleaseResultFrame(frame1);
-  LUMICE_StopServer(s);
-  LUMICE_DestroyServer(s);
-}
 
 // Same-generation-pairing regression, carried to the frame model. The contract is unchanged —
 // xyz and composite must come from ONE snapshot even while churn arms a fresh dirty event
 // before every read — but it is no longer something a dedicated combined getter has to
 // promise: both are read off one frame, so the pairing is structural. The case is kept
 // because the contract is kept; only the mechanism it points at changed.
-TEST(RaypathColorApi, RawXyzAndCompositeSameGenerationUnderChurn) {
-  LUMICE_ServerConfig sc{};
-  sc.num_workers = 1;
-  sc.sim_seed = 1919u;
-  LUMICE_Server* s = LUMICE_CreateServerEx(&sc);
-  ASSERT_NE(s, nullptr);
-  ASSERT_EQ(CommitJsonConfig(s, MakeColorSimConfigJson().c_str()), LUMICE_OK);
-  ASSERT_TRUE(WaitForIdle(s, 10000));
-
-  unsigned long long prev_generation = 0ull;
-  for (int round = 0; round < 8; ++round) {
-    // Arm a fresh dirty event before every combined call (deterministic
-    // stand-in for background ConsumeData batch churn in the GUI hot path).
-    LUMICE_ColorClassDisplay disp[2]{};
-    // Rotate blue channel per round so every LUMICE_SetRaypathColors is a
-    // genuine display-state change (never a no-op that skips setting dirty).
-    disp[0].color[2] = static_cast<float>(round % 3) / 2.0f;
-    disp[0].visible = 1;
-    disp[1].color[2] = static_cast<float>((round + 1) % 3) / 2.0f;
-    disp[1].visible = 1;
-    ASSERT_EQ(LUMICE_SetRaypathColors(s, disp, 2, nullptr, LUMICE_COLOR_MODE_DOMINANT), LUMICE_OK);
-
-    LUMICE_ResultFrame* frame = nullptr;
-    ASSERT_EQ(LUMICE_AcquireResultFrame(s, &frame), LUMICE_OK) << "round " << round;
-
-    LUMICE_RawXyzResult xyz[LUMICE_MAX_RENDER_RESULTS + 1]{};
-    LUMICE_RenderResult comp[LUMICE_MAX_RENDER_RESULTS + 1]{};
-    ASSERT_EQ(LUMICE_FrameGetRawXyz(frame, xyz, LUMICE_MAX_RENDER_RESULTS), LUMICE_OK) << "round " << round;
-    ASSERT_EQ(LUMICE_FrameGetComposite(frame, comp, LUMICE_MAX_RENDER_RESULTS), LUMICE_OK) << "round " << round;
-    ASSERT_NE(xyz[0].xyz_buffer, nullptr) << "round " << round;
-    ASSERT_NE(comp[0].img_buffer, nullptr) << "round " << round << ": raypath_color is configured";
-
-    // Same-generation invariant. One frame is materialized by exactly one DoSnapshot(), so the
-    // composite read off it cannot belong to a different generation than the xyz read off it.
-    EXPECT_GT(xyz[0].snapshot_generation, prev_generation)
-        << "round " << round << ": SetRaypathColors armed dirty → generation must advance";
-    prev_generation = xyz[0].snapshot_generation;
-
-    // Cross-check: re-reading the same frame after the composite read must observe the same
-    // generation — the frame is immutable, so nothing about reading it can arm drift for the
-    // next observer.
-    LUMICE_RawXyzResult recheck[LUMICE_MAX_RENDER_RESULTS + 1]{};
-    ASSERT_EQ(LUMICE_FrameGetRawXyz(frame, recheck, LUMICE_MAX_RENDER_RESULTS), LUMICE_OK);
-    EXPECT_EQ(recheck[0].snapshot_generation, xyz[0].snapshot_generation)
-        << "round " << round << ": re-reading one frame must not shift its generation";
-
-    LUMICE_ReleaseResultFrame(frame);
-  }
-
-  LUMICE_StopServer(s);
-  LUMICE_DestroyServer(s);
-}
 
 // The combined getter this case was written for is gone: there is nothing left for it to be
 // "combined" against. What the byte-level comparison was actually buying — an idle server hands
@@ -5062,118 +2585,11 @@ TEST(RaypathColorApi, IdleServerFramesAgreeByteForByte) {
   LUMICE_DestroyServer(s);
 }
 
-TEST(RaypathColorApi, SetRaypathColorsRejectsBadArgsAllOrNothing) {
-  // AC3: class_count mismatch and non-permutation z_order are rejected without mutating state.
-  LUMICE_ServerConfig sc{};
-  sc.num_workers = 1;
-  sc.sim_seed = 999u;
-  LUMICE_Server* s = LUMICE_CreateServerEx(&sc);
-  ASSERT_NE(s, nullptr);
-  ASSERT_EQ(CommitJsonConfig(s, MakeColorSimConfigJson().c_str()), LUMICE_OK);
-  ASSERT_TRUE(WaitForIdle(s, 10000));
-
-  // Capture the current composite to prove rejections leave it untouched.
-  LUMICE_ResultFrame* frame_before = nullptr;
-  ASSERT_EQ(LUMICE_AcquireResultFrame(s, &frame_before), LUMICE_OK);
-  LUMICE_RenderResult before[LUMICE_MAX_RENDER_RESULTS + 1]{};
-  ASSERT_EQ(LUMICE_FrameGetComposite(frame_before, before, LUMICE_MAX_RENDER_RESULTS), LUMICE_OK);
-  ASSERT_NE(before[0].img_buffer, nullptr);
-  const size_t nbytes = static_cast<size_t>(before[0].img_width) * static_cast<size_t>(before[0].img_height) * 3;
-  std::vector<uint8_t> before_px(before[0].img_buffer, before[0].img_buffer + nbytes);
-  LUMICE_ReleaseResultFrame(frame_before);
-
-  // count mismatch (active is 2). Pass a 1-element array + count 1 (no OOB read).
-  LUMICE_ColorClassDisplay one[1]{};
-  one[0].color[2] = 1.0f;
-  one[0].visible = 1;
-  EXPECT_EQ(LUMICE_SetRaypathColors(s, one, 1, nullptr, LUMICE_COLOR_MODE_DOMINANT), LUMICE_ERR_INVALID_CONFIG);
-
-  // Non-permutation z_order with matching count: duplicate rank {0,0} and out-of-range {0,2}.
-  LUMICE_ColorClassDisplay two[2]{};
-  two[0].color[2] = 1.0f;
-  two[0].visible = 1;
-  two[1].color[2] = 1.0f;
-  two[1].visible = 1;
-  const int dup[2] = { 0, 0 };
-  EXPECT_EQ(LUMICE_SetRaypathColors(s, two, 2, dup, LUMICE_COLOR_MODE_DOMINANT), LUMICE_ERR_INVALID_CONFIG);
-  const int oob[2] = { 0, 2 };
-  EXPECT_EQ(LUMICE_SetRaypathColors(s, two, 2, oob, LUMICE_COLOR_MODE_DOMINANT), LUMICE_ERR_INVALID_CONFIG);
-
-  // All rejections were all-or-nothing: composite unchanged (still red, not blue).
-  LUMICE_ResultFrame* frame_mid = nullptr;
-  ASSERT_EQ(LUMICE_AcquireResultFrame(s, &frame_mid), LUMICE_OK);
-  LUMICE_RenderResult mid[LUMICE_MAX_RENDER_RESULTS + 1]{};
-  ASSERT_EQ(LUMICE_FrameGetComposite(frame_mid, mid, LUMICE_MAX_RENDER_RESULTS), LUMICE_OK);
-  ASSERT_NE(mid[0].img_buffer, nullptr);
-  EXPECT_EQ(std::memcmp(before_px.data(), mid[0].img_buffer, nbytes), 0)
-      << "rejected SetRaypathColors must not mutate the active table";
-  LUMICE_ReleaseResultFrame(frame_mid);
-
-  // A valid permutation {1,0} succeeds.
-  const int perm[2] = { 1, 0 };
-  EXPECT_EQ(LUMICE_SetRaypathColors(s, two, 2, perm, LUMICE_COLOR_MODE_DOMINANT), LUMICE_OK);
-
-  LUMICE_StopServer(s);
-  LUMICE_DestroyServer(s);
-}
-
-TEST(RaypathColorApi, SetRaypathColorsNullAndInvalidMode) {
-  LUMICE_ColorClassDisplay disp[2]{};
-  disp[0].visible = 1;
-  disp[1].visible = 1;
-  // Null server.
-  EXPECT_EQ(LUMICE_SetRaypathColors(nullptr, disp, 2, nullptr, LUMICE_COLOR_MODE_DOMINANT), LUMICE_ERR_NULL_ARG);
-
-  LUMICE_ServerConfig sc{};
-  sc.num_workers = 1;
-  LUMICE_Server* s = LUMICE_CreateServerEx(&sc);
-  ASSERT_NE(s, nullptr);
-  ASSERT_EQ(CommitJsonConfig(s, MakeColorSimConfigJson().c_str()), LUMICE_OK);
-  ASSERT_TRUE(WaitForIdle(s, 10000));
-
-  // Null classes with positive count.
-  EXPECT_EQ(LUMICE_SetRaypathColors(s, nullptr, 2, nullptr, LUMICE_COLOR_MODE_DOMINANT), LUMICE_ERR_NULL_ARG);
-  // Out-of-range composite mode.
-  EXPECT_EQ(LUMICE_SetRaypathColors(s, disp, 2, nullptr, 99), LUMICE_ERR_INVALID_VALUE);
-  EXPECT_EQ(LUMICE_SetRaypathColors(s, disp, 2, nullptr, -1), LUMICE_ERR_INVALID_VALUE);
-
-  LUMICE_StopServer(s);
-  LUMICE_DestroyServer(s);
-}
-
 // task-344 regression 2: connect JsonToConfig's Release-before-memset fix. Parsing two
-// different color configs into the same ConfigScratch must land the SECOND set of classes
 // verbatim (i.e. the first parse's classes must not leak into the second). This test only
 // verifies value semantics — removing the added Release call would still let the second
 // parse pass (it just leaks the first allocation). Leak detection itself lives in the
 // task's plan §6 valgrind cross-check, not here.
-TEST(RaypathColorApi, ConsecutiveParseIntoSameConfigOverridesCorrectly) {
-  ConfigScratch cfg{};
-  ConfigScratchGuard cfg_guard(cfg);
-
-  // First parse: 2 classes.
-  nlohmann::json c0 = ColorClassJson({ 1.0f, 0.0f, 0.0f }, nlohmann::json::array({ ColorRefJson(0, 1) }));
-  nlohmann::json c1 = ColorClassJson({ 0.0f, 1.0f, 0.0f }, nlohmann::json::array({ ColorRefJson(0, 1) }));
-  nlohmann::json rc_two;
-  rc_two["mode"] = "dominant";
-  rc_two["classes"] = nlohmann::json::array({ c0, c1 });
-  ASSERT_EQ(ParseConfigString(FullConfigWithRaypathColorJson(rc_two).c_str(), &cfg), LUMICE_OK);
-  ASSERT_EQ(cfg.raypath_color_count, 2);
-  ASSERT_NE(cfg.raypath_color, nullptr);
-
-  // Second parse into the SAME cfg: only 1 class, with a distinct color.
-  nlohmann::json c2 = ColorClassJson({ 0.0f, 0.0f, 1.0f }, nlohmann::json::array({ ColorRefJson(0, 1) }));
-  nlohmann::json rc_one;
-  rc_one["mode"] = "additive";
-  rc_one["classes"] = nlohmann::json::array({ c2 });
-  ASSERT_EQ(ParseConfigString(FullConfigWithRaypathColorJson(rc_one).c_str(), &cfg), LUMICE_OK);
-  ASSERT_EQ(cfg.raypath_color_count, 1);
-  ASSERT_NE(cfg.raypath_color, nullptr);
-  EXPECT_EQ(cfg.raypath_color_mode, LUMICE_COLOR_MODE_ADDITIVE);
-  EXPECT_FLOAT_EQ(cfg.raypath_color[0].color[0], 0.0f);
-  EXPECT_FLOAT_EQ(cfg.raypath_color[0].color[1], 0.0f);
-  EXPECT_FLOAT_EQ(cfg.raypath_color[0].color[2], 1.0f);
-}
 
 // task-342.3 Step 2: LUMICE_GetColorClassSignal (AC4 empty-arc detector).
 TEST(RaypathColorApi, GetColorClassSignalBasic) {

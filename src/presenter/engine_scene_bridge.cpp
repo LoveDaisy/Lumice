@@ -156,7 +156,7 @@ struct EELenBounds {
   // on the core EntryExitFilterParam::max_len_). Distinct from
   // kEEWildcardSentinel which is the face-wildcard marker — same magic value,
   // different namespace: this one is never confused with a face id because
-  // EELenBounds::max_len is only ever fed to a LUMICE_FilterParam.ee_max_len / parsed back
+  // EELenBounds::max_len is only ever fed to a Core entry_exit max_len / parsed back
   // from min/max length JSON fields, not into the entry/exit face channels.
   int max_len;
 };
@@ -402,7 +402,7 @@ bool BuildExportJsonOrWarn(const SceneDocument& state, std::string* out_json, st
   // refusing were worse (encoding "visible": "front" hits NLOHMANN_JSON_SERIALIZE_ENUM's
   // unregistered-string-maps-to-the-first-entry rule and would silently render the UPPER
   // hemisphere; dropping it would export a picture wider than the one on screen). It is now a real
-  // core field — RenderConfig::front_ / LUMICE_RenderParam::front, its own top-level "front" JSON
+  // core field — Core front clipping, its own top-level "front" JSON
   // key rather than a fourth `visible` enumerator — so BuildScene's export arm writes it and the
   // CLI reproduces the clip. No rejection remains.
   //
@@ -474,28 +474,13 @@ bool BuildExportJsonOrWarn(const SceneDocument& state, std::string* out_json, st
   return true;
 }
 
-// Forward decl: FillColorPredicate is the single source of truth for
-// (ColorClassRefConfig → LUMICE_ColorPredicate) translation. Since the JSON emit is now
-// produced by serializing the very same LUMICE_Scene the commit path builds, struct/JSON
-// pixel-equivalence is structural — there is no second predicate emitter to keep in sync.
-static bool FillColorPredicate(LUMICE_ColorPredicate* dst, const ColorClassRefConfig& ref);
-
-
-// ========== Build a LUMICE_Scene handle (for LUMICE_CommitScene / LUMICE_SceneToJson) ==========
-
 static void FillAxisDist(const AxisDist& src, LUMICE_Distribution* dst) {
   dst->type = AxisDistTypeToWire(src.type);
   dst->center = src.mean;
   dst->spread = src.std;
 }
 
-// Helper: fill a LUMICE_CrystalParam from GUI CrystalConfig.
-// `dst->id` is deliberately NOT set: LUMICE_SceneAddCrystal ignores any incoming .id and
-// assigns its own sequential id, returned via out_id (lumice_scene.h "Incremental build" contract).
-// Field-sync guard: see the sizeof(CrystalConfig) static_assert near SerializeCrystal above —
-// the number itself lives only there, never here. One copy guards both functions (same TU,
-// identical condition); this comment keeps the pairing obvious to readers.
-void FillCrystalParam(const CrystalConfig& c, LUMICE_CrystalParam* dst) {
+void FillCrystalParam(const CrystalConfig& c, LUMICE_CrystalShape* dst) {
   dst->type = c.type == CrystalType::kPrism ? 0 : 1;
   // GUI shape fields are now first-class ShapeDist; map each straight to LUMICE_Distribution so a
   // GUI-configured randomization actually reaches the simulator (the pre-upgrade NO_RANDOM wrapper
@@ -518,156 +503,62 @@ void FillCrystalParam(const CrystalConfig& c, LUMICE_CrystalParam* dst) {
   FillAxisDist(c.roll, &dst->roll);
 }
 
-// Expand a GUI FilterConfig into the scene: one simple filter, or (for a multi-clause /
-// multi-term SoP) N simple filters + 1 complex filter whose composition references them by the
-// ids the Scene handed back. Sets *out_main_id to the id a scattering entry should reference
-// (the complex id when expanded, else the sole simple id). `filter_count` is the running number
-// of filters already added to `scene`; it is read for the capacity pre-check and advanced here.
-//
-// On overflow / any Add failure this returns false and BuildScene destroys the whole scene, so
-// there is no "no partial writes" contract to maintain any more (the pre-handle struct version
-// had to check every bound up front because its output buffer was the caller's and survived a
-// failed call; a partially-built Scene is simply never observable).
-//
-// The clause / term / filter-capacity pre-checks are kept even though LUMICE_SceneAdd* validates
-// too, because only THIS side knows the GUI's (layer, entry, filter name) locator — the Scene can
-// only report "this one call was rejected". The pre-handle `composition_count >=
-// LUMICE_MAX_CONFIG_COMPLEX` check is gone: it guarded LUMICE_Config's fixed compositions[] pool,
-// and a Scene stores each composition inline in its filter object, so that pool no longer exists.
-// Complex filters stay bounded by LUMICE_MAX_CONFIG_FILTERS (each consumes >= 2 filter slots).
-//
-// Three outcomes, not two. "Attached" and "over the ABI bounds" were once the whole space, so a
-// bool carried them; a filter whose every row is blank now expands to zero clauses, which is
-// neither — it is a filter that says nothing, and the entry it belongs to commits with no filter.
-// Spelling that as a third `bool` out-param would leave the two failure-ish results distinguishable
-// only by reading both, and getting them backwards silently swaps "refuse the whole commit" for
-// "drop the user's filter", so they are named instead.
-enum class FilterExpansionOutcome {
-  kAttached,  // the filter is in the scene; *out_main_id is what the entry should point at
-  kNoFilter,  // the filter states nothing (every row blank) — attach nothing, commit proceeds
-  kOverflow,  // exceeds ABI clause / term / filter caps — the caller must abandon the commit
-};
-
-static FilterExpansionOutcome ExpandFilterToScene(const FilterConfig& f, LUMICE_Scene* scene, int* filter_count,
+enum class FilterExpansionOutcome { kAttached, kNoFilter, kOverflow };
+static std::string SymmetryString(bool p, bool b, bool d) {
+  return std::string(p ? "P" : "") + (b ? "B" : "") + (d ? "D" : "");
+}
+static json TermJson(const SimpleTermDesc& t) {
+  json j;
+  if (t.is_raypath) {
+    j["type"] = t.raypath.empty() ? "none" : "raypath";
+    if (!t.raypath.empty())
+      j["raypath"] = t.raypath;
+  } else {
+    j["type"] = "entry_exit";
+    if (t.entry != kEEWildcardSentinel)
+      j["entry"] = ClampIdValue(t.entry, "entry");
+    if (t.exit != kEEWildcardSentinel)
+      j["exit"] = ClampIdValue(t.exit, "exit");
+    if (t.min_len > 1)
+      j["min_len"] = t.min_len;
+    if (t.max_len >= 0)
+      j["max_len"] = t.max_len;
+  }
+  return j;
+}
+static FilterExpansionOutcome ExpandFilterToScene(const FilterConfig& f, json& filters, int* filter_count,
                                                   int* out_main_id) {
-  const int action = f.action;
-  const int symmetry = (f.sym_p ? 1 : 0) | (f.sym_b ? 2 : 0) | (f.sym_d ? 4 : 0);
-  // Build one term's LUMICE_FilterParam. `.id` is left zero on purpose — LUMICE_SceneAddFilter
-  // ignores it and assigns the id it returns via out_id.
-  auto make_term = [&](const SimpleTermDesc& t) {
-    LUMICE_FilterParam dst{};
-    dst.action = action;
-    dst.symmetry = symmetry;
-    if (t.is_raypath) {
-      if (t.raypath.empty()) {
-        // A term with no faces in it is the editor's match-all, and this is the one place that has
-        // to be said in core's vocabulary. RAYPATH with raypath_count 0 is NOT how core says it:
-        // from that core builds a raypath orbit whose canonical sequence has length zero, and
-        // RaypathOrbit::Contains rejects on the length compare before it reads a byte, so the
-        // filter matches nothing — the exact opposite of the row. Under filter_in that is the
-        // difference between a picture and a black frame, with nothing on screen to say which
-        // document produced it. NONE is core's own name for the filter that passes everything.
-        //
-        // FillColorPredicate below has read the identical input this way for a while; it writes
-        // LUMICE_FILTER_TYPE_UNSET rather than NONE, and that is not a second opinion. lumice_scene.h
-        // gives UNSET opposite meanings in the two structs — rejected at commit in a
-        // LUMICE_FilterParam, match-all in a LUMICE_ColorPredicate — so the two spellings are the
-        // same statement about what core will do.
-        dst.type = LUMICE_FILTER_TYPE_NONE;
-        return dst;
-      }
-      dst.type = LUMICE_FILTER_TYPE_RAYPATH;
-      dst.raypath_count =
-          static_cast<int>(std::min(t.raypath.size(), static_cast<size_t>(LUMICE_MAX_CONFIG_RAYPATH_LEN)));
-      for (int k = 0; k < dst.raypath_count; k++) {
-        dst.raypath[k] = t.raypath[k];
-      }
-    } else {
-      dst.type = LUMICE_FILTER_TYPE_ENTRY_EXIT;
-      dst.ee_entry = (t.entry == kEEWildcardSentinel) ? -1 : ClampIdValue(t.entry, "entry");
-      dst.ee_exit = (t.exit == kEEWildcardSentinel) ? -1 : ClampIdValue(t.exit, "exit");
-      dst.ee_min_len = t.min_len;
-      dst.ee_max_len = t.max_len;
-    }
-    return dst;
-  };
-
-  const ExpandedFilter ef = ExpandSopToClauses(f);
-  if (ef.overflow) {
-    return FilterExpansionOutcome::kOverflow;  // exceeds ABI clause/term caps — graceful drop
-  }
-  if (ef.clauses.empty()) {
-    // Every row was blank, so the filter states nothing. Checked before the overflow-shaped
-    // returns below and kept distinct from them: this is not a rejection, and the caller must
-    // commit the scene without a filter on this entry rather than abandon the commit.
+  const auto ef = ExpandSopToClauses(f);
+  if (ef.overflow)
+    return FilterExpansionOutcome::kOverflow;
+  if (ef.clauses.empty())
     return FilterExpansionOutcome::kNoFilter;
-  }
-
-  if (IsDegenerateSingleTerm(ef)) {
-    if (*filter_count >= LUMICE_MAX_CONFIG_FILTERS) {
-      return FilterExpansionOutcome::kOverflow;
-    }
-    const LUMICE_FilterParam param = make_term(ef.clauses[0][0]);
-    if (LUMICE_SceneAddFilter(scene, &param, out_main_id) != LUMICE_OK) {
-      return FilterExpansionOutcome::kOverflow;
-    }
-    (*filter_count)++;
-    return FilterExpansionOutcome::kAttached;
-  }
-
-  int total_terms = 0;
-  for (const auto& clause : ef.clauses) {
-    if (static_cast<int>(clause.size()) > LUMICE_MAX_CONFIG_TERMS) {
-      // AND terms per clause (newly reachable via multi-factor rows)
-      return FilterExpansionOutcome::kOverflow;
-    }
-    total_terms += static_cast<int>(clause.size());
-  }
-  if (static_cast<int>(ef.clauses.size()) > LUMICE_MAX_CONFIG_CLAUSES ||
-      *filter_count + total_terms + 1 > LUMICE_MAX_CONFIG_FILTERS) {
+  size_t terms = 0;
+  for (const auto& clause : ef.clauses)
+    terms += clause.size();
+  const bool single = IsDegenerateSingleTerm(ef);
+  if (filters.size() + terms + (single ? 0 : 1) > LUMICE_MAX_CONFIG_FILTERS)
     return FilterExpansionOutcome::kOverflow;
-  }
-
-  // Add the per-term simple filters first (clause order, term order within clause), collecting
-  // the ids the Scene assigned. The composition then references THOSE ids rather than ids this
-  // function predicts — the pre-handle version had to compute `next_filter_id + running` because
-  // it owned the id space; the Scene owns it now (lumice_scene.h: "Cross-referencing fields the caller
-  // constructs later ... MUST use these returned out_id values").
-  const int clause_n = static_cast<int>(ef.clauses.size());
-  std::vector<int> term_counts_vec;
-  std::vector<int> term_ids_vec;
-  term_counts_vec.reserve(static_cast<size_t>(clause_n));
-  term_ids_vec.reserve(static_cast<size_t>(total_terms));
+  const auto add = [&](json j) {
+    const int id = static_cast<int>(filters.size());
+    j["id"] = id;
+    j["action"] = FilterActionToString(f.action);
+    j["symmetry"] = SymmetryString(f.sym_p, f.sym_b, f.sym_d);
+    filters.push_back(std::move(j));
+    return id;
+  };
+  json composition = json::array();
   for (const auto& clause : ef.clauses) {
-    term_counts_vec.push_back(static_cast<int>(clause.size()));
+    json ids = json::array();
     for (const auto& term : clause) {
-      const LUMICE_FilterParam param = make_term(term);
-      int term_id = -1;
-      if (LUMICE_SceneAddFilter(scene, &param, &term_id) != LUMICE_OK) {
-        return FilterExpansionOutcome::kOverflow;
-      }
-      (*filter_count)++;
-      term_ids_vec.push_back(term_id);
+      *out_main_id = add(TermJson(term));
+      ids.push_back(*out_main_id);
     }
+    composition.push_back(std::move(ids));
   }
-
-  // Compose the (clause_count, term_counts, term_ids) triple, hand it to the Scene, release it
-  // immediately: LUMICE_SceneAddComplexFilter deep-copies the composition before returning, so
-  // it must not outlive this call (and leaks if never released).
-  LUMICE_ComplexComposition comp{};
-  if (LUMICE_CompositionSetClauses(&comp, clause_n, term_counts_vec.data(), term_ids_vec.data()) != LUMICE_OK) {
-    return FilterExpansionOutcome::kOverflow;
-  }
-  LUMICE_FilterParam complex_param{};
-  complex_param.action = action;
-  complex_param.symmetry = symmetry;
-  complex_param.type = LUMICE_FILTER_TYPE_COMPLEX;  // ignored by AddComplexFilter; set for clarity
-  const LUMICE_ErrorCode err = LUMICE_SceneAddComplexFilter(scene, &complex_param, &comp, out_main_id);
-  LUMICE_CompositionReleaseClauses(&comp);
-  if (err != LUMICE_OK) {
-    return FilterExpansionOutcome::kOverflow;
-  }
-  (*filter_count)++;
+  if (!single)
+    *out_main_id = add({ { "type", "complex" }, { "composition", composition } });
+  *filter_count = static_cast<int>(filters.size());
   return FilterExpansionOutcome::kAttached;
 }
 
@@ -692,54 +583,23 @@ std::string FormatColorOverflowLocator(const ColorClassOverflowInfo& overflow) {
          std::to_string(LUMICE_MAX_CONFIG_COLOR_REFS) + ")";
 }
 
-// Raypath color Step 3: fill a single LUMICE_ColorPredicate from a GUI ColorClassRefConfig.
-// `match_all=true` (or empty/whitespace predicate_text) → LUMICE_FILTER_TYPE_UNSET.
-// Non-empty text is parsed via raypath_segments::ParseSummandText; only single-Factor and
-// single-alternative results are accepted (LUMICE_ColorPredicate is a single-atom carrier per
-// Design 2). If the text does not resolve to exactly one atom, returns false — caller
-// (AddColorClasses below) treats it as "skip this ref" (mirrors the plan §3 decision:
-// arbitrary AND/multi-alt goes through combine:all across refs, not inside one predicate).
-static bool FillColorPredicate(LUMICE_ColorPredicate* dst, const ColorClassRefConfig& ref) {
-  *dst = LUMICE_ColorPredicate{};
-  // Per-reference symmetry — symmetry bitmask (1=P, 2=B, 4=D). Applies uniformly to all
-  // predicate types (UNSET/RAYPATH/ENTRY_EXIT) so it lives before the type
-  // dispatch. Literal 1/2/4 mirrors src/server/scene_config_to_json.cpp SymmetryBitsToString
-  // (no named LUMICE_SYM_* constants in the public header today); keep in sync.
-  dst->symmetry = (ref.sym_p ? 1 : 0) | (ref.sym_b ? 2 : 0) | (ref.sym_d ? 4 : 0);
-  const std::string trimmed = TrimRaypathSegment(ref.predicate_text);
-  if (ref.match_all || trimmed.empty()) {
-    dst->type = LUMICE_FILTER_TYPE_UNSET;  // match-all whole-crystal
+static bool FillColorPredicate(json* dst, const ColorClassRefConfig& ref) {
+  *dst = json::object();
+  const auto symmetry = SymmetryString(ref.sym_p, ref.sym_b, ref.sym_d);
+  if (!symmetry.empty())
+    (*dst)["symmetry"] = symmetry;
+  const auto text = TrimRaypathSegment(ref.predicate_text);
+  if (ref.match_all || text.empty())
     return true;
-  }
-  const auto factors = ParseSummandText(trimmed);
-  if (factors.size() != 1) {
+  const auto factors = ParseSummandText(text);
+  if (factors.size() != 1)
     return false;
-  }
-  const auto alts = FactorAlternatives(factors[0]);
-  if (alts.size() != 1) {
+  const auto alternatives = FactorAlternatives(factors[0]);
+  if (alternatives.size() != 1)
     return false;
-  }
-  const SimpleTermDesc& t = alts[0];
-  if (t.is_raypath) {
-    if (t.raypath.empty()) {
-      // Match-all raypath (whole-crystal via empty raypath) — represent as UNSET to align
-      // with core RaypathColorRef default (no `type` field == NoneFilterParam == match-all).
-      dst->type = LUMICE_FILTER_TYPE_UNSET;
-      return true;
-    }
-    dst->type = LUMICE_FILTER_TYPE_RAYPATH;
-    dst->raypath_count =
-        static_cast<int>(std::min(t.raypath.size(), static_cast<size_t>(LUMICE_MAX_CONFIG_RAYPATH_LEN)));
-    for (int k = 0; k < dst->raypath_count; k++) {
-      dst->raypath[k] = t.raypath[k];
-    }
-    return true;
-  }
-  dst->type = LUMICE_FILTER_TYPE_ENTRY_EXIT;
-  dst->ee_entry = (t.entry == kEEWildcardSentinel) ? -1 : ClampIdValue(t.entry, "entry");
-  dst->ee_exit = (t.exit == kEEWildcardSentinel) ? -1 : ClampIdValue(t.exit, "exit");
-  dst->ee_min_len = t.min_len;
-  dst->ee_max_len = t.max_len;
+  dst->update(TermJson(alternatives[0]));
+  if ((*dst)["type"] == "none")
+    dst->erase("type");
   return true;
 }
 
@@ -775,23 +635,10 @@ json ExclusiveColorsJson(const SceneDocument& state, bool display_order) {
           symmetry += 'D';
         if (!symmetry.empty())
           item["symmetry"] = symmetry;
-        LUMICE_ColorPredicate pred{};
+        json pred;
         if (!FillColorPredicate(&pred, ref))
           return nullptr;
-        if (pred.type == LUMICE_FILTER_TYPE_RAYPATH) {
-          item["type"] = "raypath";
-          item["raypath"] = std::vector<int>(pred.raypath, pred.raypath + pred.raypath_count);
-        } else if (pred.type == LUMICE_FILTER_TYPE_ENTRY_EXIT) {
-          item["type"] = "entry_exit";
-          if (pred.ee_entry >= 0)
-            item["entry"] = pred.ee_entry;
-          if (pred.ee_exit >= 0)
-            item["exit"] = pred.ee_exit;
-          if (pred.ee_min_len > 1)
-            item["min_len"] = pred.ee_min_len;
-          if (pred.ee_max_len > 0)
-            item["max_len"] = pred.ee_max_len;
-        }
+        item.update(pred);
         rule["match"].push_back(std::move(item));
       }
     }
@@ -800,21 +647,8 @@ json ExclusiveColorsJson(const SceneDocument& state, bool display_order) {
   return colors;
 }
 
-// Walk state.raypath_color and add one LUMICE_ColorClass per class to
-// `scene`. Returns false on ABI-bounds overflow (class count or per-class ref count over cap)
-// and reports the offending index via `color_overflow` (when non-null). Orphan refs
-// (crystal_pool_id not in `crystal_pool_to_core` because the referenced crystal isn't in any
-// active scattering entry) are SKIPPED at the ref level (not the class) with a warning log —
-// mirrors the plan §3 graceful degradation for referenced placements the user removed after
-// configuring the color class. Bad predicate text (multi-factor / multi-alt) is likewise
-// skipped at the ref level.
-//
-// The pre-handle version had to call LUMICE_ConfigCreateColorClasses first (LUMICE_Config's
-// raypath_color is an owning heap array the caller then had to Release). LUMICE_SceneAddColorClass
-// deep-copies a stack temporary instead, so that whole allocate-then-fill-in-place ownership
-// dance is gone.
-static bool AddColorClasses(const SceneDocument& state, const std::map<int, int>& crystal_pool_to_core,
-                            LUMICE_Scene* scene, ColorClassOverflowInfo* color_overflow) {
+static bool AddColorClasses(const SceneDocument& state, const std::map<int, int>& crystal_pool_to_core, json& root,
+                            ColorClassOverflowInfo* color_overflow) {
   const int n_classes = static_cast<int>(state.raypath_color.size());
   if (n_classes > LUMICE_MAX_CONFIG_COLOR_CLASSES) {
     if (color_overflow != nullptr) {
@@ -850,7 +684,7 @@ static bool AddColorClasses(const SceneDocument& state, const std::map<int, int>
             ref.crystal_pool_id);
         continue;
       }
-      LUMICE_ColorPredicate probe{};
+      json probe;
       if (!FillColorPredicate(&probe, ref)) {
         GUI_LOG_WARNING("[FileIO] raypath_color[{}].match[{}] predicate not a single atom (\"{}\"); skipped.", i, j,
                         ref.predicate_text);
@@ -873,59 +707,46 @@ static bool AddColorClasses(const SceneDocument& state, const std::map<int, int>
     // (the same "count == 0 -> omit" isomorphism the shared JSON encoder keeps).
     return true;
   }
-  // raypath_color_mode: pass through verbatim; the Scene validates the enum range.
-  if (LUMICE_SceneSetColorMode(scene, state.raypath_color_mode) != LUMICE_OK) {
-    return false;
-  }
-  for (int i = 0; i < n_classes; i++) {
+  const char* modes[] = { "dominant", "additive", "painter" };
+  root["raypath_color"] = { { "mode", modes[std::clamp(state.raypath_color_mode, 0, 2)] },
+                            { "classes", json::array() } };
+  for (int i = 0; i < n_classes; ++i) {
     const auto& cls = state.raypath_color[i];
-    LUMICE_ColorClass dst{};
-    dst.color[0] = cls.color[0];
-    dst.color[1] = cls.color[1];
-    dst.color[2] = cls.color[2];
-    dst.combine = cls.combine;  // 0 (any) / 1 (all) — matches LUMICE_COLOR_COMBINE_*
-    dst.visible = cls.visible ? 1 : 0;
-    dst.solo = cls.solo ? 1 : 0;
-    int m = 0;
+    json dst = { { "color", { cls.color[0], cls.color[1], cls.color[2] } },
+                 { "combine", cls.combine == 1 ? "all" : "any" },
+                 { "visible", cls.visible },
+                 { "solo", cls.solo },
+                 { "match", json::array() } };
     for (int j : keep_refs[i]) {
       const auto& ref = cls.match[j];
-      LUMICE_ColorClassRef& dref = dst.match[m++];
-      dref.layer = ref.layer_idx;
-      dref.crystal = crystal_pool_to_core.at(ref.crystal_pool_id);
-      // FillColorPredicate already validated this ref in the pre-check; assumed to succeed.
-      (void)FillColorPredicate(&dref.predicate, ref);
+      json item;
+      FillColorPredicate(&item, ref);
+      item["layer"] = ref.layer_idx;
+      item["crystal"] = crystal_pool_to_core.at(ref.crystal_pool_id);
+      dst["match"].push_back(std::move(item));
     }
-    dst.match_count = m;
-    int class_id = -1;
-    if (LUMICE_SceneAddColorClass(scene, &dst, &class_id) != LUMICE_OK) {
-      return false;
-    }
+    root["raypath_color"]["classes"].push_back(std::move(dst));
   }
   return true;
 }
 
 namespace {
-
-// Copy an angle list into one of LUMICE_RenderParam's fixed-capacity grid arrays, giving every
-// entry the same appearance. The GUI has one colour picker and one alpha slider per family, while
-// core's schema styles each line individually — the GUI is a restricted special case of it.
-// Keep the historical inert width at its wire default. Only width_px controls coverage.
-void FillGridLines(const std::vector<float>& angles, const float color[3], float alpha, float width_px,
-                   LUMICE_GridLine* out, int* out_count, int center = 0, int draw = 0) {
+void FillGridLines(const std::vector<float>& angles, const float color[3], float alpha, float width_px, json& out,
+                   int center = 0, int draw = 0) {
+  const char* names[] = { "zenith", "nadir", "sun", "subsun", "anthelion", "antisolar" };
   for (float angle : angles) {
-    if (*out_count >= LUMICE_MAX_CONFIG_GRID_LINES)
-      break;
-    auto& line = out[(*out_count)++];
-    line.value = angle;
-    line.width = 1;
-    line.width_px = width_px;
-    line.opacity = alpha;
-    line.center = center;
-    line.draw = draw;
-    std::copy_n(color, 3, line.color);
+    json line = { { "value", angle },
+                  { "width", 1 },
+                  { "width_px", width_px },
+                  { "opacity", alpha },
+                  { "color", { color[0], color[1], color[2] } } };
+    if (center)
+      line["center"] = names[center - 1];
+    if (draw)
+      line["draw"] = draw;
+    out.push_back(std::move(line));
   }
 }
-
 }  // namespace
 
 std::map<int, int> ComputeCrystalPoolToCoreIdMap(const std::vector<Layer>& layers) {
@@ -945,8 +766,7 @@ std::map<int, int> ComputeCrystalPoolToCoreIdMap(const std::vector<Layer>& layer
         // still reference crystals already mapped — so stop this layer, not the walk.
         break;
       }
-      // The scene numbers crystals by insertion order (LUMICE_SceneAddCrystal writes
-      // arr.size() as the id), which is this map's size at the moment of insertion.
+      // Assign stable insertion-order IDs shared by simulation and analysis.
       pool_to_core.emplace(pool_id, static_cast<int>(pool_to_core.size()));
     }
   }
@@ -963,24 +783,10 @@ LUMICE_RayCount SimRayCount(const SimConfig& sim) {
 
 ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverflowInfo* overflow,
                     ColorClassOverflowInfo* color_overflow, GridOverflowInfo* grid_overflow) {
-  ScenePtr scene(LUMICE_SceneCreate());
-  if (!scene) {
-    GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneCreate failed");
-    return nullptr;
-  }
-
-  // ID-pool model: walk entries, dedupe by pool id, emit one scene crystal per reachable pool
-  // slot. Filters map pool_id -> main_id (the id a scattering entry references; the complex id
-  // for an expanded multi-segment/multi-value filter). Both maps now store the id the SCENE
-  // assigned (its out_id) rather than one the GUI computed: the pre-handle code derived crystal
-  // ids as `pool_id + 1` and ran its own filter-id counter purely to fill LUMICE_Config's arrays
-  // consistently. The Scene owns id assignment (lumice_scene.h: "The Scene assigns this id itself and
-  // IGNORES any `.id` field on the incoming POD"), so those two counters are gone. Ids stay
-  // insertion-ordered either way, so the dedupe walk below is unchanged.
-  // pool_id -> scene crystal id, decided BEFORE the walk by the same rule the walk follows (see
-  // the declaration): the walk adds each mapped crystal on first reference and checks that the
-  // scene numbered it as the map says, so the map the analysis panel reads is the numbering the
-  // committed scene actually has — asserted at the one place the two meet, not assumed.
+  json root = { { "crystal", json::array() },
+                { "filter", json::array() },
+                { "render", json::array() },
+                { "scene", { { "scattering", json::array() } } } };
   const std::map<int, int> crystal_pool_to_core = ComputeCrystalPoolToCoreIdMap(state);
   std::map<int, bool> crystal_added;
   std::map<int, int> filter_pool_to_core;  // pool_id -> main_id
@@ -992,55 +798,38 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
     const auto& layer = state.layers[i];
     // One layer is assembled on the stack exactly as before, then handed to the Scene in a
     // single Add (which deep-copies it) instead of being written into out->scattering[i].
-    LUMICE_ScatterLayer dst_layer{};
-    dst_layer.probability = layer.probability;
-    dst_layer.entry_count =
+    json dst_layer = { { "prob", layer.probability }, { "entries", json::array() } };
+    const int entry_count =
         static_cast<int>(std::min(layer.entries.size(), static_cast<size_t>(LUMICE_MAX_CONFIG_SCATTER_ENTRIES)));
-    for (int k = 0; k < dst_layer.entry_count; k++) {
+    for (int k = 0; k < entry_count; k++) {
       const auto& entry = layer.entries[k];
 
       auto it_c = crystal_pool_to_core.find(entry.crystal_id);
       if (it_c == crystal_pool_to_core.end()) {
         // Scene crystal capacity reached (the map stopped at exactly this reference) — truncate
         // entries from this point.
-        dst_layer.entry_count = k;
         break;
       }
       const int cid = it_c->second;
       if (!crystal_added[static_cast<size_t>(entry.crystal_id)]) {
-        LUMICE_CrystalParam param{};
-        FillCrystalParam(state.crystals[entry.crystal_id], &param);
+        auto crystal = SerializeCrystal(state.crystals[entry.crystal_id], cid);
         if (state.use_lamp) {
-          // ParseAxisDist represents a bare fixed angle as Gauss with zero
-          // spread. Lamp pose validation requires an explicit point mass.
-          for (auto* axis : { &param.zenith, &param.azimuth, &param.roll }) {
-            if (axis->type == LUMICE_DIST_GAUSS && axis->spread == 0)
-              axis->type = LUMICE_DIST_NO_RANDOM;
+          for (auto& axis : crystal["axis"]) {
+            if (axis.is_object() && axis.value("std", 0.0f) == 0)
+              axis = axis.at("mean");
           }
         }
-        int scene_cid = -1;
-        if (LUMICE_SceneAddCrystal(scene.get(), &param, &scene_cid) != LUMICE_OK) {
-          GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneAddCrystal rejected crystal pool {}", entry.crystal_id);
-          return nullptr;
-        }
-        if (scene_cid != cid) {
-          // The scene's numbering rule and ComputeCrystalPoolToCoreIdMap's have parted — a
-          // committed config would then name crystals the analysis panel maps to other slots.
-          // Fail the build loudly rather than commit a scene the GUI's own map cannot read.
-          GUI_LOG_ERROR("[FileIO] BuildScene: scene assigned crystal id {} to pool {} but the pool map expected {}",
-                        scene_cid, entry.crystal_id, cid);
-          return nullptr;
-        }
+        root["crystal"].push_back(std::move(crystal));
         crystal_added[static_cast<size_t>(entry.crystal_id)] = true;
       }
-      dst_layer.entries[k].crystal_id = cid;
+      json item = { { "crystal", cid } };
       // enabled=false is translated here — the single GUI->core assembly point — into the
       // proportion=0 the engine already handles (trace_backend.hpp: such a (layer, ci) never
       // reaches MakeCrystal). entry.proportion itself is left alone, so the user's stored weight
       // survives a disable/enable round trip. Both SceneIntents get the same translation: a
       // scene exported for the CLI must reproduce what the preview actually renders, and the core
       // JSON schema has no "enabled" key, so proportion=0 is the only faithful expression of it.
-      dst_layer.entries[k].proportion = entry.enabled ? entry.proportion : 0.0f;
+      item["proportion"] = entry.enabled ? entry.proportion : 0.0f;
 
       if (entry.filter_id.has_value()) {
         int fpool = *entry.filter_id;
@@ -1051,7 +840,7 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
         } else {
           int main_id = -1;
           const FilterExpansionOutcome outcome =
-              ExpandFilterToScene(state.filters[fpool], scene.get(), &filter_count, &main_id);
+              ExpandFilterToScene(state.filters[fpool], root["filter"], &filter_count, &main_id);
           if (outcome == FilterExpansionOutcome::kAttached) {
             filter_pool_to_core.emplace(fpool, main_id);
             fid = main_id;
@@ -1078,403 +867,162 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
             return nullptr;
           }
         }
-        dst_layer.entries[k].filter_id = fid;
-      } else {
-        dst_layer.entries[k].filter_id = -1;
+        if (fid >= 0)
+          item["filter"] = fid;
       }
+      dst_layer["entries"].push_back(std::move(item));
     }
-    int layer_id = -1;
-    if (LUMICE_SceneAddScatterLayer(scene.get(), &dst_layer, &layer_id) != LUMICE_OK) {
-      GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneAddScatterLayer rejected layer {}", i);
-      return nullptr;
-    }
+    root["scene"]["scattering"].push_back(std::move(dst_layer));
   }
 
-  // Renderer — single renderer always emitted.
-  // NOTE: GUI enforces single renderer; if multi-renderer support is added, revisit this
-  // loop-of-one structure.
-  {
-    const auto& r = state.renderer;
-    const bool for_export = intent == SceneIntent::kJsonExport;
-    LUMICE_RenderParam dst{};
-    int res = kSimResolutions[r.sim_resolution_index];
-    // Canvas. Both arms measure in the same unit (the simulation resolution the user picked), and
-    // the two arms agree numerically whenever the display preset names no ratio — that agreement is
-    // a coincidence of the fallback, NOT a coupling. Do not collapse the branches:
-    //   kSimCommit  — 2:1 is REQUIRED. Core renders one full-sky dual equal-area texture and the
-    //                 preview shader reprojects it; any other shape would resample the sky.
-    //   kJsonExport — the CLI draws directly into this canvas, so it has to be the shape the user
-    //                 framed the picture in (Display group's aspect preset + portrait toggle).
-    dst.resolution_w = res * 2;
-    dst.resolution_h = res;
-    if (for_export) {
-      // GetAspectRatio returns 0 for kFree and kMatchBg, the two presets that name no ratio: kFree
-      // is whatever the window was dragged to and kMatchBg follows a background image loaded at
-      // runtime. Neither is reproducible from the saved document — an exported config that encoded
-      // "however wide the window happened to be" would render a different picture on the next
-      // machine — so those two keep the 2:1 fallback above rather than inventing a number.
-      float ratio = GetAspectRatio(state.aspect_preset);
-      ratio = ApplyAspectOrientation(state.aspect_preset, state.aspect_portrait, ratio);
-      if (ratio > 0.0f) {
-        const int long_edge = static_cast<int>(std::lround(res * std::max(ratio, 1.0f / ratio)));
-        dst.resolution_w = ratio >= 1.0f ? long_edge : res;
-        dst.resolution_h = ratio >= 1.0f ? res : long_edge;
-      }
+  const auto& r = state.renderer;
+  const bool for_export = intent == SceneIntent::kJsonExport;
+  const int res = kSimResolutions[r.sim_resolution_index];
+  int width = res * 2, height = res;
+  if (for_export) {
+    const float ratio =
+        ApplyAspectOrientation(state.aspect_preset, state.aspect_portrait, GetAspectRatio(state.aspect_preset));
+    if (ratio > 0) {
+      const int long_edge = static_cast<int>(std::lround(res * std::max(ratio, 1.0f / ratio)));
+      width = ratio >= 1 ? long_edge : res;
+      height = ratio >= 1 ? res : long_edge;
     }
-    // doc/rendering/ev-pipeline-architecture.md §2.4/§4 — the ONE field where the two
-    // SceneIntent arms differ, and the reason SceneIntent exists at all:
-    //
-    // kSimCommit (GUI Run): intensity_factor must stay at RenderConfig::intensity_factor_'s
-    // default (config/render_config.hpp's 1.0f; bound as a literal here because the GUI API
-    // boundary forbids src/gui/ from including core/config headers — if that default ever
-    // changes, sync this). GUI manual + auto EV are carried entirely by the display-time path:
-    // mono via a shader uniform (app.cpp RefreshPreviewParams), composite via
-    // LUMICE_SetCompositeExposure (pushed every frame from RenderPreviewPanel as
-    // display_exposure_scale, feeding the compositor's single shared exposure scalar
-    // s = ExposureScale() × display_exposure_scale). Baking 2^exposure_offset here would
-    // double-apply manual EV on any re-run with EV != 0.
-    //
-    // kJsonExport (Save Config JSON): must bake 2^exposure_offset, because the CLI has no
-    // display-time EV concept — re-rendering the exported config has to reproduce the
-    // brightness the user is looking at (the Save Config semantic promise).
-    dst.intensity_factor = intent == SceneIntent::kJsonExport ? std::pow(2.0f, r.exposure_offset) : 1.0f;
-    // ev_mode does NOT split by intent, unlike intensity_factor directly above, and the reason is
-    // that they are different kinds of thing. intensity_factor splits because kSimCommit's mono
-    // preview bypasses the server's baking entirely and re-applies EV client-side, so baking it
-    // twice would double it. ev_mode is not "whether EV is applied", it is "which anchor it is
-    // measured from" — and under kSimCommit the composite preview consumes the server's answer
-    // for real (LUMICE_SetCompositeExposure feeds display EV on top of it). Neutralizing it on
-    // that arm would leave the composite preview anchored differently from the image the same
-    // document exports.
-    dst.ev_mode = r.ev_mode == 1 ? LUMICE_EV_MODE_ABSOLUTE : LUMICE_EV_MODE_RELATIVE;
-    // overlap SPLITS by intent, and it is the projection block's rule applied to a field that
-    // happens to sit above it. kSimCommit needs the band: the preview shader blends the two
-    // hemispheres of the source TEXTURE across it (sampleDualFisheye reads u_max_abs_dz /
-    // u_r_scale), so the texture has to carry sky past each equator. The PICTURE the user sees
-    // has no band: the shader's own dual-fisheye target projection (dualFisheyeInverse) maps each
-    // disc to exactly one hemisphere and knows nothing of the overlap. An export that carried it
-    // would have the CLI draw each disc 4 % larger than the screen shows — the horizon a dozen
-    // pixels inside the rim instead of on it, every curve and marker scaled with it — which is a
-    // picture the user never looked at. 0 is what the screen shows.
-    dst.overlap = intent == SceneIntent::kJsonExport ? 0.0f : kDualFisheyeOverlap;
-    // ===== The projection block: where the two intents describe two different things =====
-    //
-    // These fields once carried kSimCommit's values on BOTH arms, which made the exported config a
-    // transcript of the GUI's internal simulation policy rather than of the picture the user was
-    // looking at. A user viewing linear/55deg got a dual equal-area full-sky config, and
-    // grid.horizon was not merely dropped but INVERTED: the export drew a horizon line the user had
-    // switched off. The two arms answer two different questions and now diverge:
-    //
-    //   kSimCommit  — "what texture must core produce for the preview shader to reproject?"
-    //                 Invariant: a fixed dual equal-area / fov 180 / visible=full / black-background
-    //                 full-sky texture, INDEPENDENT of every view setting. The user's
-    //                 lens/fov/view/visible/background are shader uniforms applied at display time
-    //                 (app.cpp RefreshPreviewParams -> preview_renderer.cpp), so pushing them into
-    //                 the simulation would crop and reproject the sky twice.
-    //   kJsonExport — "what would the CLI have to be told to draw the picture on screen?"
-    //                 Export the effective view, including the lens-dependent front clip.
-    if (for_export) {
-      // The document stores the stable C lens ID. The combo position is presentation-only.
-      dst.lens_type = r.lens_type;
-      dst.lens_fov = r.fov;
-      dst.visible = r.visible;
-      // The second clip, ANDed with `visible` on both sides of the seam. It is a plain bool here
-      // and an int over the ABI, so it is the one Display-group field that needs a conversion
-      // rather than a pass-through. NOT the stored r.front, for the same reason as roll below: under
-      // a lens the clip does not apply to, the preview draws no clip while r.front keeps the user's
-      // choice for switching back, and the CLI must be told what the screen shows.
-      dst.front = EffectiveFrontForLens(r.lens_type, r.front) ? 1 : 0;
-      dst.view_azimuth = r.azimuth;
-      dst.view_elevation = r.elevation;
-      // NOT the stored r.roll: under the Globe lens the preview renders roll=0 while keeping the
-      // user's value stashed for when they switch back (EffectiveRollForLens, gui_state.hpp), so
-      // the stored value is one the user is not currently seeing. Exporting it would tilt the CLI
-      // image against the preview. Same helper every other roll fill site uses.
-      dst.view_roll = EffectiveRollForLens(r.lens_type, r.roll);
-      // The globe's far-side fade, as the user set it: the CLI's globe forward projection applies
-      // the same weight (lm_proj::GlobeBackFadeWeight) the preview shader does. Every other lens
-      // ignores it on both sides. Written on THIS arm only — see the kSimCommit arm below.
-      dst.globe_back_fade = r.globe_back_fade;
-      // RenderConfig::background is sRGB (what the colour picker shows); LUMICE_RenderParam's is
-      // linear RGB, because core adds it to radiance before the transfer curve. Same conversion
-      // app.cpp / app_panels.cpp apply when they push the picker colour at the preview.
-      SrgbToLinearRgb(r.background, dst.background);
-      // The print mode, both halves, same conversion and same reason as `background` above: the
-      // GUI holds sRGB, LUMICE_RenderParam holds linear. Written on THIS arm only — the kSimCommit
-      // arm renders a fixed texture that is deliberately independent of SceneDocument, so it leaves
-      // both at the zeroed struct's values, exactly as it leaves `background`.
-      dst.tone = r.tone == 1 ? LUMICE_TONE_PRINT : LUMICE_TONE_SCREEN;
-      SrgbToLinearRgb(r.paper, dst.paper);
-      // The display mode, on this arm only and for tone's reason: it describes the picture, and the
-      // kSimCommit texture is deliberately independent of how the picture is shown — which is also
-      // why the GUI, not the server, is the one that sets the composite aside while it is on
-      // (app.cpp's SyncFromPoller).
-      dst.display_mode = r.display_mode == 1 ? LUMICE_DISPLAY_MODE_CHANNEL_BR : LUMICE_DISPLAY_MODE_NORMAL;
-      // The horizon line is the one annotation core actually draws, and its GUI switch lives
-      // outside RenderConfig (SceneDocument's overlay group). Reading it is what stops the export from
-      // asserting a line the user turned off.
-      dst.horizon = state.show_horizon_line ? 1 : 0;
-      // The three TEXT-label switches, each read from the GUI control that owns it. Until v4.21
-      // there was nothing on the CLI side to write them into — core had no font — so the preview
-      // could show numbers an exported render never drew. It can now.
-      //
-      // Read from the *_label switch and NOT from the *_line one beside it: they are separately
-      // settable in the GUI, and collapsing them here would export text the user had turned off
-      // (or drop text they had turned on), which is the same class of defect `horizon` itself once
-      // had when the export wrote the inverse of its switch.
-      dst.horizon_label = state.show_horizon_label ? 1 : 0;
-      dst.grid_label = state.show_grid_label ? 1 : 0;
-      dst.display_overlay = 1;
-      dst.custom_horizon_style = 1;
-      dst.horizon_width_px = state.horizon_width_px;
-      dst.horizon_opacity = state.horizon_alpha;
-      std::copy_n(state.horizon_color, 3, dst.horizon_color);
-      // Preserve the legacy Sun and optical-axis switches. Other centres override the sun
-      // switches on their own lines, including when only their labels are requested.
-      static_assert((kCircleSpecs.size() - 1) * kMaxAnnotationCircles <= LUMICE_MAX_CONFIG_GRID_LINES);
-      dst.angular_dist_count = dst.view_dist_count = 0;
-      dst.angular_dist_line = state.circles[AngularDistFamily::kSun].line;
-      dst.angular_dist_label = state.circles[AngularDistFamily::kSun].label;
-      dst.view_dist_line = state.circles[AngularDistFamily::kView].line;
-      dst.view_dist_label = state.circles[AngularDistFamily::kView].label;
-      for (const auto& spec : kCircleSpecs) {
-        const auto& c = state.circles[spec.family];
-        if (!c.line && !c.label)
-          continue;
-        const bool axis = spec.family == AngularDistFamily::kView;
-        const bool named = !axis && spec.family != AngularDistFamily::kSun;
-        FillGridLines(c.angles, c.color, c.alpha, c.width_px, axis ? dst.view_dist : dst.angular_dist,
-                      axis ? &dst.view_dist_count : &dst.angular_dist_count, named ? spec.marker + 1 : 0,
-                      named ? (int(c.line) | (int(c.label) << 1)) : 0);
-      }
-      // The coordinate grid — parallels and meridians. Same gating and same shared-appearance
-      // story as the circles above, with one difference that matters: the angles are NOT a list
-      // the user typed. The GUI derives them from ONE FOV-adaptive step (ComputeGridStep), and
-      // this is where that display-side convenience is expanded into the explicit list core's
-      // schema is built on. The expansion functions are shared with the preview's own annotation
-      // request, so the exported list is the same list the screen is showing.
-      dst.elevation_grid_count = 0;
-      dst.longitude_grid_count = 0;
-      dst.elevation_line = state.show_grid_line ? 1 : 0;
-      dst.longitude_line = state.show_grid_line ? 1 : 0;
-      // One GUI switch writes both core fields: the panel has a single grid line control, exactly
-      // as it has a single grid label control. Core splits the two families because its schema
-      // splits their angle lists; a hand-written config can therefore draw the parallels without
-      // the meridians, which is expressiveness the GUI does not offer and does not need to.
-      if (state.show_grid_line || state.show_grid_label) {
-        const float step = ComputeGridStep(r.fov);
-        const std::vector<float> elevation = ComputeGridElevationAngles(step);
-        const std::vector<float> longitude = ComputeGridLongitudeAngles(step);
-        // Refuse rather than truncate. A narrow FOV picks a fine step and the meridian list
-        // overflows the ABI cap with no unusual document involved (72 lines at a 20 deg FOV), so
-        // this is a reachable state, not a defensive branch — and a silently shortened grid would
-        // be a CLI render that differs from the screen while reporting success.
-        // Inside the widened gate, so it also covers the state that gate made reachable: labels on,
-        // lines off. The list is expanded there too, so it can overflow there too, and a refusal is
-        // the same right answer — the alternative would be a truncated set of NUMBERS instead of a
-        // truncated set of lines.
-        const GridOverflowInfo::Family over = elevation.size() > static_cast<size_t>(LUMICE_MAX_CONFIG_GRID_LINES) ?
-                                                  GridOverflowInfo::Family::kElevation :
-                                              longitude.size() > static_cast<size_t>(LUMICE_MAX_CONFIG_GRID_LINES) ?
-                                                  GridOverflowInfo::Family::kLongitude :
-                                                  GridOverflowInfo::Family::kNone;
-        if (over != GridOverflowInfo::Family::kNone) {
-          if (grid_overflow) {
-            grid_overflow->family = over;
-            grid_overflow->count =
-                static_cast<int>(over == GridOverflowInfo::Family::kElevation ? elevation.size() : longitude.size());
-          }
-          GUI_LOG_WARNING("[FileIO] BuildScene: grid line count {} exceeds the export limit {}",
-                          over == GridOverflowInfo::Family::kElevation ? elevation.size() : longitude.size(),
-                          LUMICE_MAX_CONFIG_GRID_LINES);
-          return nullptr;
+  }
+  json renderer = { { "id", 0 },
+                    { "resolution", { width, height } },
+                    { "lens",
+                      { { "type", for_export ? kLensDefinitions[r.lens_type].name : "dual_fisheye_equal_area" },
+                        { "fov", for_export ? r.fov : 180.0f } } },
+                    { "visible", for_export ? (r.visible == 0 ? "upper" :
+                                               r.visible == 1 ? "lower" :
+                                                                "full") :
+                                              "full" },
+                    { "front", for_export && EffectiveFrontForLens(r.lens_type, r.front) },
+                    { "overlap", for_export ? 0.0f : kDualFisheyeOverlap },
+                    { "intensity_factor", for_export ? std::exp2(r.exposure_offset) : 1.0f },
+                    { "ev_mode", r.ev_mode == 1 ? "absolute" : "relative" },
+                    { "tone", for_export && r.tone == 1 ? "print" : "screen" },
+                    { "display_mode", for_export && r.display_mode == 1 ? "channel_br" : "normal" },
+                    { "background",
+                      for_export ? json{ r.background[0], r.background[1], r.background[2] } : json{ 0, 0, 0 } },
+                    { "paper", for_export ? json{ r.paper[0], r.paper[1], r.paper[2] } : json{ 0, 0, 0 } },
+                    { "globe_back_fade", for_export ? r.globe_back_fade : 0.0f },
+                    { "view",
+                      { { "azimuth", for_export ? r.azimuth : 0.0f },
+                        { "elevation", for_export ? r.elevation : 0.0f },
+                        { "roll", for_export ? EffectiveRollForLens(r.lens_type, r.roll) : 0.0f } } } };
+  auto& grid = renderer["grid"];
+  grid = { { "horizon", for_export ? state.show_horizon_line : true },
+           { "horizon_label", for_export && state.show_horizon_label },
+           { "label", for_export && state.show_grid_label },
+           { "display_overlay", for_export },
+           { "angular_dist", json::array() },
+           { "view_dist", json::array() },
+           { "elevation", json::array() },
+           { "longitude", json::array() },
+           { "markers", json::array() },
+           { "markers_opacity", 0 },
+           { "markers_radius_px", 0 },
+           { "zenith_nadir",
+             { { "enabled", false }, { "radius_px", 0 }, { "opacity", 0 }, { "color", { 0, 0, 0 } } } } };
+  if (for_export) {
+    grid["horizon_style"] = { { "width_px", state.horizon_width_px },
+                              { "opacity", state.horizon_alpha },
+                              { "color", { state.horizon_color[0], state.horizon_color[1], state.horizon_color[2] } } };
+    const auto& sun = state.circles[AngularDistFamily::kSun];
+    const auto& view = state.circles[AngularDistFamily::kView];
+    grid["angular_dist_line"] = sun.line;
+    grid["angular_dist_label"] = sun.label;
+    grid["view_dist_line"] = view.line;
+    grid["view_dist_label"] = view.label;
+    grid["elevation_line"] = state.show_grid_line;
+    grid["longitude_line"] = state.show_grid_line;
+    for (const auto& spec : kCircleSpecs) {
+      const auto& c = state.circles[spec.family];
+      if (!c.line && !c.label)
+        continue;
+      const bool axis = spec.family == AngularDistFamily::kView;
+      const bool named = !axis && spec.family != AngularDistFamily::kSun;
+      FillGridLines(c.angles, c.color, c.alpha, c.width_px, grid[axis ? "view_dist" : "angular_dist"],
+                    named ? spec.marker + 1 : 0, named ? int(c.line) | (int(c.label) << 1) : 0);
+    }
+    if (state.show_grid_line || state.show_grid_label) {
+      const float step = ComputeGridStep(r.fov);
+      const auto elevation = ComputeGridElevationAngles(step), longitude = ComputeGridLongitudeAngles(step);
+      const auto family = elevation.size() > LUMICE_MAX_CONFIG_GRID_LINES ? GridOverflowInfo::Family::kElevation :
+                          longitude.size() > LUMICE_MAX_CONFIG_GRID_LINES ? GridOverflowInfo::Family::kLongitude :
+                                                                            GridOverflowInfo::Family::kNone;
+      if (family != GridOverflowInfo::Family::kNone) {
+        if (grid_overflow) {
+          grid_overflow->family = family;
+          grid_overflow->count =
+              static_cast<int>(family == GridOverflowInfo::Family::kElevation ? elevation.size() : longitude.size());
         }
-        FillGridLines(elevation, state.grid_color, state.grid_alpha, state.grid_width_px, dst.elevation_grid,
-                      &dst.elevation_grid_count);
-        FillGridLines(longitude, state.grid_color, state.grid_alpha, state.grid_width_px, dst.longitude_grid,
-                      &dst.longitude_grid_count);
+        return nullptr;
       }
-      // The reference-point markers. Unlike the three line families they carry no angle list —
-      // each id names a fixed direction — so the only data is which ids are on and what colour
-      // each is. The colour needs no conversion: this field is sRGB, the convention every
-      // LUMICE_GridLine.color follows and `background` does not.
-      //
-      // ALL SIX SLOTS ARE FILLED, with `enabled` carrying the switch, rather than only the ones the
-      // user has switched on. Two reasons, both about what the CLI then does with the document:
-      //   * the arbitration in render.cpp is "a NON-EMPTY markers list wins outright; the legacy
-      //     zenith_nadir field is consulted only when the list is empty". Filtering to enabled
-      //     entries would make a document with all six off fall through to that legacy branch —
-      //     so which code path renders the export would depend on how many boxes the user ticked.
-      //     A constant six takes the same branch every time;
-      //   * an unticked marker keeps its colour in the exported config, so a user editing the JSON
-      //     turns one on by flipping `enabled` rather than by reconstructing an entry. That is also
-      //     what makes the export a faithful record of the panel rather than of its output.
-      // markers_count is bounded by construction: LUMICE_MAX_CONFIG_MARKERS is exactly the id
-      // space, and one entry per id cannot repeat one (which core rejects rather than dedupes).
-      static_assert(LUMICE_MAX_CONFIG_MARKERS >= 6, "every marker id must fit in LUMICE_RenderParam::markers[]");
-      for (int i = 0; i < kDocumentMarkerCount; ++i) {
-        dst.markers[i].id = i;
-        dst.markers[i].enabled = state.markers[i].show ? 1 : 0;
-        std::copy(std::begin(state.markers[i].color), std::end(state.markers[i].color),
-                  std::begin(dst.markers[i].color));
-      }
-      dst.markers_count = 6;
-      dst.markers_radius_px = state.markers_radius_px;
-      dst.markers_opacity = state.markers_alpha;
-      // dst.zenith_nadir is deliberately LEFT AT ZERO on this arm, which it never used to be: the
-      // GUI now describes its whole marker set through markers[], and the arbitration above means
-      // a legacy field written beside it would be dead weight that only misleads a reader of the
-      // exported JSON. It is therefore no longer a field the two intent arms diverge on — both
-      // leave it zero (test_scene_commit_chain.cpp's kDivergingKeys says so).
-    } else {
-      // v4.11: LUMICE_RenderParam carries the full renderer description, so the values the C API
-      // used to hardcode while re-encoding a renderer now have to be stated here.
-      dst.lens_type = LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA;  // was hardcoded in RendererToJson
-      dst.lens_fov = 180.0f;                                     // was hardcoded in RendererToJson
-      dst.visible = LUMICE_VISIBLE_FULL;                         // was hardcoded in RendererToJson
-      // Same invariant as `visible` above, for the same reason: the commit arm asks core for an
-      // UNCROPPED full-sky texture and the preview shader applies the user's front clip at display
-      // time (u_front). Stated rather than left to the zero-init, so the two arms read as one
-      // deliberate divergence instead of an omission.
-      dst.front = 0;
-      // Left 0 on this arm for the same reason as `front`: the texture is dual equal-area, which
-      // ignores the field anyway, and the preview shader applies the user's value at display time
-      // (u_globe_back_fade). Stated so the divergence reads as deliberate.
-      dst.globe_back_fade = 0.0f;
-      dst.horizon = 1;  // this arm annotates the texture itself; see kDivergingKeys
-      // Core's defaults for the three family line switches, stated rather than left to the
-      // zero-init — which would mean the opposite (see the WARNING at the fields in lumice_scene.h).
-      // Unobservable on this arm either way: it writes no angle list, so there is no line for the
-      // flags to gate. Written for the same reason `front` and `visible` above are: so the two
-      // arms read as one deliberate divergence rather than as an omission on this one.
-      dst.elevation_line = 1;
-      dst.longitude_line = 1;
-      dst.angular_dist_line = 1;
-      dst.view_dist_line = 1;
-      // view / background keep their zero-initialized values, matching both the pre-v4.11
-      // hardcoded encoding and core's defaults.
+      FillGridLines(elevation, state.grid_color, state.grid_alpha, state.grid_width_px, grid["elevation"]);
+      FillGridLines(longitude, state.grid_color, state.grid_alpha, state.grid_width_px, grid["longitude"]);
     }
-    // Fixed tints survive project saves only. Both intents match the untinted preview.
-    std::fill_n(dst.ray_color, 3, LUMICE_RAY_COLOR_NATURAL);
-    // lens_shift stays zero on BOTH arms — deliberately asymmetric with everything above, and the
-    // asymmetry is that there is nothing to be asymmetric about: the GUI exposes no lens-shift
-    // control anywhere, so there is no user-visible value for the export arm to be honest about.
-    // If one is ever added, this is the line that has to stop being a comment.
-    //
-    // All four annotation families — the three line lists and the six reference-point markers —
-    // stay zero on the kSimCommit arm, and deliberately: that arm asks core for a TEXTURE the
-    // preview then re-projects and draws its own overlay on top of, so an annotation baked into it
-    // would be drawn twice. Same reason dst.horizon is unconditionally 1 there. The export arm
-    // above fills all four, which is what makes them the divergence set
-    // test_scene_commit_chain.cpp's kDivergingKeys pins.
-    //
-    // The marker block leaving its appearance fields at zero on this arm is harmless for the same
-    // reason the empty lists are: with markers_count = 0 nothing reads them, and an empty list
-    // falling through to a zeroed zenith_nadir draws nothing either. It is NOT the same statement
-    // as the JSON decoders' "a missing key means core's defaults" — that one is about a document,
-    // this one about a struct the commit arm fills itself.
-    //
-    // grid.elevation and grid.longitude used to carry a longer caveat here — that the GUI's one
-    // FOV-adaptive step and core's explicit per-line list were two models nobody had reconciled.
-    // They are reconciled now, in favour of core's: the list is the model, and the adaptive step
-    // is a display-side convenience the export arm expands through ComputeGridElevationAngles /
-    // ComputeGridLongitudeAngles. The shared appearance core's schema styles per line is expressed
-    // by repeating the GUI's single colour and alpha, exactly as grid.angular_dist does.
-    int renderer_id = -1;
-    if (LUMICE_SceneAddRenderer(scene.get(), &dst, &renderer_id) != LUMICE_OK) {
-      GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneAddRenderer failed");
-      return nullptr;
+    const char* names[] = { "zenith", "nadir", "sun", "subsun", "anthelion", "antisolar" };
+    for (int i = 0; i < kDocumentMarkerCount; ++i) {
+      grid["markers"].push_back(
+          { { "id", names[i] },
+            { "enabled", state.markers[i].show },
+            { "color", { state.markers[i].color[0], state.markers[i].color[1], state.markers[i].color[2] } } });
     }
+    grid["markers_radius_px"] = state.markers_radius_px;
+    grid["markers_opacity"] = state.markers_alpha;
   }
-
-  // The GUI fixes the active source at azimuth zero. Lamp import rotates world-frame
-  // camera/crystal bearings into this frame, leaving beam-local azimuth untouched.
-  LUMICE_LightGeometry geometry{};
+  root["render"].push_back(std::move(renderer));
+  auto& light = root["scene"]["light_source"];
   if (state.use_lamp) {
-    geometry.type = LUMICE_LIGHT_LAMP;
     const auto& l = state.lamp;
-    geometry.u.lamp = { l.altitude,
-                        0,
-                        l.distance,
-                        l.radius,
-                        { l.beam_enabled, l.beam_half_angle, l.beam_tilt, l.beam_azimuth },
-                        { l.range, l.has_z_min, l.z_min, l.has_z_max, l.z_max, l.extinction_per_km / 1000.0f } };
+    light = { { "type", "lamp" },
+              { "altitude", l.altitude },
+              { "azimuth", 0 },
+              { "distance", l.distance },
+              { "radius", l.radius },
+              { "range", l.range },
+              { "extinction", l.extinction_per_km / 1000.0f } };
+    if (l.has_z_min)
+      light["z_min"] = l.z_min;
+    if (l.has_z_max)
+      light["z_max"] = l.z_max;
+    if (l.beam_enabled)
+      light["beam"] = { { "half_angle", l.beam_half_angle }, { "tilt", l.beam_tilt }, { "azimuth", l.beam_azimuth } };
   } else {
-    geometry.type = LUMICE_LIGHT_SUN;
-    geometry.u.sun = { state.sun.altitude, 0, state.sun.diameter };
+    light = {
+      { "type", "sun" }, { "altitude", state.sun.altitude }, { "azimuth", 0 }, { "diameter", state.sun.diameter }
+    };
   }
   const auto& spectrum = ActiveSpectrum(state);
-  const char* spectrum_name = "D65";
-  const bool use_custom_spectrum = spectrum.spectrum_index == kCustomSpectrumIndex && !spectrum.custom_spectrum.empty();
-  if (!use_custom_spectrum && spectrum.spectrum_index >= 0 && spectrum.spectrum_index < kSpectrumCount) {
-    spectrum_name = kSpectrumNames[spectrum.spectrum_index];
+  light["spectrum"] = spectrum.spectrum_index >= 0 && spectrum.spectrum_index < kSpectrumCount ?
+                          kSpectrumNames[spectrum.spectrum_index] :
+                          "D65";
+  if (spectrum.spectrum_index == kCustomSpectrumIndex && !spectrum.custom_spectrum.empty()) {
+    light["spectrum"] = json::array();
+    for (size_t i = 0; i < std::min(spectrum.custom_spectrum.size(), size_t(kSpectrumHardMax)); ++i)
+      light["spectrum"].push_back({ { "wavelength", spectrum.custom_spectrum[i].wavelength },
+                                    { "weight", spectrum.custom_spectrum[i].weight } });
   }
-  if (LUMICE_SceneSetLightGeometry(scene.get(), &geometry) != LUMICE_OK ||
-      LUMICE_SceneSetSpectrumPreset(scene.get(), spectrum_name) != LUMICE_OK) {
-    GUI_LOG_WARNING("[FileIO] BuildScene: invalid active light geometry or spectrum");
-    return nullptr;
-  }
-  if (use_custom_spectrum) {
-    // Discrete custom spectrum overrides the string, matching the core config's own rule.
-    // SetCustomSpectrum is only called in this branch: calling it with
-    // count == 0 would CLEAR the spectrum back to "D65" and clobber the preset name above.
-    int n = std::min(static_cast<int>(spectrum.custom_spectrum.size()), kSpectrumHardMax);
-    if (static_cast<int>(spectrum.custom_spectrum.size()) > kSpectrumHardMax) {
-      GUI_LOG_WARNING("[FileIO] custom spectrum truncated from {} to {} entries", spectrum.custom_spectrum.size(),
-                      kSpectrumHardMax);
-    }
-    std::vector<LUMICE_SpectrumEntry> entries(static_cast<size_t>(n));
-    for (int i = 0; i < n; i++) {
-      entries[i].wavelength = spectrum.custom_spectrum[i].wavelength;
-      entries[i].weight = spectrum.custom_spectrum[i].weight;
-    }
-    if (LUMICE_SceneSetCustomSpectrum(scene.get(), entries.data(), n) != LUMICE_OK) {
-      GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneSetCustomSpectrum failed");
-      return nullptr;
-    }
-  }
-
-  // Scene: simulation. geom_clock is passed 0 explicitly — the GUI has never set it (the
-  // pre-handle path left the memset-0 field untouched) and exposes no control for it.
-  if (LUMICE_SceneSetSimParams(scene.get(), state.sim.infinite ? 1 : 0, SimRayCount(state.sim), state.sim.max_hits,
-                               /*geom_clock=*/0) != LUMICE_OK) {
-    GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneSetSimParams failed");
-    return nullptr;
-  }
-  // Written on BOTH intents: the commit arm so the run allocates the way the document says, the
-  // export arm so the exported config reproduces it — the key means the same thing on either
-  // road, which is why it is not in test_scene_commit_chain.cpp's divergence table. Always
-  // explicit, never omitted: omitting it would hand the decision to core's own default
-  // (proportional), which is not the GUI document default (SimConfig).
-  if (LUMICE_SceneSetRayAllocation(scene.get(), state.sim.ray_allocation_adaptive ?
-                                                    LUMICE_RAY_ALLOCATION_ADAPTIVE :
-                                                    LUMICE_RAY_ALLOCATION_PROPORTIONAL) != LUMICE_OK) {
-    GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneSetRayAllocation failed");
-    return nullptr;
-  }
-
-  // Raypath color Step 3: raypath color classes. Reuses `crystal_pool_to_core` built above so
-  // ref.crystal_pool_id (GUI pool index) resolves to the same scene crystal id the scattering
-  // entries reference. Orphan/invalid refs are skipped at ref level; class-cap / ref-cap
-  // overflow returns nullptr with color_overflow populated.
+  root["scene"]["ray_num"] = state.sim.infinite ? json("infinite") : json(SimRayCount(state.sim));
+  root["scene"]["max_hits"] = state.sim.max_hits;
+  root["scene"]["ray_allocation"] = state.sim.ray_allocation_adaptive ? "adaptive" : "proportional";
   if (state.exclusive_colors) {
-    std::vector<unsigned> ids;
-    for (const auto& layer : state.layers)
-      for (const auto& entry : layer.entries)
-        ids.push_back(entry.PopulationId());
-    const auto err = LUMICE_SceneSetExclusiveColors(
-        scene.get(), ExclusiveColorsJson(state, intent == SceneIntent::kJsonExport).dump().c_str(), ids.data(),
-        static_cast<int>(ids.size()));
-    if (err != LUMICE_OK) {
-      GUI_LOG_WARNING("[FileIO] Cannot bind exclusive Colors to {} scattering entries (error {})", ids.size(),
-                      static_cast<int>(err));
-      return nullptr;
-    }
-  } else if (!AddColorClasses(state, crystal_pool_to_core, scene.get(), color_overflow)) {
+    root["raypath_color"] = ExclusiveColorsJson(state, for_export);
+    for (size_t i = 0; i < root["scene"]["scattering"].size(); ++i)
+      for (size_t k = 0; k < root["scene"]["scattering"][i]["entries"].size(); ++k) {
+        const auto id = state.layers[i].entries[k].PopulationId();
+        if (id)
+          root["scene"]["scattering"][i]["entries"][k]["population"] = id;
+      }
+  } else if (!AddColorClasses(state, crystal_pool_to_core, root, color_overflow))
     return nullptr;
-  }
-
-  return scene;
+  LUMICE_Scene* result = nullptr;
+  LUMICE_SceneDiagnostic diagnostic{};
+  if (LUMICE_SceneFromJsonWithDiagnostic(root.dump().c_str(), &result, &diagnostic) != LUMICE_OK)
+    GUI_LOG_WARNING("[FileIO] BuildScene: {}", diagnostic.message);
+  return ScenePtr(result);
 }
 
 

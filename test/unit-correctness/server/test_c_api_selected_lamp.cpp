@@ -454,11 +454,10 @@ TEST_F(CApiSelectedLamp, MemoryCoverageAndSourceFailuresHaveNamedStatuses) {
   ASSERT_EQ(LUMICE_LampQueryRun(source_, &q, nullptr, &low.value), LUMICE_OK);
   ASSERT_EQ(LUMICE_LampQueryGetSummary(low.value, &s), LUMICE_OK);
   EXPECT_EQ(s.status, LUMICE_LAMP_QUERY_MEMORY_LIMIT);
-  LUMICE_Scene* solar = LUMICE_SceneClone(scene_);
+  LUMICE_Scene* solar = nullptr;
+  const auto solar_error = LUMICE_SceneMergePatch(
+      scene_, R"({"scene":{"light_source":{"type":"sun","altitude":0,"azimuth":0,"diameter":0}}})", &solar, nullptr);
   ASSERT_NE(solar, nullptr);
-  LUMICE_LightGeometry light{};
-  light.type = LUMICE_LIGHT_SUN;
-  const auto solar_error = LUMICE_SceneSetLightGeometry(solar, &light);
   r = CaptureRequest();
   Capture unsupported;
   const auto run_error = LUMICE_SelectedLampRun(solar, &r, nullptr, &unsupported.value);

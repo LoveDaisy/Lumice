@@ -21,8 +21,108 @@
 #include "core/miller_wedge.hpp"
 #include "include/lumice_editor.h"
 #include "server/c_api_scene_internal.hpp"  // CrystalToJson
+#include "util/logger.hpp"
 
 namespace ns = lumice;
+
+static nlohmann::json DistributionToJson(const LUMICE_Distribution& d) {
+  if (d.type == LUMICE_DIST_NO_RANDOM) {
+    return d.center;  // bare number; aligns with core Distribution::to_json for kNoRandom
+  }
+  nlohmann::json j;
+  switch (d.type) {
+    case LUMICE_DIST_UNIFORM:
+      j["type"] = "uniform";
+      break;
+    case LUMICE_DIST_GAUSS:
+      j["type"] = "gauss";
+      break;
+    case LUMICE_DIST_ZIGZAG:
+      j["type"] = "zigzag";
+      break;
+    case LUMICE_DIST_LAPLACIAN:
+      j["type"] = "laplacian";
+      break;
+    case LUMICE_DIST_GAUSS_LEGACY:
+      j["type"] = "gauss_legacy";
+      break;
+    default:
+      LOG_ERROR("Unknown LUMICE_Distribution.type: {}", d.type);
+      j["type"] = "gauss";
+      break;
+  }
+  j["mean"] = d.center;
+  j["std"] = d.spread;
+  return j;
+}
+
+static void WriteSyncGroupJson(nlohmann::json& shape_j, const int sync_group[LUMICE_SHAPE_SCALAR_COUNT],
+                               ns::CrystalKind kind) {
+  nlohmann::json sg = nlohmann::json::object();
+  for (int slot = 0; slot < LUMICE_SHAPE_SCALAR_FACE_0; slot++) {
+    // A null key means the slot does not apply to this type, so an inapplicable declaration never
+    // reaches the wire in the first place.
+    const char* key = ns::ShapeScalarSyncKeyName(kind, slot);
+    if (key != nullptr && sync_group[slot] != 0) {
+      sg[key] = sync_group[slot];
+    }
+  }
+  bool any_face = false;
+  for (int i = 0; i < 6; i++) {
+    any_face = any_face || sync_group[LUMICE_SHAPE_SCALAR_FACE_0 + i] != 0;
+  }
+  const char* face_key = ns::ShapeScalarSyncKeyName(kind, LUMICE_SHAPE_SCALAR_FACE_0);
+  if (any_face && face_key != nullptr) {
+    // All six, zeros included — matching how face_distance itself serializes.
+    sg[face_key] =
+        std::vector<int>(sync_group + LUMICE_SHAPE_SCALAR_FACE_0, sync_group + LUMICE_SHAPE_SCALAR_FACE_0 + 6);
+  }
+  if (!sg.empty()) {
+    shape_j["sync_group"] = sg;
+  }
+}
+
+// Translate the stateless editor shape through the Core crystal schema.
+nlohmann::json CrystalShapeToJson(const LUMICE_CrystalShape& cr) {
+  nlohmann::json j;
+  const auto kind = (cr.type == 0) ? ns::CrystalKind::kPrism : ns::CrystalKind::kPyramid;
+  if (cr.type == 0) {
+    j["type"] = "prism";
+    j["shape"][ns::ShapeScalarSyncKeyName(kind, LUMICE_SHAPE_SCALAR_HEIGHT)] = DistributionToJson(cr.height);
+  } else {
+    j["type"] = "pyramid";
+    j["shape"][ns::ShapeScalarSyncKeyName(kind, LUMICE_SHAPE_SCALAR_PRISM_H)] = DistributionToJson(cr.prism_h);
+    j["shape"][ns::ShapeScalarSyncKeyName(kind, LUMICE_SHAPE_SCALAR_UPPER_H)] = DistributionToJson(cr.upper_h);
+    j["shape"][ns::ShapeScalarSyncKeyName(kind, LUMICE_SHAPE_SCALAR_LOWER_H)] = DistributionToJson(cr.lower_h);
+    j["shape"][ns::ShapeWedgeAngleKeyName(true)] = cr.upper_wedge_angle;
+    j["shape"][ns::ShapeWedgeAngleKeyName(false)] = cr.lower_wedge_angle;
+  }
+  // face_distance: emit all 6 unconditionally (mirrors core crystal_config.cpp::to_json's
+  // `j["face_distance"] = p.d_`). The "only when non-default" shortcut no longer fits now that
+  // each element is a distribution (a NO_RANDOM 1.0 default vs a randomized 1.0 are different
+  // wire forms), so always round-trip every element.
+  nlohmann::json fd = nlohmann::json::array();
+  for (int fi = 0; fi < 6; fi++) {
+    fd.push_back(DistributionToJson(cr.face_distance[fi]));
+  }
+  j["shape"][ns::ShapeScalarSyncKeyName(kind, LUMICE_SHAPE_SCALAR_FACE_0)] = fd;
+  // Only the keys applicable to this crystal type are emitted, so an inapplicable declaration
+  // never reaches the wire in the first place (core's canonicalization zeroes such slots anyway,
+  // as defense in depth).
+  WriteSyncGroupJson(j["shape"], cr.sync_group, kind);
+  return j;
+}
+
+// Symmetry queries additionally need the axis distributions.
+nlohmann::json CrystalToJson(const LUMICE_CrystalShape& cr, int id) {
+  nlohmann::json j = CrystalShapeToJson(cr);  // {"type","shape"} single-source translation
+  j["id"] = id;
+  j["axis"][ns::AxisScalarKeyName(ns::kAxisScalarZenith)] = DistributionToJson(cr.zenith);
+  j["axis"][ns::AxisScalarKeyName(ns::kAxisScalarAzimuth)] = DistributionToJson(cr.azimuth);
+  j["axis"][ns::AxisScalarKeyName(ns::kAxisScalarRoll)] = DistributionToJson(cr.roll);
+  return j;
+}
+
 
 // =============== Crystal Kind ===============
 // The three kind-taking predicates below share one shape, replacing the
@@ -152,7 +252,7 @@ int LUMICE_IsBApplicable(int azimuth_dist_type, float azimuth_full_range_deg, in
 }
 
 
-LUMICE_ErrorCode LUMICE_GetCrystalSymmetry(const LUMICE_CrystalParam* crystal, LUMICE_CrystalSymmetry* out) {
+LUMICE_ErrorCode LUMICE_GetCrystalSymmetry(const LUMICE_CrystalShape* crystal, LUMICE_CrystalSymmetry* out) {
   if (!crystal || !out) {
     return LUMICE_ERR_NULL_ARG;
   }
@@ -188,7 +288,7 @@ LUMICE_ErrorCode LUMICE_GetCrystalSymmetry(const LUMICE_CrystalParam* crystal, L
 }
 
 
-int LUMICE_CouldCrystalHaveFace(const LUMICE_CrystalParam* crystal, int face) {
+int LUMICE_CouldCrystalHaveFace(const LUMICE_CrystalShape* crystal, int face) {
   if (!crystal || (crystal->type != 0 && crystal->type != 1) || face < 0 || face > 255) {
     return 1;
   }
@@ -203,7 +303,7 @@ int LUMICE_CouldCrystalHaveFace(const LUMICE_CrystalParam* crystal, int face) {
   return std::visit([fn](const auto& param) { return ns::CouldFaceExist(param, fn); }, config.param_) ? 1 : 0;
 }
 
-int LUMICE_CouldFilterMatchFace(const LUMICE_CrystalParam* crystal, int face, int symmetry) {
+int LUMICE_CouldFilterMatchFace(const LUMICE_CrystalShape* crystal, int face, int symmetry) {
   if (!crystal || (crystal->type != 0 && crystal->type != 1) || face < 0 || face > 255) {
     return 1;
   }
@@ -224,7 +324,7 @@ int LUMICE_CouldFilterMatchFace(const LUMICE_CrystalParam* crystal, int face, in
 }
 
 
-LUMICE_ErrorCode LUMICE_ExpandRaypathClass(const LUMICE_CrystalParam* crystal, const int* faces, int face_count,
+LUMICE_ErrorCode LUMICE_ExpandRaypathClass(const LUMICE_CrystalShape* crystal, const int* faces, int face_count,
                                            int symmetry, int semantics, int* out_faces, int* out_member_count) {
   if (!crystal || !faces || !out_faces || !out_member_count) {
     return LUMICE_ERR_NULL_ARG;
@@ -285,7 +385,7 @@ LUMICE_ErrorCode LUMICE_ExpandRaypathClass(const LUMICE_CrystalParam* crystal, c
   return LUMICE_OK;
 }
 
-static LUMICE_ErrorCode FindSkyMembers(const LUMICE_CrystalParam* crystal, const int* member_faces, int face_count,
+static LUMICE_ErrorCode FindSkyMembers(const LUMICE_CrystalShape* crystal, const int* member_faces, int face_count,
                                        int member_count, int* out_representatives, double* mirror_matrices) {
   if (!crystal || !member_faces || !out_representatives) {
     return LUMICE_ERR_NULL_ARG;
@@ -364,12 +464,12 @@ static LUMICE_ErrorCode FindSkyMembers(const LUMICE_CrystalParam* crystal, const
   return LUMICE_OK;
 }
 
-LUMICE_ErrorCode LUMICE_GroupRaypathSkyMembers(const LUMICE_CrystalParam* crystal, const int* member_faces,
+LUMICE_ErrorCode LUMICE_GroupRaypathSkyMembers(const LUMICE_CrystalShape* crystal, const int* member_faces,
                                                int face_count, int member_count, int* out_representatives) {
   return FindSkyMembers(crystal, member_faces, face_count, member_count, out_representatives, nullptr);
 }
 
-LUMICE_ErrorCode LUMICE_FindRaypathSkyMirrors(const LUMICE_CrystalParam* crystal, const int* member_faces,
+LUMICE_ErrorCode LUMICE_FindRaypathSkyMirrors(const LUMICE_CrystalShape* crystal, const int* member_faces,
                                               int face_count, int member_count, int* out_mirror_source,
                                               double* out_mirror_matrices) {
   if (!out_mirror_matrices) {
@@ -385,7 +485,7 @@ static_assert(LUMICE_RAYPATH_EXPAND_COMMUTING == ns::kRaypathExpandCommuting &&
                   LUMICE_MAX_EQUIVALENT_RAYPATHS == ns::kMaxEquivalentRaypaths,
               "operator expansion constants must match core");
 
-LUMICE_ErrorCode OperatorCrystalConfig(const LUMICE_CrystalParam& crystal, ns::CrystalConfig* out) {
+LUMICE_ErrorCode OperatorCrystalConfig(const LUMICE_CrystalShape& crystal, ns::CrystalConfig* out) {
   if (crystal.type != 0 && crystal.type != 1) {
     return LUMICE_ERR_INVALID_VALUE;
   }
@@ -464,7 +564,7 @@ std::vector<std::string> OperatorPathTexts(const std::vector<std::vector<ns::IdT
 
 }  // namespace
 
-LUMICE_ErrorCode LUMICE_ExpandEquivalentRaypathText(const LUMICE_CrystalParam* crystal, const char* text,
+LUMICE_ErrorCode LUMICE_ExpandEquivalentRaypathText(const LUMICE_CrystalShape* crystal, const char* text,
                                                     unsigned int flags, int filter_symmetry, char* out_json,
                                                     size_t json_buf_size, size_t* out_required_size) {
   if (!crystal || !text || !out_required_size) {
@@ -509,7 +609,7 @@ LUMICE_ErrorCode LUMICE_ExpandEquivalentRaypathText(const LUMICE_CrystalParam* c
   return LUMICE_OK;
 }
 
-LUMICE_ErrorCode LUMICE_GroupEquivalentRaypathTexts(const LUMICE_CrystalParam* crystal, const char* const* texts,
+LUMICE_ErrorCode LUMICE_GroupEquivalentRaypathTexts(const LUMICE_CrystalShape* crystal, const char* const* texts,
                                                     int count, int* out_group_ids) {
   if (!crystal || !texts || !out_group_ids) {
     return LUMICE_ERR_NULL_ARG;

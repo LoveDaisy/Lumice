@@ -532,12 +532,12 @@ void ApplyTrackballRotation(float dx, float dy) {
 }
 
 bool BuildCrystalMeshData(const CrystalConfig& cr, unsigned long long sample_seed, LUMICE_CrystalMesh* out) {
-  // Preview and simulation now share the same LUMICE_CrystalParam: build it straight from the GUI
+  // Preview and simulation now share the same LUMICE_CrystalShape: build it straight from the GUI
   // config (no stringify → no %.4f precision divergence). Shape fields are first-class ShapeDist,
   // mapped through ToLumiceDistribution so a randomized shape drives the preview mesh exactly as it
   // drives the simulator (given the same sample_seed). The axis fields are irrelevant to the
   // local-frame mesh and left zero-initialized.
-  LUMICE_CrystalParam param{};
+  LUMICE_CrystalShape param{};
   param.type = (cr.type == CrystalType::kPrism) ? 0 : 1;
   if (cr.type == CrystalType::kPrism) {
     param.height = ToLumiceDistribution(cr.height);

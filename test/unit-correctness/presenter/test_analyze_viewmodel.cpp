@@ -390,8 +390,8 @@ LUMICE_AnalyzeCrystal Shape() {
   std::fill_n(c.face_distance, 6, 1.0);
   return c;
 }
-LUMICE_CrystalParam Ensemble() {
-  LUMICE_CrystalParam c{};
+LUMICE_CrystalShape Ensemble() {
+  LUMICE_CrystalShape c{};
   c.height.center = 1;
   for (auto& d : c.face_distance) {
     d.center = 1;

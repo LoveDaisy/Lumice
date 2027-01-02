@@ -52,7 +52,7 @@ struct InspectorLamp {
 struct InspectorInput {
   LUMICE_AnalyzeCrystal shape{};
   LUMICE_AnalyzeAxisLaw law{};
-  LUMICE_CrystalParam ensemble{};  // Frozen shape/axis distributions for physical symmetry gating.
+  LUMICE_CrystalShape ensemble{};  // Frozen shape/axis distributions for physical symmetry gating.
   int symmetry = 0;
   std::vector<int> faces;
   double refractive_index = 1.31;

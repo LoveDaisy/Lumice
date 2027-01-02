@@ -434,7 +434,7 @@ std::string ReplaceEquivalentPath(const std::string& text, const EquivalentRow& 
 }
 
 
-EquivalentExpansion ExpandEquivalentPaths(const LUMICE_CrystalParam& crystal, const std::string& path, unsigned flags,
+EquivalentExpansion ExpandEquivalentPaths(const LUMICE_CrystalShape& crystal, const std::string& path, unsigned flags,
                                           int symmetry) {
   EquivalentExpansion out;
   size_t required = 0;

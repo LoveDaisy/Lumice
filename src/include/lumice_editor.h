@@ -11,6 +11,52 @@
 extern "C" {
 #endif
 
+// Stateless crystal description for mesh and symmetry queries. No scene ownership or IDs.
+#define LUMICE_DIST_NO_RANDOM 0
+#define LUMICE_DIST_UNIFORM 1
+#define LUMICE_DIST_GAUSS 2
+#define LUMICE_DIST_ZIGZAG 3
+#define LUMICE_DIST_LAPLACIAN 4
+#define LUMICE_DIST_GAUSS_LEGACY 5
+
+typedef struct LUMICE_Distribution_ {
+  int type;      // LUMICE_DIST_NO_RANDOM / UNIFORM / GAUSS / ZIGZAG / LAPLACIAN / GAUSS_LEGACY
+  float center;  // role depends on type (see table above)
+  float spread;  // role depends on type (see table above); unused for NO_RANDOM
+} LUMICE_Distribution;
+
+#define LUMICE_SHAPE_SCALAR_HEIGHT 0   // .height — prism only
+#define LUMICE_SHAPE_SCALAR_UPPER_H 1  // .upper_h — pyramid only
+#define LUMICE_SHAPE_SCALAR_PRISM_H 2  // .prism_h — pyramid only
+#define LUMICE_SHAPE_SCALAR_LOWER_H 3  // .lower_h — pyramid only
+#define LUMICE_SHAPE_SCALAR_FACE_0 4   // .face_distance[0] — both types
+#define LUMICE_SHAPE_SCALAR_FACE_1 5
+#define LUMICE_SHAPE_SCALAR_FACE_2 6
+#define LUMICE_SHAPE_SCALAR_FACE_3 7
+#define LUMICE_SHAPE_SCALAR_FACE_4 8
+#define LUMICE_SHAPE_SCALAR_FACE_5 9
+#define LUMICE_SHAPE_SCALAR_COUNT 10
+
+typedef struct LUMICE_CrystalShape_ {
+  int type;  // 0=prism, 1=pyramid
+
+  LUMICE_Distribution height;
+
+  LUMICE_Distribution prism_h;
+  LUMICE_Distribution upper_h;
+  LUMICE_Distribution lower_h;
+  float upper_wedge_angle;  // degrees, angle between pyramidal face and c-axis (bare float, not Distribution)
+  float lower_wedge_angle;  // degrees
+
+  LUMICE_Distribution face_distance[6];
+
+  LUMICE_Distribution zenith;
+  LUMICE_Distribution azimuth;
+  LUMICE_Distribution roll;
+
+  int sync_group[LUMICE_SHAPE_SCALAR_COUNT];
+} LUMICE_CrystalShape;
+
 // =============== Crystal Mesh ===============
 // Get crystal wireframe mesh for 3D preview.
 // Caller allocates LUMICE_CrystalMesh on stack, Core fills vertex/edge data.
@@ -51,9 +97,8 @@ typedef struct LUMICE_CrystalMesh_ {
 } LUMICE_CrystalMesh;
 
 // Sample one concrete crystal shape from `crystal`'s distributions and build its
-// preview mesh. Preview and simulation share the SAME LUMICE_CrystalParam, so there
-// is no stringify step and no precision divergence between what is previewed and what
-// is simulated. Sampling runs through the core single-source sampler (ns::MakeCrystal),
+// preview mesh. The stateless editor POD is translated through Core's crystal schema.
+// Preview and simulation both use the Core sampler (ns::MakeCrystal),
 // so Gaussian/Laplacian/zigzag/uniform semantics and the ring-0 negative-d policy are
 // never re-implemented on the GUI side.
 //
@@ -71,7 +116,7 @@ typedef struct LUMICE_CrystalMesh_ {
 //
 // Returns LUMICE_ERR_NULL_ARG if `crystal` or `out` is NULL; LUMICE_ERR_INVALID_VALUE
 // for an unknown crystal->type; LUMICE_ERR_INVALID_CONFIG if the shape cannot be parsed.
-LUMICE_API LUMICE_ErrorCode LUMICE_GetCrystalMesh(const LUMICE_CrystalParam* crystal, unsigned long long sample_seed,
+LUMICE_API LUMICE_ErrorCode LUMICE_GetCrystalMesh(const LUMICE_CrystalShape* crystal, unsigned long long sample_seed,
                                                   LUMICE_CrystalMesh* out);
 
 // =============== Config ID Range ===============
@@ -238,7 +283,7 @@ typedef struct LUMICE_CrystalSymmetry_ {
 // argument; LUMICE_ERR_INVALID_VALUE on an unknown type; LUMICE_ERR_INVALID_CONFIG when the
 // parameters do not describe a crystal. This is core's own derivation, the one the analysis list's
 // reduction runs.
-LUMICE_API LUMICE_ErrorCode LUMICE_GetCrystalSymmetry(const LUMICE_CrystalParam* crystal, LUMICE_CrystalSymmetry* out);
+LUMICE_API LUMICE_ErrorCode LUMICE_GetCrystalSymmetry(const LUMICE_CrystalShape* crystal, LUMICE_CrystalSymmetry* out);
 
 // Returns 0 when it is certain that no crystal drawn from `crystal` has face number `face` — its
 // shape leaves that face no area (face_distance [2, 1, 2, 1, 2, 1] does that to faces 3, 5 and 7),
@@ -247,7 +292,7 @@ LUMICE_API LUMICE_ErrorCode LUMICE_GetCrystalSymmetry(const LUMICE_CrystalParam*
 // unusable crystal, and for a face number not legal on the crystal's kind (LUMICE_IsLegalFace
 // answers that). The same check the engine logs as a warning when a scene binds such a filter to
 // such a crystal (v4.48).
-LUMICE_API int LUMICE_CouldCrystalHaveFace(const LUMICE_CrystalParam* crystal, int face);
+LUMICE_API int LUMICE_CouldCrystalHaveFace(const LUMICE_CrystalShape* crystal, int face);
 
 // Returns 0 when a filter on `crystal` naming face `face` with P/B/D bit set `symmetry` (1 = P,
 // 2 = B, 4 = D, as LUMICE_FilterParam.symmetry) certainly matches no ray through it: neither the
@@ -256,7 +301,7 @@ LUMICE_API int LUMICE_CouldCrystalHaveFace(const LUMICE_CrystalParam* crystal, i
 // [2, 1, 2, 1, 2, 1] answers non-zero for face 3 — P relabels it to faces 4, 6 and 8, which exist.
 // Non-zero in every case LUMICE_CouldCrystalHaveFace answers non-zero. The check behind the
 // engine's scene-parse warning (v4.49).
-LUMICE_API int LUMICE_CouldFilterMatchFace(const LUMICE_CrystalParam* crystal, int face, int symmetry);
+LUMICE_API int LUMICE_CouldFilterMatchFace(const LUMICE_CrystalShape* crystal, int face, int symmetry);
 
 // The two meanings a P/B/D bit set has (v4.49). A FILTER's (and a colour ref's) is a label
 // equivalence: P relabels the prism faces by any multiple of 60 degrees, B swaps 1<->2 and the
@@ -277,7 +322,7 @@ LUMICE_API int LUMICE_CouldFilterMatchFace(const LUMICE_CrystalParam* crystal, i
 // 1..LUMICE_MAX_RAYPATH_SEGMENT_LEN; LUMICE_ERR_INVALID_CONFIG when the parameters do not describe
 // a crystal. The one way to tell whether an analysis row (a physical class) is also a label class
 // — what "exclude this row" needs to write a filter that removes exactly its members (v4.49).
-LUMICE_API LUMICE_ErrorCode LUMICE_ExpandRaypathClass(const LUMICE_CrystalParam* crystal, const int* faces,
+LUMICE_API LUMICE_ErrorCode LUMICE_ExpandRaypathClass(const LUMICE_CrystalShape* crystal, const int* faces,
                                                       int face_count, int symmetry, int semantics, int* out_faces,
                                                       int* out_member_count);
 
@@ -293,7 +338,7 @@ LUMICE_API LUMICE_ErrorCode LUMICE_ExpandRaypathClass(const LUMICE_CrystalParam*
 // 1..LUMICE_MAX_RAYPATH_SEGMENT_LEN or member_count outside 1..LUMICE_MAX_RAYPATH_CLASS_MEMBERS
 // return LUMICE_ERR_INVALID_VALUE; unusable crystal parameters return LUMICE_ERR_INVALID_CONFIG.
 // Outputs are unchanged on error. Inputs are borrowed only during the call; no handles are created.
-LUMICE_API LUMICE_ErrorCode LUMICE_GroupRaypathSkyMembers(const LUMICE_CrystalParam* crystal, const int* member_faces,
+LUMICE_API LUMICE_ErrorCode LUMICE_GroupRaypathSkyMembers(const LUMICE_CrystalShape* crystal, const int* member_faces,
                                                           int face_count, int member_count, int* out_representatives);
 
 // Finds the earliest prior member carried to each literal word by an exact retained
@@ -302,7 +347,7 @@ LUMICE_API LUMICE_ErrorCode LUMICE_GroupRaypathSkyMembers(const LUMICE_CrystalPa
 // Writes member_count source indices (-1 when absent) and 9*member_count row-major body
 // matrices G, with G*n_source=n_member, G^T*G=I, det(G)=-1 (zero matrix when absent).
 // Outputs are unchanged on error. This proposes reuse; AnalyzeMirrorResult checks the manifold.
-LUMICE_API LUMICE_ErrorCode LUMICE_FindRaypathSkyMirrors(const LUMICE_CrystalParam* crystal, const int* member_faces,
+LUMICE_API LUMICE_ErrorCode LUMICE_FindRaypathSkyMirrors(const LUMICE_CrystalShape* crystal, const int* member_faces,
                                                          int face_count, int member_count, int* out_mirror_source,
                                                          double* out_mirror_matrices);
 
@@ -329,7 +374,7 @@ LUMICE_API LUMICE_ErrorCode LUMICE_FindRaypathSkyMirrors(const LUMICE_CrystalPar
 // NUL. Size query: out_json=NULL, json_buf_size=0. No partial buffer writes;
 // insufficient capacity still sets *out_required_size. Other errors leave outputs
 // unchanged. No server/handles; all inputs borrowed only during this call.
-LUMICE_API LUMICE_ErrorCode LUMICE_ExpandEquivalentRaypathText(const LUMICE_CrystalParam* crystal, const char* text,
+LUMICE_API LUMICE_ErrorCode LUMICE_ExpandEquivalentRaypathText(const LUMICE_CrystalShape* crystal, const char* text,
                                                                unsigned int flags, int filter_symmetry, char* out_json,
                                                                size_t json_buf_size, size_t* out_required_size);
 
@@ -339,7 +384,7 @@ LUMICE_API LUMICE_ErrorCode LUMICE_ExpandEquivalentRaypathText(const LUMICE_Crys
 // pointers must be non-NULL, even for count=0. Negative count/unknown crystal
 // type => INVALID_VALUE; invalid config => INVALID_CONFIG. Outputs unchanged on
 // batch error. Approximate matrix equality uses representatives, not chaining.
-LUMICE_API LUMICE_ErrorCode LUMICE_GroupEquivalentRaypathTexts(const LUMICE_CrystalParam* crystal,
+LUMICE_API LUMICE_ErrorCode LUMICE_GroupEquivalentRaypathTexts(const LUMICE_CrystalShape* crystal,
                                                                const char* const* texts, int count, int* out_group_ids);
 
 // =============== Raypath Validation ===============

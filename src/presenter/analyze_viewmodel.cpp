@@ -123,7 +123,7 @@ const char* TirName(int status) {
   }
 }
 
-LUMICE_AnalyzeAxisLaw AxisLawFromScene(const LUMICE_CrystalParam& ensemble) {
+LUMICE_AnalyzeAxisLaw AxisLawFromScene(const LUMICE_CrystalShape& ensemble) {
   const auto convert = [](const LUMICE_Distribution& axis) {
     // The scene sampler treats zero width as constant. Analyze requires that
     // atom explicitly; a zero-width stochastic law is not a continuous density.
@@ -211,7 +211,7 @@ const char* CurveName(int kind) {
   }
 }
 
-LUMICE_ErrorCode ExpandPhysicalMembers(const LUMICE_CrystalParam& crystal, const std::vector<int>& faces, int symmetry,
+LUMICE_ErrorCode ExpandPhysicalMembers(const LUMICE_CrystalShape& crystal, const std::vector<int>& faces, int symmetry,
                                        std::vector<std::vector<int>>& members) {
   if (faces.empty() || faces.size() > LUMICE_ANALYZE_MAX_FACES) {
     return LUMICE_ERR_INVALID_VALUE;
@@ -231,7 +231,7 @@ LUMICE_ErrorCode ExpandPhysicalMembers(const LUMICE_CrystalParam& crystal, const
   return LUMICE_OK;
 }
 
-LUMICE_ErrorCode ExpandSkyDistinctMembers(const LUMICE_CrystalParam& crystal, const std::vector<int>& faces,
+LUMICE_ErrorCode ExpandSkyDistinctMembers(const LUMICE_CrystalShape& crystal, const std::vector<int>& faces,
                                           int symmetry, std::vector<SkyDistinctMember>& members) {
   std::vector<std::vector<int>> raw;
   const auto error = ExpandPhysicalMembers(crystal, faces, symmetry, raw);
@@ -454,7 +454,7 @@ LUMICE_ErrorCode AppendTrace(const AnalyzeResult& trace, const std::vector<int>&
   return LUMICE_OK;
 }
 
-LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const LUMICE_AnalyzeCrystal& shape,
+LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalShape& ensemble, const LUMICE_AnalyzeCrystal& shape,
                                     const std::vector<int>& faces, int symmetry, double refractive_index,
                                     const double sun[3], const LUMICE_AnalyzeManifold& manifold, CurveSet& out,
                                     const LUMICE_AnalyzeFamilyOptions* family_options,

@@ -146,19 +146,6 @@ void WarnIfLastScatteringLayerProbNonzero(const nlohmann::json& j_cfg) {
   }
 }
 
-void WarnIfLastScatteringLayerProbNonzero(const std::filesystem::path& config_path) {
-  std::ifstream f(config_path);
-  if (!f.is_open()) {
-    return;  // let LUMICE_SceneFromJsonFile report the real "cannot open" error.
-  }
-  try {
-    nlohmann::json j;
-    f >> j;
-    WarnIfLastScatteringLayerProbNonzero(j);
-  } catch (const nlohmann::json::exception&) {
-    // As above: let the core parser surface real errors.
-  }
-}
 
 // task-metal-green-pixel-floor: emit a stdout line reporting per-color-class
 // signal presence (0/1 per class) after the final composite fetch. Consumed by
@@ -634,7 +621,7 @@ std::string_view RawExportModeName(RawExportMode mode) {
 // object. It is read here, by the CLI, from the config file directly — the same way
 // WarnIfLastScatteringLayerProbNonzero and PrintColorClassSignal above peek at keys of their
 // own — and never reaches core: it selects an output ENCODING of the CLI, not anything the
-// engine computes, so it has no place in LUMICE_RenderParam and no ABI cost. Core's decoders
+// engine computes, so it has no place in LUMICE_SceneRendererInfo and no ABI cost. Core's decoders
 // ignore top-level keys they do not know, so its presence does not disturb the scene parse.
 //
 // Returns false, with the reason on stderr, when the key is present but malformed: a value
@@ -642,17 +629,7 @@ std::string_view RawExportModeName(RawExportMode mode) {
 // the default would silently hand them the other mode. A config that cannot be opened or parsed
 // leaves `out` untouched and returns true — LUMICE_SceneFromJsonFile reports that failure
 // itself, with the real error.
-bool ReadRawExportModeFromConfig(const std::filesystem::path& config_path, std::optional<RawExportMode>& out) {
-  std::ifstream f(config_path);
-  if (!f.is_open()) {
-    return true;
-  }
-  nlohmann::json j;
-  try {
-    f >> j;
-  } catch (const nlohmann::json::exception&) {
-    return true;
-  }
+bool ReadRawExportModeFromConfig(const nlohmann::json& j, std::optional<RawExportMode>& out) {
   if (!j.is_object() || !j.contains("raw_export")) {
     return true;
   }
@@ -723,7 +700,7 @@ bool WriteNpyFloat32(const std::filesystem::path& path, const float* data, int h
 // floats alone. Falls back to "unknown" only if the id is not on the scene, which a row the
 // server just produced for that id cannot be.
 std::string RendererEvModeName(const LUMICE_Scene* scene, int renderer_id) {
-  LUMICE_RenderParam r{};
+  LUMICE_SceneRendererInfo r{};
   for (int index = 0; LUMICE_SceneGetRenderer(scene, index, &r) == LUMICE_OK; index++) {
     if (r.id == renderer_id) {
       return r.ev_mode == LUMICE_EV_MODE_ABSOLUTE ? "absolute" : "relative";
@@ -870,7 +847,7 @@ void PrintStats(LUMICE_Server* server) {
 // effect (server create/commit/poll-to-IDLE/destroy, and the stderr commit-fail
 // path at line ~305) is kept identical to a normal pass — do not carve out a
 // parallel slim path (a05).
-bool RunBenchmarkPass(const std::string& config_str, int num_workers, const char* mode, int cores,
+bool RunBenchmarkPass(const nlohmann::json& config_json, int num_workers, const char* mode, int cores,
                       LUMICE_LogLevel log_level, int preferred_backend, bool silent = false) {
   LUMICE_ServerConfig server_config{};
   server_config.num_workers = num_workers;
@@ -881,7 +858,7 @@ bool RunBenchmarkPass(const std::string& config_str, int num_workers, const char
   // JSON -> handle -> commit. Parse and commit are separate entry points now, so the two
   // failures are reported separately instead of being flattened into one "failed to commit".
   LUMICE_Scene* raw_scene = nullptr;
-  if (const auto err = LUMICE_SceneFromJson(config_str.c_str(), &raw_scene); err != LUMICE_OK) {
+  if (const auto err = LUMICE_SceneFromJson(config_json.dump().c_str(), &raw_scene); err != LUMICE_OK) {
     std::cerr << "Error: failed to parse config for " << mode << " benchmark pass: " << DescribeError(err) << "\n";
     LUMICE_DestroyServer(server);
     return false;
@@ -917,13 +894,7 @@ bool RunBenchmarkPass(const std::string& config_str, int num_workers, const char
   // Stop semantics (task-262 lost-wakeup already fixed).
   bool drain_count_mode = false;
   try {
-    auto j_cfg = nlohmann::json::parse(config_str);
-    const auto& j_ray_num = j_cfg.at("scene").at("ray_num");
-    // Sentinel value "infinite" mirrors config_manager.cpp:120 (which maps it to
-    // kInfSize on the core side). This is a second independent check because
-    // RunBenchmarkPass only receives the raw config_str, not an already-parsed
-    // SceneConfig — the two sites must stay in sync. If a future refactor gives
-    // this function access to the resolved config object, collapse to one site.
+    const auto& j_ray_num = config_json.at("scene").at("ray_num");
     drain_count_mode = j_ray_num.is_string() && j_ray_num.get<std::string>() == "infinite";
   } catch (const nlohmann::json::exception&) {
     // Malformed / unexpected shape: fall back to finite-path measurement.
@@ -1850,7 +1821,7 @@ int RunBenchmark(const BenchmarkOptions& opts) {
     // Pass 1: reduced rays, single worker (label="single") — CPU per-core efficiency.
     auto single_config = config_json;
     single_config["scene"]["ray_num"] = kBenchmarkSingleRays;
-    if (!RunBenchmarkPass(single_config.dump(), 1, "single", cores, shared.log_level, shared.preferred_backend)) {
+    if (!RunBenchmarkPass(single_config, 1, "single", cores, shared.log_level, shared.preferred_backend)) {
       return 1;
     }
   } else {
@@ -1870,7 +1841,7 @@ int RunBenchmark(const BenchmarkOptions& opts) {
     // the real GPU dispatch path the steady pass will use.
     auto warmup_config = config_json;
     warmup_config["scene"]["ray_num"] = kBenchmarkGpuWarmupRays;
-    if (!RunBenchmarkPass(warmup_config.dump(), 1, "warmup", cores, shared.log_level, shared.preferred_backend,
+    if (!RunBenchmarkPass(warmup_config, 1, "warmup", cores, shared.log_level, shared.preferred_backend,
                           /*silent=*/true)) {
       return 1;
     }
@@ -1881,10 +1852,8 @@ int RunBenchmark(const BenchmarkOptions& opts) {
   // parallel-efficiency figure, not the shipping default); GPU = the single engine (the
   // representative steady figure).
   int multi_workers = gpu_route ? 1 : lumice::PhysicalCoreCount();
-  return RunBenchmarkPass(config_json.dump(), multi_workers, "multi", cores, shared.log_level,
-                          shared.preferred_backend) ?
-             0 :
-             1;
+  return RunBenchmarkPass(config_json, multi_workers, "multi", cores, shared.log_level, shared.preferred_backend) ? 0 :
+                                                                                                                    1;
 }
 
 // The one place the output format is dispatched. Both of RunRender's fetch points (each poll,
@@ -1926,7 +1895,21 @@ int RunRender(const RenderOptions& opts) {
   // the format: a malformed value is a malformed config, and "it happened not to matter this run"
   // is not a reason to let it through to the run where it does.
   std::optional<RawExportMode> config_raw_mode;
-  if (!ReadRawExportModeFromConfig(shared.config_filename, config_raw_mode)) {
+  nlohmann::json config_json;
+  try {
+    std::ifstream input(shared.config_filename);
+    if (!input) {
+      std::cerr << "Error: failed to load configuration from file '" << shared.config_filename.u8string()
+                << "': " << DescribeError(LUMICE_ERR_FILE_NOT_FOUND) << "\n";
+      return 1;
+    }
+    input >> config_json;
+  } catch (const std::exception& error) {
+    std::cerr << "Error: config JSON syntax: " << error.what() << ": " << DescribeError(LUMICE_ERR_INVALID_JSON)
+              << "\n";
+    return 1;
+  }
+  if (!ReadRawExportModeFromConfig(config_json, config_raw_mode)) {
     return 1;
   }
   const RawExportMode raw_mode = opts.raw_normalization.value_or(config_raw_mode.value_or(RawExportMode::kRaw));
@@ -1938,36 +1921,29 @@ int RunRender(const RenderOptions& opts) {
   auto* server = LUMICE_CreateServerEx(&server_config);
   LUMICE_SetLogLevel(server, shared.log_level);
 
-  WarnIfLastScatteringLayerProbNonzero(shared.config_filename);
+  WarnIfLastScatteringLayerProbNonzero(config_json);
   // File -> handle -> commit. Keep the filename and code alongside the decoder
   // diagnostic so the CLI identifies both the failing input and operation.
   LUMICE_Scene* raw_scene = nullptr;
-  if (auto err = LUMICE_SceneFromJsonFile(shared.config_filename.u8string().c_str(), &raw_scene); err != LUMICE_OK) {
+  if (auto err = LUMICE_SceneFromJson(config_json.dump().c_str(), &raw_scene); err != LUMICE_OK) {
     std::cerr << "Error: failed to load configuration from file '" << shared.config_filename.u8string()
               << "': " << DescribeError(err) << "\n";
     LUMICE_DestroyServer(server);
     return 1;
   }
   ScenePtr scene(raw_scene);
-  if (opts.ray_num.has_value()) {
-    // Read the validated handle, not the file again: preserve every other simulation parameter.
-    size_t size = 0;
-    auto err = LUMICE_SceneToJson(scene.get(), nullptr, 0, &size);
-    std::vector<char> json(size + 1);
-    if (err == LUMICE_OK) {
-      err = LUMICE_SceneToJson(scene.get(), json.data(), json.size(), nullptr);
-    }
-    if (err == LUMICE_OK) {
-      const auto sim = nlohmann::json::parse(json.data()).at("scene");
-      err = LUMICE_SceneSetSimParams(scene.get(), /*infinite=*/0, *opts.ray_num, sim.at("max_hits").get<int>(),
-                                     sim.value("geom_clock", 0));
-    }
-    if (err != LUMICE_OK) {
-      std::cerr << "Error: failed to override ray budget: " << DescribeError(err) << "\n";
+  if (opts.ray_num) {
+    LUMICE_Scene* overridden = nullptr;
+    const auto patch = nlohmann::json{ { "scene", { { "ray_num", *opts.ray_num } } } }.dump();
+    if (const auto error = LUMICE_SceneMergePatch(scene.get(), patch.c_str(), &overridden, nullptr);
+        error != LUMICE_OK) {
+      std::cerr << "Error: failed to override ray budget: " << DescribeError(error) << "\n";
       LUMICE_DestroyServer(server);
       return 1;
     }
+    scene.reset(overridden);
   }
+
   if (const auto err = LUMICE_CommitScene(server, scene.get(), /*out_reused=*/nullptr); err != LUMICE_OK) {
     std::cerr << "Error: failed to commit configuration: " << DescribeError(err) << "\n";
     LUMICE_DestroyServer(server);
@@ -2026,16 +2002,16 @@ void HandleAnalyzeSigint(int /*signal*/) {
 
 // The LUMICE_AnnotationView of a `--roi frame` request, from the SCENE's own renderer: the
 // entry whose id is `render_id`, or the first one (index 0) when nullopt. Read back through
-// LUMICE_SceneGetRenderer, so what arrives is the LUMICE_RenderParam the engine will use — core's
+// LUMICE_SceneGetRenderer, so what arrives is the LUMICE_SceneRendererInfo the engine will use — core's
 // defaults already applied, the lens and visible-range enums already LUMICE_* constants — and
 // the copy below is field for field, with no parsing, no default and no enum table of this
-// CLI's own. `render_id` is matched against LUMICE_RenderParam::id, which is NOT the array
+// CLI's own. `render_id` is matched against LUMICE_SceneRendererInfo::id, which is NOT the array
 // index it is read at (lumice_scene.h, at the getter): a document's render[] keeps the ids it
 // declared, so the entries are enumerated and compared. On failure `error` says what, and the
 // caller exits 1 before the analysis starts.
 bool BuildFrameViewFromScene(const LUMICE_Scene* scene, std::optional<int> render_id, LUMICE_AnnotationView* out,
                              std::string* error) {
-  LUMICE_RenderParam r{};
+  LUMICE_SceneRendererInfo r{};
   if (render_id.has_value()) {
     std::string seen;
     bool found = false;
@@ -2212,7 +2188,7 @@ int RunAnalyze(const AnalyzeOptions& opts) {
   // The scene is loaded before the request is assembled: a `--roi frame` request frames its
   // ROI on the scene's own renderer, read back through the handle (BuildFrameViewFromScene).
   LUMICE_Scene* raw_scene = nullptr;
-  if (auto err = LUMICE_SceneFromJsonFile(shared.config_filename.u8string().c_str(), &raw_scene); err != LUMICE_OK) {
+  if (auto err = LUMICE_SceneFromJson(config_json.dump().c_str(), &raw_scene); err != LUMICE_OK) {
     std::cerr << "Error: failed to load configuration from file '" << shared.config_filename.u8string()
               << "': " << DescribeError(err) << "\n";
     LUMICE_DestroyServer(server);

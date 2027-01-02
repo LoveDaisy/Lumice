@@ -115,7 +115,7 @@ underlying sampling, coverage and uncertainty contracts.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 510        // ABI version, encoded major*100 + minor (v5.10)
+#define LUMICE_API_VERSION 512        // ABI version, encoded major*100 + minor (v5.12)
 // v5.10 appends capture distance bounds to SelectedLampSummary; recompile query clients.
 // Lamp sky grids now accept 32768 cells; standalone analytic ABI is unchanged.
 // v5.09 adds frozen-scene Lamp queries in lumice_query.h; standalone analytic ABI unchanged.
@@ -179,10 +179,10 @@ symbol changes or struct-layout changes. See the [theory and scope](../raypath/e
 #define LUMICE_RAYPATH_EXPAND_PARALLEL_SUB 2u
 #define LUMICE_MAX_EQUIVALENT_RAYPATHS 64
 LUMICE_ErrorCode LUMICE_ExpandEquivalentRaypathText(
-    const LUMICE_CrystalParam* crystal, const char* text, unsigned int flags,
+    const LUMICE_CrystalShape* crystal, const char* text, unsigned int flags,
     int filter_symmetry, char* out_json, size_t json_buf_size, size_t* out_required_size);
 LUMICE_ErrorCode LUMICE_GroupEquivalentRaypathTexts(
-    const LUMICE_CrystalParam* crystal, const char* const* texts, int count, int* out_group_ids);
+    const LUMICE_CrystalShape* crystal, const char* const* texts, int count, int* out_group_ids);
 ```
 
 `ExpandEquivalentRaypathText` preserves literal entry/exit faces, length and the
@@ -549,7 +549,7 @@ flips `p_effective` 0 → 1: its 180° subgroup merges analysis rows there. `LUM
 itself is unchanged and keeps answering the roll-only question; see `lumice_api_version.h`'s
 ledger for the entry.
 
-**v4.47** is a pure append: `LUMICE_GetCrystalSymmetry(const LUMICE_CrystalParam*,
+**v4.47** is a pure append: `LUMICE_GetCrystalSymmetry(const LUMICE_CrystalShape*,
 LUMICE_CrystalSymmetry*)` reports which P / B / D elements a crystal's shape admits — the rotation
 step P may use (1, 2, 3 or 6), the valid vertical mirrors, the horizontal mirror — and whether D
 acts on it at all (the `LUMICE_IsDApplicable` axis condition AND the shape having the mirror that
@@ -867,268 +867,58 @@ Sets the log level.
 void LUMICE_SetLogLevel(LUMICE_Server* server, LUMICE_LogLevel level);
 ```
 
-### Configuration
+### Configuration / 场景配置（ABI 5.12）
 
-A configuration lives in a `LUMICE_Scene` — an opaque, incrementally-built handle. There is
-exactly one way to configure a server: build or parse a scene, then commit it.
-
-```
-   LUMICE_SceneCreate + Add*/Set*  ─┐
-                                    ├─→  LUMICE_Scene  ──→  LUMICE_CommitScene(server, scene)
-   LUMICE_SceneFromJson{,File}     ─┘         │
-                                              └──→  LUMICE_SceneToJson  (save / inspect)
-```
-
-Authoring (JSON or programmatic) and committing are deliberately separate: `SceneFromJson` never
-touches a server, and `CommitScene` never takes a document. A handle is caller-owned, may be
-committed repeatedly, and must eventually be destroyed.
-
-#### JSON schema strictness (`LUMICE_SceneFromJson` / `LUMICE_SceneFromJsonFile`)
-
-All C API entry points that read a config document share one parser, and that parser accepts
-**exactly what the simulator's own config parser accepts** — same required keys, same defaults for
-omitted optional keys. This is a hard contract, not a best effort: the handle path is the only way
-to feed a config into the library, so a parser that is stricter would reject configs the CLI reads
-today, and one that is looser would silently accept a document the commit stage then refuses.
-
-The contract is enforced mechanically rather than by review: `JsonParserParity.*` in
-`test/unit-correctness/server/test_json_parser_parity.cpp` runs both parsers over every config
-file tracked in the repository (enumerated from disk, so new files are covered automatically) and
-fails on any input one accepts and the other rejects, or any input both accept but decode to
-different values.
-
-Two deliberate exceptions:
-
-- **Invalid enum strings are rejected, not silently reinterpreted.** Where the core parser maps an
-  unrecognized `type` / `action` / `spectrum` string onto a plausible-looking fallback, the C API
-  returns `LUMICE_ERR_INVALID_VALUE` instead — a typo should surface, not quietly change the
-  simulation.
-- **Some ranges are checked at commit.** Bounds such as `max_hits ∈ [1, 64]` stay
-  single-source in the core and are reported by `LUMICE_CommitScene`, so a parse that succeeds is
-  not by itself a promise that the commit will. End to end the document is still rejected; only
-  the reporting point differs.
-
-Separately from the core's own rules, the C API enforces per-kind soft capacity ceilings
-(`LUMICE_MAX_CONFIG_*`, listed in `lumice_scene.h`) at `Add*` / parse time — e.g. at most
-`LUMICE_MAX_CONFIG_COLOR_REFS` match refs on one legacy color class. Exceeding one returns
-`LUMICE_ERR_INVALID_CONFIG`.
-
-Renderers round-trip in full. Up to v4.10 a renderer's `lens` / `lens_shift` / `view` /
-`visible` / `background` / `ray_color` / `grid` / `horizon` had no fields in
-`LUMICE_RenderParam`, so they were dropped on parse and replaced with a hardcoded
-`dual_fisheye_equal_area` / fov 180 / view {0,0,0} / `visible=full` / black-background renderer on
-re-serialization — a document could parse cleanly and then be simulated through a projection the
-caller never asked for. v4.11 widened the struct to the full renderer description, and the parity
-test now compares renderers with core's own `RenderConfig::operator==`, with no field whitelist.
-
-#### Scene lifecycle
+`LUMICE_Scene` is an immutable, validated Core Config JSON v1 document. JSON text is the
+sole scene configuration format across the C ABI. Constructing a scene calls Core's
+`ConfigManager::from_json` directly. Defaults, legacy Miller-index conversion, field
+validation and warnings belong to Core. The full configuration structs and incremental
+scene builders have been removed; scene field additions no longer change C struct layout.
 
 ```c
-LUMICE_Scene* LUMICE_SceneCreate(void);
+LUMICE_ErrorCode LUMICE_SceneFromJson(const char* text, LUMICE_Scene** out);
+LUMICE_ErrorCode LUMICE_SceneFromJsonFile(const char* filename, LUMICE_Scene** out);
+LUMICE_ErrorCode LUMICE_SceneFromJsonWithDiagnostic(const char* text, LUMICE_Scene** out,
+                                                 LUMICE_SceneDiagnostic* diagnostic);
+LUMICE_ErrorCode LUMICE_SceneFromJsonFileWithDiagnostic(const char* filename, LUMICE_Scene** out,
+                                                     LUMICE_SceneDiagnostic* diagnostic);
 LUMICE_Scene* LUMICE_SceneClone(const LUMICE_Scene* scene);
-void          LUMICE_SceneDestroy(LUMICE_Scene* scene);
+void LUMICE_SceneDestroy(LUMICE_Scene* scene);
+LUMICE_ErrorCode LUMICE_SceneToJson(const LUMICE_Scene* scene, char* buffer, size_t capacity,
+                                  size_t* length);
+LUMICE_ErrorCode LUMICE_SceneMergePatch(const LUMICE_Scene* scene, const char* patch,
+                                      LUMICE_Scene** out, LUMICE_SceneDiagnostic* diagnostic);
+int LUMICE_SceneRendererCount(const LUMICE_Scene* scene);
+LUMICE_ErrorCode LUMICE_SceneGetRenderer(const LUMICE_Scene* scene, int index,
+                                       LUMICE_SceneRendererInfo* out);
 ```
 
-- `SceneCreate` returns an empty handle, or `NULL` on allocation failure. The caller owns it and
-  must eventually pass it to `SceneDestroy`.
-- `SceneClone` deep-copies a scene into a fully independent handle (no aliasing). This is what
-  the old wide-struct value semantics really bought — atomic modal edit with a Cancel path — now
-  one call instead of a six-figure-byte stack copy. Each handle must be destroyed independently.
-  Returns `NULL` if `scene` is `NULL` or on allocation failure.
-- `SceneDestroy` is a `NULL`-safe no-op. Each handle must be destroyed exactly once; destroying
-  twice is undefined behavior (same contract as `LUMICE_DestroyServer`).
+Input strings are UTF-8 and copied during the call. Every failed constructor/derivation sets
+`*out` to NULL. Destroy accepts NULL. Clone returns independent ownership, or NULL on error.
+No STL objects or exceptions cross the C ABI. Existing two-argument constructors log diagnostics;
+the diagnostic variants leave logging to the caller and fill caller-owned `code`, `byte_offset` (1-based for syntax
+errors, otherwise 0), and NUL-terminated `message[2048]` containing Core's field context.
+Diagnostics are cleared on success. Missing-field, syntax, value and file errors have separate codes.
 
-#### Building a scene: `LUMICE_SceneAdd*`
+Export uses Core's `to_json`, including normalized defaults and converted legacy representations.
+Empty required section arrays are retained so exported scenes can be loaded again. Unknown input
+keys are not part of canonical export. `length` excludes NUL. Query size with NULL buffer/zero
+capacity, then allocate `length + 1`; a short nonempty buffer truncates and NUL-terminates.
 
-```c
-LUMICE_ErrorCode LUMICE_SceneAddCrystal(LUMICE_Scene*, const LUMICE_CrystalParam*, int* out_id);
-LUMICE_ErrorCode LUMICE_SceneAddFilter(LUMICE_Scene*, const LUMICE_FilterParam*, int* out_id);
-LUMICE_ErrorCode LUMICE_SceneAddComplexFilter(LUMICE_Scene*, const LUMICE_FilterParam*,
-                                              const LUMICE_ComplexComposition*, int* out_id);
-LUMICE_ErrorCode LUMICE_SceneAddRenderer(LUMICE_Scene*, const LUMICE_RenderParam*, int* out_id);
-LUMICE_ErrorCode LUMICE_SceneAddScatterLayer(LUMICE_Scene*, const LUMICE_ScatterLayer*, int* out_id);
-LUMICE_ErrorCode LUMICE_SceneAddColorClass(LUMICE_Scene*, const LUMICE_ColorClass*, int* out_id);
-```
+Merge patch follows RFC 7396: objects merge recursively, null removes a key, arrays replace whole
+arrays. The derived document is fully validated before publishing a new handle; failure leaves the
+source unchanged. For example, `{"scene":{"ray_num":100000}}` overrides only the ray budget.
+GUI calibration and CLI overrides preserve all other scene semantics.
 
-Every `Add*` appends one item and writes its 0-based sequence id — its index among items of the
-same kind, in insertion order — to `*out_id`.
+Renderer metadata contains only declared ID, resolution, lens/FOV/shift/overlap, view orientation,
+visible/front and EV mode. Index preserves authored render-array order; invalid indices return
+`LUMICE_ERR_INVALID_VALUE`. This supports CLI `--roi frame` without decoding a full renderer.
+Mesh preview and stateless symmetry queries use the editor capability's `LUMICE_CrystalShape`:
+shape distributions, sync groups and axes, with no scene ID or builder hierarchy.
 
-- **The scene assigns ids; it ignores any `.id` field on the incoming struct.** Cross-referencing
-  fields you build later (`LUMICE_FilterParam.crystal_id`, `LUMICE_ScatterEntry.crystal_id` /
-  `.filter_id`, a composition's term ids) MUST use the returned `out_id` values, never an id you
-  chose yourself.
-- **Every input is deep-copied immediately.** The leaf struct you pass in may be a stack temporary
-  that you reuse or discard as soon as the call returns — there is no "must outlive the commit"
-  lifetime rule anywhere in this API. `SceneAddComplexFilter` also copies the composition's
-  `term_ids` / `term_counts` heap arrays, so you may release them right after it returns.
-- **Validation is per-call.** Each `Add*` validates that one item's shape and enums before
-  writing; on failure the scene is left completely unchanged (no partial write).
-- `SceneAddFilter` handles the SIMPLE arms only (`none` / `raypath` / `entry_exit` / `direction` /
-  `crystal`). A filter with `type == LUMICE_FILTER_TYPE_COMPLEX` is rejected — use
-  `SceneAddComplexFilter`, which takes the filter identity and its composition together and
-  ignores `filter->type` / `filter->composition_index`.
-
-**Return value** (all of them):
-- `LUMICE_OK`: success, `*out_id` written.
-- `LUMICE_ERR_NULL_ARG`: `scene`, the input pointer, or `out_id` is `NULL`.
-- `LUMICE_ERR_INVALID_CONFIG`: invalid item — bad enum, out-of-range count, or the scene already
-  holds the matching `LUMICE_MAX_CONFIG_*` capacity of that kind.
-
-#### Reading a renderer back: `LUMICE_SceneGetRenderer`
-
-```c
-LUMICE_ErrorCode LUMICE_SceneGetRenderer(const LUMICE_Scene*, int index, LUMICE_RenderParam* out);
-```
-
-The read-back inverse of `SceneAddRenderer` (v4.40). `*out` is the `LUMICE_RenderParam` the
-engine will actually use for that entry: core's defaults are applied for every key the source
-omitted, and the enum-valued fields come back as `LUMICE_LENS_TYPE_*` / `LUMICE_VISIBLE_*` /
-`LUMICE_EV_MODE_*` / `LUMICE_TONE_*` constants. It behaves the same on a handle built
-incrementally and on one loaded through `SceneFromJson` / `SceneFromJsonFile`.
-
-- **`index` is the entry's 0-based array position in insertion order — the value space of
-  `SceneAddRenderer`'s `*out_id` — not the entry's `.id` field.** The two coincide for a handle
-  built with `SceneAddRenderer` (it assigns ids sequentially) but need not for one loaded from
-  JSON, where `render[].id` keeps whatever the document declared: a document whose first entry
-  says `"id": 7` reads back at index 0 with `out->id == 7`. To find an entry by declared id,
-  enumerate from index 0 and compare `out->id`.
-- **There is no count getter.** Enumerate until the call fails — the same "read to the sentinel"
-  idiom `LUMICE_FrameGetRaypathAnalysis` uses.
-
-**Return value**:
-- `LUMICE_OK`: success, `*out` written.
-- `LUMICE_ERR_NULL_ARG`: `scene` or `out` is `NULL`.
-- `LUMICE_ERR_INVALID_VALUE`: `index` is negative or `>=` the number of renderers — the natural
-  loop terminator.
-- `LUMICE_ERR_INVALID_CONFIG`: the stored entry could not be decoded (not reachable through this
-  API's own writers).
-
-#### Lens IDs and view validation
-
-`LUMICE_RenderParam.lens_type` and `LUMICE_AnnotationView.lens_type` use the stable IDs in the
-[lens table](../configuration.md#lens-lens-configuration). Uppercase the JSON name and prepend
-`LUMICE_LENS_TYPE_` to get the integer macro available through both scene and render headers via
-`lumice_base.h`. For `LUMICE_MaxFov`, use the matching `LUMICE_LensType` enumerator.
-For example, `fisheye_orthographic` maps to `LUMICE_LENS_TYPE_FISHEYE_ORTHOGRAPHIC` and
-`LUMICE_LENS_FISHEYE_ORTHOGRAPHIC`, both 8. GUI ordering is independent.
-
-- `SceneAddRenderer` returns `LUMICE_ERR_INVALID_CONFIG` for an unknown ID.
-  `SceneGetRenderer` reads back the ID and the converted angle.
-- `SceneFromJson` and its file variant return `LUMICE_ERR_MISSING_FIELD` for a supplied `lens`
-  without `type`. Unknown names, non-string types and out-of-range lens angles return
-  `LUMICE_ERR_INVALID_VALUE` during decoding.
-- `ComputeAnnotationAnchors`, `ProjectDirection` and `UnprojectPixel` return `LUMICE_ERR_INVALID_VALUE`
-  for unknown lens or visibility values. With otherwise valid inputs, nonpositive width or height
-  gives a successful empty anchor result that still needs releasing. Both projections and in-frame
-  analysis views require positive dimensions.
-
-To add a lens, append its ID in `lumice_base.h` and declare the typed alias in `lumice_render.h`.
-One row in `src/util/lens_types.hpp` supplies C++ spellings, JSON name and focal family for both
-enums, codecs and validation. Compilation checks dense IDs, unique names, render aliases, projection
-constants and the menu permutation. Review projection code, FOV limits and UI policy separately.
-`SceneRoundTrip` and `JsonImportContractChain` check independent ID, string and angle expectations.
-
-#### Scene settings: `LUMICE_SceneSet*`
-
-```c
-LUMICE_ErrorCode LUMICE_SceneSetLightGeometry(LUMICE_Scene*, const LUMICE_LightGeometry*);
-LUMICE_ErrorCode LUMICE_SceneGetLightGeometry(const LUMICE_Scene*, LUMICE_LightGeometry* out);
-LUMICE_ErrorCode LUMICE_SceneSetSpectrumPreset(LUMICE_Scene*, const char* illuminant);
-LUMICE_ErrorCode LUMICE_SceneSetLightSource(LUMICE_Scene*, float sun_altitude, float sun_azimuth,
-                                            float sun_diameter, const char* spectrum);
-LUMICE_ErrorCode LUMICE_SceneSetCustomSpectrum(LUMICE_Scene*, const LUMICE_SpectrumEntry*, int count);
-LUMICE_ErrorCode LUMICE_SceneSetSimParams(LUMICE_Scene*, int infinite, LUMICE_RayCount ray_num,
-                                          int max_hits, int geom_clock);
-LUMICE_ErrorCode LUMICE_SceneSetRayAllocation(LUMICE_Scene*, int mode);
-LUMICE_ErrorCode LUMICE_SceneSetColorMode(LUMICE_Scene*, int raypath_color_mode);
-```
-
-The settings above are last-write-wins. For `LUMICE_SceneSetExclusiveColors` below,
-build the scattering entries first. These calls return
-`LUMICE_ERR_NULL_ARG` for a `NULL` scene, `LUMICE_ERR_INVALID_CONFIG` / `LUMICE_ERR_INVALID_VALUE`
-for an invalid value.
-
-`LUMICE_SceneSetRayAllocation` (v4.38) sets `scene.ray_allocation` — the per-crystal ray
-allocation mode of `doc/configuration.md`. `mode` is `LUMICE_RAY_ALLOCATION_PROPORTIONAL` (0,
-wire string `"proportional"`: each crystal gets its population share of the rays) or
-`LUMICE_RAY_ALLOCATION_ADAPTIVE` (1, `"adaptive"`: rays are dealt by each crystal's measured
-per-ray energy variance — same expected image, noise made more even across crystals). It is
-deliberately not a parameter of the positional `LUMICE_SceneSetSimParams`. A handle that never
-calls it omits the key, so the core default applies at commit; `LUMICE_SceneFromJson` / `ToJson`
-still carry a document's own spelling verbatim.
-
-**Light geometry and spectrum (v5.00)** are independent value axes.
-`LUMICE_LightGeometry.type` is `LUMICE_LIGHT_SUN = 0` or `LUMICE_LIGHT_LAMP = 1`;
-its tagged union `u` holds `LUMICE_SunGeometry sun` (altitude/azimuth/diameter) or
-`LUMICE_LampGeometry lamp` (altitude/azimuth/distance/radius, `LUMICE_LampBeam beam`,
-`LUMICE_SpatialMedium medium`). All angles are degrees, all lengths share one unit.
-The lamp beam has `enabled`, `half_angle`, `tilt`, `azimuth`; the medium has `range`,
-`has_z_min`, `z_min`, `has_z_max`, `z_max`, `extinction`. Optional flags are 0/1.
-`distance > radius >= 0`, `range/extinction >= 0`; active height bounds must be ordered.
-Beam half-angle is strictly (0,180), tilt [0,180]; lamp altitude [-90,90]. Active
-physical fields must be finite. Disabled fields are ignored, not NaN sentinels.
-
-```c
-LUMICE_LightGeometry geometry = {0};
-geometry.type = LUMICE_LIGHT_LAMP;
-geometry.u.lamp.distance = 20.0f; /* omnidirectional point lamp, unbounded clear medium */
-LUMICE_SceneSetLightGeometry(scene, &geometry);
-LUMICE_SceneSetSpectrumPreset(scene, "D65");
-```
-
-`SetLightGeometry` preserves spectrum exactly. `SetSpectrumPreset` and `SetCustomSpectrum`
-preserve geometry exactly; their call order with geometry does not matter. Repeated identical
-writes are idempotent. A preset explicitly replaces any custom spectrum; an unknown preset
-returns `INVALID_VALUE` without mutation, and NULL returns `NULL_ARG`. `GetLightGeometry`
-zeroes inactive fields and returns the canonical geometry for both JSON-loaded and built scenes.
-Lamp cross-scene restrictions (no direction filters/colour predicates, supported orientation
-law) are validated at commit; lamps currently use CPU single scattering only.
-
-The legacy solar setter remains compatible. Light source and spectrum interact, and the interaction is order-independent by design: a discrete
-spectrum (`SetCustomSpectrum` with `count > 0`) takes precedence over the `spectrum` string, so
-`SetLightSource` does NOT overwrite a discrete spectrum already set. Both call orders converge to
-the same result. `SetCustomSpectrum` with `count == 0` clears the discrete spectrum and falls back
-to the string (default `"D65"`).
-
-`SetSimParams` takes `infinite` (1 = run forever, 0 = stop after `ray_num` rays), `max_hits`, and
-`geom_clock` (geometry-resampling clock K; 0 = let the core derive a default).
-
-#### Serialization: `LUMICE_SceneToJson` / `SceneFromJson` / `SceneFromJsonFile`
-
-```c
-LUMICE_ErrorCode LUMICE_SceneToJson(const LUMICE_Scene* scene, char* out_buf, size_t buf_size,
-                                    size_t* out_len);
-LUMICE_ErrorCode LUMICE_SceneFromJson(const char* json_str, LUMICE_Scene** out_scene);
-LUMICE_ErrorCode LUMICE_SceneFromJsonFile(const char* filename, LUMICE_Scene** out_scene);
-```
-
-These are the JSON authoring half, and they never touch a `LUMICE_Server`: parsing produces a
-handle, nothing more. Round-trip is lossless — `SceneFromJson(SceneToJson(scene))` is semantically
-equal to the original. The document format is the same one the CLI reads; see
-[Configuration Documentation](../configuration.md).
-
-`SceneToJson` uses an snprintf-style caller buffer with no cross-ABI allocation:
-
-- Pass `out_buf == NULL` (or `buf_size == 0`) to query the length without writing.
-- On a too-small buffer the output is truncated but **always** NUL-terminated.
-- `*out_len` (when non-`NULL`) always reports the full, untruncated length, so the output was
-  truncated iff `*out_len >= buf_size`. The usual two-call pattern is: query, allocate
-  `*out_len + 1`, call again.
-- Returns `LUMICE_ERR_NULL_ARG` for a `NULL` scene, `LUMICE_ERR_INVALID_CONFIG` if the scene
-  cannot be serialized (e.g. a `Set*` was handed a string that is not valid UTF-8).
-
-`SceneFromJson` / `SceneFromJsonFile` allocate a brand-new handle into `*out_scene` on success —
-you own it and must eventually `SceneDestroy` it. **On any failure `*out_scene` is set to `NULL`
-and no handle is leaked**, so you never destroy a handle that was not produced.
-
-**Return value**:
-- `LUMICE_OK`: success, `*out_scene` owns a new handle.
-- `LUMICE_ERR_NULL_ARG`: `json_str` / `filename` or `out_scene` is `NULL`.
-- `LUMICE_ERR_INVALID_JSON`: syntax error.
-- `LUMICE_ERR_MISSING_FIELD`: a required field is absent.
-- `LUMICE_ERR_INVALID_VALUE` / `LUMICE_ERR_INVALID_CONFIG`: bad enum or value, or a
-  `LUMICE_MAX_CONFIG_*` soft cap exceeded.
-- `LUMICE_ERR_FILE_NOT_FOUND` (`SceneFromJsonFile` only): the file cannot be opened.
+场景配置唯一采用 Core JSON。构造与导出分别复用 Core 的解析、规范化逻辑；派生修改通过
+merge patch 生成新句柄，失败时原场景不变。诊断结构可供 CLI、GUI 共同使用。晶体预览继续使用
+独立的 `LUMICE_CrystalShape`，无需场景结构体。
 
 #### LUMICE_CommitScene
 
@@ -1159,54 +949,11 @@ On any error `*out_reused` is left untouched. Note that no whole-scene re-valida
 every `Add*`/`Set*` already validated its own input, so what this can still surface is
 cross-field / semantic rejection from the core (e.g. `max_hits` out of range).
 
-#### Per-raypath color classes (`raypath_color`) and `LUMICE_SetRaypathColors`
+#### Scene color configuration
 
-**Legacy:** `LUMICE_SceneAddColorClass` appends a class with `{layer, crystal, predicate}`
-refs. A ray may contribute to several classes. Zero legacy classes disable compositing.
-`LUMICE_SceneSetColorMode` selects Painter (default), Additive or Dominant in either format;
-it does not switch assignment rules.
-
-```c
-LUMICE_ErrorCode LUMICE_SceneAddColorClass(LUMICE_Scene*, const LUMICE_ColorClass*, int* out_id);
-LUMICE_ErrorCode LUMICE_SceneSetColorMode(LUMICE_Scene*, int raypath_color_mode);
-```
-
-**There is no ownership contract to honor.** `SceneAddColorClass` deep-copies the class you hand
-it, and the scene owns its color-class storage for as long as the handle lives; `SceneDestroy`
-releases everything. Up to v4.11 this was the API's sharpest edge — `LUMICE_Config.raypath_color`
-was a caller-owned heap pointer with `Create`/`Release` functions, implicit-allocation paths, a
-"do not copy the struct by value" rule and a C++ RAII guard to make early returns safe. All of
-that is gone with the struct.
-
-> **WARNING** — `LUMICE_ColorClass.visible` is a plain 0/1 field applied verbatim, so a
-> zero-initialized `LUMICE_ColorClass{}` has `visible == 0` (INVISIBLE), the opposite of the core
-> JSON default. Set `visible = 1` explicitly for every class you want shown, or the compositor
-> silently omits it.
-
-#### LUMICE_SceneSetExclusiveColors (v5.04, `lumice_scene.h`)
-
-```c
-LUMICE_ErrorCode LUMICE_SceneSetExclusiveColors(LUMICE_Scene* scene, const char* colors_json,
-                                                const unsigned* populations, int count);
-```
-
-After adding all scattering layers, pass the NUL-terminated **`raypath_color` object**
-from the [example](../../examples/colors_exclusive.json), not a whole scene. It must specify
-`"assignment":"exclusive"` and a `classes` array. `count` must equal the total number of
-entries. `populations` binds one unsigned ID per entry, in layer order then entry order,
-including inactive entries. Zero removes a name; nonzero IDs must be unique. A permutation
-of the right length cannot be detected and changes the bindings.
-
-`LUMICE_OK` replaces the entire color block (including any legacy classes) and IDs by value.
-`LUMICE_ERR_NULL_ARG` means a null scene, JSON or nonempty ID array; invalid JSON, wrong
-format or count mismatch returns `LUMICE_ERR_INVALID_CONFIG` without replacement. Commit
-validates references, creation serials and [limits](../gui/colors-design.md) against the scene.
-On an exclusive scene, `LUMICE_SceneAddColorClass` returns `LUMICE_ERR_INVALID_CONFIG`;
-load or construct a legacy scene to switch back. Empty exclusive classes retain natural XYZ.
-
-Each surviving ray goes to one custom rule, else one whole population, else natural light.
-Within a tier, strict subsets win before creation order breaks residual ties. Neither drawing
-order nor visibility participates in assignment.
+Set `raypath_color` and scattering population IDs in Core JSON before construction, or derive
+another scene with `LUMICE_SceneMergePatch`. Both legacy and exclusive color vocabularies use
+Core's parser. Live display changes below remain independent of simulation configuration.
 
 #### Display changes (`lumice_engine.h`)
 
@@ -1585,7 +1332,7 @@ LUMICE_ErrorCode LUMICE_ContinueRender(LUMICE_Server* server, int infinite, LUMI
 - `server`: server handle pointer
 - `infinite`: non-zero runs until `LUMICE_StopServer()` and ignores `additional_ray_num`
 - `additional_ray_num`: how many **more** rays to trace, total across wavelengths — an
-  increment, not a new total (unlike the `ray_num` of `LUMICE_SceneSetSimParams`, which is the
+  increment, not a new total (unlike the `ray_num` of `scene JSON ray_num`, which is the
   whole run's budget)
 
 **Return value**:
@@ -1972,9 +1719,9 @@ between a live server's documented read-only calls and every non-destroy owner o
 - `LUMICE_CommitScene()` / `LUMICE_StartRaypathAnalysis()` / `LUMICE_ContinueRender()` /
   `LUMICE_StopServer()`: serialize run-start and stop operations on one owner thread.
 - `LUMICE_DestroyServer()`: apply the full server-handle teardown barrier described above.
-- `LUMICE_Scene*` handle mutation (`LUMICE_SceneAdd*` / `LUMICE_SceneSet*` / `LUMICE_SceneDestroy`
-  on one handle): a handle has no internal locking. Distinct handles are independent, so building
-  two scenes on two threads is fine.
+- `LUMICE_SceneDestroy`: wait for all reads, clones, derivations and commits using that handle
+  before destroying it. Live immutable scenes may be read concurrently; derivation creates a
+  distinct handle.
 
 ### Multithreading Recommendations
 

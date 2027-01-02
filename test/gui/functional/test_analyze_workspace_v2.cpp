@@ -4266,7 +4266,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
             return false;
           const auto& segment = row.chain[0];
           const auto pool = captured->core_to_pool.at(segment.crystal_id);
-          LUMICE_CrystalParam crystal{};
+          LUMICE_CrystalShape crystal{};
           gui::FillCrystalParam(captured->document.crystals[pool], &crystal);
           std::vector<std::vector<int>> members;
           const std::vector<int> faces(segment.segment, segment.segment + segment.segment_len);
