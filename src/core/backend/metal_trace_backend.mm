@@ -50,7 +50,6 @@
 #include "core/anchor_buffer.hpp"    // BuildAnchorProjParams / kAnchorWidth (exposure anchor)
 #include "core/lens_proj_build.hpp"  // BuildProjParams / ProjParams (315.3 unified render projection)
 #include "core/math.hpp"
-#include "core/metal_filter_match_src.hpp"
 #include "core/backend/metal_trace_backend.hpp"
 #include "core/backend/metal_trace_backend_test_hooks.hpp"  // scrum-328.2 Step 3
 #include "core/backend/wl_pool.hpp"  // WlEntry / ComputeWlPool / ResolveWlPoolSize (296.6 single-sourced)
@@ -83,7 +82,7 @@ namespace {
 // trace-kernel value here so this static_assert traps a future drift the
 // moment one constant is bumped.
 constexpr int kTraceKernelRecCap = 64;
-static_assert(kDevFilterMatchRecCap == kTraceKernelRecCap,
+static_assert(lm_filter::kDevRecCap == kTraceKernelRecCap,
               "kDevRecCap (filter-match helper) and kRecCap (trace kernel) must match");
 
 // task-358.1 (metal-color-parity, Design-2 migration): per-slot max number of
@@ -3677,17 +3676,6 @@ void MetalTraceBackend::ReadbackRayMask(std::vector<uint64_t>& masks,
   weights = impl_->captured_ws_;
 }
 
-// S1 device-fused: ReadbackExitRays returns empty — the kernel no longer
-// materialises per-exit records. Filter+prob+projection now run on device
-// inside the emit gate; XYZ accumulation goes directly into xyz_image.
-// DrainExits delegates here and likewise returns 0; the simulator's
-// per-layer drain loop receives an empty vector and skips ScatterOutgoingToXyz.
-size_t MetalTraceBackend::ReadbackExitRays(std::vector<ExitRayRecord>& out) {
-  assert(impl_->in_session);
-  out.clear();
-  return 0;
-}
-
 // scrum-312 third-clock drain: copy the PERSISTENT cross-batch xyz_image + landed
 // weight to host and reset them for the next window. The simulator drains on
 // display cadence (a whole window of batches), possibly BETWEEN sessions — so
@@ -3835,18 +3823,6 @@ void MetalTraceBackend::ReadbackAnchorBuffer(std::vector<float>& anchor_y) {
   std::memcpy(anchor_y.data(), [impl_->anchor_buf_ contents], elems * sizeof(float));
   impl_->transmission_.DrainAnchor(anchor_y);
   std::memset([impl_->anchor_buf_ contents], 0, elems * sizeof(float));
-}
-
-// task-268.4 per-layer destructive drain. Identical to ReadbackExitRays
-// except for the post-step that zeroes the device atomic slot counter so the
-// exit_*_buf storage can be recycled by the next TraceLayer. Pairs with the
-// simulator's per-layer drain loop (SimulateOneWavelengthWithBackend).
-size_t MetalTraceBackend::DrainExits(std::vector<ExitRayRecord>& out) {
-  size_t n = ReadbackExitRays(out);
-  if (impl_->exit_slot_buf != nil) {
-    *static_cast<uint32_t*>([impl_->exit_slot_buf contents]) = 0u;
-  }
-  return n;
 }
 
 void MetalTraceBackend::EndSession() {

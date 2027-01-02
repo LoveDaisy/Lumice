@@ -21,6 +21,7 @@
 #include "core/backend/lamp_sampling.hpp"
 #include "core/backend/wl_pool.hpp"
 #include "core/camera_rotation.hpp"
+#include "core/device_filter_desc.hpp"
 #include "core/filter_spec.hpp"
 #include "core/lamp_path_plan.hpp"
 #include "core/lamp_transmission.hpp"

@@ -73,7 +73,7 @@ class CudaLayerHandle : public LayerHandle {
 //   - Recombine continuations: non-final layers route surviving rays through
 //     the per-emit PCG gate into a device continuation ring; Recombine hands
 //     them back as RootRaySource::FromDevice for the next TraceLayer, and the
-//     final layer egresses through DrainExits.
+//     final layer accumulates XYZ on device.
 //   - DeviceFilter / prob 分流 evaluated on device (lm_filter::DeviceFilterCheck
 //     inside the trace kernel).
 //   - WlPoolSize() == M (296.6 DR-3) — one session covers the whole spectrum via
@@ -99,8 +99,6 @@ class CudaTraceBackend : public TraceBackend {
   void BeginSession(const SessionSpec& spec) override;
   LayerHandlePtr TraceLayer(const RootRaySource& roots) override;
   RootRaySource Recombine(LayerHandlePtr handle, const RecombineSpec& spec) override;
-  size_t ReadbackExitRays(std::vector<ExitRayRecord>& out) override;
-  size_t DrainExits(std::vector<ExitRayRecord>& out) override;
   // S2 device-fused XYZ accumulation overrides — mirrors MetalTraceBackend.
   // SupportsDeviceXyzAccum reports true so the simulator routes per-batch egress
   // through ReadbackXyzAccum (one W_i*H_i*3 plane D2H per renderer) instead of

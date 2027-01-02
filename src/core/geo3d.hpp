@@ -105,43 +105,6 @@ constexpr int kMaxHexCrystalPlanes = 20;  // 2 basal + 6 prism + 6 upper pyr + 6
 // inputs this owner was created to settle would grow back.
 float MillerIndexToWedgeAngleDeg(int i1, int i4);
 
-// ====== Unified hex crystal plane equations ======
-// Generates plane equations for hexagonal crystal (convex: prism and/or pyramid).
-// Prism = h1≈0, h3≈0 degenerate case (8 planes). Full pyramid = up to 20 planes.
-// Returns actual plane count. out_coef must hold at least kMaxHexCrystalPlanes * 4 floats.
-size_t FillHexCrystalCoef(float upper_alpha, float lower_alpha, float h1, float h2, float h3, const float* dist,
-                          float* out_coef);
-
-// ====== Unified convex polyhedron mesh creation ======
-Mesh CreateConvexPolyhedronMesh(int plane_cnt, const float* coef);
-
-// ====== Prism ======
-Mesh CreatePrismMesh(float h);
-
-Mesh CreatePrismMesh(float h, const float* dist);
-
-// ====== Pyramid ======
-Mesh CreatePyramidMesh(float h1, float h2, float h3);
-
-Mesh CreatePyramidMesh(int upper_idx1, int upper_idx4, int lower_idx1, int lower_idx4,  // Miller index
-                       float h1, float h2, float h3,                                    // height
-                       const float* dist);                                              // face distance
-
-Mesh CreatePyramidMesh(float upper_alpha, float lower_alpha,  // wedge angle, angle between pyramidal face and c-axis
-                       float h1, float h2, float h3,          // height
-                       const float* dist);                    // face distance
-
-// ====== Concave pyramid ======
-Mesh CreateConcavePyramidMesh(float h1, float h2, float h3);
-
-Mesh CreateConcavePyramidMesh(int upper_idx1, int upper_idx4, int lower_idx1, int lower_idx4,  // Miller index
-                              float h1, float h2, float h3,                                    // height
-                              const float* dist);                                              // face distance
-
-Mesh CreateConcavePyramidMesh(float upper_alpha, float lower_alpha,  // wedge angle
-                              float h1, float h2, float h3,          // height
-                              const float* dist);                    // face distance
-
 }  // namespace lumice
 
 #endif  // CORE_GEO3D_H_

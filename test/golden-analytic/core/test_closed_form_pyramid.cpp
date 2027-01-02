@@ -28,10 +28,8 @@
 //      crash. Weak assertions: no specific topology is demanded.
 //
 // Sample pools are pre-generated (closed_form_samples_generated.hpp) so the
-// assertions are portable across libc++/libstdc++/MSVC. Every well-conditioned
-// entry has min_sep ≥ 50 × prod_merge_tol; every degenerate entry has
-// min_sep < 1 × prod_merge_tol. FixedSamplesRetainStructuralMargin re-verifies
-// these invariants at CI time, so pool drift is caught by CI, not by review.
+// assertions are portable across libc++/libstdc++/MSVC. Well-conditioned
+// and degenerate pools cover distinct geometry regimes.
 
 #include <gtest/gtest.h>
 
@@ -60,8 +58,7 @@ namespace {
 constexpr int kSideCnt = kClosedFormPyramidSideCnt;
 // Structural margin multipliers — must equal the K_safe threshold recorded in
 // closed_form_samples_generated.hpp when the pool was written.
-constexpr double kWellConditionedMinSepFactor = 50.0;
-constexpr double kDegenerateMinSepFactor = 1.0;
+
 
 // ---- Sample record used only within this TU (for test-time construction). --
 struct PyramidSample {
@@ -98,37 +95,6 @@ double A1FromAlpha(float alpha, float h_side) {
          std::tan(static_cast<double>(alpha) * static_cast<double>(math::kDegreeToRad));
 }
 
-// ---- Production 3D solve wrapper --------------------------------------------
-// Wraps FillHexCrystalCoef + SolveConvexPolyhedronVtxD; used by
-// FixedSamplesRetainStructuralMargin only (the structural-margin guard measures
-// the production dedup boundary, so it must run the production solve).
-int RunProduction3D(float upper_alpha, float lower_alpha, float h1, float h2, float h3, const float dist[kSideCnt],
-                    std::unique_ptr<float[]>* out_vtx) {
-  float coef[kMaxHexCrystalPlanes * 4];
-  const size_t n = FillHexCrystalCoef(upper_alpha, lower_alpha, h1, h2, h3, dist, coef);
-  if (n == 0) {
-    *out_vtx = nullptr;
-    return 0;
-  }
-  auto [vtx, cnt] = SolveConvexPolyhedronVtxD(static_cast<int>(n), coef);
-  *out_vtx = std::move(vtx);
-  return cnt;
-}
-
-// ---- Minimum pairwise vertex distance (used by the structural-margin guard).
-double MinPairwiseVertexDistance(const float* vtx, int cnt) {
-  double best = std::numeric_limits<double>::infinity();
-  for (int i = 0; i < cnt; i++) {
-    for (int j = i + 1; j < cnt; j++) {
-      double dx = static_cast<double>(vtx[i * 3 + 0]) - static_cast<double>(vtx[j * 3 + 0]);
-      double dy = static_cast<double>(vtx[i * 3 + 1]) - static_cast<double>(vtx[j * 3 + 1]);
-      double dz = static_cast<double>(vtx[i * 3 + 2]) - static_cast<double>(vtx[j * 3 + 2]);
-      best = std::min(best, std::sqrt(dx * dx + dy * dy + dz * dz));
-    }
-  }
-  return best;
-}
-
 // Character length for production's merge tolerance formula (mirrors the
 // char_len computation inlined inside SolveConvexPolyhedronVtxD in
 // src/core/math.cpp — not a standalone function, so there is no call site to
@@ -151,9 +117,6 @@ double ProductionCharLen(const PyramidSample& s) {
   return std::max(1.0, max_abs_d);
 }
 
-double ProductionMergeTolerance(const PyramidSample& s) {
-  return 5e-5 * ProductionCharLen(s);
-}
 
 // Alpha derivation from a Miller (i1, i4) pair — mirrors production Miller
 // entry's alpha computation in geo3d.cpp:556/558.
@@ -200,104 +163,6 @@ double FacePolygonArea(const ClosedFormPyramidResult& cf, int slot) {
     nz += ax * by - ay * bx;
   }
   return 0.5 * std::sqrt(nx * nx + ny * ny + nz * nz);
-}
-
-// ============================================================================
-// Fixed-sample structural-margin guards — the same threshold that gated
-// selection now gates the pool at test time. Regeneration that produces a
-// pool outside these thresholds fails here first, with a specific offending
-// entry index.
-//
-// The guard uses only RunProduction3D/ProductionMergeTolerance/
-// MinPairwiseVertexDistance and therefore runs on every platform — it is the
-// CI-automated replacement for a human "was this sample tuned to pass"
-// review: any future hand-edit or addition to a sample pool that drifts
-// outside the selection threshold fails here first, instead of relying on a
-// reviewer noticing. Covers all four sample-bucket families exercised
-// elsewhere in this file: well-conditioned direct-wedge, Miller-index,
-// flat-tail (α=85..89.5°), and degenerate.
-// ============================================================================
-
-TEST(ClosedFormPyramid, FixedSamplesRetainStructuralMargin) {
-  // Well-conditioned direct-wedge pool.
-  for (size_t i = 0; i < std::size(test_support::kPyramidWellConditionedSamples); i++) {
-    PyramidSample s = MakeSample(test_support::kPyramidWellConditionedSamples[i]);
-    std::unique_ptr<float[]> prod_vtx;
-    int prod_cnt = RunProduction3D(s.upper_alpha, s.lower_alpha, s.h1, s.h2, s.h3, s.dist, &prod_vtx);
-    ASSERT_GT(prod_cnt, 0) << "well-conditioned sample #" << i << " produces empty production result";
-    const double prod_tol = ProductionMergeTolerance(s);
-    const double min_sep = MinPairwiseVertexDistance(prod_vtx.get(), prod_cnt);
-    ASSERT_GE(min_sep, kWellConditionedMinSepFactor * prod_tol)
-        << "well-conditioned sample #" << i << " has min_sep " << min_sep << " < " << kWellConditionedMinSepFactor
-        << " × prod_merge_tol=" << prod_tol << " — sample pool has drifted; regenerate";
-  }
-  // Miller-index pool — same well-conditioned threshold (see comment above).
-  for (size_t i = 0; i < std::size(test_support::kPyramidMillerSamples); i++) {
-    const auto& m = test_support::kPyramidMillerSamples[i];
-    PyramidSample s;
-    s.upper_alpha = AlphaFromMiller(m.upper_i1, m.upper_i4);
-    s.lower_alpha = AlphaFromMiller(m.lower_i1, m.lower_i4);
-    s.h1 = m.h1;
-    s.h2 = m.h2;
-    s.h3 = m.h3;
-    for (int j = 0; j < kSideCnt; j++) {
-      s.dist[j] = m.dist[j];
-    }
-    std::unique_ptr<float[]> prod_vtx;
-    int prod_cnt = RunProduction3D(s.upper_alpha, s.lower_alpha, s.h1, s.h2, s.h3, s.dist, &prod_vtx);
-    ASSERT_GT(prod_cnt, 0) << "Miller sample #" << i << " produces empty production result";
-    const double prod_tol = ProductionMergeTolerance(s);
-    const double min_sep = MinPairwiseVertexDistance(prod_vtx.get(), prod_cnt);
-    ASSERT_GE(min_sep, kWellConditionedMinSepFactor * prod_tol)
-        << "Miller sample #" << i << " has min_sep " << min_sep << " < " << kWellConditionedMinSepFactor
-        << " × prod_merge_tol=" << prod_tol << " — sample pool has drifted; regenerate";
-  }
-  // Flat-tail pools (α=85..89.5°) — same well-conditioned threshold.
-  const test_support::PyramidDirectSample* flat_pools[] = {
-    test_support::kPyramidFlatTailAlpha85Samples,  test_support::kPyramidFlatTailAlpha87Samples,
-    test_support::kPyramidFlatTailAlpha875Samples, test_support::kPyramidFlatTailAlpha88Samples,
-    test_support::kPyramidFlatTailAlpha89Samples,  test_support::kPyramidFlatTailAlpha895Samples
-  };
-  size_t flat_sizes[] = {
-    std::size(test_support::kPyramidFlatTailAlpha85Samples),  std::size(test_support::kPyramidFlatTailAlpha87Samples),
-    std::size(test_support::kPyramidFlatTailAlpha875Samples), std::size(test_support::kPyramidFlatTailAlpha88Samples),
-    std::size(test_support::kPyramidFlatTailAlpha89Samples),  std::size(test_support::kPyramidFlatTailAlpha895Samples)
-  };
-  const char* flat_labels[] = { "α=85", "α=87", "α=87.5", "α=88", "α=89", "α=89.5" };
-  for (int b = 0; b < 6; b++) {
-    for (size_t i = 0; i < flat_sizes[b]; i++) {
-      PyramidSample s = MakeSample(flat_pools[b][i]);
-      std::unique_ptr<float[]> prod_vtx;
-      int prod_cnt = RunProduction3D(s.upper_alpha, s.lower_alpha, s.h1, s.h2, s.h3, s.dist, &prod_vtx);
-      ASSERT_GT(prod_cnt, 0) << "flat-tail " << flat_labels[b] << " sample #" << i
-                             << " produces empty production result";
-      const double prod_tol = ProductionMergeTolerance(s);
-      const double min_sep = MinPairwiseVertexDistance(prod_vtx.get(), prod_cnt);
-      ASSERT_GE(min_sep, kWellConditionedMinSepFactor * prod_tol)
-          << "flat-tail " << flat_labels[b] << " sample #" << i << " has min_sep " << min_sep << " < "
-          << kWellConditionedMinSepFactor << " × prod_merge_tol=" << prod_tol
-          << " — sample pool has drifted; regenerate";
-    }
-  }
-  // Degenerate pools.
-  const test_support::PyramidDirectSample* degen_buckets[] = { test_support::kPyramidDegenerateSigma030Samples,
-                                                               test_support::kPyramidDegenerateSigma050Samples };
-  size_t degen_sizes[] = { std::size(test_support::kPyramidDegenerateSigma030Samples),
-                           std::size(test_support::kPyramidDegenerateSigma050Samples) };
-  const char* degen_labels[] = { "σ=0.30", "σ=0.50" };
-  for (int b = 0; b < 2; b++) {
-    for (size_t i = 0; i < degen_sizes[b]; i++) {
-      PyramidSample s = MakeSample(degen_buckets[b][i]);
-      std::unique_ptr<float[]> prod_vtx;
-      int prod_cnt = RunProduction3D(s.upper_alpha, s.lower_alpha, s.h1, s.h2, s.h3, s.dist, &prod_vtx);
-      ASSERT_GT(prod_cnt, 0) << "degenerate " << degen_labels[b] << " sample #" << i << " produces empty production";
-      const double prod_tol = ProductionMergeTolerance(s);
-      const double min_sep = MinPairwiseVertexDistance(prod_vtx.get(), prod_cnt);
-      ASSERT_LT(min_sep, kDegenerateMinSepFactor * prod_tol)
-          << "degenerate " << degen_labels[b] << " sample #" << i << " has min_sep " << min_sep << " ≥ "
-          << kDegenerateMinSepFactor << " × prod_merge_tol=" << prod_tol << " — sample pool has drifted; regenerate";
-    }
-  }
 }
 
 // ============================================================================

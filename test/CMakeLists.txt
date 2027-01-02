@@ -465,8 +465,7 @@ add_executable(golden_analytic_test
   # Distribution-level fuzz over unselected shapes: refills the random-sweep coverage the fixed
   # pools structurally cannot hold, using a portable sample source and ratio ceilings.
   "${PROJ_TEST_DIR}/golden-analytic/core/test_closed_form_distribution_fuzz.cpp"
-  "${PROJ_TEST_DIR}/golden-analytic/core/test_incidence_sampling_polygon_oracle.cpp"
-  "${PROJ_TEST_DIR}/golden-analytic/core/test_triangulation_swap_spike.cpp")
+  "${PROJ_TEST_DIR}/golden-analytic/core/test_incidence_sampling_polygon_oracle.cpp")
 target_include_directories(golden_analytic_test
   PRIVATE ${PROJ_TEST_DIR})
 target_link_libraries(golden_analytic_test

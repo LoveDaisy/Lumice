@@ -51,7 +51,7 @@
 #include "core/device_filter_desc.hpp"
 #include "core/filter_spec.hpp"
 #include "core/math.hpp"
-#include "core/metal_filter_match_src.hpp"
+#include "core/shared/filter_shared.h"
 #include "core/backend/metal_trace_backend.hpp"
 // task-#283 (metal-build-time-metallib): the parity harness no longer relies
 // on the retired `kFilterMatchHelperSrc` string. Instead it prepends the

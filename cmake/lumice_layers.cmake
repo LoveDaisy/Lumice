@@ -292,8 +292,6 @@ set(LUMICE_LAYER_sim_FILES
   core/filter_spec.cpp
   core/filter_spec.hpp
   core/metal/lumice_trace.metal
-  core/metal_filter_match_src.hpp
-  core/metal_filter_match_src.mm
   core/scatter_accum.hpp
   core/shared/filter_shared.h
   core/ray_allocation.cpp
