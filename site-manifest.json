@@ -26,58 +26,53 @@
     },
     {
       "path": "assets/figs/44-degree-parhelia.jpg",
-      "bytes": 283103,
-      "sha256": "c2610178429dd84f479c874af9db97cec87ed2b9568867fbd5b1448d909be594"
+      "bytes": 27223,
+      "sha256": "8788186fc89b7a807bea7c3cafb345c0b74d0683affed8df0227d7bfb81cd4a3"
     },
     {
       "path": "assets/figs/example_img_01.jpg",
-      "bytes": 2035677,
-      "sha256": "3823d7cfc084cb0b19ae5e8f5e7a6f022717240a9d8022157f048c4b77204e5a"
+      "bytes": 1360852,
+      "sha256": "e7b88d44c26bf27ab93bc209ad338868d7d87a661995327161354c549c9de311"
     },
     {
       "path": "assets/figs/example_img_02.jpg",
-      "bytes": 1674691,
-      "sha256": "97d162a7ba0da3188cc95ce1d10703ff5747402e794c1cecc46e375bf1f6136f"
+      "bytes": 403679,
+      "sha256": "c5f981572fb8bde56b1bd7d2359c92cd2c889fed8f38f4ac3b32328a6ae976a4"
     },
     {
       "path": "assets/figs/gui_crystal_styles_combined.jpg",
-      "bytes": 82078,
-      "sha256": "8598d61e3cd0217186cac0845c499c20348580f8944596e9b57bf0b0d9f353a5"
+      "bytes": 226067,
+      "sha256": "936f5d6276cfbe5c1799ad4895fca14e9cacdd6191abc73dff2ee64cb70dea56"
     },
     {
       "path": "assets/figs/gui_edit_modal_combined.jpg",
-      "bytes": 93584,
-      "sha256": "8e6636955a812c63eb841280a74c0cf087ef253fea7bf3b54fb9dc214b41ab8d"
+      "bytes": 228161,
+      "sha256": "38e8625b129c81b0efcc08186d5ee8f54b742ecaa1e3a04a8ada8d0feaf77a62"
     },
     {
       "path": "assets/figs/gui_lens_projections_combined.jpg",
-      "bytes": 412108,
-      "sha256": "e0abb398f19ca05418426d66cb9be307a65bb2d420c96460d8e1f98800914f3a"
+      "bytes": 1964238,
+      "sha256": "34eae87291b499ee351ad337ffaff8733bc1abc6df3f71b7d048ac452e25efcd"
     },
     {
       "path": "assets/figs/gui_scattering_combined.jpg",
-      "bytes": 223574,
-      "sha256": "00da3002a7caff3cf146ba0aa3275caeeac3764552ec7631230b1985e87c73f0"
+      "bytes": 470824,
+      "sha256": "01b25572114559ce52f1a9eab9951ed89e6218ee6e0b240006228a2dce6dd1a6"
     },
     {
-      "path": "assets/figs/gui_screenshot_example_01.jpg",
-      "bytes": 775786,
-      "sha256": "48dc71bb5b473f469cb7a8a685d3f1b1f8cc07d03d1a454ea73f3524479f3927"
+      "path": "assets/figs/gui_screenshot_example_04.jpg",
+      "bytes": 466727,
+      "sha256": "aa442fcc25a34fd510f5cb785a156f6918c96df94da228b92439c44f2331441c"
     },
     {
       "path": "assets/figs/gui_screenshot_example_06.jpg",
-      "bytes": 1415677,
-      "sha256": "426dfe016641da9a211599d1a7a5d778bd3db987af0c2cddc2695832b4f8b582"
-    },
-    {
-      "path": "assets/figs/gui_screenshot_example_07.jpg",
-      "bytes": 1388901,
-      "sha256": "ea18bb4e7e3591cf62f6e205a219b352e256fdf08661a8b95030dff83a7673ad"
+      "bytes": 1154566,
+      "sha256": "2f4fade3084ea80365b8bf46691cc13cefce885b8c781c52bb6a1e1b356fcfcc"
     },
     {
       "path": "assets/figs/sim05E_50M.jpg",
-      "bytes": 134266,
-      "sha256": "eadc0dfb1e0f218681135bac271779e448129b715e52c3c1bcfd0cf60168ade0"
+      "bytes": 1360852,
+      "sha256": "e7b88d44c26bf27ab93bc209ad338868d7d87a661995327161354c549c9de311"
     },
     {
       "path": "assets/home.css",
@@ -86,13 +81,13 @@
     },
     {
       "path": "assets/home.js",
-      "bytes": 5973,
-      "sha256": "06886931bf3c58bc764558f1e00897f437fa796faae3b7972efcf073faf685c1"
+      "bytes": 5975,
+      "sha256": "bdfc9558bc0343ce1b1eb3f4b6872b26c14774957a754d6c666f259e8ef34e83"
     },
     {
       "path": "assets/i18n.js",
-      "bytes": 56450,
-      "sha256": "048456dde529fab73f25dfa9e82f3c36797108c2864462cc6c4ab3378cc5e218"
+      "bytes": 56402,
+      "sha256": "ad0856ec6a951ecdf1bc631635cf135d5cc0a759f6bf5088e93774a422759e5d"
     },
     {
       "path": "assets/loc.js",
@@ -126,13 +121,13 @@
     },
     {
       "path": "index.html",
-      "bytes": 39801,
-      "sha256": "fafaa1b6b9f0fd714209d392de0d50ef1442a71ac7f6ac2d8627b685881313e7"
+      "bytes": 39949,
+      "sha256": "4021c3e068f7549b51a5054fc644336ba135e808a762021a317add5a1ae9e82d"
     },
     {
       "path": "loc/data/loc_history.json",
-      "bytes": 246117,
-      "sha256": "6eb5a9fed8c1627518c32b7086f7d221fd3a6df25c92e7aceea66829bf5f3119"
+      "bytes": 246161,
+      "sha256": "f5e06bfc2886bdcc64c8064ac7d18f87698724a90d5937f7ebc9298f92f28b2b"
     },
     {
       "path": "loc/index.html",
