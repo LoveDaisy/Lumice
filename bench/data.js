@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798864669426,
+  "lastUpdate": 1798864671841,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "02575fb714114b75f71cf6610485090c9c9d8695",
-          "message": "Merge pull request #869 from LoveDaisy/goal/stabilize-the-hosted-metal-default-path-parity-d\n\nRegister hosted Metal default-path parity duration",
-          "timestamp": "2026-12-23T22:01:28+08:00",
-          "tree_id": "0e5509bdf4cbc18d5bf454aafd14fb1c1a998317",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/02575fb714114b75f71cf6610485090c9c9d8695"
-        },
-        "date": 1798034696128,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 69.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.6,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "b85f8f6e73b5d6b5d7573c97658264086de91047",
           "message": "Merge pull request #868 from LoveDaisy/goal/separate-cpu-crystal-tracing-from-worker-and-bac\n\nSeparate CPU crystal tracing from worker orchestration",
           "timestamp": "2026-12-23T23:05:06+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.3,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "75882e67c90ae9ac852d6ef162abf0600850cf05",
+          "message": "Merge pull request #978 from LoveDaisy/goal/cut-release-5-3-0\n\nCut release 5.3.0",
+          "timestamp": "2027-01-02T12:33:35+08:00",
+          "tree_id": "371607d11950196a1e271804b67aeadc4a367eec",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/75882e67c90ae9ac852d6ef162abf0600850cf05"
+        },
+        "date": 1798864671229,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 85,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.7,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.4,
             "unit": "%"
           }
         ]
