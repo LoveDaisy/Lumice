@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798886225409,
+  "lastUpdate": 1798886227807,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "1ff8538b3680566b77b369054aaeb4d6c6ac943f",
-          "message": "Merge pull request #872 from LoveDaisy/goal/avoid-cpu-segment-history-copies-when-no-reader\n\nAvoid CPU segment history copies when no reader needs the records",
-          "timestamp": "2026-12-24T10:45:11+08:00",
-          "tree_id": "38bed53dc21acdfb1cdfc988368ceb68f3dc78de",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/1ff8538b3680566b77b369054aaeb4d6c6ac943f"
-        },
-        "date": 1798080506952,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 103.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.3,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.9,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "c783632e3c417579e93967446f9dfa988f7ff0ed",
           "message": "Merge pull request #873 from LoveDaisy/goal/use-discrete-gpu-and-rgba16f-for-high-res-previe\n\nUse discrete GPU and RGBA16F for high-res preview",
           "timestamp": "2026-12-24T11:34:33+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.4,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e83a3486186f30d13c0cd083d437654c3d869b25",
+          "message": "Merge pull request #982 from LoveDaisy/goal/consolidate-lumice-scene-c-abi-onto-canonical-co\n\nConsolidate LUMICE_Scene C ABI onto canonical Core JSON",
+          "timestamp": "2027-01-02T18:33:17+08:00",
+          "tree_id": "df8e8f8b34d04d938a5de2c11c2e86121947f697",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/e83a3486186f30d13c0cd083d437654c3d869b25"
+        },
+        "date": 1798886227237,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.4,
             "unit": "%"
           }
         ]
