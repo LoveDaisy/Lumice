@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798850428910,
+  "lastUpdate": 1798850431208,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "5ed405359c5cafba2844c310fb13e030db0ff9b2",
-          "message": "Merge pull request #864 from LoveDaisy/goal/build-bilingual-lumice-homepage-and-interactive\n\nBuild bilingual Lumice homepage and interactive engineering dashboards",
-          "timestamp": "2026-12-23T18:19:37+08:00",
-          "tree_id": "d6231e0ee0a2dcf21abd6d2ff5cf690848f1cf59",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/5ed405359c5cafba2844c310fb13e030db0ff9b2"
-        },
-        "date": 1798021350940,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 90.7,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 95.6,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 90,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "d8ae853c7b87595842b3c78d41e5884b01a61f80",
           "message": "Merge pull request #865 from LoveDaisy/goal/publish-lumice-pages-and-incremental-history-fro\n\nPublish Lumice Pages and incremental history from main CI",
           "timestamp": "2026-12-23T19:16:54+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.5,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1544b4a4d04859a56949e1a84cb2b94a999cf682",
+          "message": "Merge pull request #974 from LoveDaisy/goal/rewrite-analyze-manual-ch-06-and-regenerate-all\n\ndocs: rewrite Analyze manual ch.06 and regenerate v5.3.0 figures",
+          "timestamp": "2027-01-02T08:37:07+08:00",
+          "tree_id": "17cf11ab37103d11602c74b40ecac22d55576fed",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/1544b4a4d04859a56949e1a84cb2b94a999cf682"
+        },
+        "date": 1798850430681,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 71.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.1,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.4,
             "unit": "%"
           }
         ]
