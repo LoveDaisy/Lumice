@@ -37,7 +37,5 @@ void DrawPictureBusy(CanvasRect rect, bool hovered, ImVec2 cursor, const char* a
 float DrawWorkspaceSplitter(float x, float y, float width, float height, float min_x, float max_x);
 ImVec2 PictureViewportOrigin();
 void PrepareFloatingWindow(ImVec2 size, float& previous_scale);
-// First-use lower-left layout that leaves the picture center and list exposed.
-void PreparePictureCompanionWindow(ImVec2 size, float& previous_scale);
 
 }  // namespace lumice::gui::components

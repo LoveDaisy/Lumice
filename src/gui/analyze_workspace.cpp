@@ -1580,11 +1580,7 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
     g_inspector.Apply({ InspectorEdit::Kind::kHoveredEvent, -1 });
     return;
   }
-  if (LampAnalysis(state)) {
-    components::PreparePictureCompanionWindow(ImVec2(UiPx(1040), UiPx(600)), g_inspector_scale);
-  } else {
-    components::PrepareFloatingWindow(ImVec2(UiPx(1100), UiPx(740)), g_inspector_scale);
-  }
+  components::PrepareFloatingWindow(ImVec2(UiPx(1100), UiPx(740)), g_inspector_scale);
   if (g_inspector_focus) {
     components::FocusPathInspector();
     g_inspector_focus = false;

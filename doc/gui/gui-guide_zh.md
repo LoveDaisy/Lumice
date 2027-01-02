@@ -107,7 +107,7 @@ GUI 需要 display server 和支持 OpenGL 3.3 Core Profile 的 GPU。
 
 切换 **Render | Analyze**，选择 **Whole sky** 或 **Point**，再按 **Run Analyze**。拖动 Point 标记或 Alt/Option 单击天空可移动中心；普通拖动仍旋转相机。单击列表行预览，再双击或按 **Inspect Path** 打开共享 Inspector。搜索和 CSV 沿用捕获表格的能量分母。
 
-对 **Sun**，曲线、Sky Map/u-Sphere、3D Crystal & Ray Trace 和 Text Information 共享一个选中点。对 **Lamp**，上方改为 **Distance Profile**，下方为 **3D Density** 和 **3D Crystal & Raypath**。左下角默认窗口更宽松，左侧高度按上方 40%、下方 60% 分配。样本读数移到 **Text Information → Sample**，晶体工具栏保持紧凑单行。拖动分隔线或折叠信息侧栏腾出空间。空间框选时右轴为 **Box % / m**，密度状态标明 Side/Top 来源；手势说明位于 (i)。常规部分覆盖显示柔和的 **Outline (partial)**，完整诊断保留在 **Outline (i)** 和 **Text Information → Outline diagnostics**；真实失败仍显示警告。打开符合条件的 Lamp 行会独立进行 CPU 采样，并开启 **MC Path Preview**；即使发现使用 Point，样本仍覆盖 Whole Sky。
+对 **Sun**，曲线、Sky Map/u-Sphere、3D Crystal & Ray Trace 和 Text Information 共享一个选中点。对 **Lamp**，上方改为 **Distance Profile**，下方为 **3D Density** 和 **3D Crystal & Raypath**。两种模式均使用随 UI 缩放的 1100 × 740 宽松默认浮窗。Lamp 左侧高度按上方 40%、下方 60% 分配。3D Density 的旋转拖动方向和灵敏度与 Lamp Scene、3D Crystal 一致。样本读数移到 **Text Information → Sample**，晶体工具栏保持紧凑单行。拖动分隔线或折叠信息侧栏腾出空间。空间框选时右轴为 **Box % / m**，密度状态标明 Side/Top 来源；手势说明位于 (i)。常规部分覆盖显示柔和的 **Outline (partial)**，完整诊断保留在 **Outline (i)** 和 **Text Information → Outline diagnostics**；真实失败仍显示警告。打开符合条件的 Lamp 行会独立进行 CPU 采样，并开启 **MC Path Preview**；即使发现使用 Point，样本仍覆盖 Whole Sky。
 
 以米为单位刷选距离区间，可移动/调整边缘或 **Invert**。**Reset** 恢复所有距离，但保留空间框。Spatial Density 的 **Side / Top** 是支持框选的正交视图；框贯穿隐藏的深度。**3D** 支持旋转/缩放/平移/Fit，**Eye** 使用主天空投影。框限制天空预览和全距离曲线，切换相机仍保留；Clear 或 Esc 清除。**Dim outside / Selected only** 只影响显示，**Fixed / Auto** 控制相对亮度。
 

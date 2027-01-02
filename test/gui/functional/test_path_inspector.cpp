@@ -1,5 +1,6 @@
 #include "analyze_test_helpers.hpp"
 #include "gui/lamp_density_renderer.hpp"
+#include "util/object_orbit.hpp"
 
 namespace lumice::test::analyze {
 namespace {
@@ -334,7 +335,10 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK(runtime.LampSlice().planes.empty());
       ctx->ItemClick("**/density_camera/orbit/###command");
       ctx->Yield(2);
-      const auto yaw = runtime.density_camera.spatial.yaw;
+      auto expected_camera = runtime.density_camera.spatial;
+      // Match the Lamp Scene host: the same pixel drag must produce the same two-axis orbit.
+      const auto delta = object_orbit::PixelDrag(30, 20, gui::UiPx(1));
+      lamp_scene::Orbit(expected_camera, { delta.yaw, delta.pitch });
       canvas = ctx->ItemInfo("**/spatial_density_canvas").RectFull;
       ctx->MouseMoveToPos(canvas.GetCenter());
       ctx->MouseDown(0);
@@ -342,7 +346,8 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       ctx->MouseUp(0);
       ctx->Yield(2);
-      IM_CHECK(runtime.density_camera.spatial.yaw != yaw);
+      IM_CHECK(std::abs(runtime.density_camera.spatial.yaw - expected_camera.yaw) < 1e-5);
+      IM_CHECK(std::abs(runtime.density_camera.spatial.elevation - expected_camera.elevation) < 1e-5);
       const auto span = runtime.density_camera.spatial.vertical_span;
       ctx->MouseWheelY(1);
       ctx->Yield(2);
@@ -393,7 +398,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
                DrawnAscii(*crystal.Window->DrawList).find("Literal") == std::string::npos &&
                CaptureInspector(ctx, image);
       };
-      IM_CHECK(check_layout({ 1040, 600 }, "lamp_layout_1040.png"));
+      IM_CHECK(check_layout({ 1100, 740 }, "lamp_layout_1100.png"));
       IM_CHECK(check_layout({ 1200, 680 }, "lamp_layout_1200.png"));
       runtime.Open(input, 2, fixture::InspectorLampScene());
       IM_CHECK(!runtime.LampSample());

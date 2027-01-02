@@ -52,9 +52,9 @@ single-crystal row activates **Outline** (default on); hovering its read-only
 segments reports observer-distance endpoint values in meters. **Eye-adjacent Arcs**
 is separate and default off, enabled only when the frozen layer contains z = 0,
 including its boundary. Both leave camera/ROI gestures intact and supply no arc-node
-or Fiber picks. The Lamp host first opens at a generous lower-left size, leaving
-the upper sky exposed. Saved/manual geometry takes precedence, and neither row
-replacement nor repeat discovery repositions it.
+or Fiber picks. Sun and Lamp share a 1100 × 740 scaled design-pixel first-use
+floating window. Saved/manual geometry takes precedence at the same UI scale,
+and neither row replacement nor repeat discovery repositions it.
 A frozen single-crystal Lamp row opens the unified Path Inspector
 via double-click or Inspect Path. Its Distance Profile and Text Information panes
 are capability-driven; analytic Profile, Fiber, Blur and u-Sphere remain Sun-only.
@@ -315,8 +315,8 @@ The density toolbar's (i) explains gestures. Active box status names its origina
 Side/Top view even when another view cannot draw the rectangle. The status strip is
 outside the density canvas so ground and layer labels remain separate.
 
-Lamp first-use geometry targets 1040 × 600 at the lower left, bounded by 75% of the
-work-area width and 65% of its height. The default left split gives Distance Profile
+Sun and Lamp share the same 1100 × 740 scaled design-pixel first-use floating window
+size. The default Lamp left split gives Distance Profile
 40% and the two 3D panes 60%; manual window/split adjustments persist, independently
 of Sun's proportions. The profile right axis is Box % / m while a spatial box is active.
 Routine finite-grid unresolved / placement-continuum coverage shows a muted Outline

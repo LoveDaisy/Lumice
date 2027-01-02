@@ -3,6 +3,7 @@
 #include "gui/analyze_region_wheel.hpp"
 #include "gui/lamp_density_renderer.hpp"
 #include "gui/views/inspector_drawing.hpp"
+#include "util/object_orbit.hpp"
 
 namespace lumice::gui::views {
 namespace {
@@ -224,7 +225,8 @@ void DrawInspectorSpatialDensity(AnalyzeRuntime& runtime, InspectorEdits& edits)
   }
   if (event.phase == comp::CanvasPhase::kHeld) {
     if (event.action == "orbit") {
-      spatial::Orbit(camera.spatial, { -event.delta.x * 0.008 / UiPx(1), event.delta.y * 0.008 / UiPx(1) });
+      const auto delta = object_orbit::PixelDrag(event.delta.x, event.delta.y, UiPx(1));
+      spatial::Orbit(camera.spatial, { delta.yaw, delta.pitch });
     } else if (event.action == "pan") {
       spatial::Pan(camera.spatial, viewport, { event.delta.x, event.delta.y });
     }
