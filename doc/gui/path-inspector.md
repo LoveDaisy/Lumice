@@ -584,12 +584,10 @@ SE is numeric in hover and sampling details, with missing estimates explicitly u
 
 ## Lamp host placement and status
 
-Lamp first-use geometry is seeded at the main viewport work area's lower left,
-up to 720×380 scaled design pixels, with width/height capped at 65%/42% of that work area.
-Position and size use ImGui's first-use condition; no per-frame clamping or focus
-request competes with a user drag. Existing saved geometry, row replacement,
-repeat discovery and owned tool viewport placement keep their existing owners.
-Sun retains its larger multi-pane default.
+Sun and Lamp both use `PrepareFloatingWindow` with a 1100 × 740 scaled design-pixel
+default. ImGui retains saved placement and manual resizing; row replacement and
+repeat discovery do not reposition the window. UI scale changes use the shared
+floating-window resize rule. Owned tool viewport placement keeps its existing owner.
 
 `AnalyzeRuntime::LampGeometryStatus` reports the geometry worker independently
 from selected-Lamp capture/reference/reduction. It preserves partial/refused
@@ -606,8 +604,8 @@ the persistent status bar separately names Render MC and active background tasks
 Frozen Lamp paths use the same Inspector hierarchy as Sun: Distance Profile at
 upper left, 3D Spatial Density below left, 3D Crystal & Raypath below right, and
 collapsible Text Information on the right. All three shared splitters retain their proportions.
-Lamp's first-use companion is 780×500 points, capped to 55% of the work-area height;
-saved placement and manual resizing remain owned by ImGui. Sun panes are unchanged.
+Both source modes share the floating-window default described above; saved placement
+and manual resizing remain owned by ImGui. Sun panes are unchanged.
 
 Presenter caches one complete `LUMICE_LampPointStream` per capture as compact
 world-position, distance, linear-Y and `(run,event)` identity records. It does not resample, discard far
@@ -616,7 +614,9 @@ are unavailable rather than successful empty clouds. This cache costs
 `sizeof(LampDensityPoint) × events` plus vector capacity, independently of the
 capture and reduction budgets. Camera/display/selection changes reuse that cache.
 
-Side (default) and Top are orthographic. 3D supports left-drag orbit, wheel zoom,
+Side (default) and Top are orthographic. 3D left-drag orbit uses the shared
+`object_orbit::PixelDrag` direction and UI-scaled sensitivity, matching Lamp Scene
+and Inspector Crystal. 3D also supports wheel zoom,
 right/middle-drag pan and Fit (also F over the canvas). Fit includes all retained
 points, O and L. Eye uses the main sky's exact lens, view, visibility, hemisphere
 and aspect ratio, letterboxed into the density canvas. It moves no physical observer.
@@ -670,8 +670,8 @@ The density toolbar's (i) explains gestures. Active box status names its origina
 Side/Top view even when another view cannot draw the rectangle. The status strip is
 outside the density canvas so ground and layer labels remain separate.
 
-Lamp first-use geometry targets 1040 × 600 at the lower left, bounded by 75% of the
-work-area width and 65% of its height. The default left split gives Distance Profile
+Sun and Lamp share the same 1100 × 740 scaled design-pixel first-use floating window
+size. The default Lamp left split gives Distance Profile
 40% and the two 3D panes 60%; manual window/split adjustments persist, independently
 of Sun's proportions. The profile right axis is Box % / m while a spatial box is active.
 Routine finite-grid unresolved / placement-continuum coverage shows a muted Outline
