@@ -125,7 +125,8 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
                             [](const auto& v) { return v.col == gui::viz::kLampFold; });
       };
       ctx->LogInfo("Lamp legend text: %s; no Fold ink=%d", text().c_str(), no_fold_ink());
-      IM_CHECK(CaptureWorkspace(ctx, "lamp_legend_aperture_only.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       IM_CHECK(text().find("Aperture") != std::string::npos && no_fold_ink());
       overlay->reports.push_back({ 0, LUMICE_OK, {} });
       overlay->reports.back().info.unresolved = 7;
@@ -145,17 +146,20 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK(text().find("incomplete/refused") != std::string::npos);
       IM_CHECK(text().find("CAPIerror") != std::string::npos && no_fold_ink());
       IM_CHECK(text().find("Aperture") != std::string::npos);
-      IM_CHECK(CaptureWorkspace(ctx, "lamp_legend_incomplete_error.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       g_inspector.lamp_override.reset();
       g_inspector.status_mode = 1;
       ctx->Yield(3);
       IM_CHECK(text().find("Outlinepending") != std::string::npos && no_fold_ink());
       IM_CHECK(text().find("Aperture") == std::string::npos);
-      IM_CHECK(CaptureWorkspace(ctx, "lamp_legend_pending.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
       g_inspector.status_mode = 2;
       ctx->Yield(3);
       IM_CHECK(text().find("Outlineunavailable") != std::string::npos && no_fold_ink());
-      IM_CHECK(CaptureWorkspace(ctx, "lamp_legend_unavailable.png"));
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
     };
   }
   {
@@ -234,7 +238,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       ctx->MouseClick(ImGuiMouseButton_Left);
       IM_CHECK(WaitInspector(ctx));
       IM_CHECK(runtime.LampSample() && runtime.LampSampleIndex() == expected_pick);
-      IM_CHECK(CaptureInspector(ctx, "lamp_real_sample.png"));
+      ctx->Yield(2);
 
       runtime.SetLampPreviewEnabled(true);
       const auto revision = runtime.PathRaster().revision;
@@ -281,7 +285,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK(WaitInspector(ctx));
       IM_CHECK_EQ(runtime.LampSlice().lower_m, 0.123456789012345);
       IM_CHECK(runtime.SelectedLampResult() == capture);
-      IM_CHECK(CaptureInspector(ctx, "lamp_distance_brush.png"));
+      ctx->Yield(2);
       const auto cloud = runtime.SpatialDensity();
       IM_CHECK(cloud && cloud->status == LUMICE_LAMP_POINT_COMPLETE && !cloud->points.empty());
       IM_CHECK(runtime.density_camera.view == pres::LampDensityView::kSide);
@@ -365,27 +369,27 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK(runtime.density_camera.view == pres::LampDensityView::kEye);
       IM_CHECK(runtime.SpatialDensity() == cloud);
-      IM_CHECK(CaptureInspector(ctx, "lamp_density_eye.png"));
+      ctx->Yield(2);
       ctx->ItemClick("**/density_camera/side/###command");
       g_inspector.size = { gui::UiPx(780), gui::UiPx(500) };
       ctx->Yield(3);
       const auto compact = ctx->ItemInfo("**/spatial_density_canvas");
       IM_CHECK(compact.Window && compact.RectFull.GetHeight() > gui::UiPx(60));
       IM_CHECK(compact.RectFull.Max.y <= compact.Window->InnerRect.Max.y + 1);
-      IM_CHECK(CaptureInspector(ctx, "lamp_density_compact.png"));
+      ctx->Yield(2);
       runtime.Apply({ gui::InspectorEdit::Kind::kLampPick });
       IM_CHECK(WaitInspector(ctx));
       IM_CHECK(runtime.LampSample() && runtime.LampSample()->valid);
       const auto crystal_canvas = ctx->ItemInfo("**/crystal_orbit");
       IM_CHECK(crystal_canvas.Window && crystal_canvas.RectFull.GetHeight() >= gui::UiPx(40));
       IM_CHECK(crystal_canvas.RectFull.Max.y <= crystal_canvas.Window->InnerRect.Max.y + 1);
-      IM_CHECK(CaptureInspector(ctx, "lamp_real_sample_compact.png"));
+      ctx->Yield(2);
       ctx->ItemClick("**/Controls");
       ctx->SetRef("//$FOCUSED");
       IM_CHECK(ctx->ItemExists("Reset") && ctx->ItemExists("Face labels") && ctx->ItemExists("Next Sample"));
       ctx->KeyPress(ImGuiKey_Escape);
       ctx->SetRef("//Inspector test");
-      const auto check_layout = [&](ImVec2 size, const char* image) {
+      const auto check_layout = [&](ImVec2 size) {
         g_inspector.size = { gui::UiPx(size.x), gui::UiPx(size.y) };
         ctx->Yield(3);
         const auto crystal = ctx->ItemInfo("**/crystal_orbit");
@@ -395,11 +399,10 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
                density.RectFull.GetHeight() > gui::UiPx(140) && ctx->ItemExists("**/crystal_frame/world/###command") &&
                ctx->ItemExists("**/Overlays") && ctx->ItemExists("**/Sample") &&
                InspectorText(ctx).find("Literal") != std::string::npos &&
-               DrawnAscii(*crystal.Window->DrawList).find("Literal") == std::string::npos &&
-               CaptureInspector(ctx, image);
+               DrawnAscii(*crystal.Window->DrawList).find("Literal") == std::string::npos;
       };
-      IM_CHECK(check_layout({ 1100, 740 }, "lamp_layout_1100.png"));
-      IM_CHECK(check_layout({ 1200, 680 }, "lamp_layout_1200.png"));
+      IM_CHECK(check_layout({ 1100, 740 }));
+      IM_CHECK(check_layout({ 1200, 680 }));
       runtime.Open(input, 2, fixture::InspectorLampScene());
       IM_CHECK(!runtime.LampSample());
       IM_CHECK(WaitInspector(ctx));
@@ -461,7 +464,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK(g_inspector.crossing_edits.front().kind == ordinary.kind);
       IM_CHECK_EQ(g_inspector.crossing_edits.front().index, ordinary.index);
       IM_CHECK_EQ(g_inspector.crossing_edits.front().node, ordinary.node);
-      IM_CHECK(CaptureInspector(ctx, "grazing_coincident_arc_pick.png"));
+      ctx->Yield(2);
       const ImVec2 blank{ canvas.Min.x + canvas.GetWidth() * .3f, canvas.Min.y + canvas.GetHeight() * .25f };
       g_inspector.crossing_ink = false;
       ctx->MouseMoveToPos(blank);
@@ -544,12 +547,12 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(runtime.Display().preview_step, 2);
       IM_CHECK(StepProfileInk(ctx, 1, views::kComparisonBlue));
       IM_CHECK(StepProfileInk(ctx, 2, views::kComparisonOrange));
-      IM_CHECK(CaptureInspector(ctx, "tir_f5_pin_f1_preview.png"));
+      ctx->Yield(2);
       const auto contact = CrystalContactPosition(ctx, 2);
       ctx->MouseMoveToPos(contact);
       InspectorFrame(ctx);
       IM_CHECK_EQ(runtime.Display().preview_step, 2);
-      IM_CHECK(CaptureInspector(ctx, "tir_contact_hover.png"));
+      ctx->Yield(2);
       const auto plot = ctx->ItemInfo("**/profile_scrub").RectFull;
       const auto before = runtime.Model().Selection().arc->node;
       ctx->MouseMoveToPos(ImVec2(plot.Min.x + 0.25f * plot.GetWidth(), plot.GetCenter().y));
@@ -561,7 +564,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(runtime.Display().pinned_step, 1);
       g_inspector.size = ImVec2(920, 700);
       InspectorFrame(ctx);
-      IM_CHECK(CaptureInspector(ctx, "tir_narrow_profile.png"));
+      ctx->Yield(2);
     };
   }
 
@@ -602,7 +605,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(runtime.Display().preview_step, 1);
       IM_CHECK_EQ(runtime.Display().pinned_step, 0);
       IM_CHECK(StepProfileInk(ctx, 1, views::kComparisonOrange));
-      IM_CHECK(CaptureInspector(ctx, "inspector_steps_table_compare.png"));
+      ctx->Yield(2);
       IM_CHECK_EQ(runtime.Revision(), revision);
       IM_CHECK_EQ(runtime.Model().Selection().arc->node, selection.node);
       IM_CHECK_EQ(runtime.Display().camera_yaw, camera);
@@ -618,7 +621,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
         highlighted |= v.col == views::kComparisonOrange && std::abs(v.pos.y - table.RectFull.Min.y) < gui::UiPx(35);
       }
       IM_CHECK(highlighted);
-      IM_CHECK(CaptureInspector(ctx, "inspector_steps_contact_compare.png"));
+      ctx->Yield(2);
       ctx->ItemClick(second);
       InspectorFrame(ctx);
       IM_CHECK_EQ(runtime.Display().pinned_step, 1);
@@ -636,14 +639,14 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(runtime.Display().pinned_step, 0);
       IM_CHECK_EQ(runtime.Display().preview_step, -1);
       IM_CHECK(runtime.Model().Selection().arc->node != selection.node);
-      IM_CHECK(CaptureInspector(ctx, "inspector_steps_scrub.png"));
+      ctx->Yield(2);
       g_inspector.size = ImVec2(920, 700);
       InspectorFrame(ctx);
       ctx->MouseMove(first);
       InspectorFrame(ctx);
       IM_CHECK_EQ(runtime.Display().pinned_step, 0);
       IM_CHECK_EQ(runtime.Display().preview_step, 0);
-      IM_CHECK(CaptureInspector(ctx, "inspector_steps_narrow.png"));
+      ctx->Yield(2);
       g_inspector.size = ImVec2(1520, 840);
       InspectorFrame(ctx);
       ctx->ItemClick("**/info/toggle/###command");
@@ -651,7 +654,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK(!runtime.Display().info);
       IM_CHECK_EQ(runtime.Display().pinned_step, 0);
       IM_CHECK_EQ(runtime.Display().preview_step, -1);
-      IM_CHECK(CaptureInspector(ctx, "inspector_steps_sidebar_collapsed.png"));
+      ctx->Yield(2);
       runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 1));
       IM_CHECK_EQ(runtime.Display().pinned_step, -1);
       IM_CHECK(WaitInspector(ctx));
@@ -705,7 +708,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK(runtime.Snapshot().radial_node);
       IM_CHECK(*runtime.Snapshot().radial_pose != before);
       IM_CHECK(runtime.Snapshot().selected.expansion);
-      IM_CHECK(CaptureInspector(ctx, "inspector_radial_sky.png"));
+      ctx->Yield(2);
       auto sky_pixel = [&](const double* sky) {
         const auto item = ctx->ItemInfo("**/radial_sky_pick");
         LUMICE_AnnotationView view{};
@@ -740,7 +743,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK(runtime.Snapshot().radial_node);
       ctx->ItemClick("**/bottom_view/sphere/###command");
       InspectorFrame(ctx);
-      IM_CHECK(CaptureInspector(ctx, "inspector_radial_prism.png"));
+      ctx->Yield(2);
       auto input = fixture::InspectorPrism(true);
       input.faces = { 3, 1, 5, 7 };
       runtime.Open(input);
@@ -762,7 +765,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK(WaitInspector(ctx));
       IM_CHECK_EQ(runtime.Snapshot().radial_feature, pole);
       IM_CHECK(runtime.Snapshot().radial_node && runtime.Snapshot().selected.expansion);
-      IM_CHECK(CaptureInspector(ctx, "inspector_radial_pole.png"));
+      ctx->Yield(2);
       runtime.Apply(cursor);
       IM_CHECK(WaitInspector(ctx));
       ctx->ItemClick("**/bottom_view/sky/###command");
@@ -866,7 +869,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK(DrawnAscii(*point_plot.Window->DrawList, point_plot.Window->Rect()).find("Posefiber[rad]") !=
                std::string::npos);
       IM_CHECK_EQ(ProfileInk(ctx, IM_COL32(210, 142, 5, 255)), 0);
-      IM_CHECK(CaptureInspector(ctx, "inspector_point_singularity.png"));
+      ctx->Yield(2);
     };
   }
   {
@@ -886,7 +889,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK(runtime.Model().Selection().arc);
       IM_CHECK(ProfileInk(ctx, IM_COL32(210, 142, 5, 255)) > 8);
-      IM_CHECK(CaptureInspector(ctx, "inspector_parry_3157.png"));
+      ctx->Yield(2);
       g_inspector.synthetic_profile = g_inspector.clip_profile = true;
       g_inspector.profile_kind = LUMICE_ANALYZE_CAUSTIC_2D;
       ctx->Yield(2);
@@ -911,7 +914,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
         }
       }
       IM_CHECK(edge && dot);
-      IM_CHECK(CaptureInspector(ctx, "inspector_exact_floor_clip.png"));
+      ctx->Yield(2);
       g_inspector.clip_profile = false;
       g_inspector.pole_mode = 1;
       ctx->Yield(2);
@@ -940,7 +943,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
         }
       }
       IM_CHECK(tooltip.find("divergent") != std::string::npos);
-      IM_CHECK(CaptureInspector(ctx, "inspector_divergent_pole.png"));
+      ctx->Yield(2);
       g_inspector.pole_mode = 2;
       ctx->Yield(2);
       IM_CHECK_EQ(top_ink(), 0);
@@ -1041,7 +1044,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
                           [](ImVec2 a, ImVec2 b) { return a.x == b.x && a.y == b.y; }));
       IM_CHECK(ProfileInk(ctx, IM_COL32(120, 170, 255, 255)) > 8);
       IM_CHECK(InspectorText(ctx).find("Total + components / log10") != std::string::npos);
-      IM_CHECK(CaptureInspector(ctx, "spectral_finite_corridor.png"));
+      ctx->Yield(2);
       ctx->LogInfo("Finite corridor node az=%g: red A=%g blue A=%g",
                    runtime.Model().Curves().curves[ci].nodes[ni].param[0],
                    runtime.Snapshot().selected.profile->wavelengths[0].area,
@@ -1101,7 +1104,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(std::any_of(
         crystal_canvas.Window->DrawList->VtxBuffer.begin(), crystal_canvas.Window->DrawList->VtxBuffer.end(),
         [&](const auto& vertex) { return vertex.col == rear && crystal_canvas.RectFull.Contains(vertex.pos); }));
-    IM_CHECK(CaptureInspector(ctx, "inspector_wide.png"));
+    ctx->Yield(2);
     {
       struct RestoreScale {
         ImGuiTestContext* ctx;
@@ -1114,7 +1117,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       gui::SetUiScaleMultiplierImmediate(1.5f);
       InspectorFrame(ctx, 3);
       IM_CHECK(VerticalLegend(ctx));
-      IM_CHECK(CaptureInspector(ctx, "inspector_scale150.png"));
+      ctx->Yield(2);
     }
     IM_CHECK_EQ(runtime.Input().wavelength_indices.size(), 1u);
     IM_CHECK(ProfileInk(ctx, IM_COL32(51, 140, 237, 255)) > 8);
@@ -1238,7 +1241,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(ScrubSized(ctx, ImVec2(1280, 720), 0.6f, 0.7f));
     scrubbed = *runtime.Model().Selection().arc;
     revision = runtime.Revision();
-    IM_CHECK(CaptureInspector(ctx, "inspector_narrow.png"));
+    ctx->Yield(2);
     ctx->ItemClick("**/crystal_frame/crystal/###command");
     InspectorFrame(ctx);
     IM_CHECK_EQ(runtime.Display().crystal_frame, 1);
@@ -1375,7 +1378,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(runtime.Model().Selection().arc->node, scrubbed.node);
     IM_CHECK_EQ(runtime.Revision(), revision);
     IM_CHECK(!ctx->ItemExists("**/sky_pick"));
-    IM_CHECK(CaptureInspector(ctx, "inspector_wide_sphere.png"));
+    ctx->Yield(2);
     g_inspector.runtime.reset();
     ctx->Yield(2);
   };
@@ -1426,7 +1429,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(fiber_text.find("Total + components / log10") != std::string::npos);
     IM_CHECK(fiber_text.find("SO(3) arclength [rad]") != std::string::npos);
     IM_CHECK(fiber_text.find("Euler pose [rad]") != std::string::npos);
-    IM_CHECK(CaptureInspector(ctx, "inspector_auto_fiber.png"));
+    ctx->Yield(2);
     const auto fixed_sky = *runtime.Snapshot().fiber_sky;
     const auto pose_before =
         std::array<double, 3>{ focused.nodes[0].param[0], focused.nodes[0].param[1], focused.nodes[0].param[2] };
@@ -1444,7 +1447,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(ProfileCursor(ctx));
     IM_CHECK(!SameInk(mesh_before, MeshInk(ctx)));
     IM_CHECK(InspectorText(ctx) != fiber_text);
-    IM_CHECK(CaptureInspector(ctx, "inspector_fiber_scrub.png"));
+    ctx->Yield(2);
     const auto fiber_plot = ctx->ItemInfo("**/profile_scrub");
     const auto fiber_combo = ImHashStr("###selector", 0, ImHashStr("profile_branch", 0, fiber_plot.Window->ID));
     ctx->ItemClick(fiber_combo);
@@ -1457,7 +1460,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(runtime.Model().Selection().arc->curve, fiber_selection->curve);
     IM_CHECK(FiberHasProfileSegments(ctx));
     IM_CHECK(ProfileInk(ctx, ImGui::GetColorU32(ImGuiCol_Text)) > 8);
-    IM_CHECK(CaptureInspector(ctx, "inspector_fiber.png"));
+    ctx->Yield(2);
     const auto source = runtime.Snapshot().point.traces.members.front().source;
     ctx->ItemClick("**/profile_context/arc/###command");
     IM_CHECK(WaitInspector(ctx));
@@ -1519,7 +1522,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kFiber);
     IM_CHECK(runtime.Snapshot().fiber_sky == std::make_optional(sky_point.vector));
     IM_CHECK(ctx->ItemExists("**/profile_context/arc/###command"));
-    IM_CHECK(CaptureInspector(ctx, "inspector_standalone_fiber.png"));
+    ctx->Yield(2);
     g_inspector.runtime.reset();
     ctx->Yield(2);
   };
@@ -1537,7 +1540,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     ctx->ItemClick("**/bottom_view/sphere/###command");
     InspectorFrame(ctx);
     sections.Next("collapsed column sun20");
-    CollapsedInspectorScene(ctx, sections, 1, 20, "inspector_column_sun20");
+    CollapsedInspectorScene(ctx, sections, 1, 20);
     IM_CHECK(!ctx->IsError());
     g_inspector.runtime.reset();
     ctx->Yield(2);
@@ -1557,14 +1560,14 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     ctx->ItemClick("**/bottom_view/sphere/###command");
     InspectorFrame(ctx);
     sections.Next("collapsed thin column sun30");
-    CollapsedInspectorScene(ctx, sections, 0.25, 30, "inspector_column_thin_sun30");
+    CollapsedInspectorScene(ctx, sections, 0.25, 30);
     IM_CHECK(!ctx->IsError());
     sections.Next("collapsed density and final capture");
     ctx->ItemClick("**/collapsed_density/collapsed_density/###command");
     IM_CHECK(WaitInspector(ctx));
     IM_CHECK(runtime.Snapshot().profiles.at(runtime.Model().Selection().arc->curve).collapsed_density_complete);
     IM_CHECK(InspectorText(ctx).find("Total + components / log10") != std::string::npos);
-    IM_CHECK(CaptureInspector(ctx, "inspector_column_weighted.png"));
+    ctx->Yield(2);
     // No background work or Inspector window is leaked into the next case.
     g_inspector.runtime.reset();
     ctx->Yield(2);
@@ -1595,7 +1598,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(incident_width > internal_width);
     IM_CHECK(internal_width > exit_width);
     IM_CHECK(exit_width > 0);
-    IM_CHECK(CaptureInspector(ctx, "inspector_energy_encoding.png"));
+    ctx->Yield(2);
     auto toggle = [&](const char* key) {
       ctx->ItemClick("**/Overlays");
       ctx->SetRef("//$FOCUSED");
@@ -1612,7 +1615,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(std::abs(RayStrokeWidth(ctx, exit) - uniform) < 0.01);
     toggle("faces");
     IM_CHECK(runtime.Display().crystal_face_labels);
-    IM_CHECK(CaptureInspector(ctx, "inspector_face_tags.png"));
+    ctx->Yield(2);
     g_inspector.status_mode = 1;
     ctx->Yield(2);
     const auto* host = ImGui::FindWindowByName("Inspector test");
@@ -1643,7 +1646,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(std::any_of(host->DrawList->VtxBuffer.begin(), host->DrawList->VtxBuffer.end(), [&](const auto& v) {
       return g_inspector.footer.Contains(v.pos) && v.col == ImGui::GetColorU32(gui::WarningTextColor());
     }));
-    IM_CHECK(CaptureInspector(ctx, "inspector_closed_footer.png"));
+    ctx->Yield(2);
     IM_CHECK_EQ(runtime.Revision(), revision);
   };
 
@@ -1777,7 +1780,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(runtime.Model().Selection().arc->node, second);
     IM_CHECK(SphereCursor(ctx, second_pos));
     IM_CHECK(!SphereCursor(ctx, first_pos));
-    IM_CHECK(CaptureInspector(ctx, "inspector_sphere_globe.png"));
+    ctx->Yield(2);
     ToggleSphereOverlay(ctx, "trajectory");
     ctx->Yield(2);
     IM_CHECK(!runtime.Display().sphere_trajectory);
@@ -2032,7 +2035,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(runtime.Model().Selection().arc->curve, off);
     IM_CHECK(InspectorText(ctx).find("Off-family SO(3) Fiber") != std::string::npos);
     IM_CHECK(ctx->ItemInfo("**/factors/geometry/geometry/###command").Window);
-    IM_CHECK(CaptureInspector(ctx, "inspector_unified_off_family.png"));
+    ctx->Yield(2);
     ctx->ItemClick("**/profile_context/arc/###command");
     IM_CHECK(WaitInspector(ctx));
     IM_CHECK_EQ(runtime.Model().Selection().arc->curve, arc.curve);

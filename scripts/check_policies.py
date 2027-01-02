@@ -1704,18 +1704,7 @@ PY_PATH_RE = re.compile(r"\.py\b")
 # widened).
 MARKER_FLAG_RE = re.compile(r"\B-m\b")
 
-# Files exempt as whole files, same granularity as BARE_PRINT_ALLOWED. Both drive
-# a target that is deliberately NOT slow-marked (each target's docstring says so),
-# so their bare invocation is correct. Known cost of file-level granularity: a
-# second, non-compliant pytest call added to either script later would also be
-# waved through. Each has carried exactly one pytest call since it was written;
-# that risk is the same size as the two exemption lists already in this file.
-PYTEST_INVOCATION_MARKER_ALLOWED = frozenset(
-    {
-        REPO_ROOT / "scripts" / "verify_crash_sentinel_detection_power.sh",
-        REPO_ROOT / "scripts" / "verify_pyramid_crash_sentinel_detection_power.sh",
-    }
-)
+PYTEST_INVOCATION_MARKER_ALLOWED = frozenset()
 
 # Scan roots. Bound to names (not inlined) so the fixture net can retarget them
 # at a tmp tree. A path that does not exist is skipped silently — a rename of one

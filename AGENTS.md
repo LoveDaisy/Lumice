@@ -173,6 +173,19 @@ fails the check.
   an unbounded review-time judgement costs more than it buys. Tightening is legitimate only by changing
   a pattern in the script, never by case-by-case escalation in review.
 
+## Keeping changes small
+
+- Prefer `TEST_P` or table-driven rows for related cases over adding fresh 80–150 line
+  `TEST` / `TEST_F` blocks for each review nit. Keep unrelated test subjects separate.
+- Retiring an API or execution path must remove its dead code, retired tests, and white-box
+  `*ForTest` hooks in the same PR.
+- Permanent tests must not write unasserted debug screenshots or dumps. Keep captures only
+  when their contents are asserted, including visual-regression golden comparisons.
+- Production comments and headers document current invariants only. Do not embed
+  multi-paragraph histories of tasks, scrums, or review rounds.
+- Do not commit one-off diagnostic scripts to `scripts/` or turn isolated review nits into
+  large regex linters. Keep temporary diagnostics in the task ledger.
+
 ## Testing and Platform Notes
 
 - CLI, core, and unit-test flows should remain cross-platform.
@@ -183,18 +196,14 @@ fails the check.
   widening the CI filter or dispositioning a visual-regression failure, follow the checklist in
   `doc/testing/testing-architecture.md` §4.6.
 - For missed automation clicks or ineffective drags, see [GUI automation input troubleshooting](doc/developer-guide.md#gui-automation-input-troubleshooting) / [GUI 自动化输入排查](doc/developer-guide_zh.md#gui-自动化输入排查) in developer-guide §8.
-- Four more diff-scoped checkers beside `check_new_refs.py` (same "checker is the rule" discipline;
+- Three more diff-scoped checkers beside `check_new_refs.py` (same "checker is the rule" discipline;
   pre-commit hook on the staged diff, CI `new-refs` job vs merge-base): `scripts/check_new_gui_tests.py`
   rejects a newly registered gui_test case that does not use its `ImGuiTestContext`;
   `scripts/check_loop_fatal_asserts.py` rejects a fatal assert (or non-fatal report) followed by code
   that keeps driving the same test context in a repeatedly-executing scope of `test/`;
-  `scripts/check_new_test_tus.py` rejects a PR adding more than five test TUs unless the same diff
-  appends declaration entries to the append-only ledger `test/tu_cost_ledger.json` (its hub-closure
-  half is notice-only, on the `build` job's judging leg);
   `scripts/check_near_far_macros.py` rejects new bare `near`/`far` identifiers erased by windows.h's
   empty macros — use descriptive suffixes such as `near_pt` / `far_dir`. Full rule statements and
-  exemptions: the scripts' docstrings (near/far's single authority), testing-architecture.md §4.9
-  and §7.9 for the test-specific rules.
+  exemptions: the scripts' docstrings (near/far's single authority), testing-architecture.md §4.9 for the test-specific rules.
 - **Test-duration registry — a runtime check, not a diff-scoped checker.**
   `test/duration_registry.json` v6 holds test baselines and phase targets. A phase
   target overrun or test above 1.5× baseline emits `::warning` and a timing table,

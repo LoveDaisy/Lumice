@@ -8,7 +8,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -363,24 +362,6 @@ inline bool Resize(ImGuiTestContext* ctx, int width, int height) {
   return true;
 }
 
-inline bool CaptureWorkspace(ImGuiTestContext* ctx, const char* filename, bool keep_hover = false) {
-  if (!keep_hover) {
-    ctx->MouseMoveToPos(ImVec2(-100, -100));
-  }
-  g_fullframe_capture.Reset();
-  g_fullframe_capture.requested.store(true);
-  if (!WaitFor(ctx, [] { return g_fullframe_capture.done.load(); }, 5)) {
-    return false;
-  }
-  const std::string path = GuiTestTempPath(filename).string();
-  const bool saved = lumice::test::SavePng(path.c_str(), g_fullframe_capture.pixels.data(), g_fullframe_capture.width,
-                                           g_fullframe_capture.height, 4);
-  ctx->LogInfo("[workspace evidence] %s scale=%.2f display=%.0fx%.0f framebuffer=%dx%d", path.c_str(),
-               gui::CurrentUiScale(), ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y,
-               g_fullframe_capture.width, g_fullframe_capture.height);
-  return saved;
-}
-
 inline std::string RenderedText(ImGuiTestContext* ctx) {
   g_probe.text.clear();
   g_probe.capture_text = true;
@@ -691,13 +672,13 @@ inline void CheckStopWithoutPayload(ImGuiTestContext* ctx, bool read_error) {
   IM_CHECK(csv.find("# region: none (no result)") != std::string::npos);
   IM_CHECK(
       gui::ExportAnalysisResultsCsv(GuiTestTempPath(read_error ? "stop_read_error.csv" : "stop_no_result.csv"), csv));
-  IM_CHECK(CaptureWorkspace(ctx, read_error ? "stop_read_error.png" : "stop_no_result.png"));
+  ctx->MouseMoveToPos({ -100, -100 });
+  ctx->Yield(2);
   ctx->ItemClick(top_run);
   state.dirty = false;
   IM_CHECK(WaitFor(ctx, [] { return gui::g_state.sim_state == gui::GuiState::SimState::kDone; }, 45));
   IM_CHECK_EQ(state.analysis.list.Csv("stopped-before-first-result"), csv);
 }
-
 
 namespace views = lumice::gui::views;
 namespace fixture = lumice::test;
@@ -1042,24 +1023,7 @@ inline bool WaitInspector(ImGuiTestContext* ctx) {
   }
   return ready;
 }
-inline bool CaptureInspector(ImGuiTestContext* ctx, const char* name) {
-  g_fullframe_capture.Reset();
-  g_fullframe_capture.requested.store(true);
-  if (g_inspector.deterministic_waits) {
-    if (!InspectorUntil(ctx, "framebuffer capture", [] { return g_fullframe_capture.done.load(); })) {
-      return false;
-    }
-  } else {
-    for (int i = 0; i < 10 && !g_fullframe_capture.done.load(); ++i) {
-      ctx->Yield();
-    }
-  }
-  if (!g_fullframe_capture.done.load()) {
-    return false;
-  }
-  return lumice::test::SavePng(GuiTestTempPath(name).string().c_str(), g_fullframe_capture.pixels.data(),
-                               g_fullframe_capture.width, g_fullframe_capture.height, 4);
-}
+
 inline std::string InspectorText(ImGuiTestContext* ctx) {
   g_inspector.capture_text = true;
   if (g_inspector.deterministic_waits) {
@@ -1316,7 +1280,6 @@ inline void ToggleProfileOverlay(ImGuiTestContext* ctx) {
   InspectorFrame(ctx);
 }
 
-
 inline bool DestructiveCommand(ImGuiTestContext* ctx, const char* ref, const char* caption) {
   const auto item = ctx->ItemInfo(ref);
   gui::PushDestructiveStyle();
@@ -1424,8 +1387,8 @@ inline bool ScrubSized(ImGuiTestContext* ctx, ImVec2 size, float from, float to)
   return runtime.Model().Selection().sky && *runtime.Model().Selection().sky == sky;
 }
 // Both collapsed scenes exercise the same scrub, spectral and fiber-return contract.
-inline void CollapsedInspectorScene(ImGuiTestContext* ctx, InspectorSections& sections, double height, double altitude,
-                                    const char* prefix) {
+inline void CollapsedInspectorScene(ImGuiTestContext* ctx, InspectorSections& sections, double height,
+                                    double altitude) {
   auto& runtime = *g_inspector.runtime;
   auto input = fixture::InspectorPrism(true);
   input.shape.height = input.ensemble.height.center = height;
@@ -1489,16 +1452,13 @@ inline void CollapsedInspectorScene(ImGuiTestContext* ctx, InspectorSections& se
     return std::abs(updated.nodes[selected.node].arclength - target) <= pixel && ProfileCursor(ctx);
   };
   sections.Next(height == 1 ? "column scrub, spectral events and Q2" : "thin column scrub and Q2");
-  const auto capture = [&](const char* stage) {
-    return CaptureInspector(ctx, (std::string(prefix) + stage + ".png").c_str());
-  };
   if (height < 1) {
     IM_CHECK(scrub(closed));
     IM_CHECK(runtime.Snapshot().collapsed && !runtime.Snapshot().collapsed->summary.witness_open);
     IM_CHECK_EQ(runtime.Snapshot().collapsed->summary.integral, 0);
     IM_CHECK(!runtime.Snapshot().selected.expansion);
     IM_CHECK_EQ(RayStrokeWidth(ctx, gui::viz::kCrystalEntry), 0);
-    IM_CHECK(capture("_closed"));
+    ctx->Yield(2);
     const auto closed_arc = *runtime.Model().Selection().arc;
     ctx->ItemClick("**/profile_context/fiber/###command");
     IM_CHECK(WaitInspector(ctx));
@@ -1513,7 +1473,7 @@ inline void CollapsedInspectorScene(ImGuiTestContext* ctx, InspectorSections& se
     IM_CHECK(InspectorText(ctx).find("Fiber (Q^2)") != std::string::npos);
     IM_CHECK(!ctx->ItemInfo("**/factors/geometry/geometry/###command", ImGuiTestOpFlags_NoError).Window);
     IM_CHECK(ProfileCursor(ctx));
-    IM_CHECK(capture("_closed_fallback"));
+    ctx->Yield(2);
     ctx->ItemClick("**/profile_context/arc/###command");
     IM_CHECK(WaitInspector(ctx));
     IM_CHECK_EQ(runtime.Model().Selection().arc->curve, closed_arc.curve);
@@ -1568,7 +1528,7 @@ inline void CollapsedInspectorScene(ImGuiTestContext* ctx, InspectorSections& se
   IM_CHECK(WaitInspector(ctx));
   InspectorFrame(ctx);
   IM_CHECK(ProfileInk(ctx, IM_COL32(120, 170, 255, 255)) > 8);
-  IM_CHECK(capture("_open"));
+  ctx->Yield(2);
   if (height == 1) {
     const auto events = runtime.Snapshot().profiles.at(ci).spectral_events;
     IM_CHECK_EQ(events.size(), 4u);
@@ -1611,7 +1571,7 @@ inline void CollapsedInspectorScene(ImGuiTestContext* ctx, InspectorSections& se
     IM_CHECK(InspectorText(ctx).find(views::SpectralLabel(*active, 2)) != std::string::npos);
     IM_CHECK(SphereInk(ctx, views::SpectralColor(active->wavelength_index, 2)) > 8);
     IM_CHECK(ProfileCursor(ctx));
-    IM_CHECK(capture("_spectral_event"));
+    ctx->Yield(2);
     ToggleProfileOverlay(ctx);
     ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
     IM_CHECK(WaitInspector(ctx));
@@ -1653,7 +1613,7 @@ inline void CollapsedInspectorScene(ImGuiTestContext* ctx, InspectorSections& se
                              [](double a, double b) { return std::abs(a - b) < 1e-8; });
   };
   IM_CHECK(close_sky(runtime.Snapshot().fiber_sky));
-  IM_CHECK(capture("_unified_fiber"));
+  ctx->Yield(2);
   ctx->ItemClick("**/profile_context/arc/###command");
   IM_CHECK(WaitInspector(ctx));
   InspectorFrame(ctx);
@@ -1690,14 +1650,13 @@ inline void CollapsedInspectorScene(ImGuiTestContext* ctx, InspectorSections& se
     const double azimuth = std::atan2(target_sky[1], target_sky[0]) * 180 / 3.14159265358979323846;
     std::snprintf(title, sizeof(title), "Fiber (Q^2) @ alt %.1f\xC2\xB0, az %.1f\xC2\xB0", altitude, azimuth);
     IM_CHECK(InspectorText(ctx).find(title) != std::string::npos);
-    IM_CHECK(capture("_q2_reentered"));
+    ctx->Yield(2);
     ctx->ItemClick("**/profile_context/arc/###command");
     IM_CHECK(WaitInspector(ctx));
     IM_CHECK_EQ(runtime.Model().Selection().arc->curve, next_arc.curve);
     IM_CHECK_EQ(runtime.Model().Selection().arc->node, next_arc.node);
   }
 }
-
 
 // Project the actual expanded body contact through the public camera math, independently
 // of the view's hover candidates. The test then drives a real canvas mouse event.

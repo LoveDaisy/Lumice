@@ -19,7 +19,7 @@ def guarded(sandbox):
         shutil.copyfile(SOURCE / "scripts/hooks" / name, seed / "scripts/hooks" / name)
     # Isolate unrelated policy checks, not the production hook or guard under test.
     for name in ("check_policies", "check_new_refs", "check_new_gui_tests",
-                 "check_loop_fatal_asserts", "check_new_test_tus", "check_bare_imgui",
+                 "check_loop_fatal_asserts", "check_bare_imgui",
                  "check_near_far_macros"):
         (seed / f"scripts/{name}.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
     git(seed, env, "add", ".")
