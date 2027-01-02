@@ -23,21 +23,40 @@ import check_export_surface
 SHELLS = {"Lumice.exe", "LumiceGUI.exe"}
 BASELINE = "lumice-engine.baseline.dll"
 ENGINES = {BASELINE, "lumice-engine.x86-64-v3.dll"}
+PE_SUFFIXES = (".exe", ".dll", ".com", ".scr", ".cpl", ".ocx", ".sys", ".drv", ".pyd", ".efi")
+SCRIPT_SUFFIXES = (".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msc", ".msi", ".msp")
+ONBOARDING = {"QUICKSTART.md", "examples/quickstart.json"}
 SYSTEM = {lib + ".dll" for lib in "kernel32 user32 gdi32 shell32 imm32 winmm advapi32 ole32 oleaut32".split()}
 CRT = re.compile(r"(msvcp140(_[12])?|vcruntime140(_1)?|api-ms-win-crt-[a-z0-9-]+-l1-1-0)\.dll")
 
 
 def check_imports(archive, win7):
-    names = archive.namelist()
+    # ZIP writers may use Windows separators; keep the original names for reads.
+    files = [(name.replace("\\", "/"), name) for name in archive.namelist()]
+    files = [(name, original) for name, original in files if not name.endswith("/")]
+    names = [name for name, _ in files]
     errors = []
-    if sorted(names) != sorted(SHELLS | ENGINES):
-        errors.append(f"expected exactly two shells and two engines, got {names}")
+    binaries = [name for name in names if name.lower().endswith(PE_SUFFIXES)]
+    if sorted(binaries) != sorted(SHELLS | ENGINES):
+        errors.append(f"expected exactly two shells and two engines, got {binaries}")
+    for name in names:
+        parts = name.split("/")
+        if any(part in ("", ".", "..") or ":" in part or part.endswith((".", " ")) for part in parts):
+            errors.append(f"unsafe archive path: {name}")
+        elif name not in SHELLS | ENGINES | {"QUICKSTART.md"} and (
+            not name.startswith("examples/") or name.lower().endswith(PE_SUFFIXES + SCRIPT_SUFFIXES)
+        ):
+            errors.append(f"unexpected package file: {name}")
+    if ONBOARDING - set(names):
+        errors.append(f"missing bundled onboarding assets: {sorted(ONBOARDING - set(names))}")
+    if errors:
+        raise SystemExit("\n".join(errors))
     required = set()
     exports = {}
-    for name in names:
+    for name, original in files:
         if not name.lower().endswith((".exe", ".dll")):
             continue
-        pe = pefile.PE(data=archive.read(name), fast_load=True)
+        pe = pefile.PE(data=archive.read(original), fast_load=True)
         pe.parse_data_directories(
             directories=[
                 pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_" + kind]
