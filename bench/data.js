@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798861645044,
+  "lastUpdate": 1798861647457,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -15054,6 +15054,36 @@ window.BENCHMARK_DATA = {
           {
             "name": "macOS ARM64",
             "value": 9633602.8,
+            "unit": "rays/sec",
+            "extra": "Metal; bench_config; 10 drain windows"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "54ab2a073bd505191dd3637cb909ae823b21e37a",
+          "message": "Merge pull request #976 from LoveDaisy/goal/fix-3d-density-orbit-drag-direction-and-unify-in\n\nFix 3D Density orbit drag direction and unify Inspector default size",
+          "timestamp": "2027-01-02T11:44:13+08:00",
+          "tree_id": "51676017687ebc9b42f66d211abd1b9f23757327",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/54ab2a073bd505191dd3637cb909ae823b21e37a"
+        },
+        "date": 1798861646775,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 8361013.3,
             "unit": "rays/sec",
             "extra": "Metal; bench_config; 10 drain windows"
           }
